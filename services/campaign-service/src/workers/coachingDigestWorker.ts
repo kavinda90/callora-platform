@@ -89,7 +89,7 @@ async function emailDigest(digestId: string): Promise<void> {
           },
           headline: digest.headline,
           summary: digest.summary,
-          insights: digest.insights.map((i) => ({
+          insights: digest.insights.map((i: typeof digest.insights[number]) => ({
             kind: i.kind,
             title: i.title,
             body: i.body,

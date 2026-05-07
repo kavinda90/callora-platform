@@ -45,7 +45,7 @@ router.get("/cost/daily", async (req: Request, res: Response) => {
     organizationId, since,
   );
   res.json({
-    items: rows.map((r) => ({
+    items: rows.map((r: typeof rows[number]) => ({
       day: r.day,
       calls: Number(r.calls),
       vapiCents: Number(r.vapi),

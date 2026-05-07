@@ -21,7 +21,7 @@ const router = express.Router();
 router.use(authenticate);
 
 router.get("/digests", async (req: Request, res: Response) => {
-  const { organizationId, id: userId, role } = (req as AuthRequest).user!;
+  const { organizationId, userId, role } = (req as AuthRequest).user!;
   const where = role === "ADMIN"
     ? { organizationId }
     : { organizationId, OR: [{ userId }, { userId: null }] };
@@ -40,7 +40,7 @@ router.get("/digests", async (req: Request, res: Response) => {
 });
 
 router.get("/digests/:id", async (req: Request, res: Response) => {
-  const { organizationId, id: userId, role } = (req as AuthRequest).user!;
+  const { organizationId, userId, role } = (req as AuthRequest).user!;
   const digest = await prisma.coachingDigest.findFirst({
     where: { id: req.params.id, organizationId },
     include: { insights: { orderBy: { rank: "asc" } } },
@@ -58,7 +58,7 @@ const genSchema = z.object({
 });
 
 router.post("/generate", async (req: Request, res: Response) => {
-  const { organizationId, role, id: callerUserId } = (req as AuthRequest).user!;
+  const { organizationId, role, userId: callerUserId } = (req as AuthRequest).user!;
   const parsed = genSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { userId, weekStartUtc } = parsed.data;

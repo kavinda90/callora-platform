@@ -102,9 +102,10 @@ async function computeOrgBenchmarks(
     organizationId, weekStart, weekEnd,
   );
   if (!rows.length) return { orgRate: null, topQuartileRate: null };
-  const rates = rows.map((r) => Number(r.qual) / Number(r.total)).sort((a, b) => a - b);
-  const orgTotal = rows.reduce((s, r) => s + Number(r.total), 0);
-  const orgQual = rows.reduce((s, r) => s + Number(r.qual), 0);
+  type Row = typeof rows[number];
+  const rates = rows.map((r: Row) => Number(r.qual) / Number(r.total)).sort((a: number, b: number) => a - b);
+  const orgTotal = rows.reduce((s: number, r: Row) => s + Number(r.total), 0);
+  const orgQual = rows.reduce((s: number, r: Row) => s + Number(r.qual), 0);
   const orgRate = orgTotal ? orgQual / orgTotal : null;
   const idx = Math.floor(rates.length * 0.75);
   const topQuartileRate = rates[Math.min(idx, rates.length - 1)] ?? null;
@@ -133,9 +134,10 @@ async function sampleTranscripts(
     take: 50,
   });
   // Bucket so we don't sample 8 wins in a row.
-  const wins = calls.filter((c) => c.lead?.status === "QUALIFIED" || c.lead?.contact?.deals?.[0]?.stage === "WON");
-  const losses = calls.filter((c) => c.lead?.status === "DISQUALIFIED" || c.lead?.contact?.deals?.[0]?.stage === "LOST");
-  const others = calls.filter((c) => !wins.includes(c) && !losses.includes(c));
+  type Call = typeof calls[number];
+  const wins = calls.filter((c: Call) => c.lead?.status === "QUALIFIED" || c.lead?.contact?.deals?.[0]?.stage === "WON");
+  const losses = calls.filter((c: Call) => c.lead?.status === "DISQUALIFIED" || c.lead?.contact?.deals?.[0]?.stage === "LOST");
+  const others = calls.filter((c: Call) => !wins.includes(c) && !losses.includes(c));
   const picks = [...wins.slice(0, 4), ...losses.slice(0, 3), ...others.slice(0, 1)].slice(0, TRANSCRIPT_SAMPLE_SIZE);
   return picks.map((c) => ({
     callLogId: c.id,
