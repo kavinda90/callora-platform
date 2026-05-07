@@ -53,14 +53,16 @@ router.get("/unit-economics/totals", async (req: Request, res: Response) => {
     since,
   );
   // Hydrate org names.
-  const orgIds = rows.map((r) => r.organizationId);
+  type Row = typeof rows[number];
+  const orgIds = rows.map((r: Row) => r.organizationId);
   const orgs = await prisma.organization.findMany({
     where: { id: { in: orgIds } },
     select: { id: true, name: true, status: true },
   });
-  const byId = new Map(orgs.map((o) => [o.id, o]));
+  type Org = typeof orgs[number];
+  const byId = new Map<string, Org>(orgs.map((o: Org) => [o.id, o] as [string, Org]));
   res.json({
-    items: rows.map((r) => ({
+    items: rows.map((r: Row) => ({
       organizationId: r.organizationId,
       orgName: byId.get(r.organizationId)?.name ?? "(deleted)",
       orgStatus: byId.get(r.organizationId)?.status ?? null,
@@ -78,14 +80,16 @@ router.get("/concurrency", async (_req: Request, res: Response) => {
     orderBy: { updatedAt: "desc" },
     take: 200,
   });
-  const orgIds = items.map((i) => i.organizationId);
+  type Item = typeof items[number];
+  const orgIds = items.map((i: Item) => i.organizationId);
   const orgs = await prisma.organization.findMany({
     where: { id: { in: orgIds } },
     select: { id: true, name: true },
   });
-  const byId = new Map(orgs.map((o) => [o.id, o.name]));
+  type Org = typeof orgs[number];
+  const byId = new Map<string, string>(orgs.map((o: Org) => [o.id, o.name] as [string, string]));
   res.json({
-    items: items.map((i) => ({
+    items: items.map((i: Item) => ({
       ...i,
       orgName: byId.get(i.organizationId) ?? "(deleted)",
     })),
