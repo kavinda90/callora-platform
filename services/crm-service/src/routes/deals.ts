@@ -84,6 +84,11 @@ router.patch("/:id", async (req: Request, res: Response) => {
         assignedToId,
       },
     });
+    // Wave G2 — push the change to GHL if a connection + pipeline mapping exists.
+    if (stage !== undefined || title !== undefined || value !== undefined) {
+      const { pushDeal } = await import("../services/ghlSync.js");
+      pushDeal({ organizationId, dealId: req.params.id }).catch(() => {});
+    }
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

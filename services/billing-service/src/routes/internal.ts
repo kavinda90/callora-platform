@@ -60,7 +60,7 @@ router.get("/spend-cap/:orgId", async (req: Request, res: Response) => {
 
 const usageSchema = z.object({
   orgId: z.string().min(1),
-  meter: z.enum(["call_minutes", "leads_qualified", "number_rental"]),
+  meter: z.enum(["call_minutes", "leads_qualified", "number_rental", "cold_email_sends"]),
   quantity: z.number().positive(),
   hourBucket: z.string().min(1),
 });

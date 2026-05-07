@@ -1,0 +1,311 @@
+/**
+ * Multi-channel outreach routes — Wave D.
+ *
+ *   POST   /api/outreach/sequences                       create draft
+ *   GET    /api/outreach/sequences                       list (org-scoped)
+ *   GET    /api/outreach/sequences/:id                   detail (with steps)
+ *   POST   /api/outreach/sequences/:id/steps             append step (EMAIL|CALL|WAIT)
+ *   PATCH  /api/outreach/sequences/:id/steps/:stepId
+ *   DELETE /api/outreach/sequences/:id/steps/:stepId
+ *   POST   /api/outreach/sequences/:id/recipients        bulk add
+ *   POST   /api/outreach/sequences/:id/launch            mark RUNNING + stamp nextActionAt
+ *   POST   /api/outreach/sequences/:id/{pause,resume}
+ *
+ * The orchestrator advances `OutreachRecipient.currentStep` each time a step
+ * fires; this router only manages config + intake.
+ */
+
+import express, { type Request, type Response } from "express";
+import { z } from "zod";
+import { prisma } from "@callora/shared";
+import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { validateBody } from "../lib/validate.js";
+import { writeAuditLog } from "../lib/audit.js";
+
+const router = express.Router();
+router.use(authenticate);
+
+const seqCreateSchema = z.object({
+  name: z.string().min(1).max(200),
+  personaFromName: z.string().min(1).max(120),
+  personaReplyTo: z.string().email().max(320).nullish(),
+  personaSignatureHtml: z.string().max(20000).nullish(),
+  sendingDays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(),
+  sendingStartHour: z.number().int().min(0).max(23).optional(),
+  sendingEndHour: z.number().int().min(0).max(23).optional(),
+  defaultTimezone: z.string().min(1).max(64).optional(),
+  stopOnReply: z.boolean().optional(),
+  stopOnCallBooked: z.boolean().optional(),
+});
+
+router.post(
+  "/",
+  validateBody(seqCreateSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const body = req.body as z.infer<typeof seqCreateSchema>;
+    const created = await prisma.outreachSequence.create({
+      data: {
+        organizationId,
+        name: body.name,
+        personaFromName: body.personaFromName,
+        personaReplyTo: body.personaReplyTo ?? null,
+        personaSignatureHtml: body.personaSignatureHtml ?? null,
+        sendingDays: body.sendingDays ?? [1, 2, 3, 4, 5],
+        sendingStartHour: body.sendingStartHour ?? 9,
+        sendingEndHour: body.sendingEndHour ?? 17,
+        defaultTimezone: body.defaultTimezone ?? "America/New_York",
+        stopOnReply: body.stopOnReply ?? true,
+        stopOnCallBooked: body.stopOnCallBooked ?? true,
+      },
+    });
+    await writeAuditLog(req, "OUTREACH_SEQUENCE_CREATE", "OutreachSequence", created.id, {
+      name: created.name,
+    });
+    res.status(201).json(created);
+  },
+);
+
+router.get("/", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.outreachSequence.findMany({
+    where: { organizationId, deletedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+  res.json({ items });
+});
+
+router.get("/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const seq = await prisma.outreachSequence.findFirst({
+    where: { id: req.params.id, organizationId, deletedAt: null },
+    include: { steps: { orderBy: { order: "asc" } } },
+  });
+  if (!seq) return res.status(404).json({ error: "not_found" });
+  res.json(seq);
+});
+
+const stepCreateSchema = z
+  .object({
+    kind: z.enum(["EMAIL", "CALL", "WAIT"]),
+    waitDays: z.number().int().min(0).max(60).optional(),
+    subjectTemplate: z.string().max(500).optional(),
+    bodyTemplate: z.string().max(50000).optional(),
+    textBodyTemplate: z.string().max(50000).nullish(),
+    useAiOpener: z.boolean().optional(),
+    threadWithPrev: z.boolean().optional(),
+    callPrompt: z.string().max(4000).optional(),
+    callMaxDurationSec: z.number().int().min(30).max(900).optional(),
+  })
+  .refine(
+    (v) =>
+      v.kind !== "EMAIL" || (!!v.subjectTemplate && !!v.bodyTemplate),
+    { message: "EMAIL step requires subjectTemplate + bodyTemplate" },
+  );
+
+async function assertSeqEditable(sequenceId: string, organizationId: string) {
+  const seq = await prisma.outreachSequence.findFirst({
+    where: { id: sequenceId, organizationId, deletedAt: null },
+  });
+  if (!seq) return { error: "not_found" as const };
+  if (seq.status === "RUNNING" || seq.status === "COMPLETED") {
+    return { error: "sequence_locked" as const };
+  }
+  return { seq };
+}
+
+router.post(
+  "/:id/steps",
+  validateBody(stepCreateSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const guard = await assertSeqEditable(req.params.id, organizationId);
+    if (guard.error)
+      return res
+        .status(guard.error === "not_found" ? 404 : 409)
+        .json({ error: guard.error });
+    const body = req.body as z.infer<typeof stepCreateSchema>;
+    const last = await prisma.outreachStep.findFirst({
+      where: { sequenceId: req.params.id },
+      orderBy: { order: "desc" },
+    });
+    const order = last ? last.order + 1 : 0;
+    const created = await prisma.outreachStep.create({
+      data: {
+        sequenceId: req.params.id,
+        order,
+        kind: body.kind,
+        waitDays: body.waitDays ?? (order === 0 ? 0 : 3),
+        subjectTemplate: body.subjectTemplate ?? null,
+        bodyTemplate: body.bodyTemplate ?? null,
+        textBodyTemplate: body.textBodyTemplate ?? null,
+        useAiOpener: body.useAiOpener ?? false,
+        threadWithPrev: body.threadWithPrev ?? order !== 0,
+        callPrompt: body.callPrompt ?? null,
+        callMaxDurationSec: body.callMaxDurationSec ?? 300,
+      },
+    });
+    res.status(201).json(created);
+  },
+);
+
+router.patch(
+  "/:id/steps/:stepId",
+  validateBody(stepCreateSchema.partial()),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const guard = await assertSeqEditable(req.params.id, organizationId);
+    if (guard.error)
+      return res
+        .status(guard.error === "not_found" ? 404 : 409)
+        .json({ error: guard.error });
+    try {
+      const updated = await prisma.outreachStep.update({
+        where: { id: req.params.stepId },
+        data: req.body,
+      });
+      res.json(updated);
+    } catch {
+      res.status(404).json({ error: "step_not_found" });
+    }
+  },
+);
+
+router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const guard = await assertSeqEditable(req.params.id, organizationId);
+  if (guard.error)
+    return res
+      .status(guard.error === "not_found" ? 404 : 409)
+      .json({ error: guard.error });
+  try {
+    await prisma.outreachStep.delete({ where: { id: req.params.stepId } });
+    res.status(204).end();
+  } catch {
+    res.status(404).json({ error: "step_not_found" });
+  }
+});
+
+const recipientsAddSchema = z.object({
+  recipients: z
+    .array(
+      z.object({
+        email: z.string().email().nullish(),
+        phone: z.string().max(40).nullish(),
+        contactId: z.string().nullish(),
+        leadId: z.string().nullish(),
+        vars: z.record(z.unknown()).optional(),
+      }),
+    )
+    .min(1)
+    .max(5000),
+});
+
+router.post(
+  "/:id/recipients",
+  validateBody(recipientsAddSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const seq = await prisma.outreachSequence.findFirst({
+      where: { id: req.params.id, organizationId, deletedAt: null },
+    });
+    if (!seq) return res.status(404).json({ error: "not_found" });
+
+    const body = req.body as z.infer<typeof recipientsAddSchema>;
+    let inserted = 0;
+    let skipped = 0;
+    for (const r of body.recipients) {
+      if (!r.email && !r.phone) {
+        skipped++;
+        continue;
+      }
+      try {
+        await prisma.outreachRecipient.create({
+          data: {
+            sequenceId: seq.id,
+            organizationId,
+            email: r.email?.toLowerCase() ?? null,
+            phone: r.phone ?? null,
+            contactId: r.contactId ?? null,
+            leadId: r.leadId ?? null,
+            vars: (r.vars ?? {}) as never,
+          },
+        });
+        inserted++;
+      } catch {
+        skipped++;
+      }
+    }
+    await prisma.outreachSequence.update({
+      where: { id: seq.id },
+      data: { totalRecipients: { increment: inserted } },
+    });
+    res.json({ inserted, skipped });
+  },
+);
+
+const launchSchema = z.object({ startAt: z.string().datetime().optional() });
+
+router.post(
+  "/:id/launch",
+  validateBody(launchSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const seq = await prisma.outreachSequence.findFirst({
+      where: { id: req.params.id, organizationId, deletedAt: null },
+      include: { steps: true },
+    });
+    if (!seq) return res.status(404).json({ error: "not_found" });
+    if (seq.status === "RUNNING") return res.status(409).json({ error: "already_running" });
+    if (!seq.steps.length) return res.status(400).json({ error: "no_steps" });
+
+    const startAt = (req.body as { startAt?: string }).startAt
+      ? new Date((req.body as { startAt: string }).startAt)
+      : new Date();
+
+    const updated = await prisma.outreachRecipient.updateMany({
+      where: { sequenceId: seq.id, status: "PENDING" },
+      data: { status: "ACTIVE", nextActionAt: startAt },
+    });
+    const out = await prisma.outreachSequence.update({
+      where: { id: seq.id },
+      data: { status: "RUNNING", launchedAt: new Date() },
+    });
+    await writeAuditLog(req, "OUTREACH_SEQUENCE_LAUNCH", "OutreachSequence", seq.id, {
+      activated: updated.count,
+    });
+    res.json({ sequence: out, activated: updated.count });
+  },
+);
+
+router.post("/:id/pause", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const seq = await prisma.outreachSequence.findFirst({
+    where: { id: req.params.id, organizationId, deletedAt: null },
+  });
+  if (!seq) return res.status(404).json({ error: "not_found" });
+  if (seq.status !== "RUNNING")
+    return res.status(409).json({ error: "invalid_status", status: seq.status });
+  const updated = await prisma.outreachSequence.update({
+    where: { id: seq.id },
+    data: { status: "PAUSED" },
+  });
+  res.json(updated);
+});
+
+router.post("/:id/resume", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const seq = await prisma.outreachSequence.findFirst({
+    where: { id: req.params.id, organizationId, deletedAt: null },
+  });
+  if (!seq) return res.status(404).json({ error: "not_found" });
+  if (seq.status !== "PAUSED")
+    return res.status(409).json({ error: "invalid_status", status: seq.status });
+  const updated = await prisma.outreachSequence.update({
+    where: { id: seq.id },
+    data: { status: "RUNNING" },
+  });
+  res.json(updated);
+});
+
+export default router;

@@ -31,6 +31,8 @@ export default async function AdminLayout({
         <Link className="block hover:text-cyan-400" href="/admin/dnc">DNC List</Link>
         <Link className="block hover:text-cyan-400" href="/admin/audit">Audit Log</Link>
         <Link className="block hover:text-cyan-400" href="/admin/secrets">Secrets</Link>
+        <Link className="block hover:text-cyan-400" href="/admin/unit-economics">Unit Economics</Link>
+        <Link className="block hover:text-cyan-400" href="/admin/concurrency">Concurrency</Link>
         <form action={logoutAction} className="pt-6">
           <button className="text-sm text-slate-400 hover:text-red-400">Sign out</button>
         </form>

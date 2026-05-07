@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 import authRouter from "./routes/auth.js";
 import developerKeysRouter from "./routes/developerKeys.js";
 import meRouter from "./routes/me.js";
@@ -13,6 +13,7 @@ import auditLogRouter from "./routes/auditLog.js";
  */
 export function createApp(): Express {
   const app = express();
+  const finishObs = wireObservabilityFront(app, "auth-service");
   const TENANT_APP_ORIGIN =
     process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
 
@@ -31,6 +32,7 @@ export function createApp(): Express {
   app.use("/api/developer", developerKeysRouter);
   app.use("/api/me", meRouter);
   app.use("/api/audit-log", auditLogRouter);
+  finishObs();
   return app;
 }
 

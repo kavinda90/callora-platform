@@ -140,6 +140,74 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
         continue;
       }
 
+      // ----- Wave F1 — Best-time-to-call deferral (advisory) -----
+      // If the lead has a learned best (hour, dow) and we're > 4 hours away
+      // from it, push the call to that bucket. We don't defer when the
+      // current bucket is "close enough" so warm leads still go fast.
+      if (
+        lead.bestCallHourLocal !== null &&
+        lead.bestCallHourLocal !== undefined &&
+        lead.bestCallDow !== null &&
+        lead.bestCallDow !== undefined
+      ) {
+        const tz = lead.timezone || "America/New_York";
+        try {
+          const local = new Intl.DateTimeFormat("en-US", {
+            timeZone: tz,
+            weekday: "short",
+            hour: "2-digit",
+            hour12: false,
+          }).formatToParts(new Date());
+          const dowMap: Record<string, number> = {
+            Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7,
+          };
+          const localDow = dowMap[local.find((p) => p.type === "weekday")?.value ?? "Mon"] ?? 1;
+          const localHour = parseInt(local.find((p) => p.type === "hour")?.value ?? "10", 10);
+          const hourGap = Math.abs(localHour - lead.bestCallHourLocal);
+          const inBestBucket = localDow === lead.bestCallDow && hourGap <= 1;
+          if (!inBestBucket && hourGap > 4) {
+            // Defer to the predicted bucket (next occurrence).
+            const targetMs = Date.now() + Math.max(2, hourGap) * 60 * 60 * 1000;
+            const next = new Date(targetMs);
+            await prisma.lead.update({
+              where: { id: lead.id },
+              data: { status: "PENDING_CALL_WINDOW", nextCallAt: next },
+            });
+            await callQueue.add(
+              "campaign-call",
+              { campaignId, organizationId, leadIds: [lead.id] },
+              { delay: targetMs - Date.now() }
+            );
+            continue;
+          }
+        } catch {
+          /* timezone parse failure → skip best-time deferral */
+        }
+      }
+
+      // Wave F1 — pull a compact context blurb from enrichment to seed
+      // Vapi's system prompt with lead-specific facts (industry, review
+      // count, recent news). Prepended to whatever org-level prompt is
+      // already configured.
+      let dynamicPromptPrefix = "";
+      const enr = (lead.enrichmentJson ?? null) as
+        | {
+            website?: { title?: string; description?: string };
+            industry?: string;
+            reviewSummary?: { rating?: number; count?: number };
+          }
+        | null;
+      if (enr) {
+        const bits: string[] = [];
+        if (enr.industry) bits.push(`industry: ${enr.industry}`);
+        if (enr.reviewSummary?.rating)
+          bits.push(`reviews: ${enr.reviewSummary.rating}★ (${enr.reviewSummary.count ?? "?"})`);
+        if (enr.website?.title) bits.push(`tagline: ${enr.website.title}`);
+        if (bits.length) {
+          dynamicPromptPrefix = `Context for this prospect — ${bits.join(" · ")}.\n\n`;
+        }
+      }
+
       try {
         // Initiate the Vapi call via calling-service. Vapi credentials live
         // on calling-service; we no longer forward them per-call.
@@ -152,7 +220,15 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
             aiCallerName: org.aiCallerName,
             aiCallerCompany: org.aiCallerCompany,
             aiCallerPhone: org.aiCallerPhone,
-            aiSystemPrompt: org.aiSystemPrompt ?? undefined,
+            // Wave F3 — calling-service runs the prompt resolver. Send
+            // (industry, persona) so it picks the right A/B variant; the
+            // org's static prompt is the fallback when no variant matches.
+            // promptPrefix is prepended after resolution so the lead-
+            // specific enrichment context still leads the system message.
+            industry: lead.industry ?? enr?.industry ?? null,
+            persona: null,
+            promptPrefix: dynamicPromptPrefix,
+            aiSystemPrompt: org.aiSystemPrompt ?? "",
           }),
         });
 
@@ -233,6 +309,12 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
             status: "CALLED",
             callAttempts: { increment: 1 },
           },
+        });
+
+        // Wave O2 — onboarding milestone: first call placed.
+        await prisma.organization.updateMany({
+          where: { id: organizationId, obFirstCallAt: null },
+          data: { obFirstCallAt: new Date() },
         });
 
         // Usage incrementing happens inside calling-service (vapi.initiateCall

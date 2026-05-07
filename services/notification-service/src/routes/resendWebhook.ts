@@ -125,7 +125,99 @@ router.post(
         await prisma.emailLog.update({ where: { id: emailLog.id }, data: { status: "DELIVERED" } });
       }
 
+      // ---------------------------------------------------------------
+      // Cold-email send mapping (Wave B). ColdSend stores the same
+      // providerMessageId (Resend message id) — match first; if no row,
+      // fall through to legacy EmailSend handling below.
+      // ---------------------------------------------------------------
       if (providerMessageId) {
+        const coldSend = await prisma.coldSend.findUnique({
+          where: { providerMessageId },
+        });
+        if (coldSend) {
+          const now = new Date();
+          let coldUpdate: Record<string, unknown> | null = null;
+          let seqField: string | null = null;
+          let stopRecipient: "BOUNCED" | "REPLIED" | "UNSUBSCRIBED" | null = null;
+          let domainPenalty: "bounce" | "complaint" | null = null;
+
+          if (type === "email.delivered" && !coldSend.deliveredAt) {
+            coldUpdate = { deliveredAt: now, status: "DELIVERED" };
+            seqField = "totalDelivered";
+          } else if (type === "email.opened" && !coldSend.openedAt) {
+            coldUpdate = { openedAt: now, status: "OPENED", openCount: { increment: 1 } };
+            seqField = "totalOpened";
+          } else if (type === "email.clicked" && !coldSend.clickedAt) {
+            coldUpdate = { clickedAt: now, status: "CLICKED", clickCount: { increment: 1 } };
+            seqField = "totalClicked";
+          } else if (type === "email.bounced" && !coldSend.bouncedAt) {
+            coldUpdate = { bouncedAt: now, status: "BOUNCED" };
+            seqField = "totalBounced";
+            stopRecipient = "BOUNCED";
+            domainPenalty = "bounce";
+          } else if (type === "email.complained" && !coldSend.complainedAt) {
+            coldUpdate = { complainedAt: now, status: "COMPLAINED" };
+            seqField = "totalComplained";
+            stopRecipient = "UNSUBSCRIBED";
+            domainPenalty = "complaint";
+          } else if (
+            (type === "email.unsubscribed" || type === "contact.unsubscribed") &&
+            coldSend.status !== "BOUNCED"
+          ) {
+            coldUpdate = { status: "BOUNCED" };
+            seqField = "totalUnsubscribed";
+            stopRecipient = "UNSUBSCRIBED";
+          }
+
+          if (coldUpdate) {
+            await prisma.coldSend.update({
+              where: { id: coldSend.id },
+              data: coldUpdate,
+            });
+            if (seqField) {
+              await prisma.coldSequence.update({
+                where: { id: coldSend.sequenceId },
+                data: { [seqField]: { increment: 1 } } as never,
+              });
+            }
+            if (stopRecipient) {
+              await prisma.coldRecipient.update({
+                where: { id: coldSend.recipientId },
+                data: { status: stopRecipient, nextSendAt: null },
+              });
+            }
+            // Domain reputation penalty + auto-cooldown.
+            if (domainPenalty && coldSend.senderId) {
+              const sender = await prisma.coldEmailSender.findUnique({
+                where: { id: coldSend.senderId },
+                include: { domain: true },
+              });
+              if (sender) {
+                const penalty = domainPenalty === "complaint" ? 10 : 2;
+                const newScore = Math.max(0, sender.domain.reputationScore - penalty);
+                const cooldown = newScore < 50;
+                await prisma.coldEmailDomain.update({
+                  where: { id: sender.domain.id },
+                  data: {
+                    reputationScore: newScore,
+                    ...(cooldown
+                      ? {
+                          status: "COOLDOWN",
+                          cooldownUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                        }
+                      : {}),
+                  },
+                });
+              }
+            }
+          }
+          await prisma.resendWebhookEvent.update({
+            where: { id: eventId },
+            data: { processedAt: new Date() },
+          });
+          return res.status(200).json({ received: true, kind: "cold" });
+        }
+
         const send = await prisma.emailSend.findUnique({
           where: { providerMessageId },
         });

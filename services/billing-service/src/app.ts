@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 import billingRouter, { webhookHandler } from "./routes/billing.js";
 import internalRouter from "./routes/internal.js";
 
@@ -28,6 +28,7 @@ export function mountBillingRoutes(app: Express): void {
 
 export function createApp(): Express {
   const app = express();
+  const finishObs = wireObservabilityFront(app, "billing-service");
   app.use(
     cors({
       origin: process.env.TENANT_APP_ORIGIN || "http://localhost:3000",
@@ -45,6 +46,7 @@ export function createApp(): Express {
     })
   );
   mountBillingRoutes(app);
+  finishObs();
   return app;
 }
 

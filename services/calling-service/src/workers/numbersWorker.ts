@@ -8,6 +8,7 @@ import {
   findPoolNumbersDueForRotation,
   getProvisioningMode,
 } from "../services/numberProvisioner.js";
+import { runReputationCheck } from "../services/numberReputation.js";
 
 const QUEUE = "numbers";
 
@@ -48,6 +49,10 @@ export function startNumbersWorker(): Worker {
           }
           return { fannedOut: due.length };
         }
+        case "reputation-scan": {
+          // Wave F6 — daily carrier-feed pull + answer-rate decay scan.
+          return await runReputationCheck();
+        }
         default:
           throw new Error(`numbersWorker: unknown job ${job.name}`);
       }
@@ -80,5 +85,19 @@ export async function scheduleWeeklyPoolRotation(): Promise<void> {
       repeat: { pattern: "0 6 * * 0" }, // Sundays 06:00 UTC
       jobId: "rotate-pool:weekly",
     }
+  );
+}
+
+/**
+ * Wave F6 — daily reputation scan (4am UTC), independent of pool mode.
+ */
+export async function scheduleDailyReputationScan(): Promise<void> {
+  await numbersQueue.add(
+    "reputation-scan",
+    {},
+    {
+      repeat: { pattern: "0 4 * * *" },
+      jobId: "reputation-scan:daily",
+    },
   );
 }

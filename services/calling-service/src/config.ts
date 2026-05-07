@@ -8,6 +8,17 @@ export const SERVICE_NAME = "calling-service";
 export const ALLOWED_SECRETS = [
   "VAPI_PRIVATE_KEY",
   "VAPI_PHONE_NUMBER_ID",
+  // Wave F3 — calendar provider OAuth client credentials.
+  "GOOGLE_CALENDAR_CLIENT_ID",
+  "GOOGLE_CALENDAR_CLIENT_SECRET",
+  "MICROSOFT_OAUTH_CLIENT_ID",
+  "MICROSOFT_OAUTH_CLIENT_SECRET",
+  // Wave F4 — transcript embeddings via Gemini text-embedding-004.
+  "GEMINI_API_KEY",
+  // Wave F6 — number reputation feed credentials (optional; falls back
+  // to webhook-driven scoring + answer-rate decay when unset).
+  "HIYA_API_KEY",
+  "FREECALLERREGISTRY_API_KEY",
 ] as const;
 
 export type AllowedSecret = (typeof ALLOWED_SECRETS)[number];

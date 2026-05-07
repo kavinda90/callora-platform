@@ -39,6 +39,9 @@ router.post("/", async (req: Request, res: Response) => {
         contactId: contactId ?? null,
       },
     });
+    // Wave G3 — push to GHL (no-ops without connection or contact link).
+    const { pushNote } = await import("../services/ghlSync.js");
+    pushNote({ organizationId, noteId: note.id }).catch(() => {});
     res.status(201).json(note);
   } catch (err: any) {
     res.status(500).json({ error: err.message });

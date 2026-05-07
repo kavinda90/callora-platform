@@ -9,6 +9,9 @@ import {
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
+import { enrichLead } from "../services/enrichment.js";
+import { scoreLead } from "../services/leadScorer.js";
+import { predictBestTime } from "../services/bestTimePredictor.js";
 
 const router = express.Router();
 
@@ -162,10 +165,60 @@ router.post("/scrape", async (req: Request, res: Response) => {
           phone: place.phone,
           address: place.address ?? null,
           status: "NEW",
+          notes: place.notes ?? null,
         },
       });
       created.push(lead.id);
       await recordUsage(organizationId, "lead", 1);
+
+      // Wave F1 — fire-and-forget enrichment + scoring + best-time predict.
+      // Non-blocking so /internal/scrape stays fast. Failures are logged
+      // and the lead just stays unscored (campaign launcher falls back to
+      // creation order).
+      (async () => {
+        try {
+          const enrichment = await enrichLead({
+            businessName: place.name,
+            notes: place.notes ?? null,
+            address: place.address ?? null,
+          });
+          const intent = await prisma.leadIntentEvent.findMany({
+            where: { leadId: lead.id },
+            orderBy: { occurredAt: "desc" },
+            take: 5,
+          });
+          const score = await scoreLead({
+            businessName: place.name,
+            phone: place.phone,
+            notes: place.notes ?? null,
+            enrichment,
+            recentIntent: intent.map((i) => ({ kind: i.kind, weight: i.weight })),
+          });
+          const best = await predictBestTime({
+            organizationId,
+            industry: enrichment.industry ?? null,
+            state: null,
+          });
+          await prisma.lead.update({
+            where: { id: lead.id },
+            data: {
+              enrichmentJson: enrichment as never,
+              enrichedAt: new Date(),
+              industry: enrichment.industry ?? null,
+              score: score.score,
+              scoreReason: score.reason,
+              scoredAt: new Date(),
+              bestCallHourLocal: best.hour,
+              bestCallDow: best.dow,
+            },
+          });
+        } catch (err) {
+          console.warn(
+            `[lead-service] F1 enrichment failed for ${lead.id}:`,
+            (err as Error).message,
+          );
+        }
+      })();
     }
 
     return res.json({ created: created.length, skipped, leadIds: created });

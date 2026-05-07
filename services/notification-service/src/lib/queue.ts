@@ -46,3 +46,70 @@ export const tenantWebhookQueue = new Queue("tenant-webhook-deliveries", {
     backoff: { type: "exponential", delay: 30_000 },
   },
 });
+
+// =====================================================================
+// Cold Email — Wave B
+// =====================================================================
+//
+// Two queues:
+//   cold-sequence-tick : repeatable job (every 60s) that scans ColdRecipient
+//                        rows due for the next step and enqueues per-recipient
+//                        send jobs. One job per cycle, jobId="tick".
+//   cold-send          : one job per (recipient, step) actually dispatched
+//                        through Resend. Concurrency-limited so we respect
+//                        Resend's 100/sec global ceiling and per-domain caps.
+//
+// Both queues are isolated from email-marketing so a misbehaving cold
+// campaign can't starve transactional or blast email.
+export const coldSequenceTickQueue = new Queue("cold-sequence-tick", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: { age: 60 * 60 * 6, count: 100 },
+    removeOnFail: { age: 60 * 60 * 24 * 7, count: 200 },
+    attempts: 1,
+  },
+});
+
+export const coldSendQueue = new Queue("cold-send", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: { age: 60 * 60 * 24 * 7, count: 5000 },
+    removeOnFail: false,
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30_000 },
+  },
+});
+
+// Wave C — inbound reply classification + CRM hydration. One job per
+// ColdReply row. Concurrency-bounded so a burst of replies doesn't soak
+// Gemini quota.
+export const coldReplyQueue = new Queue("cold-reply", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: { age: 60 * 60 * 24 * 7, count: 1000 },
+    removeOnFail: false,
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30_000 },
+  },
+});
+
+// Wave D — multi-channel orchestrator. Repeatable tick (60s) advances
+// OutreachRecipient rows through their step list, calling cold-send for
+// EMAIL steps and POSTing calling-service for CALL steps.
+export const outreachTickQueue = new Queue("outreach-tick", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: { age: 60 * 60 * 6, count: 100 },
+    removeOnFail: { age: 60 * 60 * 24 * 7, count: 200 },
+    attempts: 1,
+  },
+});
+
+export const coldWarmupQueue = new Queue("cold-warmup", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: { age: 60 * 60 * 24 * 30, count: 200 },
+    removeOnFail: { age: 60 * 60 * 24 * 7, count: 100 },
+    attempts: 1,
+  },
+});

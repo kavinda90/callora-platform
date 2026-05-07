@@ -1,0 +1,60 @@
+---
+title: "Sandbox mode"
+description: "How sandbox mode lets you build + test your AI caller with zero real spend."
+---
+
+## What it does
+
+When `sandboxMode = true` on your organization:
+
+| Action | Live mode | Sandbox mode |
+|---|---|---|
+| Vapi outbound dial | Real call placed | **Simulated** — no upstream call |
+| Spend cap reservation | Charged per-call | **Skipped** |
+| Stripe metered usage | Reported on `vapi_minutes` meter | **Skipped** |
+| CallLog row | Created with real Vapi cost + transcript | Created with synthetic 60–150s transcript + cost=0 |
+| Lead status flip | Driven by real Gemini qualification | Driven by random sample (~33% qualify) |
+| End-of-call webhook | Vapi POSTs the report | Internally simulated ~30s later |
+| F4 transcript indexing | Runs on real transcript | Runs on synthetic transcript (won't pollute prod RAG until you go live) |
+| F8 scorecard | Real Gemini score | Real Gemini score on synthetic transcript |
+| GHL push | Real note + custom field | **Skipped** to keep agency contacts clean |
+
+## Flipping it
+
+```bash
+# Tenant API
+POST /api/onboarding/sandbox
+Body: { "enabled": false }
+```
+
+Or in the UI: dashboard → onboarding checklist → "Switch to live →".
+Settings → Account → Sandbox toggle as well.
+
+## Defaults
+
+- New orgs **start in sandbox**. We made this default-on because every
+  early-onboarding "wait, did that just call my mom?" support ticket
+  is one we'd rather never receive.
+- The dashboard onboarding checklist's last item is "Switch off
+  sandbox mode" — completing it is what flips you to live.
+
+## Watching what happens
+
+Sandbox calls show up the same way real calls do — `/campaigns/:id`
+detail, `/leads`, `/analytics-pro`, `/coaching` digests. The only
+difference is `CallLog.cost = 0` and `vapiCallId` starts with
+`sandbox_`.
+
+## When to go live
+
+Don't flip until:
+- Your AI caller persona reads naturally (Settings → AI Caller).
+- Your prompt handles your top 3 objections (test by adding a
+  PromptVariant and shadow-running it from `/call-config`).
+- Your CRM is wired (GHL or stand-alone) so qualified leads land
+  somewhere a human will see them.
+
+## Going back to sandbox
+
+Always allowed. Toggle sandbox back on for a new prompt experiment;
+flip back to live when you've shipped it.

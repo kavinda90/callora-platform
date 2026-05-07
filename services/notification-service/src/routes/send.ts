@@ -7,6 +7,7 @@ import { trialExpiryEmail } from "../emails/trialExpiry.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
+import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
 
 const router = Router();
 
@@ -45,6 +46,8 @@ const templates: Record<string, (data: any) => Rendered> = {
   // data: { name?, verifyUrl }
   verifyEmail: (data) =>
     verifyEmail({ name: data?.name ?? "", verifyUrl: data?.verifyUrl ?? "" }),
+  // Wave F5 — weekly coaching digest. data shape matches weeklyCoachingEmail input.
+  weeklyCoaching: (data) => weeklyCoachingEmail(data ?? {}),
   // data: { key: DunningEmailKey, name, billingUrl, amountFormatted? }
   dunning: (data) =>
     dunningEmail((data?.key ?? "DUNNING_DAY_0_FAILED") as DunningEmailKey, {

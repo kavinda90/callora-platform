@@ -1,0 +1,67 @@
+{
+  "$schema": "https://mintlify.com/schema.json",
+  "name": "Callora Docs",
+  "logo": {
+    "dark": "/logo/dark.svg",
+    "light": "/logo/light.svg"
+  },
+  "favicon": "/favicon.svg",
+  "colors": {
+    "primary": "#4F46E5",
+    "light": "#818CF8",
+    "dark": "#3730A3"
+  },
+  "topbarLinks": [
+    { "name": "Status", "url": "https://app.callora.com/status" },
+    { "name": "Login",  "url": "https://app.callora.com/login" }
+  ],
+  "topbarCtaButton": {
+    "name": "Sign Up",
+    "url": "https://app.callora.com/signup"
+  },
+  "navigation": [
+    {
+      "group": "Getting Started",
+      "pages": [
+        "introduction",
+        "quickstart",
+        "concepts",
+        "sandbox-mode"
+      ]
+    },
+    {
+      "group": "Cold Calling",
+      "pages": [
+        "calling/overview",
+        "calling/campaigns",
+        "calling/prompt-lab",
+        "calling/transcript-search",
+        "calling/coaching"
+      ]
+    },
+    {
+      "group": "Cold Email + Outreach",
+      "pages": [
+        "outreach/cold-email",
+        "outreach/multi-channel"
+      ]
+    },
+    {
+      "group": "Integrations",
+      "pages": [
+        "integrations/gohighlevel",
+        "integrations/google-calendar",
+        "integrations/outlook"
+      ]
+    },
+    {
+      "group": "API Reference",
+      "pages": [
+        "api/overview",
+        "api/authentication",
+        "api/openapi"
+      ]
+    }
+  ],
+  "openapi": "/api/openapi.json"
+}

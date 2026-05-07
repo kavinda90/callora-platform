@@ -1,0 +1,61 @@
+---
+title: "Core concepts"
+description: "How Callora's data model connects."
+---
+
+## Organization
+
+Your tenant. Everything below scopes to one. Your team are `Users`
+inside it; super-admin lives in a separate `PlatformUser` table you
+won't see.
+
+## Campaign
+
+A run of outbound dials against a set of leads. Two types:
+- **AI** — discovers via Google Places + qualifies via Gemini before
+  dialing.
+- **CSV** — you upload a phone list directly.
+
+Campaigns own a `prompt` (the AI's system message) and roll up
+status: `DRAFT → RUNNING → COMPLETED | PAUSED_QUOTA | CANCELLED |
+FAILED`.
+
+## Lead
+
+One prospect under one campaign. Status moves
+`NEW → CALLED → QUALIFIED | DISQUALIFIED | PENDING_RETRY |
+PENDING_FOLLOWUP | DO_NOT_CALL`.
+
+## Contact, Note, Task, Deal
+
+Standard CRM. A Lead can be promoted to a Contact + Deal in your
+pipeline. The AI's mid-call `book_meeting` tool creates a Task + Deal
+automatically.
+
+## CallLog
+
+One per dial attempt. Carries duration, status, transcript, summary,
+cost, plus attribution stamps (campaign, prompt variant, area code)
+that power the F7 cost dashboard.
+
+## PromptVariant
+
+Versioned system-prompt body. Multiple ACTIVE variants compete inside
+a (industry, persona) bucket via Thompson-sampling — winners auto-
+promote weekly.
+
+## OutreachSequence
+
+Multi-channel cadence: EMAIL + CALL + WAIT steps. Email leverages the
+Resend pool; calls trigger the same Vapi pipeline as a campaign dial.
+Reply on either channel stops both.
+
+## CalendarBooking
+
+Created when the AI books a meeting mid-call. Syncs out to Google /
+Outlook / GHL calendars when you've connected them.
+
+## Spend cap
+
+A hard daily + monthly cents ceiling per org. The calling-service
+checks before every dial; sandbox mode bypasses it.

@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { createCall, getCall } from "./vapiClient.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
+import { VAPI_TOOLS } from "./callTools.js";
 
 // --------------------------------------------------------------------------
 // Brand scrub — keep in sync with backend/src/services/provisioning/brandScrub.
@@ -149,6 +150,29 @@ async function resolveOutboundNumberId(
   organizationId: string,
   leadPhoneE164: string
 ): Promise<{ phoneNumberId: string; isPool: boolean }> {
+  // Wave F4 — local-presence rotation. If the org has any ACTIVE
+  // LocalPresenceNumber matching the lead's area code, prefer it over
+  // the org's primary number. Pickup rates rise sharply when the caller
+  // ID shares the prospect's area code.
+  const digits = leadPhoneE164.replace(/[^0-9]/g, "");
+  const leadAreaCode = digits.length === 11 ? digits.slice(1, 4) : digits.slice(0, 3);
+  if (leadAreaCode && leadAreaCode.length === 3) {
+    const local = await prisma.localPresenceNumber.findFirst({
+      where: { organizationId, status: "ACTIVE", areaCode: leadAreaCode },
+      orderBy: { lastUsedAt: "asc" }, // round-robin within the same area code
+    });
+    if (local) {
+      // Best-effort bump of usage stats so the rotator can track load.
+      prisma.localPresenceNumber
+        .update({
+          where: { id: local.id },
+          data: { lastUsedAt: new Date(), callsLast30d: { increment: 1 } },
+        })
+        .catch(() => {});
+      return { phoneNumberId: local.vapiPhoneNumberId, isPool: false };
+    }
+  }
+
   const own = await prisma.orgVapiNumber.findUnique({
     where: { organizationId },
   });
@@ -250,6 +274,29 @@ export class VapiService {
     const systemPrompt = buildSystemPrompt(orgConfig);
     const formattedPhone = await preflight(businessPhone, organizationId);
 
+    // Wave O2 — sandbox mode short-circuit. No real Vapi dial, no spend
+    // cap charge, no metered usage. Returns a synthetic vapiCallId so
+    // the rest of the call-state pipeline (CallLog upsert, prompt trial,
+    // F1/F3 attribution) all behaves identically. The end-of-call
+    // webhook for sandbox calls is fired by a small simulator below.
+    const org = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { sandboxMode: true },
+    });
+    if (org?.sandboxMode) {
+      const fakeId = `sandbox_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      logger.info({ orgId: organizationId, leadPhone: formattedPhone, fakeId }, "[vapi] sandbox dial");
+      // Schedule a fake "end-of-call" tick ~30s later so the caller's
+      // observed flow looks real (callCompletedWorker fires, scorecard
+      // / RAG / coaching pipelines all run on synthetic data).
+      setTimeout(() => {
+        simulateSandboxEndOfCall(fakeId, organizationId).catch((err) =>
+          logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator failed"),
+        );
+      }, 30_000);
+      return { vapiCallId: fakeId };
+    }
+
     const { phoneNumberId } = await resolveOutboundNumberId(
       organizationId,
       formattedPhone
@@ -264,6 +311,9 @@ export class VapiService {
       customerName: businessName,
       firstMessage: `Hi, is this from ${businessName}?`,
       systemPrompt,
+      // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
+      // so it can transact mid-call instead of just running a script.
+      tools: VAPI_TOOLS,
     });
     return { vapiCallId: id };
   }
@@ -364,5 +414,63 @@ export class VapiService {
       durationSeconds: 300,
       transcript: "Timeout waiting for call to end.",
     };
+  }
+}
+
+// ---------------------------------------------------------------------
+// Wave O2 — Sandbox end-of-call simulator.
+//
+// Posts a synthetic end-of-call payload to our own webhook handler so
+// every downstream pipeline (CallLog upsert, prompt outcome
+// attribution, transcript RAG, GHL push, scorecard worker) runs on
+// fake data — same code paths as a real call, zero upstream spend.
+// ---------------------------------------------------------------------
+
+const SAMPLE_TRANSCRIPTS = [
+  {
+    booked: true,
+    text: "AI: Hi, is this from Acme Plumbing?\nUser: Speaking, yeah.\nAI: I'm Alex from Callora — quick one, do you currently advertise on Google Ads?\nUser: We do, yeah.\nAI: Could I book a 15-min call with you Tuesday at 10am?\nUser: Sure, that works.\nAI: Booked. You'll get an email confirmation shortly. Thanks!",
+  },
+  {
+    booked: false,
+    text: "AI: Hi, is this from Springfield Dental?\nUser: This is Mary, who's calling?\nAI: Alex from Callora — are you the right person to ask about your marketing?\nUser: We're not interested, thanks.\nAI: No problem, have a good one.",
+  },
+  {
+    booked: false,
+    text: "AI: Hi, is this from Bay Area Roofing?\nUser: Yeah.\nAI: Quick question — do you currently spend on Google Ads?\nUser: We do but we're happy with our current vendor.\nAI: Got it. Mind if I send some info for later?\nUser: Sure, fine.\nAI: Will do, thanks.",
+  },
+];
+
+async function simulateSandboxEndOfCall(fakeId: string, organizationId: string): Promise<void> {
+  const sample = SAMPLE_TRANSCRIPTS[Math.floor(Math.random() * SAMPLE_TRANSCRIPTS.length)];
+  const duration = 60 + Math.floor(Math.random() * 90);
+  // Write directly to CallLog rather than POSTing the webhook to avoid
+  // signature handling. Mimics the same fields the webhook upserts.
+  try {
+    await prisma.callLog.update({
+      where: { vapiCallId: fakeId },
+      data: {
+        status: "COMPLETED",
+        duration,
+        transcript: sample.text,
+        summary: sample.booked
+          ? "Prospect booked a meeting Tuesday 10am."
+          : "Prospect declined; not interested or vendor-locked.",
+        cost: 0,
+        vapiCostCents: 0,
+      },
+    });
+    if (sample.booked) {
+      const log = await prisma.callLog.findUnique({ where: { vapiCallId: fakeId }, select: { leadId: true } });
+      if (log?.leadId) {
+        await prisma.lead.update({
+          where: { id: log.leadId },
+          data: { status: "QUALIFIED", interestScore: 75 },
+        });
+      }
+    }
+    logger.info({ orgId: organizationId, fakeId, booked: sample.booked }, "[vapi] sandbox call completed");
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator update failed");
   }
 }

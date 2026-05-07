@@ -12,6 +12,23 @@ export const ALLOWED_SECRETS = [
   "SMTP_PASS",
   "SMTP_FROM",
   "RESEND_WEBHOOK_SECRET",
+  // Cold email — Wave A. Resend HTTP API key powers domain provisioning +
+  // sequence sends. Admin token gates the platform pool ops endpoints.
+  "RESEND_API_KEY",
+  "COLD_EMAIL_ADMIN_TOKEN",
+  // Wave C — Gemini powers the per-recipient AI opener + reply
+  // classification. The lead-service also reads this; both services share
+  // the same key from the platform secrets backend.
+  "GEMINI_API_KEY",
+  // Resend inbound parse signature (separate from outbound webhook secret).
+  "RESEND_INBOUND_SECRET",
+  // Wave D — Google Postmaster Tools service-account JSON (single string).
+  // Optional. When unset the reputation pull is a no-op and we fall back to
+  // webhook-driven scoring only.
+  "GOOGLE_POSTMASTER_SERVICE_ACCOUNT",
+  // Wave E — Microsoft SNDS access key (per IP). Optional; when unset, the
+  // SNDS roll-up is a no-op.
+  "MICROSOFT_SNDS_KEY",
 ] as const;
 
 export type AllowedSecret = (typeof ALLOWED_SECRETS)[number];

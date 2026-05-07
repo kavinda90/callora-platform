@@ -1,6 +1,14 @@
 import "dotenv/config";
-import { startOtel, makeHealthHandler } from "./observability";
+import {
+  startOtel,
+  makeHealthHandler,
+  requestIdMiddleware,
+  initSentry,
+  sentryErrorHandler,
+  buildStatusReport,
+} from "./observability";
 startOtel("api-gateway");
+void initSentry("api-gateway");
 
 import express, { type RequestHandler } from "express";
 import cors from "cors";
@@ -23,6 +31,10 @@ const SERVICE = "api-gateway";
 const PORT = Number(process.env.PORT) || 4000;
 
 app.set("trust proxy", 1);
+// Wave O1 — request-id FIRST so every downstream log + Sentry capture
+// can correlate. Forwarded as `x-request-id` to backend services by
+// http-proxy-middleware automatically.
+app.use(requestIdMiddleware);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 const authLimiter = rateLimit({
@@ -89,6 +101,33 @@ app.use(
 // so it just reports its own uptime + version.
 app.get("/health", makeHealthHandler({ serviceName: SERVICE }));
 
+// Wave O2 — public OpenAPI spec for the docs site + third-party
+// consumers. Cached forever in-process; CDN-cacheable too.
+import { OPENAPI_SPEC } from "./openapi";
+app.get("/api/openapi.json", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.json(OPENAPI_SPEC);
+});
+
+// Wave O1 — public status aggregator. Polls each service /health with a
+// 2.5s timeout, 5s in-memory cache so the public status page can hit
+// this once per second without melting the cluster.
+app.get("/api/status", async (_req, res) => {
+  const targets = [
+    { service: "auth-service",        url: AUTH_SERVICE_URL },
+    { service: "campaign-service",    url: CAMPAIGN_SERVICE_URL },
+    { service: "lead-service",        url: LEAD_SERVICE_URL },
+    { service: "calling-service",     url: CALLING_SERVICE_URL },
+    { service: "crm-service",         url: CRM_SERVICE_URL },
+    { service: "billing-service",     url: BILLING_SERVICE_URL },
+    { service: "platform-service",    url: PLATFORM_SERVICE_URL },
+    { service: "notification-service",url: NOTIFICATION_SERVICE_URL },
+    { service: "analytics-service",   url: ANALYTICS_SERVICE_URL },
+  ];
+  const report = await buildStatusReport(targets);
+  res.status(report.status === "ok" ? 200 : 503).json(report);
+});
+
 // ---------------------------------------------------------------------------
 // Stripe webhook MUST be proxied with the raw body intact.
 // http-proxy-middleware streams the request body without parsing, so
@@ -116,6 +155,22 @@ const resendWebhookProxy: Options = {
 app.post(
   "/api/email/webhook/resend",
   createProxyMiddleware(resendWebhookProxy) as unknown as RequestHandler
+);
+
+// Cold-email inbound parse webhook — raw body required for HMAC.
+app.post(
+  "/api/cold-email/inbound/resend",
+  createProxyMiddleware(resendWebhookProxy) as unknown as RequestHandler
+);
+
+// Wave G1 — GHL webhook: raw body required for HMAC signature verification.
+const ghlWebhookProxy: Options = {
+  target: CRM_SERVICE_URL,
+  changeOrigin: true,
+};
+app.post(
+  "/api/ghl-webhook",
+  createProxyMiddleware(ghlWebhookProxy) as unknown as RequestHandler
 );
 
 // JSON parsing for everything else
@@ -218,6 +273,30 @@ app.use(
 
 // TCPA/CAN-SPAM compliance routes (DNC + email suppressions).
 app.use("/api/compliance", apiLimiter, tenantAuth, tenantProxy(CALLING_SERVICE_URL));
+// Wave F2 — call-tool config (availability rules, pricing catalog,
+// escalation routes, booking + tool-event read views).
+app.use("/api/call-config", apiLimiter, tenantAuth, tenantProxy(CALLING_SERVICE_URL));
+// Wave F5 — coaching digests live in campaign-service (next to the analyzer/worker).
+app.use("/api/coaching", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
+// Wave F7 + F8 — cost rollup + scorecards + cohort funnel.
+app.use("/api/analytics-pro", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
+// Wave O2 — onboarding checklist + sandbox toggle + templates.
+app.use("/api/onboarding", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
+// Wave G1 — GoHighLevel integration lives in crm-service.
+//   /api/ghl/*         tenant-authed connection mgmt + sync ops
+//   /api/ghl-oauth/*   public OAuth callback (no JWT, state HMAC-signed)
+//   /api/ghl-webhook   public inbound webhook (no JWT, signature-verified, raw body)
+app.use("/api/ghl", apiLimiter, tenantAuth, tenantProxy(CRM_SERVICE_URL));
+app.use("/api/ghl-oauth", apiLimiter, tenantProxy(CRM_SERVICE_URL));
+// Wave G2 — Workflow custom action target (signed; no tenant JWT).
+app.use("/api/ghl-workflow", apiLimiter, tenantProxy(CRM_SERVICE_URL));
+// Wave G3 — embed session resolver for the GHL iframe menu link.
+app.use("/api/ghl-embed", apiLimiter, tenantProxy(CRM_SERVICE_URL));
+// /api/ghl-webhook is already registered above with raw-body proxy.
+// Wave F3 — public OAuth callback for Google Calendar / Outlook. No
+// tenant auth (browser comes back from the provider with a signed
+// `state` param that calling-service validates).
+app.use("/api/calendar-oauth", apiLimiter, tenantProxy(CALLING_SERVICE_URL));
 
 // CRM service hosts multiple resource paths
 app.use("/api/contacts", apiLimiter, tenantAuth, tenantProxy(CRM_SERVICE_URL));
@@ -253,12 +332,59 @@ app.use(
 );
 app.use("/api/email", apiLimiter, tenantProxy(NOTIFICATION_SERVICE_URL));
 
+// Cold email — Wave A.
+//   /api/cold-email/admin/*      pool ops; auth is the admin token verified
+//                                inside notification-service (NO tenant JWT).
+//   /api/cold-email/sequences/*  tenant CRUD + launch; tenant JWT required.
+app.use(
+  "/api/cold-email/admin",
+  apiLimiter,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+app.use(
+  "/api/cold-email/sequences",
+  apiLimiter,
+  tenantAuth,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+// Wave E — tenant-owned domains + sender mailboxes (org-scoped CRUD).
+app.use(
+  "/api/cold-email/domains",
+  apiLimiter,
+  tenantAuth,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+app.use(
+  "/api/cold-email/senders",
+  apiLimiter,
+  tenantAuth,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+// Wave B — public tracking endpoints (HMAC-signed). NO auth — recipients
+// click these from inboxes. Rate-limited only.
+app.use(
+  "/api/cold-email/track",
+  apiLimiter,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+
+// Wave D — multi-channel outreach sequences. Tenant JWT required.
+app.use(
+  "/api/outreach/sequences",
+  apiLimiter,
+  tenantAuth,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+
 // Tenant outbound webhook management lives in crm-service (CRM events out).
 app.use(
   "/api/webhooks",
   apiLimiter,
   tenantProxy(CRM_SERVICE_URL)
 );
+
+// Wave O1 — Sentry error handler MUST be after all routes / proxies.
+app.use(sentryErrorHandler);
 
 app.listen(PORT, () => {
   // eslint-disable-next-line no-console

@@ -7,6 +7,7 @@ import { createApp } from "./app.js";
 import {
   startNumbersWorker,
   scheduleWeeklyPoolRotation,
+  scheduleDailyReputationScan,
 } from "./workers/numbersWorker.js";
 
 const app = createApp();
@@ -18,6 +19,12 @@ if (process.env.NODE_ENV !== "test") {
   scheduleWeeklyPoolRotation().catch((err) => {
     console.error(
       `[${SERVICE}] failed to schedule weekly pool rotation:`,
+      err?.message
+    );
+  });
+  scheduleDailyReputationScan().catch((err) => {
+    console.error(
+      `[${SERVICE}] failed to schedule daily reputation scan:`,
       err?.message
     );
   });

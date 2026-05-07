@@ -1,11 +1,12 @@
 import express, { type Express, type Router } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 import vapiSyncRouter from "./routes/vapi-sync.js";
 import internalRouter from "./routes/internal.js";
 import webhookRouter from "./routes/webhook.js";
 import demoRouter from "./routes/demo.js";
 import complianceRouter from "./routes/compliance.js";
+import callConfigRouter, { calendarOauthRouter } from "./routes/callConfig.js";
 import { authenticate } from "./middleware/requireAuth.js";
 
 /**
@@ -25,11 +26,17 @@ export function mountCallingRoutes(app: Express): void {
   app.use("/api/vapi", authenticate, vapiSyncRouter);
   app.use("/api/demo", demoRouter);
   app.use("/api/compliance", complianceRouter);
+  // Wave F2 — call-tool config (availability, pricing, escalation, bookings).
+  app.use("/api/call-config", callConfigRouter);
+  // Wave F3 — public OAuth callback for Google Calendar / Outlook.
+  // No tenant auth — state is HMAC-signed.
+  app.use("/api/calendar-oauth", calendarOauthRouter);
   app.use("/internal", internalRouter);
 }
 
 export function createApp(): Express {
   const app = express();
+  const finishObs = wireObservabilityFront(app, "calling-service");
   app.use(
     cors({
       origin: process.env.TENANT_APP_ORIGIN || "http://localhost:3000",
@@ -47,6 +54,7 @@ export function createApp(): Express {
     })
   );
   mountCallingRoutes(app);
+  finishObs();
   return app;
 }
 
@@ -56,5 +64,6 @@ export {
   internalRouter as callingInternalRouter,
   demoRouter,
   complianceRouter,
+  callConfigRouter,
 };
 export type { Router };

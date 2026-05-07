@@ -28,6 +28,13 @@ export {
   PROM_CONTENT_TYPE,
   requestIdMiddleware,
   httpMetricsMiddleware,
+  initSentry,
+  captureError,
+  sentryRequestHandler,
+  sentryErrorHandler,
+  wireObservabilityFront,
+  withSpan,
+  makePrismaSlowQueryMiddleware,
   type Logger,
 } from "./observability/index.js";
 export {

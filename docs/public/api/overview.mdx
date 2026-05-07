@@ -1,0 +1,47 @@
+---
+title: "API overview"
+description: "Programmatic access to Callora."
+---
+
+## Base URL
+
+`https://api.callora.com` (or your private deployment's gateway URL).
+
+## Authentication
+
+Two flavors:
+- **Tenant JWT** — what your dashboard uses. Login via
+  `POST /api/auth/login` returns `{ accessToken }`. Send as
+  `Authorization: Bearer <token>`.
+- **Publishable API key** — for server-to-server. Generate one at
+  Settings → Developer. Format: `cal_live_...`. Send as
+  `Authorization: Bearer cal_live_...` against the `/api/v1/*` paths.
+
+## Rate limits
+
+- `120 req/min` per IP for general API
+- `60 calls/min` per tenant for `/api/vapi/*`
+- `100 contacts/req` cap on `/api/contacts` create batch
+
+429 returns `Retry-After` in seconds.
+
+## Versioning
+
+The `/api/v1/*` namespace is the only stable public surface. Other
+`/api/*` paths are dashboard-internal and may change without notice.
+
+## Webhooks
+
+Configure outbound webhooks at Settings → Webhooks. Events:
+- `call.completed` — payload includes CallLog + Lead snapshot
+- `lead.qualified` — fires when a Lead flips to QUALIFIED
+- `deal.stage_changed` — pipeline movement
+- `outreach.replied` — multi-channel reply received
+
+Each delivery is signed `X-Callora-Signature: sha256=<hex>` over the
+raw body using your webhook secret.
+
+## OpenAPI
+
+The full machine-readable spec is at
+[https://api.callora.com/api/openapi.json](https://api.callora.com/api/openapi.json).

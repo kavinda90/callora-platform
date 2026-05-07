@@ -64,6 +64,7 @@ async function _doCreateCheckout(s: Stripe, params: {
     meterPrices.callMinutes,
     meterPrices.leadsQualified,
     meterPrices.numberRental,
+    meterPrices.coldEmailSends,
   ]) {
     if (meterPrice) lineItems.push({ price: meterPrice });
   }
@@ -107,13 +108,18 @@ export async function verifyWebhook(rawBody: Buffer, signature: string) {
 
 // ---------- Metering ----------
 
-export type MeterName = "call_minutes" | "leads_qualified" | "number_rental";
+export type MeterName =
+  | "call_minutes"
+  | "leads_qualified"
+  | "number_rental"
+  | "cold_email_sends"; // Wave D — per-send cold-email overage
 
 export function getMeteredPriceIds() {
   return {
     callMinutes: process.env.STRIPE_METER_CALL_MINUTES || "",
     leadsQualified: process.env.STRIPE_METER_LEADS_QUALIFIED || "",
     numberRental: process.env.STRIPE_METER_NUMBER_RENTAL || "",
+    coldEmailSends: process.env.STRIPE_METER_COLD_EMAIL_SENDS || "",
   };
 }
 
@@ -126,6 +132,8 @@ function meterToPriceId(meter: MeterName): string {
       return m.leadsQualified;
     case "number_rental":
       return m.numberRental;
+    case "cold_email_sends":
+      return m.coldEmailSends;
   }
 }
 
@@ -206,6 +214,7 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
     if (pid === meters.callMinutes) setMeterItemCache(orgId, "call_minutes", item.id);
     if (pid === meters.leadsQualified) setMeterItemCache(orgId, "leads_qualified", item.id);
     if (pid === meters.numberRental) setMeterItemCache(orgId, "number_rental", item.id);
+    if (pid === meters.coldEmailSends) setMeterItemCache(orgId, "cold_email_sends", item.id);
   }
 
   const meters = getMeteredPriceIds();
@@ -213,6 +222,7 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
     { priceId: meters.callMinutes, meter: "call_minutes" },
     { priceId: meters.leadsQualified, meter: "leads_qualified" },
     { priceId: meters.numberRental, meter: "number_rental" },
+    { priceId: meters.coldEmailSends, meter: "cold_email_sends" },
   ];
 
   for (const { priceId, meter } of desired) {

@@ -11,7 +11,7 @@
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
-import { timeVendorCall, logger } from "@callora/shared";
+import { timeVendorCall, logger, withSpan } from "@callora/shared";
 
 const BASE_URL = "https://api.vapi.ai";
 
@@ -114,11 +114,18 @@ export interface CreateCallInput {
   customerName: string;
   firstMessage: string;
   systemPrompt: string;
+  // Wave F2 — server-tool definitions injected into the assistant config
+  // so the LLM can invoke them mid-call. Vapi POSTs each invocation to the
+  // configured server URL (set on the Vapi account, not per call).
+  tools?: ReadonlyArray<unknown>;
 }
 
 export async function createCall(input: CreateCallInput): Promise<{ id: string }> {
   const key = await getKey();
-  return breaker.exec(() => timeVendorCall("vapi", "createCall", async () => {
+  return breaker.exec(() => timeVendorCall("vapi", "createCall", () => withSpan(
+    "vapi.createCall",
+    { "vapi.phoneNumberId": input.phoneNumberId, "vapi.toNumber": input.toNumber },
+    async () => {
     try {
       const res = await axios.post(
         `${BASE_URL}/call`,
@@ -131,6 +138,9 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
               provider: "openai",
               model: "gpt-4o-mini",
               messages: [{ role: "system", content: input.systemPrompt }],
+              ...(input.tools && input.tools.length
+                ? { tools: input.tools }
+                : {}),
             },
           },
         },
@@ -141,7 +151,8 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
       logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
       throw err;
     }
-  }));
+    }
+  )));
 }
 
 export async function getCall(callId: string): Promise<any> {

@@ -3,6 +3,7 @@ import { prisma } from "@callora/shared";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
+import { resolvePromptForCall, recordPromptTrial } from "../services/promptResolver.js";
 
 const router = express.Router();
 
@@ -155,6 +156,9 @@ router.post("/call", async (req: Request, res: Response) => {
       aiCallerCompany,
       aiCallerPhone,
       aiSystemPrompt,
+      industry,
+      persona,
+      promptPrefix,
     } = req.body || {};
 
     if (!leadId || !organizationId) {
@@ -173,11 +177,24 @@ router.post("/call", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "Lead has no phone number" });
     }
 
+    // Wave F3 — resolve a PromptVariant for (industry, persona). Falls
+    // back to the caller-supplied aiSystemPrompt when the org has no
+    // ACTIVE variants in any matching bucket.
+    const resolvedIndustry = (industry as string | undefined) ?? lead.industry ?? null;
+    const resolved = await resolvePromptForCall({
+      organizationId,
+      industry: resolvedIndustry,
+      persona: (persona as string | undefined) ?? null,
+      fallbackPrompt: aiSystemPrompt ?? null,
+    });
+    const finalPrompt =
+      (typeof promptPrefix === "string" ? promptPrefix : "") + (resolved.body ?? "");
+
     const orgConfig: VapiOrgConfig = {
       aiCallerName: aiCallerName || "Alex",
       aiCallerCompany: aiCallerCompany || "Callora",
       aiCallerPhone: aiCallerPhone || "",
-      aiSystemPrompt: aiSystemPrompt ?? null,
+      aiSystemPrompt: finalPrompt || null,
     };
 
     const vapi = new VapiService();
@@ -199,7 +216,41 @@ router.post("/call", async (req: Request, res: Response) => {
       },
     });
 
-    return res.json({ callLogId: callLog.id, vapiCallId });
+    if (resolved.variantId) {
+      await recordPromptTrial({
+        organizationId,
+        variantId: resolved.variantId,
+        vapiCallId,
+        callLogId: callLog.id,
+        leadId: lead.id,
+        industry: resolvedIndustry,
+        persona: (persona as string | undefined) ?? null,
+      });
+    }
+
+    // Wave F7 — stamp campaign + variant + outbound area-code on CallLog
+    // for the cost rollup. campaignId is best-effort (we don't track it
+    // here today; the campaign worker can backfill via leadId.campaignId).
+    try {
+      const leadRow = await prisma.lead.findUnique({
+        where: { id: lead.id },
+        select: { campaignId: true, phone: true },
+      });
+      const digits = (leadRow?.phone ?? "").replace(/[^0-9]/g, "");
+      const areaCode = digits.length === 11 ? digits.slice(1, 4) : digits.slice(0, 3);
+      await prisma.callLog.update({
+        where: { id: callLog.id },
+        data: {
+          campaignId: leadRow?.campaignId ?? null,
+          promptVariantId: resolved.variantId ?? null,
+          outboundAreaCode: areaCode || null,
+        },
+      });
+    } catch {
+      /* attribution stamp is non-fatal */
+    }
+
+    return res.json({ callLogId: callLog.id, vapiCallId, promptVariantId: resolved.variantId });
   } catch (err: any) {
     if (err?.name === "QuotaExceededError") {
       return res.status(429).json({
@@ -253,6 +304,166 @@ router.post("/call", async (req: Request, res: Response) => {
     return res
       .status(500)
       .json({ error: err.message || "Failed to place call" });
+  }
+});
+
+/* ---------------------------------------------------------------- */
+/* Outreach call (Wave D bridge for notification-service)           */
+/* ---------------------------------------------------------------- */
+
+/**
+ * POST /internal/outreach-call
+ * Body: { organizationId, phone, prompt?, maxDurationSec?, vars?, source }
+ * Returns: { callLogId, vapiCallId }
+ *
+ * Mirrors POST /internal/call but takes a raw phone (rather than a leadId)
+ * — the recipient lives in OutreachRecipient, not Lead. Creates a Lead
+ * stub on the fly so CallLog FK is satisfied and the call shows up in the
+ * standard CRM views.
+ *
+ * The outreach orchestrator in notification-service reads `callLogId` from
+ * the response and stamps it on `OutreachRecipient.lastCallLogId`.
+ *
+ * The completion callback (calling-service → notification-service /internal/
+ * outreach/call-result) is fired by the Vapi webhook handler when the
+ * disposition is determined — see services/calling-service/src/routes/
+ * webhook.ts.
+ */
+router.post("/outreach-call", async (req: Request, res: Response) => {
+  try {
+    const {
+      organizationId,
+      phone,
+      prompt,
+      maxDurationSec,
+      vars,
+      source,
+    } = (req.body ?? {}) as {
+      organizationId?: string;
+      phone?: string;
+      prompt?: string;
+      maxDurationSec?: number;
+      vars?: Record<string, unknown>;
+      source?: { kind?: string; recipientId?: string };
+    };
+    if (!organizationId || !phone) {
+      return res
+        .status(400)
+        .json({ error: "organizationId and phone are required" });
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: {
+        id: true,
+        aiCallerName: true,
+        aiCallerCompany: true,
+        aiCallerPhone: true,
+        aiSystemPrompt: true,
+      },
+    });
+    if (!org) return res.status(404).json({ error: "organization_not_found" });
+
+    // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
+    // existing Lead if the (phone, org) tuple already has one — avoids
+    // CRM clutter on repeated outreach to the same person.
+    let lead = await prisma.lead.findFirst({
+      where: { organizationId, phone },
+      select: { id: true, businessName: true },
+    });
+    if (!lead) {
+      // Need a campaign to satisfy Lead's required campaignId. Use (or
+      // create) a system-owned "outreach" campaign per org.
+      let campaign = await prisma.campaign.findFirst({
+        where: { organizationId, name: "__outreach__" },
+        select: { id: true },
+      });
+      if (!campaign) {
+        campaign = await prisma.campaign.create({
+          data: {
+            organizationId,
+            name: "__outreach__",
+            type: "AI",
+            status: "RUNNING",
+          },
+          select: { id: true },
+        });
+      }
+      const fallbackName =
+        (vars?.businessName as string | undefined) ??
+        (vars?.firstName as string | undefined) ??
+        phone;
+      lead = await prisma.lead.create({
+        data: {
+          organizationId,
+          campaignId: campaign.id,
+          businessName: String(fallbackName),
+          phone,
+        },
+        select: { id: true, businessName: true },
+      });
+    }
+
+    const orgConfig: VapiOrgConfig = {
+      aiCallerName: org.aiCallerName || "Alex",
+      aiCallerCompany: org.aiCallerCompany || "Callora",
+      aiCallerPhone: org.aiCallerPhone || "",
+      aiSystemPrompt: prompt || org.aiSystemPrompt || null,
+    };
+
+    const vapi = new VapiService();
+    const { vapiCallId } = await vapi.initiateCall(
+      phone,
+      lead.businessName,
+      orgConfig,
+      organizationId
+    );
+
+    const callLog = await prisma.callLog.upsert({
+      where: { vapiCallId },
+      update: { leadId: lead.id, status: "IN_PROGRESS" },
+      create: {
+        leadId: lead.id,
+        duration: 0,
+        status: "IN_PROGRESS",
+        vapiCallId,
+      },
+    });
+
+    // Tag the outreach recipient on the call log via summary header for the
+    // webhook to find when reporting back. We use a deterministic prefix the
+    // webhook can pattern-match without a schema change.
+    if (source?.kind === "outreach" && source.recipientId) {
+      await prisma.callLog.update({
+        where: { id: callLog.id },
+        data: {
+          summary: `__outreach_recipient__:${source.recipientId}\n` +
+            `prompt: ${(prompt ?? "").slice(0, 500)}`,
+        },
+      });
+    }
+
+    void maxDurationSec; // currently advisory — Vapi enforces via assistant config
+
+    return res.json({ callLogId: callLog.id, vapiCallId });
+  } catch (err: unknown) {
+    const e = err as { name?: string; message?: string };
+    if (e?.name === "QuotaExceededError") {
+      return res.status(429).json({ error: "quota_exceeded", message: e.message });
+    }
+    if (e?.name === "ConsentRequiredError") {
+      return res.status(451).json({ error: "consent_required", message: e.message });
+    }
+    if (e?.name === "DNCBlockedError") {
+      return res.status(451).json({ error: "dnc_blocked", message: e.message });
+    }
+    if (e?.name === "NoAvailableNumberError") {
+      return res
+        .status(503)
+        .json({ error: "no_available_number", message: e.message });
+    }
+    console.error("[/internal/outreach-call] error:", e);
+    return res.status(500).json({ error: e?.message || "outreach_call_failed" });
   }
 });
 

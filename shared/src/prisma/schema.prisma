@@ -127,6 +127,19 @@ model Organization {
   aiCallerPhone   String  @default("")
   aiSystemPrompt  String?
   onboardingStep     String  @default("verify_email") // verify_email | choose_plan | setup_caller | complete
+  // Wave O2 — sandbox mode short-circuits all paid upstream calls
+  // (Vapi dial, Gemini token billing, Stripe metered usage) so a tenant
+  // can prove the platform end-to-end with no real spend before flipping
+  // to live mode.
+  sandboxMode        Boolean @default(true)
+  // Wave O2 — template campaigns auto-seeded once on org create.
+  templatesSeededAt  DateTime?
+  // Wave O2 — onboarding checklist completion timestamps (one column
+  // per step so the dashboard panel can render greyed/done states).
+  obFirstCampaignAt  DateTime?
+  obFirstCallAt      DateTime?
+  obFirstQualifiedAt DateTime?
+  obInvitedTeamAt    DateTime?
   vapiPhoneNumberId  String? // Vapi phone-number object ID (provisioned on Stripe checkout)
   vapiPhoneNumber    String? // E.164 number shown to the tenant e.g. +14155551234
   gdprDeletedAt      DateTime?
@@ -314,9 +327,15 @@ model Contact {
 
   deletedAt      DateTime?
 
+  // Wave G1 — GHL contact linkage. Populated when the contact came from
+  // (or was pushed to) a GoHighLevel sub-account.
+  ghlContactId   String?
+
   @@unique([phone, organizationId])
+  @@unique([organizationId, ghlContactId])
   @@index([deletedAt])
   @@index([ownerId])
+  @@index([ghlContactId])
 }
 
 model Lead {
@@ -338,6 +357,24 @@ model Lead {
   callAttempts Int       @default(0)
   nextCallAt   DateTime?
   followUpAt   DateTime?
+
+  // Wave F1 — pre-call intelligence.
+  // enrichmentJson: aggregated context (website meta, Places summary, role,
+  // recent news). Drives the dynamic prompt + the lead scorer.
+  // score: 0..100, computed by Gemini at enrichment time. The campaign
+  // launcher dials high-score leads first.
+  // scoreReason: short human-readable explanation surfaced in the UI.
+  // bestCallHourLocal / bestCallDow: predicted best (hour, ISO weekday) to
+  // dial, learned from CallLog history per (industry, state). Honored by
+  // campaignWorker when the lead is queued outside the predicted window.
+  enrichmentJson  Json?
+  enrichedAt      DateTime?
+  score           Int?
+  scoreReason     String?
+  scoredAt        DateTime?
+  bestCallHourLocal Int?
+  bestCallDow       Int?
+  industry          String?
 
   contactId    String?
   contact      Contact?     @relation(fields: [contactId], references: [id])
@@ -378,9 +415,24 @@ model CallLog {
   cost          Float?
   costBreakdown Json?
 
+  // Wave F7 — outbound number + campaign linkage stamped at dial time
+  // so the cost rollup can attribute Vapi minutes/Gemini tokens per
+  // (campaign × variant × area-code) cell. Both nullable for legacy rows.
+  outboundNumberId   String?
+  outboundAreaCode   String?
+  campaignId         String?
+  promptVariantId    String?
+  // Wave F7 — token + carrier-cost breakdowns stamped at end-of-call.
+  vapiCostCents      Int?
+  geminiTokensIn     Int?
+  geminiTokensOut    Int?
+
   deletedAt DateTime?
 
   @@index([deletedAt])
+  @@index([campaignId, createdAt])
+  @@index([promptVariantId, createdAt])
+  @@index([outboundAreaCode, createdAt])
 }
 
 model Note {
@@ -451,9 +503,16 @@ model Deal {
 
   deletedAt      DateTime?
 
+  // Wave G2 — GHL Opportunity linkage. When set, stage changes here are
+  // mirrored to GHL and vice-versa via the OpportunityUpdate webhook.
+  ghlOpportunityId String?
+  ghlPipelineId    String?
+  ghlPipelineStageId String?
+
   @@index([organizationId, stage])
   @@index([deletedAt])
   @@index([ownerId])
+  @@index([ghlOpportunityId])
 }
 
 model DealHistory {
@@ -988,4 +1047,1282 @@ model PlatformSecret {
   updatedBy      String?
   updatedAt      DateTime @updatedAt
   createdAt      DateTime @default(now())
+}
+
+// ====================================================================
+// Cold Email — Wave A (platform-managed sender pool + multi-step sequences).
+//
+// Design notes:
+// - Cold email NEVER shares a sending domain with transactional callora.com.
+//   Pool domains are platform-owned secondary domains (e.g. get-callora.com,
+//   try-callora.io). Reputation is monitored per-domain; a degraded domain is
+//   auto-cooled while traffic shifts to siblings.
+// - One Resend account fronts the pool; per-domain DKIM is registered at
+//   verification time and the resend-side domain id is cached on EmailDomain.
+// - Tenants do NOT touch the pool — only platform admins do (admin-token gated).
+//   Tenants only build sequences and ship recipient lists.
+// - Existing EmailSuppression + ResendWebhookEvent are reused; cold sends
+//   land in ColdSend (not EmailSend, which belongs to the blast/marketing
+//   pipeline) so the schemas stay independent and easy to evolve.
+// ====================================================================
+
+enum ColdEmailDomainStatus {
+  PENDING_DNS    // registered with Resend, awaiting SPF/DKIM/DMARC propagation
+  VERIFYING      // re-checking DNS
+  WARMING        // verified, ramping daily cap
+  ACTIVE         // verified + warmed up, full daily cap
+  COOLDOWN       // auto-paused due to bounce/complaint spike
+  SUSPENDED      // manually paused or permanently retired
+}
+
+enum ColdEmailSenderStatus {
+  ACTIVE
+  PAUSED
+}
+
+enum ColdSequenceStatus {
+  DRAFT
+  RUNNING
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum ColdRecipientStatus {
+  PENDING        // not yet started (waiting for first step)
+  ACTIVE         // sequence in progress
+  REPLIED        // recipient replied — sequence stopped
+  BOUNCED        // hard bounce — sequence stopped, suppression added
+  UNSUBSCRIBED   // recipient unsubscribed — sequence stopped
+  COMPLETED      // all steps sent, no reply
+  PAUSED         // manually paused
+  SKIPPED        // suppression / verification rejection at launch time
+}
+
+enum ColdSendStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  OPENED
+  CLICKED
+  BOUNCED
+  COMPLAINED
+  FAILED
+  SKIPPED        // pre-send suppression / cap / verification reject
+}
+
+enum ColdVerificationResult {
+  VALID
+  INVALID
+  RISKY          // catch-all / unknown
+  DISPOSABLE
+  ROLE
+  UNKNOWN
+}
+
+// Pool domain owned by Callora platform. NOT scoped to an organization —
+// rotation across pool isolates blast radius if one burns. Per-org sender
+// affinity (so a single recipient sees the same from-name across the
+// sequence) is handled at allocation time via ColdRecipient.assignedSenderId.
+model ColdEmailDomain {
+  id                  String                @id @default(cuid())
+  domain              String                @unique // e.g. "get-callora.com"
+  resendDomainId      String?               @unique
+  region              String?               // resend region: "us-east-1" etc.
+  // Wave E — per-tenant ownership. null = platform-shared pool. Allocator
+  // prefers tenant-owned domains for the requesting org and falls back to
+  // shared pool if none are healthy or under cap.
+  organizationId      String?
+  status              ColdEmailDomainStatus @default(PENDING_DNS)
+  spfVerified         Boolean               @default(false)
+  dkimVerified        Boolean               @default(false)
+  dmarcVerified       Boolean               @default(false)
+  lastVerifiedAt      DateTime?
+  warmupStartedAt     DateTime?
+  dailyCapCurrent     Int                   @default(20)
+  dailyCapTarget      Int                   @default(200)
+  warmupRampPerDay    Int                   @default(20)
+  // Cached counters for the current UTC day. Reset by sender-pool allocator
+  // on first send each day (compared against day-of-year).
+  dayOfYearCounter    Int?                  // last UTC day-of-year stamped
+  sentToday           Int                   @default(0)
+  // Reputation snapshot (rolled forward by daily reputationWorker in Wave D).
+  reputationScore     Float                 @default(100)
+  consecutiveBadDays  Int                   @default(0)
+  cooldownUntil       DateTime?
+  rotationWeight      Int                   @default(1)
+  notes               String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  senders             ColdEmailSender[]
+  reputationDaily     ColdEmailDomainReputation[]
+
+  @@index([status])
+  @@index([cooldownUntil])
+  @@index([organizationId])
+}
+
+// One mailbox per domain. Multiple senders per domain spread daily volume
+// without any individual address looking spammy.
+model ColdEmailSender {
+  id                  String                @id @default(cuid())
+  domainId            String
+  fromEmail           String                @unique // sales@get-callora.com
+  fromName            String                // human display name
+  replyToEmail        String?
+  signatureHtml       String?
+  status              ColdEmailSenderStatus @default(ACTIVE)
+  // Per-mailbox daily cap so we can stagger inside one domain.
+  dailyCap            Int                   @default(50)
+  dayOfYearCounter    Int?
+  sentToday           Int                   @default(0)
+  lastSentAt          DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  domain              ColdEmailDomain       @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  recipients          ColdRecipient[]
+  sends               ColdSend[]
+
+  @@index([domainId, status])
+}
+
+// Daily reputation snapshot per pool domain. Wave A creates the table; the
+// daily reputationWorker that populates it ships in Wave D.
+model ColdEmailDomainReputation {
+  id              String           @id @default(cuid())
+  domainId        String
+  date            DateTime         @db.Date
+  spamRate        Float?           // from Google Postmaster Tools
+  ipReputation    String?
+  domainReputation String?
+  bounceCount     Int              @default(0)
+  complaintCount  Int              @default(0)
+  blacklistHits   String[]
+  createdAt       DateTime         @default(now())
+
+  domain          ColdEmailDomain  @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@unique([domainId, date])
+}
+
+// Free verification cache. Wave A populates via lib/emailVerifier.ts which
+// uses MX lookup + disposable-domain blocklist + role-account regex (no API
+// cost). Schema accepts a `provider` so a paid provider can be swapped in
+// without migration when volume justifies it.
+model ColdEmailVerification {
+  id           String                  @id @default(cuid())
+  email        String                  @unique
+  result       ColdVerificationResult
+  provider     String                  @default("internal_mx")
+  mxHost       String?
+  reason       String?
+  checkedAt    DateTime                @default(now())
+  expiresAt    DateTime                // 90-day TTL by default
+
+  @@index([expiresAt])
+}
+
+// Tenant-owned multi-step sequence. The from-address comes from the platform
+// pool at launch time, not from the tenant — they pick a "sender persona"
+// (fromName + signature) which is grafted onto the allocated mailbox.
+model ColdSequence {
+  id              String              @id @default(cuid())
+  organizationId  String
+  name            String
+  status          ColdSequenceStatus  @default(DRAFT)
+  // Persona overlaid on the platform-allocated mailbox.
+  personaFromName String
+  personaReplyTo  String?
+  personaSignatureHtml String?
+  // Sending window applied across all steps (recipient timezone if known).
+  sendingDays     Int[]               @default([1, 2, 3, 4, 5]) // ISO weekday: 1=Mon
+  sendingStartHour Int                @default(9)
+  sendingEndHour  Int                 @default(17)
+  defaultTimezone String              @default("America/New_York")
+  // Stop conditions.
+  stopOnReply     Boolean             @default(true)
+  stopOnClick     Boolean             @default(false)
+  // Throttle (per-sequence cap on sends/hour across the whole sequence).
+  throttlePerHour Int                 @default(60)
+  // Daily counters for the per-org spend cap integration (Wave D).
+  totalRecipients Int                 @default(0)
+  totalSent       Int                 @default(0)
+  totalDelivered  Int                 @default(0)
+  totalOpened     Int                 @default(0)
+  totalClicked    Int                 @default(0)
+  totalReplied    Int                 @default(0)
+  totalBounced    Int                 @default(0)
+  totalUnsubscribed Int               @default(0)
+  totalComplained Int                 @default(0)
+  launchedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  deletedAt       DateTime?
+
+  steps           ColdSequenceStep[]
+  recipients      ColdRecipient[]
+  sends           ColdSend[]
+
+  @@index([organizationId, status])
+  @@index([deletedAt])
+}
+
+model ColdSequenceStep {
+  id              String        @id @default(cuid())
+  sequenceId      String
+  order           Int           // 0-based; step 0 = first email
+  waitDays        Int           @default(0) // days after previous step (or launch for step 0)
+  subjectTemplate String        // Handlebars: "{{firstName}}, quick question"
+  bodyTemplate    String        // HTML; supports merge tags + {{aiOpener}} (Wave C)
+  textBodyTemplate String?      // optional plaintext alternative
+  useAiOpener     Boolean       @default(false)
+  threadWithPrev  Boolean       @default(true)  // step >= 1 reply-in-thread
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  sequence        ColdSequence  @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  sends           ColdSend[]
+
+  @@unique([sequenceId, order])
+}
+
+model ColdRecipient {
+  id                String              @id @default(cuid())
+  sequenceId        String
+  organizationId    String
+  email             String
+  // Optional links into existing CRM records — populated when launching from
+  // a Lead/Contact selector. Foreign keys deliberately omitted to keep this
+  // table independent of CRM ownership.
+  contactId         String?
+  leadId            String?
+  // Personalization payload merged into Handlebars templates at send time.
+  vars              Json                @default("{}")
+  // Sticky sender so the recipient sees the same human across the sequence.
+  // Allocated lazily on first send by lib/senderPool.ts.
+  assignedSenderId  String?
+  threadId          String?             // resend conversation id, set on step 0 send
+  status            ColdRecipientStatus @default(PENDING)
+  currentStep       Int                 @default(0)
+  nextSendAt        DateTime?
+  unsubToken        String              @unique @default(cuid())
+  // Verification snapshot at launch time (so we don't re-verify on resume).
+  verificationResult ColdVerificationResult?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  sequence          ColdSequence        @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  assignedSender    ColdEmailSender?    @relation(fields: [assignedSenderId], references: [id], onDelete: SetNull)
+  sends             ColdSend[]
+
+  @@unique([sequenceId, email])
+  @@index([sequenceId, status, nextSendAt])
+  @@index([organizationId, status])
+}
+
+// ====================================================================
+// Wave F2 — Vapi tool-use backing.
+//
+// AvailabilityRule: per-org weekly schedule of bookable hours (eg "Mon-Fri
+// 9-17 America/Chicago"). The check_calendar_availability tool reads these.
+//
+// CalendarBooking: meetings booked mid-call. Each row clones to a CRM
+// Task/Deal so the rep sees it in their normal queue, AND blocks the slot
+// against future check_calendar_availability calls.
+//
+// PricingItem: tenant-curated catalog the lookup_pricing tool can quote
+// from without making the AI hallucinate prices.
+//
+// EscalationRoute: warm-transfer destination(s) per org. Multiple reps can
+// be configured; the AI picks the first available one.
+//
+// CallToolEvent: every tool invocation logs here for analytics + debugging.
+// ====================================================================
+
+model AvailabilityRule {
+  id              String   @id @default(cuid())
+  organizationId  String
+  // ISO weekday (1=Mon..7=Sun). Multiple rows per day allowed (eg lunch break).
+  weekday         Int
+  // Local "HH:MM" strings (24h) in the org's timezone.
+  startTime       String
+  endTime         String
+  // Slot length the AI quotes to the prospect.
+  slotMinutes     Int      @default(30)
+  // Lead time required before a slot is considered bookable mid-call
+  // ("we have 3pm tomorrow" but never "we have 1:15 in 5 minutes").
+  minLeadMinutes  Int      @default(60)
+  timezone        String   @default("America/New_York")
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([organizationId, weekday])
+}
+
+model CalendarBooking {
+  id              String   @id @default(cuid())
+  organizationId  String
+  leadId          String?
+  contactId       String?
+  taskId          String?
+  dealId          String?
+  callLogId       String?
+  startAt         DateTime
+  endAt           DateTime
+  bookedByCallId  String?  // vapiCallId of the call that booked it
+  notes           String?
+  status          String   @default("CONFIRMED") // CONFIRMED | CANCELED | NO_SHOW | COMPLETED
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Wave F3 — external calendar sync. When the org has an active
+  // CalendarConnection, book_meeting also creates a real event on Google
+  // Calendar / Outlook and stores the provider ids here.
+  externalProvider  String? // GOOGLE | OUTLOOK
+  externalCalendarId String?
+  externalEventId   String?
+  syncStatus        String? // SYNCED | PENDING | ERROR
+  syncError         String?
+
+  @@index([organizationId, startAt])
+  @@index([leadId])
+}
+
+// ====================================================================
+// Wave F3 — Prompt A/B testing + per-(industry, persona) overrides.
+//
+// PromptVariant: a versioned system-prompt body, optionally scoped to a
+// (industry, persona) segment. Multiple ACTIVE variants for the same
+// segment are split-tested: the resolver picks one per call using either
+// fixed weights or Thompson-sampled win-rate (Beta posterior over
+// successes).
+//
+// PromptTrial: one row per call assignment. Outcome is attributed when
+// the end-of-call webhook fires (CONNECTED -> QUALIFIED -> BOOKED).
+//
+// PromptOutcome enum mirrors the funnel; the auto-promoter rolls these
+// up daily into the variant's denormalised counters and flips the winner
+// once trials >= MIN_TRIALS and lift is statistically meaningful.
+// ====================================================================
+
+enum PromptVariantStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  WINNER
+  LOSER
+  ARCHIVED
+}
+
+enum PromptOutcome {
+  PENDING
+  NO_ANSWER
+  CONNECTED
+  QUALIFIED
+  BOOKED
+  REJECTED
+  ERROR
+}
+
+model PromptVariant {
+  id              String              @id @default(cuid())
+  organizationId  String
+  // Variants with the same (industry, persona) tuple are split-tested
+  // against each other. Null industry/persona = the default bucket.
+  industry        String?
+  persona         String?
+  name            String
+  body            String
+  status          PromptVariantStatus @default(DRAFT)
+  // 1..100 — relative weight inside its bucket. 0 means "auto" (Thompson).
+  weight          Int                 @default(0)
+  // Rolling counters (denormalised from PromptTrial for fast resolver/UI).
+  trials          Int                 @default(0)
+  connected       Int                 @default(0)
+  qualified       Int                 @default(0)
+  booked          Int                 @default(0)
+  promotedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  trialsRel       PromptTrial[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, industry, persona, status])
+}
+
+model PromptTrial {
+  id              String         @id @default(cuid())
+  organizationId  String
+  variantId       String
+  callLogId       String?
+  vapiCallId      String?        @unique
+  leadId          String?
+  industry        String?
+  persona         String?
+  outcome         PromptOutcome  @default(PENDING)
+  attributedAt    DateTime?
+  createdAt       DateTime       @default(now())
+
+  variant         PromptVariant  @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([variantId, outcome])
+}
+
+// ====================================================================
+// Wave F3 — Calendar provider sync (Google Calendar / Outlook).
+//
+// One CalendarConnection per (org, provider). OAuth refresh-token flow;
+// the calling-service uses the connection when book_meeting fires AND
+// when check_calendar_availability needs to subtract real busy times.
+// ====================================================================
+
+enum CalendarProvider {
+  GOOGLE
+  OUTLOOK
+}
+
+enum CalendarConnectionStatus {
+  ACTIVE
+  REVOKED
+  ERROR
+}
+
+// ====================================================================
+// Wave G1 — GoHighLevel (GHL) integration.
+//
+// One GhlConnection per (organizationId, ghlLocationId). Created via
+// the OAuth install flow — agency installs the Callora app in their
+// GHL marketplace, GHL redirects to /api/ghl/oauth/callback with a
+// code, we swap for tokens and persist.
+//
+// Sync is bidirectional:
+//   IN:  GHL contact create/update webhooks → upsert Callora Contact
+//        keyed on (organizationId, ghlContactId).
+//   OUT: end-of-call webhook + book_meeting tool push a contact note
+//        and update a "Callora Status" custom field on the GHL contact.
+//
+// GhlSyncEvent is an audit log + dedupe table. internalId points back
+// to Callora rows (Contact.id, CallLog.id); externalId carries the GHL
+// resource id.
+// ====================================================================
+
+enum GhlConnectionStatus {
+  ACTIVE
+  REVOKED
+  ERROR
+}
+
+model GhlConnection {
+  id                  String              @id @default(cuid())
+  organizationId      String              @unique
+  ghlLocationId       String
+  ghlCompanyId        String?             // agency id when installed at agency level
+  accessToken         String              // encrypted at rest in prod
+  refreshToken        String
+  tokenExpiresAt      DateTime
+  scope               String?
+  installedByEmail    String?
+  status              GhlConnectionStatus @default(ACTIVE)
+  // Callora Lead field key → GHL custom-field id mapping. Defaults
+  // {} = use built-in fields only (firstName, phone, email, source).
+  fieldMapJson        Json?
+  // Tenant toggles (default all on).
+  syncContactsIn      Boolean             @default(true)
+  syncCallLogsOut     Boolean             @default(true)
+  syncBookingsOut     Boolean             @default(true)
+  // Custom-field id on the GHL contact where we write Callora's lead
+  // status (NEW/CALLED/QUALIFIED/...). Optional — created lazily.
+  statusFieldId       String?
+  lastSyncedAt        DateTime?
+  errorMessage        String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@index([ghlLocationId])
+  @@index([status])
+}
+
+model GhlSyncEvent {
+  id              String   @id @default(cuid())
+  organizationId  String
+  direction       String              // INBOUND | OUTBOUND
+  eventType       String              // contact.create, contact.update, callLog.note, booking.event, ...
+  externalId      String?             // GHL resource id
+  internalId      String?             // Callora Contact.id / CallLog.id / CalendarBooking.id
+  status          String              @default("QUEUED")  // QUEUED | PROCESSED | FAILED | SKIPPED
+  errorMessage    String?
+  payloadJson     Json?
+  createdAt       DateTime @default(now())
+  processedAt     DateTime?
+
+  @@index([organizationId, createdAt])
+  @@index([externalId])
+  @@index([internalId, eventType])
+}
+
+// ====================================================================
+// Wave F5 — Auto-coaching weekly digest.
+//
+// Once a week the analyzer worker rolls up each rep's calls, compares
+// them to the org's top performers (qualified-rate quartile), and asks
+// Gemini for 3–5 concrete behavioral coaching items grounded in
+// transcript snippets pulled via the F4 RAG index.
+//
+// One CoachingDigest per (org, userId, weekStartUtc). Insights live
+// underneath as separate rows so the UI can render them as cards and
+// the email template can iterate without parsing JSON.
+// ====================================================================
+
+enum CoachingInsightKind {
+  STRENGTH
+  WEAKNESS
+  ACTION_ITEM
+  COMPARISON
+}
+
+enum CoachingDigestStatus {
+  PENDING
+  READY
+  EMAILED
+  FAILED
+  SKIPPED       // not enough call volume to coach
+}
+
+model CoachingDigest {
+  id              String                @id @default(cuid())
+  organizationId  String
+  userId          String?               // null = org-wide digest
+  weekStartUtc    DateTime              // Monday 00:00 UTC
+  status          CoachingDigestStatus  @default(PENDING)
+  // Roll-up counters (rep window = 7 days ending weekStart+7).
+  callsTotal      Int                   @default(0)
+  callsConnected  Int                   @default(0)
+  callsQualified  Int                   @default(0)
+  callsBooked     Int                   @default(0)
+  avgDurationSec  Int                   @default(0)
+  // Org context (for benchmarking the email/UI rendering).
+  orgQualifiedRate     Float?           // rolling org rate for the week
+  topQuartileRate      Float?           // 75th-percentile rep rate
+  // Gemini-generated headline (single sentence) + executive summary
+  // shown at the top of the digest email + UI card.
+  headline        String?
+  summary         String?
+  generatedAt     DateTime?
+  emailedAt       DateTime?
+  errorMessage    String?
+  createdAt       DateTime              @default(now())
+
+  insights        CoachingInsight[]
+
+  @@unique([organizationId, userId, weekStartUtc])
+  @@index([organizationId, weekStartUtc])
+}
+
+model CoachingInsight {
+  id              String              @id @default(cuid())
+  digestId        String
+  kind            CoachingInsightKind
+  title           String
+  body            String
+  // Optional evidence — small array of {callLogId, snippet} pulled from
+  // CallEmbedding so the rep can click through to the source call.
+  evidenceJson    Json?
+  rank            Int                 @default(0)
+  createdAt       DateTime            @default(now())
+
+  digest          CoachingDigest      @relation(fields: [digestId], references: [id], onDelete: Cascade)
+
+  @@index([digestId, rank])
+}
+
+// ====================================================================
+// Wave F4 — Local-presence outbound numbers.
+//
+// An org can attach extra dedicated numbers tagged by area code on top
+// of its primary OrgVapiNumber. resolveOutboundNumberId tries to match
+// the lead's area code against this list before falling back to the
+// org's main number. Pickup-rate bump observed: 25–60% over toll-free
+// or out-of-state caller IDs.
+// ====================================================================
+
+enum LocalPresenceStatus {
+  ACTIVE
+  PAUSED
+  RELEASED
+}
+
+model LocalPresenceNumber {
+  id                 String              @id @default(cuid())
+  organizationId     String
+  vapiPhoneNumberId  String              @unique
+  e164               String
+  areaCode           String              // 3-digit NPA, e.g. "415"
+  state              String?             // optional, derived for analytics
+  status             LocalPresenceStatus @default(ACTIVE)
+  monthlyCostCents   Int                 @default(200)
+  lastUsedAt         DateTime?
+  callsLast30d       Int                 @default(0)
+  spamScore          Float?
+  provisionedAt      DateTime            @default(now())
+  releasedAt         DateTime?
+
+  // Wave F6 — number reputation + CNAM tracking.
+  // answerRate7d: rolling answer-rate (answered_calls / total_dials), used by
+  //   the auto-quarantine worker; numbers below ANSWER_RATE_QUARANTINE
+  //   threshold get auto-PAUSED.
+  // cnamLabel: registered display name carriers show on caller-ID. Stored
+  //   so the UI can flag when it's missing or generic ("Unknown").
+  // lastReputationAt: when we last hit the carrier-flag feed.
+  // reputationProvider: which feed produced the most recent score.
+  // reputationFlags: e.g. ["spam_likely", "scam_likely"] from carrier APIs.
+  answerRate7d        Float?
+  cnamLabel           String?
+  cnamRegisteredAt    DateTime?
+  lastReputationAt    DateTime?
+  reputationProvider  String?
+  reputationFlags     String[]            @default([])
+  quarantinedAt       DateTime?
+  quarantineReason    String?
+
+  reputationChecks    NumberReputationCheck[]
+
+  @@index([organizationId, status, areaCode])
+  @@index([areaCode, status])
+}
+
+// ====================================================================
+// Wave F6 — Number reputation history.
+//
+// One row per (number, day, provider) carrier-feed pull. Lets the UI
+// show a sparkline + the auto-quarantine worker compare today vs the
+// 7-day baseline.
+// ====================================================================
+model NumberReputationCheck {
+  id                  String              @id @default(cuid())
+  numberId            String
+  provider            String              // "hiya" | "freecallerregistry" | "manual"
+  spamScore           Float?              // 0..100, higher = worse
+  flags               String[]            @default([])
+  reportedComplaints  Int?
+  rawJson             Json?
+  checkedAt           DateTime            @default(now())
+
+  number              LocalPresenceNumber @relation(fields: [numberId], references: [id], onDelete: Cascade)
+
+  @@index([numberId, checkedAt])
+  @@index([provider, checkedAt])
+}
+
+// ====================================================================
+// Wave F6 — Real-time conversation intelligence.
+//
+// Captures mid-call signals streamed by the Vapi transcript webhook:
+//   - HARD_STOP: prospect said "stop calling" / "remove me" / "this is
+//     a robot" → call ends + DNC append
+//   - OBJECTION: detected objection phrase ("too expensive", "not now",
+//     "we have a vendor")
+//   - SENTIMENT_SPIKE: rolling negative sentiment crossed threshold →
+//     soft-stop nudge in the assistant prompt
+//   - TALK_RATIO_ALERT: AI talk-time exceeded healthy ratio (post-call)
+//
+// Stored both for live decisions (handler reads recent rows for the
+// active call) and for the F5 coaching digest (per-rep aggregation).
+// ====================================================================
+
+enum CallSignalKind {
+  HARD_STOP
+  OBJECTION
+  SENTIMENT_SPIKE
+  TALK_RATIO_ALERT
+  COMPETITOR_MENTION
+}
+
+model CallSignal {
+  id              String         @id @default(cuid())
+  organizationId  String
+  callLogId       String
+  vapiCallId      String?
+  kind            CallSignalKind
+  // Free-form classification within kind: e.g. for OBJECTION the
+  // detected category ("price", "timing", "incumbent_vendor"); for
+  // HARD_STOP the matched keyword.
+  label           String?
+  // The transcript snippet that triggered this signal (capped 500ch).
+  snippet         String?
+  // Derived sentiment at the moment of this signal (-1.0..1.0). Null
+  // for HARD_STOP rows where we trip on keyword alone.
+  sentimentScore  Float?
+  // Action taken: "ended_call" | "soft_nudge" | "logged_only".
+  action          String?
+  occurredAt      DateTime       @default(now())
+
+  @@index([callLogId, occurredAt])
+  @@index([organizationId, kind, occurredAt])
+}
+
+// ====================================================================
+// Wave F4 — Transcript embeddings + RAG.
+//
+// One CallEmbedding row per (callLogId, chunkIndex). Vectors are 768-dim
+// Gemini text-embedding-004 outputs. The `outcome` column lets the
+// retriever filter to WON-only or LOST-only corpora ("show me how my
+// best reps handled this objection") without joining back to Lead/Deal.
+//
+// The vector column is added by raw SQL in the migration since Prisma
+// doesn't yet have first-class pgvector support — queries use
+// $queryRawUnsafe with cosine distance (`<=>`).
+// ====================================================================
+
+enum CallOutcomeBucket {
+  WON
+  LOST
+  OPEN
+  UNKNOWN
+}
+
+model CallEmbedding {
+  id              String            @id @default(cuid())
+  organizationId  String
+  callLogId       String
+  leadId          String?
+  chunkIndex      Int               @default(0)
+  content         String            // the chunk that was embedded
+  outcome         CallOutcomeBucket @default(UNKNOWN)
+  // `embedding vector(768)` — added by raw SQL in the migration.
+  // Excluded from Prisma model; queried via $queryRawUnsafe.
+  createdAt       DateTime          @default(now())
+
+  @@unique([callLogId, chunkIndex])
+  @@index([organizationId, outcome])
+  @@index([leadId])
+}
+
+model CalendarConnection {
+  id                String                   @id @default(cuid())
+  organizationId    String
+  provider          CalendarProvider
+  accountEmail      String
+  // Encrypted at rest in production via getSecret() KMS layer; stored
+  // verbatim in dev (SECRETS_BACKEND=env). Refresh tokens never expire
+  // for offline-access scopes; access tokens are refreshed lazily.
+  accessToken       String
+  refreshToken      String?
+  tokenExpiresAt    DateTime?
+  calendarId        String                   @default("primary")
+  scope             String?
+  status            CalendarConnectionStatus @default(ACTIVE)
+  lastSyncedAt      DateTime?
+  errorMessage      String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+
+  @@unique([organizationId, provider, accountEmail])
+  @@index([organizationId, status])
+}
+
+model PricingItem {
+  id              String   @id @default(cuid())
+  organizationId  String
+  sku             String
+  name            String
+  description     String?
+  priceCents      Int
+  currency        String   @default("USD")
+  // Free-form tags help the AI match an utterance ("starter", "annual").
+  tags            String[] @default([])
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([organizationId, sku])
+  @@index([organizationId, active])
+}
+
+model EscalationRoute {
+  id              String   @id @default(cuid())
+  organizationId  String
+  // E.164 destination for warm transfers.
+  phoneE164       String
+  label           String?
+  // Optional schedule (1=Mon..7=Sun) — if empty, available 24/7 (used as
+  // fallback by the escalate_to_human tool).
+  weekdays        Int[]    @default([])
+  startTime       String?  // "HH:MM" in `timezone`
+  endTime         String?
+  timezone        String   @default("America/New_York")
+  priority        Int      @default(100) // higher = tried first
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([organizationId, active, priority])
+}
+
+model CallToolEvent {
+  id              String   @id @default(cuid())
+  organizationId  String
+  callLogId       String?
+  vapiCallId      String?
+  toolName        String
+  argsJson        Json?
+  resultJson      Json?
+  errorMessage    String?
+  durationMs      Int?
+  createdAt       DateTime @default(now())
+
+  @@index([callLogId, createdAt])
+  @@index([organizationId, toolName, createdAt])
+}
+
+// ====================================================================
+// Wave F1 — Lead intent signals. Each row records a high-signal event
+// (website visit, email open/click, abandoned checkout, form fill) that
+// should bump a Lead's dial priority. Consumed by the campaign launcher
+// when sorting the to-dial queue.
+// ====================================================================
+enum LeadIntentKind {
+  WEBSITE_VISIT
+  EMAIL_OPEN
+  EMAIL_CLICK
+  FORM_FILL
+  CHECKOUT_ABANDONED
+  PRICING_VIEW
+  CUSTOM
+}
+
+model LeadIntentEvent {
+  id              String         @id @default(cuid())
+  leadId          String
+  organizationId  String
+  kind            LeadIntentKind
+  weight          Int            @default(10)
+  metadata        Json?
+  occurredAt      DateTime       @default(now())
+
+  @@index([leadId, occurredAt])
+  @@index([organizationId, occurredAt])
+}
+
+// ====================================================================
+// Wave D — Multi-channel Outreach (call + email interleaved).
+//
+// An OutreachSequence is a flat ordered list of OutreachStep rows where
+// each step is either an EMAIL (delegates to a ColdSequenceStep template),
+// a CALL (triggers a Vapi outbound via calling-service), or a WAIT.
+//
+// State machine lives in OutreachRecipient — `currentStep` advances after
+// each completed step. Cross-channel stop signals (reply on email, call
+// booked on the phone) flip the recipient to STOPPED so neither side
+// continues. Stop signals are produced by:
+//   - cold-reply worker (when sequence.stopOnReply or step belongs to an
+//     OutreachSequence)
+//   - calling-service inbound webhook (call.completed with positive
+//     disposition) — Wave D adds an internal POST endpoint here for that.
+// ====================================================================
+
+enum OutreachStepKind {
+  EMAIL
+  CALL
+  WAIT
+}
+
+enum OutreachSequenceStatus {
+  DRAFT
+  RUNNING
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum OutreachRecipientStatus {
+  PENDING
+  ACTIVE
+  STOPPED      // generic stop (reply, call booked, manual)
+  REPLIED
+  BOOKED       // call resulted in a meeting
+  UNSUBSCRIBED
+  BOUNCED
+  COMPLETED
+  PAUSED
+  SKIPPED
+}
+
+model OutreachSequence {
+  id              String                  @id @default(cuid())
+  organizationId  String
+  name            String
+  status          OutreachSequenceStatus  @default(DRAFT)
+  // Persona reused on every EMAIL step (overlaid on the allocated mailbox).
+  personaFromName String
+  personaReplyTo  String?
+  personaSignatureHtml String?
+  // Sending window applies to EMAIL steps. CALL steps inherit the
+  // calling-service's TCPA windows (state-aware) — independent of this.
+  sendingDays     Int[]                   @default([1, 2, 3, 4, 5])
+  sendingStartHour Int                    @default(9)
+  sendingEndHour  Int                     @default(17)
+  defaultTimezone String                  @default("America/New_York")
+  stopOnReply     Boolean                 @default(true)
+  stopOnCallBooked Boolean                @default(true)
+  totalRecipients Int                     @default(0)
+  totalSent       Int                     @default(0)
+  totalReplied    Int                     @default(0)
+  totalBooked     Int                     @default(0)
+  launchedAt      DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  deletedAt       DateTime?
+
+  steps           OutreachStep[]
+  recipients      OutreachRecipient[]
+
+  @@index([organizationId, status])
+  @@index([deletedAt])
+}
+
+model OutreachStep {
+  id              String           @id @default(cuid())
+  sequenceId      String
+  order           Int
+  kind            OutreachStepKind
+  waitDays        Int              @default(0)
+  // EMAIL fields (subject + body templates, same as ColdSequenceStep).
+  subjectTemplate String?
+  bodyTemplate    String?
+  textBodyTemplate String?
+  useAiOpener     Boolean          @default(false)
+  threadWithPrev  Boolean          @default(true)
+  // CALL fields (Vapi prompt overlay; campaign-service owns the actual
+  // assistant config — this just gives the call a per-step talking point).
+  callPrompt      String?
+  callMaxDurationSec Int           @default(300)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  sequence        OutreachSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+
+  @@unique([sequenceId, order])
+}
+
+model OutreachRecipient {
+  id                String                  @id @default(cuid())
+  sequenceId        String
+  organizationId   String
+  email             String?
+  phone             String?
+  contactId         String?
+  leadId            String?
+  vars              Json                    @default("{}")
+  status            OutreachRecipientStatus @default(PENDING)
+  currentStep       Int                     @default(0)
+  nextActionAt      DateTime?
+  lastEmailSendId   String?                 // links to ColdSend.id
+  lastCallLogId     String?                 // links to CallLog.id
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  sequence          OutreachSequence        @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+
+  @@unique([sequenceId, email, phone])
+  @@index([sequenceId, status, nextActionAt])
+  @@index([organizationId, status])
+}
+
+enum ColdReplyClass {
+  INTERESTED
+  NOT_INTERESTED
+  OOO
+  UNSUBSCRIBE
+  QUESTION
+  OTHER
+}
+
+// Wave C — inbound replies parsed by Resend inbound + classified by Gemini.
+// One row per parsed inbound message. We thread on (sequenceId, recipientId)
+// via the lookup performed in the inbound webhook handler — `sendId` points
+// at the outbound ColdSend the recipient was replying to (best-effort match
+// via In-Reply-To / References headers).
+model ColdReply {
+  id              String          @id @default(cuid())
+  sequenceId      String
+  recipientId     String
+  organizationId  String
+  sendId          String?
+  fromEmail       String
+  subject         String
+  bodyText        String
+  bodyHtml        String?
+  classification  ColdReplyClass  @default(OTHER)
+  summary         String?
+  taskId          String?
+  dealId          String?
+  receivedAt      DateTime        @default(now())
+  classifiedAt    DateTime?
+  handled         Boolean         @default(false)
+
+  @@index([sequenceId, classification])
+  @@index([recipientId, receivedAt])
+  @@index([organizationId, receivedAt])
+}
+
+model ColdSend {
+  id                String          @id @default(cuid())
+  sequenceId        String
+  recipientId       String
+  stepId            String
+  organizationId    String
+  senderId          String?         // ColdEmailSender used (null on SKIPPED)
+  email             String
+  subject           String
+  bodyHtml          String          // rendered post-personalization
+  status            ColdSendStatus  @default(QUEUED)
+  providerMessageId String?         @unique
+  threadId          String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  openedAt          DateTime?
+  openCount         Int             @default(0)
+  clickedAt         DateTime?
+  clickCount        Int             @default(0)
+  bouncedAt         DateTime?
+  complainedAt      DateTime?
+  failedAt          DateTime?
+  errorMessage      String?
+  // Skip reason populated when status=SKIPPED (suppressed, verification, cap).
+  skipReason        String?
+  createdAt         DateTime        @default(now())
+
+  sequence          ColdSequence       @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  recipient         ColdRecipient      @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  step              ColdSequenceStep   @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  sender            ColdEmailSender?   @relation(fields: [senderId], references: [id], onDelete: SetNull)
+
+  @@index([sequenceId, status])
+  @@index([recipientId, createdAt])
+  @@index([organizationId, status, createdAt])
+  @@index([providerMessageId])
+}
+
+// ====================================================================
+// Wave F7 — Shadow mode for prompt variants.
+// ====================================================================
+
+enum ShadowRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ShadowOutcome {
+  BOOKED
+  QUALIFIED
+  REJECTED
+  NO_CHANGE
+  UNKNOWN
+}
+
+model PromptShadowRun {
+  id              String          @id @default(cuid())
+  organizationId  String
+  variantId       String
+  daysBack        Int             @default(7)
+  filterIndustry  String?
+  filterPersona   String?
+  sampleSize      Int             @default(20)
+  status          ShadowRunStatus @default(PENDING)
+  totalRuns       Int             @default(0)
+  estBooked       Int             @default(0)
+  estQualified    Int             @default(0)
+  estRejected     Int             @default(0)
+  estNoChange     Int             @default(0)
+  errorMessage    String?
+  createdAt       DateTime        @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+
+  results         PromptShadowResult[]
+
+  @@index([organizationId, status])
+  @@index([variantId, createdAt])
+}
+
+model PromptShadowResult {
+  id              String          @id @default(cuid())
+  shadowRunId     String
+  sourceCallLogId String
+  estOutcome      ShadowOutcome   @default(UNKNOWN)
+  reason          String?
+  actualOutcome   String?
+  createdAt       DateTime        @default(now())
+
+  shadowRun       PromptShadowRun @relation(fields: [shadowRunId], references: [id], onDelete: Cascade)
+
+  @@unique([shadowRunId, sourceCallLogId])
+  @@index([shadowRunId])
+}
+
+// ====================================================================
+// Wave F7 — Per-(campaign × variant × area-code × day) cost rollup.
+// ====================================================================
+
+model CampaignCostRollup {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  dayUtc             DateTime
+  campaignId         String?
+  promptVariantId    String?
+  areaCode           String?
+  callsTotal         Int      @default(0)
+  callsConnected     Int      @default(0)
+  callsQualified     Int      @default(0)
+  callsBooked        Int      @default(0)
+  vapiCostCents      Int      @default(0)
+  geminiTokensIn     Int      @default(0)
+  geminiTokensOut    Int      @default(0)
+  numberRentalCents  Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([organizationId, dayUtc, campaignId, promptVariantId, areaCode])
+  @@index([organizationId, dayUtc])
+}
+
+// ====================================================================
+// Wave F8 — Per-call scorecard.
+// ====================================================================
+
+model CallScorecard {
+  id                  String   @id @default(cuid())
+  organizationId      String
+  callLogId           String   @unique
+  leadId              String?
+  userId              String?
+  promptVariantId     String?
+  score               Int      @default(0)
+  pacingScore         Int      @default(0)
+  interruptionScore   Int      @default(0)
+  objectionScore      Int      @default(0)
+  confirmationScore   Int      @default(0)
+  followThroughScore  Int      @default(0)
+  critique            String?
+  flaggedForReview    Boolean  @default(false)
+  scoredAt            DateTime @default(now())
+
+  @@index([organizationId, scoredAt])
+  @@index([organizationId, flaggedForReview])
+  @@index([userId, scoredAt])
+}
+
+// ====================================================================
+// Wave F8 — Cohort funnel snapshot.
+// ====================================================================
+
+// ====================================================================
+// Wave O2 — platform-managed campaign templates.
+//
+// Pre-built campaigns (industry + sample script + suggested area-codes)
+// that a tenant can clone into their own DRAFT campaign with one click.
+// Maintained centrally; tenants don't edit these rows.
+// ====================================================================
+
+// ====================================================================
+// Wave O3 — Per-tenant queue concurrency.
+//
+// Default concurrency is set by the tenant's plan tier; per-org rows
+// here override it (e.g. boost a paying enterprise, throttle a noisy
+// trial). Read by the campaign-calls Worker on every job pickup so
+// changes apply within seconds.
+// ====================================================================
+
+model TenantConcurrency {
+  id                String   @id @default(cuid())
+  organizationId    String   @unique
+  // Max concurrent in-flight `processCampaignCalls` jobs for this org.
+  callConcurrency   Int      @default(2)
+  // Max concurrent cold-send dispatches.
+  emailConcurrency  Int      @default(5)
+  // When set, the noisy-neighbor breaker auto-throttled this org. UI
+  // shows it as a warning + lets ops release it manually.
+  throttledUntil    DateTime?
+  throttledReason   String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ====================================================================
+// Wave O3 — Operator unit-economics snapshot.
+//
+// One row per (org, dayUtc). Sums revenue (Stripe metered usage) and
+// cost (Vapi + Gemini + number rental + email send) per org so the
+// platform admin can see gross margin per tenant at a glance.
+// ====================================================================
+
+model TenantMarginSnapshot {
+  id                  String   @id @default(cuid())
+  organizationId     String
+  dayUtc             DateTime
+  // Revenue (cents) — what the tenant owes us for the day.
+  revenueCents       Int      @default(0)
+  // Cost components (cents).
+  vapiCostCents      Int      @default(0)
+  geminiCostCents    Int      @default(0)
+  numberRentalCents  Int      @default(0)
+  emailCostCents     Int      @default(0)
+  // Derived: revenue - sum(costs). Negative means we're losing money.
+  grossMarginCents   Int      @default(0)
+  // Volume context for sorting/UX.
+  callsTotal         Int      @default(0)
+  emailsTotal        Int      @default(0)
+  qualifiedTotal     Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([organizationId, dayUtc])
+  @@index([dayUtc, grossMarginCents])
+  @@index([organizationId, dayUtc])
+}
+
+model CampaignTemplate {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  description     String
+  industry        String?
+  sampleScript    String   // becomes the cloned Campaign.prompt
+  searchKeywords  String[] @default([])
+  searchLocation  String?
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([active])
+}
+
+model CohortFunnelSnapshot {
+  id              String   @id @default(cuid())
+  organizationId  String
+  weekStartUtc    DateTime
+  cohortKey       String
+  industry        String?
+  areaCode        String?
+  hourBucket      Int?
+  promptVariantId String?
+  leadsTotal      Int      @default(0)
+  dialed          Int      @default(0)
+  connected       Int      @default(0)
+  qualified       Int      @default(0)
+  booked          Int      @default(0)
+  won             Int      @default(0)
+  medianTtcSec    Int?
+  createdAt       DateTime @default(now())
+
+  @@unique([organizationId, weekStartUtc, cohortKey])
+  @@index([organizationId, weekStartUtc])
+  @@index([promptVariantId])
 }

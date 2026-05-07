@@ -314,7 +314,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
         organizationId,
         status: { in: ["NEW", "PENDING_RETRY"] },
       },
-      select: { id: true, phone: true },
+      select: { id: true, phone: true, score: true, createdAt: true },
+      // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.
+      orderBy: [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
     });
     const leads = allLeads.filter(
       (l: { id: string; phone: string | null }) => l.phone && !blacklistedSet.has(l.phone)

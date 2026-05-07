@@ -10,6 +10,7 @@ import {
   MdAdd,
   MdBarChart,
 } from "react-icons/md";
+import OnboardingChecklist from "@/components/OnboardingChecklist";
 
 function timeAgo(date: string | Date) {
   const diff = Date.now() - new Date(date).getTime();
@@ -57,6 +58,7 @@ export default async function DashboardPage() {
 
   return (
     <div>
+      <OnboardingChecklist />
       <div className="mt-3 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
         <Widget
           icon={<MdCampaign className="h-7 w-7" />}

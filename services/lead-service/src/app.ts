@@ -1,13 +1,15 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 import leadsRouter from "./routes/leads.js";
 import blacklistRouter from "./routes/blacklist.js";
 import internalRouter from "./routes/internal.js";
 import publicV1Router from "./routes/publicV1.js";
+import leadIntelRouter from "./routes/leadIntel.js";
 
 export function createApp(): Express {
   const app = express();
+  const finishObs = wireObservabilityFront(app, "lead-service");
   app.use(
     cors({
       origin: process.env.TENANT_APP_ORIGIN || "http://localhost:3000",
@@ -25,9 +27,13 @@ export function createApp(): Express {
   );
 
   app.use("/api/leads", leadsRouter);
+  // Wave F1 — pre-call intelligence routes (enrich, intent, intel view).
+  // Mounted on the same /api/leads prefix so :id paths share that base.
+  app.use("/api/leads", leadIntelRouter);
   app.use("/api/blacklist", blacklistRouter);
   app.use("/api/v1", publicV1Router);
   app.use("/internal", internalRouter);
+  finishObs();
   return app;
 }
 
@@ -36,4 +42,5 @@ export {
   blacklistRouter,
   internalRouter as leadInternalRouter,
   publicV1Router,
+  leadIntelRouter,
 };

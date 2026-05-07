@@ -1,0 +1,621 @@
+/**
+ * Call-config tenant routes — Wave F2.
+ *
+ * Backs the AI's mid-call tools:
+ *   /api/call-config/availability       AvailabilityRule CRUD
+ *   /api/call-config/pricing            PricingItem CRUD
+ *   /api/call-config/escalation         EscalationRoute CRUD
+ *   /api/call-config/bookings           CalendarBooking list (read-only)
+ *   /api/call-config/tool-events        CallToolEvent list (read-only,
+ *                                       analytics on what the AI invoked)
+ *
+ * All endpoints scope to req.user.organizationId.
+ */
+
+import express, { type Request, type Response } from "express";
+import crypto from "crypto";
+import { z } from "zod";
+import { prisma } from "@callora/shared";
+import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { validateBody } from "../lib/validate.js";
+import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
+
+const router = express.Router();
+router.use(authenticate);
+
+// Public OAuth callback router — mounted on /api/calendar-oauth (no
+// tenant auth) by app.ts so the browser redirect from Google/Microsoft
+// can land. State is HMAC-signed so we trust the orgId out of it.
+export const calendarOauthRouter = express.Router();
+calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
+  const { code, state, error } = req.query as { code?: string; state?: string; error?: string };
+  if (error) return res.status(400).send(`OAuth error: ${error}`);
+  if (!code || !state) return res.status(400).send("Missing code or state");
+
+  const decoded = verifyOAuthState(state);
+  if (!decoded) return res.status(400).send("Invalid or expired state");
+
+  try {
+    const tokens = await exchangeCodeForTokens(decoded.provider, code);
+    await prisma.calendarConnection.upsert({
+      where: {
+        organizationId_provider_accountEmail: {
+          organizationId: decoded.organizationId,
+          provider: decoded.provider,
+          accountEmail: tokens.email ?? "unknown@unknown",
+        },
+      },
+      create: {
+        organizationId: decoded.organizationId,
+        provider: decoded.provider,
+        accountEmail: tokens.email ?? "unknown@unknown",
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 30) * 1000),
+        scope: tokens.scope,
+        status: "ACTIVE",
+      },
+      update: {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken ?? undefined,
+        tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 30) * 1000),
+        scope: tokens.scope,
+        status: "ACTIVE",
+        errorMessage: null,
+      },
+    });
+    const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
+    res.redirect(`${appUrl}/call-config?calendar=connected`);
+  } catch (err) {
+    res.status(500).send(`OAuth exchange failed: ${(err as Error).message}`);
+  }
+});
+
+// ---------------------------------------------------------------------
+// OAuth state signing (HMAC, 10-min TTL)
+// ---------------------------------------------------------------------
+
+const STATE_SECRET = process.env.NEXTAUTH_SECRET || process.env.PLATFORM_JWT_SECRET || "dev-state-secret";
+function signOAuthState(payload: { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number }): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", STATE_SECRET).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+function verifyOAuthState(token: string): { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number } | null {
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac("sha256", STATE_SECRET).update(body).digest("base64url");
+  if (sig !== expected) return null;
+  try {
+    const decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number };
+    if (Date.now() - decoded.ts > 10 * 60 * 1000) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Availability rules
+// ---------------------------------------------------------------------
+
+const availabilitySchema = z.object({
+  weekday: z.number().int().min(1).max(7),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  slotMinutes: z.number().int().min(5).max(240).optional(),
+  minLeadMinutes: z.number().int().min(0).max(1440).optional(),
+  timezone: z.string().min(1).max(64).optional(),
+  active: z.boolean().optional(),
+});
+
+router.get("/availability", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.availabilityRule.findMany({
+    where: { organizationId },
+    orderBy: [{ weekday: "asc" }, { startTime: "asc" }],
+  });
+  res.json({ items });
+});
+
+router.post(
+  "/availability",
+  validateBody(availabilitySchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const body = req.body as z.infer<typeof availabilitySchema>;
+    const created = await prisma.availabilityRule.create({
+      data: { organizationId, ...body },
+    });
+    res.status(201).json(created);
+  },
+);
+
+router.patch(
+  "/availability/:id",
+  validateBody(availabilitySchema.partial()),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const r = await prisma.availabilityRule.updateMany({
+      where: { id: req.params.id, organizationId },
+      data: req.body,
+    });
+    if (!r.count) return res.status(404).json({ error: "not_found" });
+    res.json({ ok: true });
+  },
+);
+
+router.delete("/availability/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.availabilityRule.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Pricing catalog
+// ---------------------------------------------------------------------
+
+const pricingSchema = z.object({
+  sku: z.string().min(1).max(80),
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000).nullish(),
+  priceCents: z.number().int().min(0).max(10_000_000),
+  currency: z.string().length(3).optional(),
+  tags: z.array(z.string().max(40)).max(20).optional(),
+  active: z.boolean().optional(),
+});
+
+router.get("/pricing", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.pricingItem.findMany({
+    where: { organizationId },
+    orderBy: { sku: "asc" },
+  });
+  res.json({ items });
+});
+
+router.post(
+  "/pricing",
+  validateBody(pricingSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const body = req.body as z.infer<typeof pricingSchema>;
+    try {
+      const created = await prisma.pricingItem.create({
+        data: { organizationId, ...body },
+      });
+      res.status(201).json(created);
+    } catch (err: unknown) {
+      if ((err as { code?: string }).code === "P2002") {
+        return res.status(409).json({ error: "sku_exists" });
+      }
+      throw err;
+    }
+  },
+);
+
+router.patch(
+  "/pricing/:id",
+  validateBody(pricingSchema.partial()),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const r = await prisma.pricingItem.updateMany({
+      where: { id: req.params.id, organizationId },
+      data: req.body,
+    });
+    if (!r.count) return res.status(404).json({ error: "not_found" });
+    res.json({ ok: true });
+  },
+);
+
+router.delete("/pricing/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.pricingItem.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Escalation routes
+// ---------------------------------------------------------------------
+
+const escalationSchema = z.object({
+  phoneE164: z.string().regex(/^\+\d{8,15}$/),
+  label: z.string().max(120).nullish(),
+  weekdays: z.array(z.number().int().min(1).max(7)).max(7).optional(),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/).nullish(),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/).nullish(),
+  timezone: z.string().min(1).max(64).optional(),
+  priority: z.number().int().min(0).max(1000).optional(),
+  active: z.boolean().optional(),
+});
+
+router.get("/escalation", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.escalationRoute.findMany({
+    where: { organizationId },
+    orderBy: { priority: "desc" },
+  });
+  res.json({ items });
+});
+
+router.post(
+  "/escalation",
+  validateBody(escalationSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const body = req.body as z.infer<typeof escalationSchema>;
+    const created = await prisma.escalationRoute.create({
+      data: { organizationId, ...body },
+    });
+    res.status(201).json(created);
+  },
+);
+
+router.patch(
+  "/escalation/:id",
+  validateBody(escalationSchema.partial()),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const r = await prisma.escalationRoute.updateMany({
+      where: { id: req.params.id, organizationId },
+      data: req.body,
+    });
+    if (!r.count) return res.status(404).json({ error: "not_found" });
+    res.json({ ok: true });
+  },
+);
+
+router.delete("/escalation/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.escalationRoute.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Read-only views
+// ---------------------------------------------------------------------
+
+router.get("/bookings", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.calendarBooking.findMany({
+    where: { organizationId },
+    orderBy: { startAt: "desc" },
+    take: 200,
+  });
+  res.json({ items });
+});
+
+router.get("/tool-events", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const tool = (req.query.tool as string | undefined) || undefined;
+  const items = await prisma.callToolEvent.findMany({
+    where: { organizationId, ...(tool ? { toolName: tool } : {}) },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  res.json({ items });
+});
+
+// ---------------------------------------------------------------------
+// Wave F3 — Prompt A/B variants
+// ---------------------------------------------------------------------
+
+const promptVariantSchema = z.object({
+  name: z.string().min(1).max(120),
+  body: z.string().min(20).max(20_000),
+  industry: z.string().max(80).nullish(),
+  persona: z.string().max(80).nullish(),
+  status: z.enum(["DRAFT", "ACTIVE", "PAUSED", "WINNER", "LOSER", "ARCHIVED"]).optional(),
+  weight: z.number().int().min(0).max(100).optional(),
+});
+
+router.get("/prompts", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.promptVariant.findMany({
+    where: { organizationId },
+    orderBy: [{ industry: "asc" }, { persona: "asc" }, { createdAt: "desc" }],
+  });
+  res.json({ items });
+});
+
+router.post("/prompts", validateBody(promptVariantSchema), async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const body = req.body as z.infer<typeof promptVariantSchema>;
+  const created = await prisma.promptVariant.create({
+    data: {
+      organizationId,
+      name: body.name,
+      body: body.body,
+      industry: body.industry?.toLowerCase().trim() || null,
+      persona: body.persona?.toLowerCase().trim() || null,
+      status: body.status ?? "DRAFT",
+      weight: body.weight ?? 0,
+    },
+  });
+  res.status(201).json(created);
+});
+
+router.patch("/prompts/:id", validateBody(promptVariantSchema.partial()), async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.promptVariant.updateMany({
+    where: { id: req.params.id, organizationId },
+    data: req.body,
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.json({ ok: true });
+});
+
+router.delete("/prompts/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.promptVariant.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// Wave F7 — Shadow runs.
+const shadowSchema = z.object({
+  variantId: z.string(),
+  daysBack: z.number().int().min(1).max(60).optional(),
+  filterIndustry: z.string().nullish(),
+  filterPersona: z.string().nullish(),
+  sampleSize: z.number().int().min(1).max(100).optional(),
+});
+
+router.get("/shadow-runs", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.promptShadowRun.findMany({
+    where: { organizationId },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+  res.json({ items });
+});
+
+router.post("/shadow-runs", validateBody(shadowSchema), async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const body = req.body as z.infer<typeof shadowSchema>;
+  const variant = await prisma.promptVariant.findFirst({
+    where: { id: body.variantId, organizationId },
+  });
+  if (!variant) return res.status(404).json({ error: "variant_not_found" });
+  const run = await prisma.promptShadowRun.create({
+    data: {
+      organizationId,
+      variantId: variant.id,
+      daysBack: body.daysBack ?? 7,
+      filterIndustry: body.filterIndustry ?? null,
+      filterPersona: body.filterPersona ?? null,
+      sampleSize: body.sampleSize ?? 20,
+    },
+  });
+  // Fire-and-forget; tenant polls.
+  const { runShadow } = await import("../services/promptShadow.js");
+  runShadow(run.id).catch(() => {});
+  res.status(202).json({ id: run.id });
+});
+
+router.get("/shadow-runs/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const run = await prisma.promptShadowRun.findFirst({
+    where: { id: req.params.id, organizationId },
+    include: { results: { orderBy: { createdAt: "desc" }, take: 50 } },
+  });
+  if (!run) return res.status(404).json({ error: "not_found" });
+  res.json({ run });
+});
+
+router.get("/prompts/:id/trials", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const variant = await prisma.promptVariant.findFirst({
+    where: { id: req.params.id, organizationId },
+    select: { id: true },
+  });
+  if (!variant) return res.status(404).json({ error: "not_found" });
+  const items = await prisma.promptTrial.findMany({
+    where: { variantId: variant.id },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  res.json({ items });
+});
+
+// ---------------------------------------------------------------------
+// Wave F3 — Calendar provider connections
+// ---------------------------------------------------------------------
+
+router.get("/calendar/connections", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.calendarConnection.findMany({
+    where: { organizationId },
+    select: {
+      id: true, provider: true, accountEmail: true, calendarId: true,
+      status: true, lastSyncedAt: true, errorMessage: true, createdAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  res.json({ items });
+});
+
+const connectStartSchema = z.object({
+  provider: z.enum(["GOOGLE", "OUTLOOK"]),
+});
+
+router.post("/calendar/connect", validateBody(connectStartSchema), async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const { provider } = req.body as z.infer<typeof connectStartSchema>;
+  const state = signOAuthState({ organizationId, provider, ts: Date.now() });
+  const start = await buildAuthorizeUrl(provider, state);
+  res.json({ authorizeUrl: start.url });
+});
+
+router.delete("/calendar/connections/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.calendarConnection.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Wave F4 — Local-presence numbers
+// ---------------------------------------------------------------------
+
+const localPresenceSchema = z.object({
+  vapiPhoneNumberId: z.string().min(1).max(120),
+  e164: z.string().regex(/^\+\d{8,15}$/),
+  areaCode: z.string().regex(/^\d{3}$/),
+  state: z.string().length(2).nullish(),
+  status: z.enum(["ACTIVE", "PAUSED", "RELEASED"]).optional(),
+  monthlyCostCents: z.number().int().min(0).max(100_000).optional(),
+});
+
+router.get("/local-presence", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const items = await prisma.localPresenceNumber.findMany({
+    where: { organizationId },
+    orderBy: [{ areaCode: "asc" }, { e164: "asc" }],
+  });
+  res.json({ items });
+});
+
+router.post(
+  "/local-presence",
+  validateBody(localPresenceSchema),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const body = req.body as z.infer<typeof localPresenceSchema>;
+    try {
+      const created = await prisma.localPresenceNumber.create({
+        data: { organizationId, ...body },
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      if ((err as { code?: string }).code === "P2002") {
+        return res.status(409).json({ error: "vapi_phone_number_id_already_attached" });
+      }
+      throw err;
+    }
+  },
+);
+
+router.patch(
+  "/local-presence/:id",
+  validateBody(localPresenceSchema.partial()),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const r = await prisma.localPresenceNumber.updateMany({
+      where: { id: req.params.id, organizationId },
+      data: req.body,
+    });
+    if (!r.count) return res.status(404).json({ error: "not_found" });
+    res.json({ ok: true });
+  },
+);
+
+router.delete("/local-presence/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.localPresenceNumber.deleteMany({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Wave F4 — Transcript RAG search
+// ---------------------------------------------------------------------
+
+router.get("/transcript-search", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const q = (req.query.q as string | undefined)?.trim();
+  const outcome = (req.query.outcome as string | undefined)?.toUpperCase();
+  const topK = Math.max(1, Math.min(Number(req.query.k ?? 10), 20));
+  if (!q) return res.json({ hits: [] });
+  const { findSimilarChunks } = await import("../services/transcriptRag.js");
+  const validOutcomes = ["WON", "LOST", "OPEN", "UNKNOWN"];
+  const hits = await findSimilarChunks({
+    organizationId,
+    query: q,
+    outcome: validOutcomes.includes(outcome ?? "") ? (outcome as "WON" | "LOST" | "OPEN" | "UNKNOWN") : null,
+    topK,
+  });
+  res.json({ hits });
+});
+
+// Wave F6 — Real-time signals + number reputation read views.
+router.get("/signals", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const kind = (req.query.kind as string | undefined) || undefined;
+  const callLogId = (req.query.callLogId as string | undefined) || undefined;
+  const items = await prisma.callSignal.findMany({
+    where: {
+      organizationId,
+      ...(kind ? { kind: kind as never } : {}),
+      ...(callLogId ? { callLogId } : {}),
+    },
+    orderBy: { occurredAt: "desc" },
+    take: 200,
+  });
+  res.json({ items });
+});
+
+router.get("/local-presence/:id/reputation", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const num = await prisma.localPresenceNumber.findFirst({
+    where: { id: req.params.id, organizationId },
+  });
+  if (!num) return res.status(404).json({ error: "not_found" });
+  const checks = await prisma.numberReputationCheck.findMany({
+    where: { numberId: num.id },
+    orderBy: { checkedAt: "desc" },
+    take: 30,
+  });
+  res.json({ number: num, checks });
+});
+
+router.post("/local-presence/:id/quarantine", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.localPresenceNumber.updateMany({
+    where: { id: req.params.id, organizationId },
+    data: { status: "PAUSED", quarantinedAt: new Date(), quarantineReason: "manual" },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.json({ ok: true });
+});
+
+router.post("/local-presence/:id/release-quarantine", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const r = await prisma.localPresenceNumber.updateMany({
+    where: { id: req.params.id, organizationId },
+    data: { status: "ACTIVE", quarantinedAt: null, quarantineReason: null },
+  });
+  if (!r.count) return res.status(404).json({ error: "not_found" });
+  res.json({ ok: true });
+});
+
+router.post("/transcript-search/reindex/:callLogId", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const callLogId = req.params.callLogId;
+  const call = await prisma.callLog.findFirst({
+    where: { id: callLogId, lead: { organizationId } },
+    select: { id: true },
+  });
+  if (!call) return res.status(404).json({ error: "not_found" });
+  const { indexCallTranscript } = await import("../services/transcriptRag.js");
+  const r = await indexCallTranscript(callLogId);
+  res.json(r);
+});
+
+export default router;

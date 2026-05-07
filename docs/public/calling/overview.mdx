@@ -1,0 +1,40 @@
+---
+title: "Cold calling overview"
+description: "How the AI dial loop works."
+---
+
+## The pipeline
+
+1. **Discovery (AI campaign only)** — Google Places query against your
+   keywords + location.
+2. **Pre-call enrichment (F1)** — website scrape + Gemini scoring +
+   best-time-to-call prediction per lead.
+3. **Lead ordering** — campaign launcher sorts `score DESC NULLS LAST`
+   so warm leads dial first.
+4. **Dial-time prompt resolution (F3)** — picks a `PromptVariant` for
+   the lead's `(industry, persona)`. Falls back to your org default
+   prompt.
+5. **Number resolution (F4)** — local-presence number matching the
+   lead's area code → primary number → trial pool.
+6. **Vapi call** — places the dial with your assistant config + 7
+   server-tools registered (calendar, pricing, email, escalate,
+   log_fact, find_similar_calls, book_meeting).
+7. **Live signals (F6)** — Vapi streams transcript turns; we pattern-
+   match for hard-stop / objection / sentiment / competitor mentions
+   and end the call + add to DNC if a hard-stop fires.
+8. **End-of-call** — transcript + cost stamped on `CallLog`,
+   transcript indexed for RAG, prompt outcome attributed to the
+   variant, GHL note pushed if connected.
+9. **Post-call worker** — Gemini qualification → `Lead.status` flip →
+   qualified-lead email if score ≥ threshold.
+
+## Failure modes
+
+- **Quota exhaustion** → campaign pauses; resume after upgrading or
+  next billing period.
+- **Spend cap hit** → calling-service refuses with 451; the campaign
+  worker pauses the campaign.
+- **TCPA call window** → call deferred to the prospect's local
+  9am-9pm window; re-queued.
+- **Hard-stop signal** → call ends mid-flight; lead flipped to
+  DO_NOT_CALL; phone added to platform DNC.

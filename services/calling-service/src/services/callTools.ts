@@ -1,0 +1,771 @@
+/**
+ * Vapi tool-call handlers — Wave F2.
+ *
+ * Vapi assistants can call functions during a live call (server-tool
+ * pattern: Vapi POSTs each invocation to a configured server URL and uses
+ * the JSON response as the tool result the LLM sees).
+ *
+ * Tools shipped in Wave F2:
+ *   check_calendar_availability(date) → list of bookable {start,end} slots
+ *   book_meeting(startIso, name, email?, notes?) → confirmation + writes
+ *       a CalendarBooking + CRM Task + Deal in PROSPECT
+ *   lookup_pricing(query) → matching PricingItems (sku/name/tags fuzzy)
+ *   send_followup_email(template, recipientEmail) → triggers
+ *       notification-service to send a templated email to the prospect
+ *   escalate_to_human(reason) → returns the best EscalationRoute number;
+ *       Vapi handles the actual warm-transfer
+ *   log_fact(field, value) → records prospect-supplied data on the Lead
+ *
+ * Each handler is org-scoped; we resolve `organizationId` from the
+ * vapiCallId → CallLog → Lead.organizationId chain. If we can't resolve
+ * the org we refuse the tool call (defensive).
+ *
+ * Every invocation logs to CallToolEvent for analytics + debugging.
+ */
+
+import { prisma, logger } from "@callora/shared";
+import { attributePromptOutcome } from "./promptResolver.js";
+import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
+import { findSimilarChunks } from "./transcriptRag.js";
+
+const NOTIF_URL =
+  process.env.NOTIFICATION_SERVICE_URL || "http://notification-service:4008";
+
+// ---------------------------------------------------------------------
+// Org resolution from vapiCallId
+// ---------------------------------------------------------------------
+
+interface ToolContext {
+  vapiCallId: string;
+  organizationId: string;
+  callLogId: string;
+  leadId: string | null;
+  leadPhone: string | null;
+  leadEmail: string | null;
+}
+
+async function resolveContext(vapiCallId: string): Promise<ToolContext | null> {
+  const call = await prisma.callLog.findUnique({
+    where: { vapiCallId },
+    include: {
+      lead: {
+        select: {
+          id: true,
+          phone: true,
+          organizationId: true,
+          contact: { select: { email: true } },
+        },
+      },
+    },
+  });
+  if (!call?.lead) return null;
+  return {
+    vapiCallId,
+    organizationId: call.lead.organizationId,
+    callLogId: call.id,
+    leadId: call.lead.id,
+    leadPhone: call.lead.phone,
+    leadEmail: call.lead.contact?.email ?? null,
+  };
+}
+
+async function logEvent(
+  ctx: ToolContext | null,
+  toolName: string,
+  argsJson: unknown,
+  resultJson: unknown,
+  durationMs: number,
+  errorMessage?: string,
+): Promise<void> {
+  try {
+    await prisma.callToolEvent.create({
+      data: {
+        organizationId: ctx?.organizationId ?? "unknown",
+        callLogId: ctx?.callLogId ?? null,
+        vapiCallId: ctx?.vapiCallId ?? null,
+        toolName,
+        argsJson: argsJson as never,
+        resultJson: resultJson as never,
+        errorMessage: errorMessage ?? null,
+        durationMs,
+      },
+    });
+  } catch (err) {
+    logger.warn(
+      { err: (err as Error).message, toolName },
+      "[callTools] event log write failed",
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// Calendar tools
+// ---------------------------------------------------------------------
+
+interface AvailabilityArgs {
+  date?: string; // YYYY-MM-DD; if omitted, "next 5 business days"
+}
+
+function parseHm(hhmm: string): { h: number; m: number } {
+  const [h, m] = hhmm.split(":").map(Number);
+  return { h: h || 0, m: m || 0 };
+}
+
+function* generateSlots(args: {
+  date: Date;
+  rule: { startTime: string; endTime: string; slotMinutes: number; timezone: string; minLeadMinutes: number };
+  now: Date;
+}): Generator<{ start: Date; end: Date }> {
+  // Anchor "date" to midnight in the rule's timezone. We do this with a
+  // best-effort approximation by treating the date string as a UTC date and
+  // applying a static offset string isn't reliable across DST. So we just
+  // emit slots in UTC starting at the rule's hour offset and let the org
+  // accept the small DST drift; precise calendaring lands when we plug in
+  // a real provider (Wave F2.1).
+  const start = parseHm(args.rule.startTime);
+  const end = parseHm(args.rule.endTime);
+  const day0 = new Date(Date.UTC(
+    args.date.getUTCFullYear(),
+    args.date.getUTCMonth(),
+    args.date.getUTCDate(),
+    start.h,
+    start.m,
+  ));
+  const dayEnd = new Date(Date.UTC(
+    args.date.getUTCFullYear(),
+    args.date.getUTCMonth(),
+    args.date.getUTCDate(),
+    end.h,
+    end.m,
+  ));
+  const minBookable = new Date(args.now.getTime() + args.rule.minLeadMinutes * 60_000);
+
+  let cur = day0;
+  while (cur < dayEnd) {
+    const next = new Date(cur.getTime() + args.rule.slotMinutes * 60_000);
+    if (next > dayEnd) break;
+    if (cur >= minBookable) yield { start: new Date(cur), end: new Date(next) };
+    cur = next;
+  }
+}
+
+async function bookedRangesForDay(orgId: string, day: Date): Promise<Array<{ start: Date; end: Date }>> {
+  const dayStart = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 0, 0));
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const rows = await prisma.calendarBooking.findMany({
+    where: {
+      organizationId: orgId,
+      status: "CONFIRMED",
+      startAt: { lt: dayEnd },
+      endAt: { gt: dayStart },
+    },
+    select: { startAt: true, endAt: true },
+  });
+  const internal = rows.map((r) => ({ start: r.startAt, end: r.endAt }));
+
+  // Wave F3 — pull busy times from the connected external calendar so
+  // the AI never offers a slot the rep already has booked elsewhere.
+  let external: Array<{ start: Date; end: Date }> = [];
+  try {
+    external = await listBusyForOrg(orgId, dayStart, dayEnd);
+  } catch (err) {
+    logger.warn(
+      { err: (err as Error).message },
+      "[callTools] external busy fetch failed; falling back to internal-only",
+    );
+  }
+  return internal.concat(external);
+}
+
+function overlaps(a: { start: Date; end: Date }, b: { start: Date; end: Date }): boolean {
+  return a.start < b.end && b.start < a.end;
+}
+
+export async function handleCheckAvailability(
+  vapiCallId: string,
+  args: AvailabilityArgs,
+): Promise<{ slots: Array<{ start: string; end: string }>; explanation: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { slots: [], explanation: "Unable to look up calendar." };
+
+  const dayInputs: Date[] = [];
+  if (args.date) {
+    const d = new Date(`${args.date}T00:00:00.000Z`);
+    if (!isNaN(d.getTime())) dayInputs.push(d);
+  }
+  if (!dayInputs.length) {
+    // Default — next 5 days from now.
+    const base = new Date();
+    for (let i = 0; i < 5; i++) {
+      dayInputs.push(new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + i)));
+    }
+  }
+
+  const rules = await prisma.availabilityRule.findMany({
+    where: { organizationId: ctx.organizationId, active: true },
+  });
+  if (!rules.length) {
+    const out = { slots: [], explanation: "No availability is configured for this account yet." };
+    await logEvent(ctx, "check_calendar_availability", args, out, Date.now() - t0);
+    return out;
+  }
+
+  const now = new Date();
+  const out: Array<{ start: string; end: string }> = [];
+  for (const day of dayInputs) {
+    const isoDow = ((day.getUTCDay() + 6) % 7) + 1; // Mon=1..Sun=7
+    const dayRules = rules.filter((r) => r.weekday === isoDow);
+    if (!dayRules.length) continue;
+    const booked = await bookedRangesForDay(ctx.organizationId, day);
+    for (const rule of dayRules) {
+      for (const slot of generateSlots({ date: day, rule, now })) {
+        if (booked.some((b) => overlaps(slot, b))) continue;
+        out.push({ start: slot.start.toISOString(), end: slot.end.toISOString() });
+        if (out.length >= 8) break;
+      }
+      if (out.length >= 8) break;
+    }
+    if (out.length >= 8) break;
+  }
+
+  const result = {
+    slots: out,
+    explanation: out.length
+      ? `Here are the next ${out.length} open slots.`
+      : "No open slots in the requested window.",
+  };
+  await logEvent(ctx, "check_calendar_availability", args, result, Date.now() - t0);
+  return result;
+}
+
+interface BookMeetingArgs {
+  startIso: string;
+  name?: string;
+  email?: string;
+  notes?: string;
+}
+
+export async function handleBookMeeting(
+  vapiCallId: string,
+  args: BookMeetingArgs,
+): Promise<{ ok: boolean; bookingId?: string; message: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { ok: false, message: "Unable to book — call context missing." };
+
+  const start = new Date(args.startIso);
+  if (isNaN(start.getTime())) {
+    const out = { ok: false, message: "Invalid start time." };
+    await logEvent(ctx, "book_meeting", args, out, Date.now() - t0);
+    return out;
+  }
+
+  // Verify the slot is still open.
+  const rules = await prisma.availabilityRule.findMany({
+    where: { organizationId: ctx.organizationId, active: true },
+  });
+  const isoDow = ((start.getUTCDay() + 6) % 7) + 1;
+  const slotMinutes = rules.find((r) => r.weekday === isoDow)?.slotMinutes ?? 30;
+  const end = new Date(start.getTime() + slotMinutes * 60_000);
+
+  const conflict = await prisma.calendarBooking.findFirst({
+    where: {
+      organizationId: ctx.organizationId,
+      status: "CONFIRMED",
+      startAt: { lt: end },
+      endAt: { gt: start },
+    },
+  });
+  if (conflict) {
+    const out = { ok: false, message: "That slot was just taken — try another." };
+    await logEvent(ctx, "book_meeting", args, out, Date.now() - t0);
+    return out;
+  }
+
+  // Create the Task + Deal so the rep sees the booking in their normal CRM.
+  let taskId: string | null = null;
+  let dealId: string | null = null;
+  let contactId: string | null = null;
+  try {
+    if (ctx.leadId) {
+      const lead = await prisma.lead.findUnique({
+        where: { id: ctx.leadId },
+        select: { businessName: true, contactId: true },
+      });
+      contactId = lead?.contactId ?? null;
+      const task = await prisma.task.create({
+        data: {
+          organizationId: ctx.organizationId,
+          title: `Call booked: ${lead?.businessName ?? "prospect"}`,
+          description: args.notes || `Booked mid-call by AI on ${new Date().toISOString()}`,
+          dueDate: start,
+          leadId: ctx.leadId,
+          contactId,
+        },
+      });
+      taskId = task.id;
+      if (contactId) {
+        const deal = await prisma.deal.create({
+          data: {
+            organizationId: ctx.organizationId,
+            title: `AI booked — ${lead?.businessName ?? "prospect"}`,
+            stage: "QUALIFIED",
+            contactId,
+            notes: `Booked at ${start.toISOString()} by AI cold call.\n${args.notes ?? ""}`,
+          },
+        });
+        dealId = deal.id;
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "[callTools] book_meeting CRM create failed");
+  }
+
+  const booking = await prisma.calendarBooking.create({
+    data: {
+      organizationId: ctx.organizationId,
+      leadId: ctx.leadId,
+      contactId,
+      taskId,
+      dealId,
+      callLogId: ctx.callLogId,
+      bookedByCallId: ctx.vapiCallId,
+      startAt: start,
+      endAt: end,
+      notes: args.notes,
+    },
+  });
+
+  // Wave G1 — push the booking into the org's GHL calendar (if connected).
+  // Fire-and-forget; crm-service skips when no GhlConnection or no
+  // defaultCalendarId is set.
+  const CRM_URL = process.env.CRM_SERVICE_URL || "http://crm-service:4005";
+  fetch(`${CRM_URL}/internal/ghl/push/booking`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ organizationId: ctx.organizationId, bookingId: booking.id }),
+  }).catch((err) => logger.warn({ err: (err as Error).message }, "[ghl push] booking failed"));
+
+  // Wave F3 — push the booking into the org's connected provider
+  // (Google Calendar / Outlook). Best-effort; failure does NOT roll back
+  // the local CalendarBooking — the booking row carries syncError so the
+  // org can retry from the UI.
+  try {
+    await syncBookingToProvider({
+      organizationId: ctx.organizationId,
+      bookingId: booking.id,
+      startAt: start,
+      endAt: end,
+      summary: `Meeting — ${args.name ?? "prospect"}`,
+      description: args.notes,
+      attendeeEmail: args.email ?? ctx.leadEmail ?? null,
+    });
+  } catch (err) {
+    logger.warn(
+      { err: (err as Error).message },
+      "[callTools] book_meeting external sync failed",
+    );
+  }
+
+  // Wave F3 — booking is the highest-value outcome; attribute it to the
+  // prompt variant immediately rather than waiting for end-of-call.
+  try {
+    await attributePromptOutcome({
+      vapiCallId: ctx.vapiCallId,
+      status: "COMPLETED",
+      qualified: true,
+      booked: true,
+    });
+  } catch {
+    /* attribution failure is non-fatal */
+  }
+
+  const result = {
+    ok: true,
+    bookingId: booking.id,
+    message: `Booked for ${start.toISOString()}. A confirmation will be emailed shortly.`,
+  };
+  await logEvent(ctx, "book_meeting", args, result, Date.now() - t0);
+  return result;
+}
+
+// ---------------------------------------------------------------------
+// Pricing tool
+// ---------------------------------------------------------------------
+
+interface LookupPricingArgs {
+  query?: string;
+  sku?: string;
+}
+
+function fuzzyMatchScore(needle: string, item: { sku: string; name: string; tags: string[] }): number {
+  const n = needle.toLowerCase();
+  let score = 0;
+  if (item.sku.toLowerCase().includes(n)) score += 50;
+  if (item.name.toLowerCase().includes(n)) score += 30;
+  for (const t of item.tags) if (t.toLowerCase().includes(n)) score += 15;
+  return score;
+}
+
+export async function handleLookupPricing(
+  vapiCallId: string,
+  args: LookupPricingArgs,
+): Promise<{ items: Array<{ sku: string; name: string; price: string; description?: string }>; explanation: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { items: [], explanation: "Pricing not available." };
+
+  const all = await prisma.pricingItem.findMany({
+    where: { organizationId: ctx.organizationId, active: true },
+  });
+
+  let matches = all;
+  if (args.sku) {
+    matches = all.filter((i) => i.sku.toLowerCase() === args.sku!.toLowerCase());
+  } else if (args.query) {
+    const q = args.query.toLowerCase().trim();
+    matches = all
+      .map((i) => ({ i, s: fuzzyMatchScore(q, i) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.i)
+      .slice(0, 5);
+  }
+
+  const items = matches.map((m) => ({
+    sku: m.sku,
+    name: m.name,
+    description: m.description ?? undefined,
+    price: `${(m.priceCents / 100).toFixed(2)} ${m.currency}`,
+  }));
+  const result = {
+    items,
+    explanation: items.length ? "Here is the pricing." : "I don't have a published price for that — I'll have a rep follow up.",
+  };
+  await logEvent(ctx, "lookup_pricing", args, result, Date.now() - t0);
+  return result;
+}
+
+// ---------------------------------------------------------------------
+// Mid-call follow-up email
+// ---------------------------------------------------------------------
+
+interface SendFollowupArgs {
+  template: string;     // e.g. "qualified_lead", "pricing_followup"
+  recipientEmail?: string;
+  data?: Record<string, unknown>;
+}
+
+export async function handleSendFollowup(
+  vapiCallId: string,
+  args: SendFollowupArgs,
+): Promise<{ ok: boolean; message: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { ok: false, message: "Unable to send — context missing." };
+
+  const to = (args.recipientEmail || ctx.leadEmail || "").trim().toLowerCase();
+  if (!to) {
+    const out = { ok: false, message: "No email on file for this prospect." };
+    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
+    return out;
+  }
+
+  try {
+    const res = await fetch(`${NOTIF_URL}/internal/send-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        template: args.template,
+        to,
+        data: { ...(args.data ?? {}), organizationId: ctx.organizationId, leadId: ctx.leadId },
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      const out = { ok: false, message: `Send failed (${res.status}): ${body.slice(0, 100)}` };
+      await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0, body);
+      return out;
+    }
+    const out = { ok: true, message: `Email sent to ${to}.` };
+    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
+    return out;
+  } catch (err) {
+    const out = { ok: false, message: (err as Error).message };
+    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0, (err as Error).message);
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Escalate to human (warm-transfer)
+// ---------------------------------------------------------------------
+
+interface EscalateArgs {
+  reason?: string;
+}
+
+function withinSchedule(route: { weekdays: number[]; startTime: string | null; endTime: string | null; timezone: string }): boolean {
+  if (!route.weekdays || route.weekdays.length === 0) return true;
+  if (!route.startTime || !route.endTime) return true;
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: route.timezone,
+      weekday: "short",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const dowMap: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+    const dow = dowMap[fmt.find((p) => p.type === "weekday")?.value ?? "Mon"] ?? 1;
+    const hour = parseInt(fmt.find((p) => p.type === "hour")?.value ?? "0", 10);
+    if (!route.weekdays.includes(dow)) return false;
+    const startH = parseInt(route.startTime.split(":")[0], 10);
+    const endH = parseInt(route.endTime.split(":")[0], 10);
+    return hour >= startH && hour < endH;
+  } catch {
+    return true;
+  }
+}
+
+export async function handleEscalate(
+  vapiCallId: string,
+  args: EscalateArgs,
+): Promise<{ ok: boolean; transferTo?: string; message: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { ok: false, message: "Escalation unavailable." };
+
+  const routes = await prisma.escalationRoute.findMany({
+    where: { organizationId: ctx.organizationId, active: true },
+    orderBy: { priority: "desc" },
+  });
+  const eligible = routes.find((r) => withinSchedule(r));
+  if (!eligible) {
+    const out = { ok: false, message: "No human is currently available — I'll have a rep call you back." };
+    await logEvent(ctx, "escalate_to_human", args, out, Date.now() - t0);
+    return out;
+  }
+  const out = {
+    ok: true,
+    transferTo: eligible.phoneE164,
+    message: `Transferring you now to ${eligible.label ?? "our team"}.`,
+  };
+  await logEvent(ctx, "escalate_to_human", args, out, Date.now() - t0);
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Log fact (prospect-supplied data captured into Lead)
+// ---------------------------------------------------------------------
+
+interface LogFactArgs {
+  field: "email" | "decision_maker" | "budget" | "timeline" | "objection" | "note";
+  value: string;
+}
+
+export async function handleLogFact(
+  vapiCallId: string,
+  args: LogFactArgs,
+): Promise<{ ok: boolean; message: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx || !ctx.leadId) return { ok: false, message: "Unable to record." };
+
+  try {
+    if (args.field === "email") {
+      const email = args.value.trim().toLowerCase();
+      const lead = await prisma.lead.findUnique({
+        where: { id: ctx.leadId },
+        select: { contactId: true, businessName: true },
+      });
+      if (lead?.contactId) {
+        await prisma.contact.update({
+          where: { id: lead.contactId },
+          data: { email },
+        });
+      }
+    } else {
+      // Generic facts go into a Note attached to the Lead.
+      await prisma.note.create({
+        data: {
+          organizationId: ctx.organizationId,
+          leadId: ctx.leadId,
+          type: "CALL",
+          content: `[mid-call] ${args.field}: ${args.value}`,
+          authorId: "system",
+        },
+      });
+    }
+    const out = { ok: true, message: "Got it." };
+    await logEvent(ctx, "log_fact", args, out, Date.now() - t0);
+    return out;
+  } catch (err) {
+    const out = { ok: false, message: (err as Error).message };
+    await logEvent(ctx, "log_fact", args, out, Date.now() - t0, (err as Error).message);
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Wave F4 — RAG-backed playbook lookup ("how do my best reps handle X")
+// ---------------------------------------------------------------------
+
+interface FindSimilarCallsArgs {
+  query: string;
+  outcome?: "WON" | "LOST" | "OPEN" | "UNKNOWN";
+  topK?: number;
+}
+
+export async function handleFindSimilarCalls(
+  vapiCallId: string,
+  args: FindSimilarCallsArgs,
+): Promise<{ snippets: Array<{ outcome: string; content: string; distance: number }>; explanation: string }> {
+  const t0 = Date.now();
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx) return { snippets: [], explanation: "Search unavailable." };
+  if (!args.query?.trim()) {
+    const out = { snippets: [], explanation: "Empty query." };
+    await logEvent(ctx, "find_similar_calls", args, out, Date.now() - t0);
+    return out;
+  }
+
+  const hits = await findSimilarChunks({
+    organizationId: ctx.organizationId,
+    query: args.query,
+    outcome: args.outcome ?? "WON",
+    topK: args.topK ?? 3,
+  });
+  const snippets = hits.map((h) => ({
+    outcome: h.outcome,
+    content: h.content.slice(0, 400),
+    distance: Number(h.distance.toFixed(3)),
+  }));
+  const result = {
+    snippets,
+    explanation: snippets.length
+      ? `Found ${snippets.length} matching past calls.`
+      : "No similar past calls found.",
+  };
+  await logEvent(ctx, "find_similar_calls", args, result, Date.now() - t0);
+  return result;
+}
+
+// ---------------------------------------------------------------------
+// Tool definitions for Vapi (sent at call create time)
+// ---------------------------------------------------------------------
+
+export const VAPI_TOOLS = [
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "check_calendar_availability",
+      description: "Returns open meeting slots the prospect can book. Optionally pass a target date (YYYY-MM-DD).",
+      parameters: {
+        type: "object",
+        properties: {
+          date: { type: "string", description: "Optional YYYY-MM-DD. Defaults to next 5 business days." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "book_meeting",
+      description: "Book a meeting at the given start time. Use after the prospect agrees to a slot returned by check_calendar_availability.",
+      parameters: {
+        type: "object",
+        required: ["startIso"],
+        properties: {
+          startIso: { type: "string", description: "ISO-8601 start time, must come from check_calendar_availability output." },
+          name: { type: "string", description: "Prospect's name if collected." },
+          email: { type: "string", description: "Prospect's email for the calendar invite." },
+          notes: { type: "string", description: "Short note about what was discussed." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "lookup_pricing",
+      description: "Look up real pricing from the catalog. Use whenever the prospect asks how much something costs. Never guess prices.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Free-text query like 'starter plan' or 'annual'." },
+          sku: { type: "string", description: "Exact SKU if known." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "send_followup_email",
+      description: "Send the prospect a templated follow-up email mid-call (e.g. when they ask 'send me info').",
+      parameters: {
+        type: "object",
+        required: ["template"],
+        properties: {
+          template: { type: "string", description: "Template key (e.g. 'qualified_lead', 'pricing_followup')." },
+          recipientEmail: { type: "string", description: "Override recipient — defaults to the lead's contact email." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "escalate_to_human",
+      description: "Warm-transfer the call to an available human rep. Only invoke when the prospect explicitly asks for a person OR is high-intent + asking complex questions you cannot answer.",
+      parameters: {
+        type: "object",
+        properties: {
+          reason: { type: "string", description: "Short reason for escalation." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "find_similar_calls",
+      description: "Search past call transcripts for how a similar situation was handled. Use when the prospect raises an unusual objection or asks a question you don't have a scripted answer for. Returns short snippets — paraphrase, never quote verbatim.",
+      parameters: {
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string", description: "Free-text — the objection or question to look up." },
+          outcome: { type: "string", enum: ["WON", "LOST", "OPEN", "UNKNOWN"], description: "Defaults to WON (how successful calls handled this)." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: "log_fact",
+      description: "Record a fact you learned about the prospect (decision maker, budget, timeline, objection, email).",
+      parameters: {
+        type: "object",
+        required: ["field", "value"],
+        properties: {
+          field: {
+            type: "string",
+            enum: ["email", "decision_maker", "budget", "timeline", "objection", "note"],
+          },
+          value: { type: "string" },
+        },
+      },
+    },
+  },
+] as const;

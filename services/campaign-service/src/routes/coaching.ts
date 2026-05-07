@@ -1,0 +1,81 @@
+/**
+ * Wave F5 — Coaching digest tenant routes.
+ *
+ *   GET  /api/coaching/digests           list recent digests for the org
+ *   GET  /api/coaching/digests/:id       full digest + insights
+ *   POST /api/coaching/generate          on-demand regen for current week
+ *                                        (admin/manager — for previewing
+ *                                        before the Monday cron fires)
+ *
+ * Per-user filtering: a non-admin user only sees their own digests + the
+ * org-wide one; admins see everyone's.
+ */
+
+import express, { type Request, type Response } from "express";
+import { z } from "zod";
+import { prisma } from "@callora/shared";
+import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { generateDigest } from "../services/coachingAnalyzer.js";
+
+const router = express.Router();
+router.use(authenticate);
+
+router.get("/digests", async (req: Request, res: Response) => {
+  const { organizationId, id: userId, role } = (req as AuthRequest).user!;
+  const where = role === "ADMIN"
+    ? { organizationId }
+    : { organizationId, OR: [{ userId }, { userId: null }] };
+  const items = await prisma.coachingDigest.findMany({
+    where,
+    select: {
+      id: true, userId: true, weekStartUtc: true, status: true,
+      callsTotal: true, callsConnected: true, callsQualified: true, callsBooked: true,
+      orgQualifiedRate: true, topQuartileRate: true,
+      headline: true, generatedAt: true, emailedAt: true,
+    },
+    orderBy: [{ weekStartUtc: "desc" }, { userId: "asc" }],
+    take: 50,
+  });
+  res.json({ items });
+});
+
+router.get("/digests/:id", async (req: Request, res: Response) => {
+  const { organizationId, id: userId, role } = (req as AuthRequest).user!;
+  const digest = await prisma.coachingDigest.findFirst({
+    where: { id: req.params.id, organizationId },
+    include: { insights: { orderBy: { rank: "asc" } } },
+  });
+  if (!digest) return res.status(404).json({ error: "not_found" });
+  if (role !== "ADMIN" && digest.userId && digest.userId !== userId) {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  res.json({ digest });
+});
+
+const genSchema = z.object({
+  userId: z.string().nullish(),
+  weekStartUtc: z.string().datetime().optional(),
+});
+
+router.post("/generate", async (req: Request, res: Response) => {
+  const { organizationId, role, id: callerUserId } = (req as AuthRequest).user!;
+  const parsed = genSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const { userId, weekStartUtc } = parsed.data;
+  const targetUserId = role === "ADMIN" ? userId ?? null : callerUserId;
+  const weekStart = weekStartUtc
+    ? new Date(weekStartUtc)
+    : (() => {
+        const now = new Date();
+        const dow = ((now.getUTCDay() + 6) % 7) + 1;
+        return new Date(Date.UTC(
+          now.getUTCFullYear(), now.getUTCMonth(),
+          now.getUTCDate() - (dow - 1) - 7, 0, 0, 0, 0,
+        ));
+      })();
+
+  const r = await generateDigest({ organizationId, userId: targetUserId, weekStart });
+  res.json(r);
+});
+
+export default router;

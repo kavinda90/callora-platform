@@ -61,6 +61,32 @@ export const softDeleteExtension = Prisma.defineExtension({
 });
 
 const baseClient = new PrismaClient();
+
+// Wave O1 — Prisma slow-query log via $use (runs before Prisma extends).
+// Threshold defaults to 250ms; bump via PRISMA_SLOW_QUERY_MS in prod.
+const SLOW_THRESHOLD_MS = Number(process.env.PRISMA_SLOW_QUERY_MS || 250);
+baseClient.$use(async (params: any, next: any) => {
+  const t0 = Date.now();
+  try {
+    return await next(params);
+  } finally {
+    const dt = Date.now() - t0;
+    if (dt >= SLOW_THRESHOLD_MS) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          source: "prisma",
+          msg: "slow_query",
+          model: params.model,
+          action: params.action,
+          durationMs: dt,
+        }),
+      );
+    }
+  }
+});
+
 const prisma = baseClient.$extends(softDeleteExtension);
 
 export default prisma as unknown as PrismaClient;

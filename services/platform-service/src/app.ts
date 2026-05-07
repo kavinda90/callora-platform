@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 
 import platformAuthRouter from "./routes/platform-auth.js";
 import organizationsRouter from "./routes/organizations.js";
@@ -19,9 +19,11 @@ import emailsRouter from "./routes/emails.js";
 import dlqRouter from "./routes/dlq.js";
 import provisioningRouter from "./routes/provisioning.js";
 import secretsRouter from "./routes/secrets.js";
+import unitEconomicsRouter from "./routes/unitEconomics.js";
 
 export function createApp(): Express {
   const app = express();
+  const finishObs = wireObservabilityFront(app, "platform-service");
   const ADMIN_ORIGIN = process.env.ADMIN_APP_ORIGIN || "http://localhost:3001";
 
   app.use(cors({ origin: ADMIN_ORIGIN, credentials: true }));
@@ -51,7 +53,12 @@ export function createApp(): Express {
   app.use("/api/platform/dlq", dlqRouter);
   app.use("/api/platform/provisioning", provisioningRouter);
   app.use("/api/platform/secrets", secretsRouter);
+  // Wave O3 — operator unit economics + per-tenant concurrency caps.
+  // The router's relative paths (/unit-economics, /concurrency) all
+  // sit under /api/platform/ so we mount it once at the prefix.
+  app.use("/api/platform", unitEconomicsRouter);
   app.use("/internal/rate-limit", internalRateLimitRouter);
+  finishObs();
   return app;
 }
 

@@ -1,9 +1,13 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
 import { Redis } from "ioredis";
 import campaignsRouter from "./routes/campaigns.js";
 import settingsRouter from "./routes/settings.js";
+import coachingRouter from "./routes/coaching.js";
+import internalRouter from "./routes/internal.js";
+import analyticsProRouter from "./routes/analytics.js";
+import onboardingRouter from "./routes/onboarding.js";
 import { ensureCallWindowDefaults } from "./lib/tcpaSeed.js";
 
 let healthRedis: Redis | null = null;
@@ -29,6 +33,7 @@ export function createApp(): Express {
   }
 
   const app = express();
+  const finishObs = wireObservabilityFront(app, "campaign-service");
   app.use(
     cors({
       origin: process.env.TENANT_APP_ORIGIN || "http://localhost:3000",
@@ -48,8 +53,14 @@ export function createApp(): Express {
 
   app.use("/api/campaigns", campaignsRouter);
   app.use("/api/settings", settingsRouter);
+  app.use("/api/coaching", coachingRouter);
+  app.use("/api/analytics-pro", analyticsProRouter);
+  app.use("/api/onboarding", onboardingRouter);
+  app.use("/internal", internalRouter);
+  finishObs();
   return app;
 }
 
 export { default as campaignsRouter } from "./routes/campaigns.js";
 export { default as settingsRouter } from "./routes/settings.js";
+export { default as coachingRouter } from "./routes/coaching.js";

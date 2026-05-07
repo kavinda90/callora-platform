@@ -103,6 +103,14 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         interestScore = q.interestScore ?? 0;
         isQualified = q.status === "QUALIFIED";
 
+        // Wave O2 — onboarding milestone: first qualified lead.
+        if (isQualified) {
+          await prisma.organization.updateMany({
+            where: { id: lead.organizationId, obFirstQualifiedAt: null },
+            data: { obFirstQualifiedAt: new Date() },
+          });
+        }
+
         // lead-service /internal/qualify already updates Lead.status,
         // interestScore, and notes. Mirror its summary onto the CallLog so
         // call detail views show the AI summary inline.
