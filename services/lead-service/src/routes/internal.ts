@@ -189,10 +189,10 @@ router.post("/scrape", async (req: Request, res: Response) => {
           });
           const score = await scoreLead({
             businessName: place.name,
-            phone: place.phone,
+            phone: place.phone ?? null,
             notes: place.notes ?? null,
             enrichment,
-            recentIntent: intent.map((i) => ({ kind: i.kind, weight: i.weight })),
+            recentIntent: intent.map((i: typeof intent[number]) => ({ kind: i.kind, weight: i.weight })),
           });
           const best = await predictBestTime({
             organizationId,

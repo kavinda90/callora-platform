@@ -12,6 +12,9 @@ export interface Lead {
   userRatingCount?: number;
   types?: string[];
   openNow?: boolean;
+  // Optional free-text context (e.g. editorial summary, condensed reviews)
+  // surfaced to enrichment + lead-scorer downstream. May be empty.
+  notes?: string;
 }
 
 interface PlaceApiResult {

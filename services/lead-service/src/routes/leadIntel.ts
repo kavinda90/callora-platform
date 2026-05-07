@@ -44,7 +44,7 @@ router.post("/:id/enrich", async (req: Request, res: Response) => {
     phone: lead.phone,
     notes: lead.notes,
     enrichment,
-    recentIntent: recentIntent.map((i) => ({ kind: i.kind, weight: i.weight })),
+    recentIntent: recentIntent.map((i: typeof recentIntent[number]) => ({ kind: i.kind, weight: i.weight })),
   });
   const best = await predictBestTime({
     organizationId,
