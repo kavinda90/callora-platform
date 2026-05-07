@@ -20,7 +20,11 @@ x-logging: &default-logging
 
 services:
   db:
-    image: postgres:15-alpine
+    # pgvector/pgvector:pg15 = postgres:15 + the `vector` extension preinstalled.
+    # Wave F4's transcript-RAG migration creates a vector(768) column and the
+    # extension must be available system-wide. Plain postgres:15-alpine fails
+    # with "extension 'vector' is not available".
+    image: pgvector/pgvector:pg15
     container_name: callora-db
     restart: unless-stopped
     logging: *default-logging
