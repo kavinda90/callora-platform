@@ -63,7 +63,7 @@ async function sampleSourceCalls(args: {
       },
     },
   });
-  const mapped: SourceCall[] = rows.map((r) => {
+  const mapped: SourceCall[] = rows.map((r: typeof rows[number]) => {
     const stage = r.lead?.contact?.deals?.[0]?.stage;
     let actual = "OTHER";
     if (stage === "WON") actual = "WON";

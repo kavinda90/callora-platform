@@ -232,7 +232,7 @@ router.post(
       // Fire-and-forget; crm-service handles the dedupe + idempotency.
       prisma.lead
         .findUnique({ where: { id: existing.leadId }, select: { organizationId: true } })
-        .then((leadRow) => {
+        .then((leadRow: { organizationId: string } | null) => {
           if (!leadRow) return;
           const CRM_URL = process.env.CRM_SERVICE_URL || "http://crm-service:4005";
           return fetch(`${CRM_URL}/internal/ghl/push/call-log`, {
@@ -244,7 +244,7 @@ router.post(
             }),
           });
         })
-        .catch((err) => console.warn("[ghl push] call-log failed:", (err as Error).message));
+        .catch((err: unknown) => console.warn("[ghl push] call-log failed:", (err as Error).message));
 
       // Wave F6 — post-call talk-ratio alert (AI over-talking detector).
       if (transcript) {

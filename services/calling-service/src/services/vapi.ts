@@ -186,11 +186,8 @@ async function resolveOutboundNumberId(
     throw new NumberNotProvisionedError();
   }
 
-  // Pool mode (legacy): derive area code from destination, pick a pool number.
-  const digits = leadPhoneE164.replace(/[^0-9]/g, "");
-  const areaCode = digits.length === 11 ? digits.slice(1, 4) : digits.slice(0, 3);
-
-  const pool = await pickPoolNumber(areaCode || undefined);
+  // Pool mode (legacy): reuse the leadAreaCode computed above.
+  const pool = await pickPoolNumber(leadAreaCode || undefined);
   if (!pool) {
     throw new NoAvailableNumberError(
       "No outbound number available for this organization."

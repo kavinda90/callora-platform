@@ -161,7 +161,7 @@ async function bookedRangesForDay(orgId: string, day: Date): Promise<Array<{ sta
     },
     select: { startAt: true, endAt: true },
   });
-  const internal = rows.map((r) => ({ start: r.startAt, end: r.endAt }));
+  const internal = rows.map((r: typeof rows[number]) => ({ start: r.startAt, end: r.endAt }));
 
   // Wave F3 — pull busy times from the connected external calendar so
   // the AI never offers a slot the rep already has booked elsewhere.
@@ -215,7 +215,7 @@ export async function handleCheckAvailability(
   const out: Array<{ start: string; end: string }> = [];
   for (const day of dayInputs) {
     const isoDow = ((day.getUTCDay() + 6) % 7) + 1; // Mon=1..Sun=7
-    const dayRules = rules.filter((r) => r.weekday === isoDow);
+    const dayRules = rules.filter((r: typeof rules[number]) => r.weekday === isoDow);
     if (!dayRules.length) continue;
     const booked = await bookedRangesForDay(ctx.organizationId, day);
     for (const rule of dayRules) {
@@ -266,7 +266,7 @@ export async function handleBookMeeting(
     where: { organizationId: ctx.organizationId, active: true },
   });
   const isoDow = ((start.getUTCDay() + 6) % 7) + 1;
-  const slotMinutes = rules.find((r) => r.weekday === isoDow)?.slotMinutes ?? 30;
+  const slotMinutes = rules.find((r: typeof rules[number]) => r.weekday === isoDow)?.slotMinutes ?? 30;
   const end = new Date(start.getTime() + slotMinutes * 60_000);
 
   const conflict = await prisma.calendarBooking.findFirst({
@@ -420,20 +420,22 @@ export async function handleLookupPricing(
     where: { organizationId: ctx.organizationId, active: true },
   });
 
-  let matches = all;
+  type Item = typeof all[number];
+  type Scored = { i: Item; s: number };
+  let matches: Item[] = all;
   if (args.sku) {
-    matches = all.filter((i) => i.sku.toLowerCase() === args.sku!.toLowerCase());
+    matches = all.filter((i: Item) => i.sku.toLowerCase() === args.sku!.toLowerCase());
   } else if (args.query) {
     const q = args.query.toLowerCase().trim();
     matches = all
-      .map((i) => ({ i, s: fuzzyMatchScore(q, i) }))
-      .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s)
-      .map((x) => x.i)
+      .map((i: Item): Scored => ({ i, s: fuzzyMatchScore(q, i) }))
+      .filter((x: Scored) => x.s > 0)
+      .sort((a: Scored, b: Scored) => b.s - a.s)
+      .map((x: Scored) => x.i)
       .slice(0, 5);
   }
 
-  const items = matches.map((m) => ({
+  const items = matches.map((m: Item) => ({
     sku: m.sku,
     name: m.name,
     description: m.description ?? undefined,
@@ -540,7 +542,7 @@ export async function handleEscalate(
     where: { organizationId: ctx.organizationId, active: true },
     orderBy: { priority: "desc" },
   });
-  const eligible = routes.find((r) => withinSchedule(r));
+  const eligible = routes.find((r: typeof routes[number]) => withinSchedule(r));
   if (!eligible) {
     const out = { ok: false, message: "No human is currently available — I'll have a rep call you back." };
     await logEvent(ctx, "escalate_to_human", args, out, Date.now() - t0);
