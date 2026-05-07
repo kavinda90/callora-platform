@@ -1,0 +1,275 @@
+# Production deploy runbook — `coldcalling.redotglobal.agency`
+
+End-to-end runbook for the AWS EC2 + GitHub Actions + GHCR + Caddy + Docker
+Compose deploy. Topology:
+
+```
+GitHub push to main ─▶ Actions builds 4 images (edge/core/io/frontend)
+                       ─▶ pushes to GHCR (private, repo-scoped)
+                       ─▶ SSHes to VPS
+                       ─▶ pulls images, retags, runs prisma migrate deploy
+                       ─▶ docker compose up -d
+VPS (54.254.167.197): Ubuntu 24.04 — 2 vCPU / 3.7 GiB RAM / 19 GB disk
+   ├─ Caddy (80/443) ──▶ /api/*  ──▶ edge:4000
+   │                  └─▶ /     ──▶ frontend:3000
+   ├─ edge / core / io   (3-bundle compact deploy)
+   ├─ db (postgres-15)   (named volume `pgdata`)
+   └─ redis              (named volume internal)
+```
+
+---
+
+## One-time setup
+
+Do these steps in order. Most of the work is automated by
+`scripts/deploy/vps-bootstrap.sh`.
+
+### 1. VPS bootstrap
+
+SSH to the VPS as the `ubuntu` user:
+
+```bash
+ssh ubuntu@54.254.167.197
+```
+
+Pull and run the bootstrap script (idempotent — safe to re-run):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fiti-git/callora-platform/main/scripts/deploy/vps-bootstrap.sh \
+  | bash
+```
+
+It installs Docker, adds 4 GB swap, configures UFW (22/80/443), enables
+fail2ban, creates `/srv/callora/`, and stops the legacy nginx.
+
+> ⚠️ The repo is **private**, so the raw URL above will return 404 until
+> you've done step 2. Either run the bootstrap by `git clone`-ing the repo
+> first (step 2) and then `bash scripts/deploy/vps-bootstrap.sh`, or use
+> a personal access token in the curl URL.
+
+After bootstrap, **log out and back in** so the `docker` group takes effect.
+
+### 2. Clone the repo on the VPS (with auth)
+
+The deploy workflow does `git fetch && git reset --hard origin/main` on the
+VPS, so the VPS needs a clone with read access to the private repo. Two
+options:
+
+**Option A — Deploy key (recommended).** Generate a dedicated SSH key on the
+VPS and register the public half as a deploy key on GitHub:
+
+```bash
+# on VPS
+ssh-keygen -t ed25519 -f ~/.ssh/callora_deploy -N "" -C "callora-deploy"
+cat ~/.ssh/callora_deploy.pub
+```
+
+Copy the printed public key to GitHub:
+**Settings → Deploy keys → Add deploy key** on `Fiti-git/callora-platform`.
+Title: "VPS deploy key — read-only". Paste the key. **Do NOT** check "Allow
+write access".
+
+Tell ssh to use this key for github.com:
+
+```bash
+# on VPS
+cat >> ~/.ssh/config <<'EOF'
+Host github.com
+  IdentityFile ~/.ssh/callora_deploy
+  StrictHostKeyChecking accept-new
+EOF
+chmod 600 ~/.ssh/config
+
+# Verify
+ssh -T git@github.com   # expect: "Hi Fiti-git/callora-platform! ..."
+```
+
+Now clone:
+
+```bash
+git clone git@github.com:Fiti-git/callora-platform.git /srv/callora/repo
+```
+
+**Option B — Personal access token in HTTPS URL.** Cheaper to set up but
+means a long-lived secret on disk. Only use if option A doesn't fit:
+
+```bash
+# on VPS
+git clone https://<USERNAME>:<PAT>@github.com/Fiti-git/callora-platform.git /srv/callora/repo
+```
+
+The token is stored in `.git/config` — chmod 600 the directory and rotate
+the token periodically.
+
+### 3. Populate `/srv/callora/.env`
+
+```bash
+# on VPS
+cp /srv/callora/repo/.env.production.example /srv/callora/.env
+chmod 600 /srv/callora/.env
+nano /srv/callora/.env       # fill in real values
+```
+
+**Mandatory now (deploy fails without them):**
+- `PUBLIC_DOMAIN`, `ACME_EMAIL`, `TENANT_APP_ORIGIN`, `ADMIN_APP_ORIGIN`
+- `POSTGRES_PASSWORD`, `DATABASE_URL`
+- `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `SECRETS_ENCRYPTION_KEY`
+
+Generate the 3 secrets with:
+```bash
+openssl rand -hex 48      # for NEXTAUTH_SECRET, PLATFORM_JWT_SECRET
+openssl rand -hex 32      # for SECRETS_ENCRYPTION_KEY
+openssl rand -base64 24   # for POSTGRES_PASSWORD
+```
+
+**Optional now (features short-circuit gracefully without them):** Stripe,
+Vapi, Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
+acquire each vendor account.
+
+### 4. GitHub repo secrets
+
+Add these in **Settings → Secrets and variables → Actions** on the GitHub
+repo (Repository secrets, not Environment secrets):
+
+| Name           | Value                                      |
+|----------------|--------------------------------------------|
+| `VPS_HOST`     | `54.254.167.197`                           |
+| `VPS_USER`     | `ubuntu`                                   |
+| `VPS_SSH_PORT` | `22` (omit if 22)                          |
+| `VPS_SSH_KEY`  | A private SSH key whose public half is in `~/.ssh/authorized_keys` on the VPS — paste the full PEM content (`-----BEGIN OPENSSH PRIVATE KEY-----` ... `-----END OPENSSH PRIVATE KEY-----`). NOT the deploy key from step 2 — a separate key dedicated to GitHub Actions.|
+
+To create the GitHub-Actions-specific SSH key:
+```bash
+# on YOUR LOCAL MACHINE (not the VPS)
+ssh-keygen -t ed25519 -f ./gh-actions-callora -N "" -C "github-actions-callora"
+
+# Print the public key and append it to the VPS's authorized_keys
+cat gh-actions-callora.pub
+ssh ubuntu@54.254.167.197 'cat >> ~/.ssh/authorized_keys' < gh-actions-callora.pub
+
+# Print the PRIVATE key — copy the whole thing including BEGIN/END lines
+cat gh-actions-callora
+
+# Then DELETE the local copy
+rm gh-actions-callora gh-actions-callora.pub
+```
+
+Paste the private-key content as the `VPS_SSH_KEY` secret in GitHub.
+
+### 5. DNS
+
+Point the domain at the VPS. On Cloudflare or whatever DNS host:
+
+| Type | Name        | Value             | Proxy |
+|------|-------------|-------------------|-------|
+| `A`  | `coldcalling` (under `redotglobal.agency`) | `54.254.167.197` | DNS only (grey cloud) — Caddy needs port 80/443 reachable for ACME |
+
+If DNS is already pointing here (it was when we tested), skip this step.
+
+### 6. First deploy
+
+Trigger the workflow manually from the GitHub Actions tab (Deploy → Run
+workflow → branch: main). Or push a commit to `main` — same trigger.
+
+Watch the **build-and-push** job (4 parallel matrix entries: edge / core /
+io / frontend) and then the **deploy** job. The deploy job will:
+
+1. SSH to VPS
+2. Pull the 4 GHCR images by short-SHA tag
+3. Retag locally to `callora/<svc>:latest`
+4. Run `prisma migrate deploy` against the live DB
+5. `docker compose up -d --remove-orphans` with the compact + prod compose files
+6. Health-check `http://127.0.0.1:4000/health`
+7. Prune dangling images
+
+First deploy is slower (~6–8 min: cold caches, full build). Subsequent
+deploys with cached layers run in 2–3 min.
+
+### 7. Verify
+
+From your laptop:
+
+```bash
+curl -i https://coldcalling.redotglobal.agency/api/status     # JSON status
+curl -i https://coldcalling.redotglobal.agency/               # frontend HTML
+```
+
+Caddy's auto-TLS may take ~30s on the first hit while it negotiates with
+Let's Encrypt. Subsequent requests are instant.
+
+---
+
+## Day-to-day
+
+### Re-deploy
+
+Just push to `main`. Or manually: Actions tab → Deploy → Run workflow.
+
+### Check status on VPS
+
+```bash
+ssh ubuntu@54.254.167.197
+cd /srv/callora/repo
+docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml logs --tail=80 -f
+```
+
+### Roll back
+
+The deploy workflow tags every push as `<short-sha>` AND `latest`. To roll
+back to a previous SHA, run the workflow manually with the `ref` input set
+to the older commit SHA. The build will be a cache hit (it's already in
+GHCR) so the rollback completes in ~30s.
+
+### Rotate Postgres password
+
+```bash
+# on VPS
+docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml exec db \
+  psql -U callora -c "ALTER USER callora WITH PASSWORD 'NEW';"
+
+# update /srv/callora/.env: POSTGRES_PASSWORD + DATABASE_URL
+# then bounce the stack:
+docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml up -d
+```
+
+### Backup database
+
+The Wave O1 backup script is at `scripts/backup/pg_backup.sh`. Wire it into
+crontab on the VPS (e.g. daily at 03:00):
+
+```bash
+crontab -e
+# add:
+0 3 * * * /srv/callora/repo/scripts/backup/pg_backup.sh >> /srv/callora/logs/backup.log 2>&1
+```
+
+---
+
+## Troubleshooting
+
+**Workflow fails at "Set up SSH":** the `VPS_SSH_KEY` secret is malformed
+(line endings or partial paste). Re-paste the entire `BEGIN`/`END` block.
+
+**Workflow fails at "Roll the stack" with "Permission denied (publickey)":**
+the public half of `VPS_SSH_KEY` isn't in `~/.ssh/authorized_keys` on the VPS.
+
+**SSH succeeds but "ERR: $REPO_DIR is not a git clone":** step 2 wasn't done.
+SSH to VPS and `git clone` the repo to `/srv/callora/repo`.
+
+**Migration fails with "P3009 — failed migrations found":** prior migration
+left the DB in a weird state. SSH to VPS and inspect with
+`docker compose ... exec db psql -U callora -c "SELECT * FROM \"_prisma_migrations\" WHERE finished_at IS NULL;"` —
+manually clean up or roll back the bad row before re-deploying.
+
+**Caddy can't get TLS cert:** check DNS resolves to the VPS and ports 80/443
+are reachable from outside (UFW allows them, but check provider firewalls
+e.g. AWS Security Group). `docker compose logs caddy --tail=50` shows the
+ACME error.
+
+**Disk full:** `ncdu /var/lib/docker` to find the culprit. Most likely
+old image layers — `docker image prune -af` reclaims them. Also check
+`/srv/callora/logs/`. Long-term fix: bump the EBS volume.
+
+**Out of memory:** `free -h` shows swap usage. If swap is full too, scale up.
+Short-term mitigation: drop `WORKER_CONCURRENCY` to 1 and bounce.

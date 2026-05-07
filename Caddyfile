@@ -1,38 +1,59 @@
-# Callora TINY deploy — Caddy reverse proxy with auto HTTPS.
-# Replace api.callora.io with your domain.
+# Callora — Caddy reverse proxy with auto HTTPS.
+#
+# Single-domain, path-based routing:
+#   {$PUBLIC_DOMAIN}/api/*  →  edge:4000   (api-gateway bundle)
+#   {$PUBLIC_DOMAIN}/*      →  frontend:3000  (Next.js — / /dashboard /admin /login ...)
+#
+# Domain is parameterised via env (.env at /srv/callora/.env):
+#   PUBLIC_DOMAIN=coldcalling.redotglobal.agency
+#   ACME_EMAIL=ops@redot.global
+#
+# Stripe + Vapi webhooks need RAW bodies for signature verification. Caddy's
+# reverse_proxy is byte-transparent by default — header_up directives only
+# touch headers, never the request body. Do NOT add request rewriting,
+# body buffering, or compression on /api/* request paths.
 
 {
-	email ops@callora.io
+	email {$ACME_EMAIL:ops@redot.global}
 	servers {
 		timeouts {
-			read_body   30s
+			read_body   60s
 			read_header 10s
-			write       60s
+			write       120s
 			idle        2m
 		}
 	}
 }
 
-api.callora.io {
+{$PUBLIC_DOMAIN:coldcalling.redotglobal.agency} {
 	encode zstd gzip
 
-	# Stripe webhook needs raw body — Caddy proxies bytes as-is, so this is safe.
-	# Just guarantee no rewrite/buffer plugin gets added here.
-
-	reverse_proxy edge:4000 {
-		header_up Host {host}
-		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-For {remote_host}
-		header_up X-Forwarded-Proto {scheme}
-		transport http {
-			read_buffer 4KB
+	# API gateway — raw body passthrough.
+	handle /api/* {
+		reverse_proxy edge:4000 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
 		}
 	}
 
+	# Frontend (Next.js) — owns everything else, including /admin.
+	handle {
+		reverse_proxy frontend:3000 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Security headers. Note: X-Frame-Options is NOT set globally because
+	# /embed/ghl must be iframe-able from GHL's marketplace. Next.js
+	# middleware sets per-route frame-ancestors policy instead.
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}

@@ -35,6 +35,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env*.example
 
 # vercel
 .vercel
@@ -45,9 +46,18 @@ next-env.d.ts
 
 /src/generated/prisma
 
+# Markdown — block stray top-level scratch notes (week1 fixes etc.) but
+# always allow project docs and conventional root-level docs.
 *.md
-WEEK1_FIXES*.md
-WEEK1_FIXES_REPORT.md
+!docs/**/*.md
+!.claude/**/*.md
+!CLAUDE.md
+!README.md
+!SECURITY.md
+!CHANGELOG.md
+!LICENSE.md
+!CONTRIBUTING.md
+!BUILD_SUMMARY.md
 
 *.gitignore
 

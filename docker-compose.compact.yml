@@ -64,7 +64,9 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "4000:4000"
+      # 127.0.0.1-only — Caddy (in docker-compose.prod.yml) is the public ingress.
+      # Docker's default 0.0.0.0 bind would bypass UFW on some kernels.
+      - "127.0.0.1:4000:4000"
     environment:
       NODE_ENV: production
       PORT: 4000
@@ -177,7 +179,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "3000:3000"
+      # 127.0.0.1-only — Caddy is the public ingress.
+      - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
       NEXTAUTH_URL: ${TENANT_APP_ORIGIN}

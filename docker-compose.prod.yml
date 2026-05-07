@@ -1,0 +1,58 @@
+# Callora — production override on top of docker-compose.compact.yml.
+#
+# Use this on the VPS together with the compact base file:
+#
+#   docker compose \
+#     -f docker-compose.compact.yml \
+#     -f docker-compose.prod.yml \
+#     up -d
+#
+# What this override adds vs. the base:
+#   - Caddy reverse proxy on 80/443 with auto Let's Encrypt
+#   - Persistent Caddy volumes (certs survive recreate)
+#   - Edge + frontend get reachable inside the docker network only
+#     (base file already binds 127.0.0.1 — Caddy uses service-name DNS)
+#
+# Required env (from /srv/callora/.env):
+#   PUBLIC_DOMAIN=coldcalling.redotglobal.agency
+#   ACME_EMAIL=ops@redot.global
+#
+# Image tags are pulled from GHCR by the deploy workflow which retags them as
+# `callora/<bundle>:latest` locally — that's what the base file references.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: callora-caddy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-coldcalling.redotglobal.agency}
+      ACME_EMAIL:    ${ACME_EMAIL:-ops@redot.global}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      edge:     { condition: service_started }
+      frontend: { condition: service_started }
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  caddy_data:
+  caddy_config:
