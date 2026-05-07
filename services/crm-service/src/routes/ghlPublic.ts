@@ -250,7 +250,7 @@ ghlEmbedRouter.get("/resolve", async (req: Request, res: Response) => {
   res.json({
     orgName: org?.name ?? "Callora",
     ghlLocationId: locationId,
-    recentCalls: calls.map((c) => ({
+    recentCalls: calls.map((c: typeof calls[number]) => ({
       id: c.id,
       createdAt: c.createdAt,
       duration: c.duration,

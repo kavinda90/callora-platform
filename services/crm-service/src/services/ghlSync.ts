@@ -502,7 +502,7 @@ export async function handleInboundMessage(args: {
   if (!recipients.length) return { stopped: 0 };
 
   await prisma.outreachRecipient.updateMany({
-    where: { id: { in: recipients.map((r) => r.id) } },
+    where: { id: { in: recipients.map((r: typeof recipients[number]) => r.id) } },
     data: { status: "REPLIED" },
   });
   await prisma.ghlSyncEvent.create({
