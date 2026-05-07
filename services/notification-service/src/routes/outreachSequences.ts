@@ -85,23 +85,27 @@ router.get("/:id", async (req: Request, res: Response) => {
   res.json(seq);
 });
 
-const stepCreateSchema = z
-  .object({
-    kind: z.enum(["EMAIL", "CALL", "WAIT"]),
-    waitDays: z.number().int().min(0).max(60).optional(),
-    subjectTemplate: z.string().max(500).optional(),
-    bodyTemplate: z.string().max(50000).optional(),
-    textBodyTemplate: z.string().max(50000).nullish(),
-    useAiOpener: z.boolean().optional(),
-    threadWithPrev: z.boolean().optional(),
-    callPrompt: z.string().max(4000).optional(),
-    callMaxDurationSec: z.number().int().min(30).max(900).optional(),
-  })
-  .refine(
-    (v) =>
-      v.kind !== "EMAIL" || (!!v.subjectTemplate && !!v.bodyTemplate),
-    { message: "EMAIL step requires subjectTemplate + bodyTemplate" },
-  );
+const stepBaseSchema = z.object({
+  kind: z.enum(["EMAIL", "CALL", "WAIT"]),
+  waitDays: z.number().int().min(0).max(60).optional(),
+  subjectTemplate: z.string().max(500).optional(),
+  bodyTemplate: z.string().max(50000).optional(),
+  textBodyTemplate: z.string().max(50000).nullish(),
+  useAiOpener: z.boolean().optional(),
+  threadWithPrev: z.boolean().optional(),
+  callPrompt: z.string().max(4000).optional(),
+  callMaxDurationSec: z.number().int().min(30).max(900).optional(),
+});
+
+const stepCreateSchema = stepBaseSchema.refine(
+  (v) =>
+    v.kind !== "EMAIL" || (!!v.subjectTemplate && !!v.bodyTemplate),
+  { message: "EMAIL step requires subjectTemplate + bodyTemplate" },
+);
+
+// PATCH allows any subset of fields. Skip the EMAIL-completeness refine for
+// partial updates — the user might be patching only callPrompt etc.
+const stepUpdateSchema = stepBaseSchema.partial();
 
 async function assertSeqEditable(sequenceId: string, organizationId: string) {
   const seq = await prisma.outreachSequence.findFirst({
@@ -151,7 +155,7 @@ router.post(
 
 router.patch(
   "/:id/steps/:stepId",
-  validateBody(stepCreateSchema.partial()),
+  validateBody(stepUpdateSchema),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const guard = await assertSeqEditable(req.params.id, organizationId);

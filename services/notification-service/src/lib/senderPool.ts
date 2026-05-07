@@ -38,6 +38,9 @@ type DomainRow = {
 };
 type SenderRow = {
   id: string;
+  fromEmail: string;
+  fromName: string;
+  replyToEmail: string | null;
   status: string;
   dailyCap: number;
   dayOfYearCounter: number | null;

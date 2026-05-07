@@ -64,7 +64,7 @@ async function refreshDomainReputation(
         blacklistHits: [],
       },
     })
-    .catch((err) =>
+    .catch((err: unknown) =>
       logger.warn(
         { err: (err as Error).message, domainId },
         "[cold-warmup] reputation upsert failed",
