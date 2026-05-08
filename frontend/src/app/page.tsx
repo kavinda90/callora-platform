@@ -12,23 +12,22 @@ import { CTABanner } from "@/components/marketing/CTABanner";
 import { Footer } from "@/components/marketing/Footer";
 
 export const metadata = {
-  title: "Callora — AI-Powered Lead Generation for Canada & Singapore",
+  title: "Callora — AI sales rep that doesn't sleep",
   description:
-    "Callora finds your ideal business prospects, qualifies them with AI, and calls them on your behalf. CASL and PDPA compliant. Start your free 14-day trial.",
-  keywords:
-    "AI lead generation, outbound calling, sales automation, Canada, Singapore, CASL compliant, PDPA compliant",
+    "AI-powered outbound calling, cold email, and CRM. Callora finds your ideal prospects, qualifies them, and books meetings — while you focus on closing.",
   openGraph: {
-    title: "Callora — Your next client is one call away.",
+    title: "Callora — Calls that close.",
     description:
-      "AI-powered lead discovery, qualification, and outbound calling for businesses in Canada and Singapore.",
+      "AI sales rep that finds, qualifies, and books meetings on your behalf.",
     url: "https://callora.ai",
     type: "website",
+    images: ["/og-card.png"],
   },
 };
 
 export default function Home() {
   return (
-    <div className="bg-white text-[#1A1A1A]">
+    <div className="bg-snow text-ink">
       <Navbar />
       <main>
         <Hero />

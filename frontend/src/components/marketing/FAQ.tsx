@@ -1,31 +1,33 @@
 "use client";
 
 import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Plus } from "lucide-react";
 
 const ITEMS = [
   {
-    q: "How does Callora find leads?",
-    a: "Callora uses the Google Places API to search for verified businesses by category and location. Every result includes a real phone number, address, and the business categories Google has on file.",
+    q: "How quickly can I be on a real call?",
+    a: "Same day. New tenants land in sandbox mode with synthetic calls so you can validate the flow without spending a dollar — the onboarding checklist walks you through Discover → Score → Call → Book in under 10 minutes. Flip the sandbox toggle to go live.",
   },
   {
-    q: "Is this CASL compliant?",
-    a: "Yes. Every campaign scrubs numbers against Canada's National Do Not Call List (DNCL) before dialling, and the AI scripts are written to satisfy CASL identification and consent requirements.",
+    q: "Does it sound robotic?",
+    a: "Vapi's voice models pass for human in 80%+ of calls. The AI also handles objections in real time using transcript-grounded RAG over your past wins, so it doesn't repeat the same line every call.",
   },
   {
-    q: "What happens after a call?",
-    a: "Callora logs the full transcript, an AI-generated summary, an interest score, and the call outcome. Qualified leads are flagged immediately so you can follow up while interest is hot.",
+    q: "What about compliance?",
+    a: "DNC scrubbing runs before every dial — platform-wide and per-org. Consent logging, hard-stop keyword detection, and area-code-matched local presence are built in. CASL, PDPA, and TCPA frameworks supported.",
   },
   {
-    q: "Can I import my own list?",
-    a: "Yes — CSV upload is supported with automatic phone normalisation and de-duplication against your existing leads and blacklist.",
+    q: "Can I bring my own data?",
+    a: "Yes — CSV upload for leads, GoHighLevel bidirectional sync, Google Calendar / Outlook calendar sync. The CRM is built in but plays nicely with what you already use.",
   },
   {
-    q: "How does billing work?",
-    a: "All plans are monthly subscriptions billed via Stripe. Cancel anytime, no setup fees, and your 14-day trial doesn't require a credit card.",
+    q: "How is this priced?",
+    a: "Flat monthly subscription per plan, plus PAYG metered billing for call minutes and qualified leads. Per-org daily and monthly spend caps prevent surprises. See the pricing section above.",
   },
   {
-    q: "What AI powers the calls?",
-    a: "Vapi.ai handles the real-time voice conversations, and Google Gemini handles lead qualification and scoring. You can configure tone, pacing, and disqualification rules per campaign.",
+    q: "What if a number gets flagged as spam?",
+    a: "The reputation defense scans your dedicated numbers daily against Hiya, FreeCallerRegistry, and answer-rate decay. Anything trending bad gets auto-quarantined before it poisons your pickup rate.",
   },
 ];
 
@@ -33,54 +35,68 @@ export function FAQ() {
   const [open, setOpen] = useState<number | null>(0);
 
   return (
-    <section className="bg-white py-24">
+    <section id="faq" className="relative py-24 md:py-32 bg-snow">
       <div className="max-w-3xl mx-auto px-6">
-        <div className="text-center mb-12">
-          <span className="border border-[#E0E0E0] text-[#666] text-xs font-medium px-3 py-1 rounded-full inline-block mb-6">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5 }}
+          className="text-center mb-14"
+        >
+          <span className="inline-block text-xs font-semibold tracking-[0.2em] uppercase text-callora-500 mb-4">
             FAQ
           </span>
-          <h2 className="text-4xl md:text-5xl font-bold text-[#1A1A1A] tracking-tight leading-tight">
-            Common questions.
+          <h2 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-ink text-balance">
+            Questions, answered.
           </h2>
-        </div>
+        </motion.div>
 
-        <div className="border-t border-[#F0F0F0]">
+        <div className="space-y-3">
           {ITEMS.map((item, i) => {
             const isOpen = open === i;
             return (
-              <div key={item.q} className="border-b border-[#F0F0F0]">
+              <motion.div
+                key={item.q}
+                initial={{ opacity: 0, y: 12 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.3, delay: i * 0.04 }}
+                className="rounded-xl border border-mist bg-white overflow-hidden"
+              >
                 <button
-                  type="button"
                   onClick={() => setOpen(isOpen ? null : i)}
-                  className="w-full text-left py-5 flex items-center justify-between gap-6"
-                  aria-expanded={isOpen}
+                  className="w-full flex items-center justify-between gap-6 px-6 py-5 text-left hover:bg-cloud transition-colors"
                 >
-                  <span className="text-base md:text-lg font-semibold text-[#1A1A1A]">
-                    {item.q}
-                  </span>
-                  <span
-                    className={`shrink-0 w-7 h-7 rounded-full border border-[#E0E0E0] flex items-center justify-center transition-transform ${
-                      isOpen ? "rotate-45 bg-[#DC0014] border-[#DC0014]" : ""
+                  <span className="font-semibold text-ink">{item.q}</span>
+                  <motion.div
+                    animate={{ rotate: isOpen ? 45 : 0 }}
+                    transition={{ duration: 0.25 }}
+                    className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${
+                      isOpen
+                        ? "bg-callora-500 text-white"
+                        : "bg-cloud text-steel"
                     }`}
                   >
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke={isOpen ? "white" : "#1A1A1A"}
-                      strokeWidth="2.5"
-                    >
-                      <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                    </svg>
-                  </span>
+                    <Plus size={16} strokeWidth={2.5} />
+                  </motion.div>
                 </button>
-                {isOpen && (
-                  <div className="pb-6 pr-12 text-sm text-[#666] leading-relaxed">
-                    {item.a}
-                  </div>
-                )}
-              </div>
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.3 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-6 pb-5 text-sm text-steel leading-relaxed">
+                        {item.a}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
             );
           })}
         </div>

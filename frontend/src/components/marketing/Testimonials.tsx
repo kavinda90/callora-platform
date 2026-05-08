@@ -1,65 +1,74 @@
-const ITEMS = [
+"use client";
+
+import { motion } from "framer-motion";
+import { Quote } from "lucide-react";
+
+const QUOTES = [
   {
     quote:
-      "We were skeptical about AI calling, but Callora is genuinely getting us 15-20 callbacks a week. It's the highest-leverage thing we've added to our sales motion.",
-    name: "Priya Mehta",
-    role: "Director of Sales",
-    location: "Toronto, Ontario",
+      "We replaced two SDRs with one Callora seat. Same booked-meeting count. The transcript search alone is worth the price.",
+    author: "Maya Chen",
+    role: "Head of Sales · Bluepeak SaaS",
   },
   {
     quote:
-      "The CASL and DNCL integration is what sold us. Outbound felt risky for years — Callora makes it safe again, and the qualification scoring saves hours every week.",
-    name: "James Whitfield",
-    role: "Managing Partner",
-    location: "Vancouver, BC",
+      "The AI books meetings on the call. No follow-up tag, no email tag. The conversion lift was immediate.",
+    author: "Daniel Rojas",
+    role: "Founder · Harborfront Realty",
   },
   {
     quote:
-      "We hit 400 prospects in our first week. Two enterprise demos came directly out of those calls. The ROI math is honestly absurd.",
-    name: "Wei Tan",
-    role: "Co-founder, SaaS Startup",
-    location: "Singapore",
+      "Best-time-to-call alone bumped our pickup rate from 18% to 31%. The whole platform pays for itself there.",
+    author: "Priya Iyer",
+    role: "VP Growth · Cedar HR",
   },
 ];
 
 export function Testimonials() {
   return (
-    <section className="bg-[#F9F9F9] py-24">
+    <section className="relative py-24 md:py-32 bg-snow">
       <div className="max-w-7xl mx-auto px-6">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="border border-[#E0E0E0] text-[#666] text-xs font-medium px-3 py-1 rounded-full inline-block mb-6 bg-white">
-            TESTIMONIALS
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5 }}
+          className="text-center max-w-3xl mx-auto mb-14"
+        >
+          <span className="inline-block text-xs font-semibold tracking-[0.2em] uppercase text-callora-500 mb-4">
+            What teams say
           </span>
-          <h2 className="text-4xl md:text-5xl font-bold text-[#1A1A1A] tracking-tight leading-tight">
-            Trusted by sales teams across Canada and Singapore.
+          <h2 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-ink text-balance">
+            Sales teams that ship pipeline,
+            <br />
+            <span className="text-callora-500">not headcount.</span>
           </h2>
-        </div>
+        </motion.div>
 
         <div className="grid md:grid-cols-3 gap-6">
-          {ITEMS.map((t) => (
-            <div
-              key={t.name}
-              className="bg-[#1A1A1A] rounded-2xl p-8 text-white flex flex-col"
+          {QUOTES.map((q, i) => (
+            <motion.figure
+              key={q.author}
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.5, delay: i * 0.1 }}
+              whileHover={{ y: -4 }}
+              className="relative p-7 rounded-2xl bg-white border border-mist hover:border-callora-200 hover:shadow-lg transition-all"
             >
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="#DC0014"
-                className="mb-5"
-              >
-                <path d="M9.7 8C8 8 6.5 8.7 5.5 10c-1 1.3-1.5 2.8-1.5 4.5 0 1.4.4 2.5 1.2 3.4.8.8 1.8 1.2 3 1.2 1 0 1.9-.3 2.6-1 .7-.7 1-1.5 1-2.5 0-.9-.3-1.7-.9-2.3-.6-.6-1.4-.9-2.3-.9h-.6c.2-.7.6-1.4 1.2-2C9.8 9.6 10.6 9 11.5 8.6L9.7 8zm9 0c-1.7 0-3.2.7-4.2 2-1 1.3-1.5 2.8-1.5 4.5 0 1.4.4 2.5 1.2 3.4.8.8 1.8 1.2 3 1.2 1 0 1.9-.3 2.6-1 .7-.7 1-1.5 1-2.5 0-.9-.3-1.7-.9-2.3-.6-.6-1.4-.9-2.3-.9h-.6c.2-.7.6-1.4 1.2-2 .6-.7 1.4-1.3 2.3-1.7L18.7 8z" />
-              </svg>
-              <p className="text-base text-white/90 leading-relaxed flex-1">
-                {t.quote}
-              </p>
-              <div className="mt-6 pt-6 border-t border-white/10">
-                <div className="text-sm font-semibold">{t.name}</div>
-                <div className="text-xs text-white/50 mt-0.5">
-                  {t.role} · {t.location}
-                </div>
-              </div>
-            </div>
+              <Quote
+                size={28}
+                className="text-callora-200 mb-4"
+                strokeWidth={2.5}
+              />
+              <blockquote className="text-base text-ink leading-relaxed">
+                &ldquo;{q.quote}&rdquo;
+              </blockquote>
+              <figcaption className="mt-5 pt-5 border-t border-mist">
+                <div className="text-sm font-semibold text-ink">{q.author}</div>
+                <div className="text-xs text-steel mt-0.5">{q.role}</div>
+              </figcaption>
+            </motion.figure>
           ))}
         </div>
       </div>

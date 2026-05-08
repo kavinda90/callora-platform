@@ -1,108 +1,128 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import Image from "next/image";
+import { useEffect, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Menu, X } from "lucide-react";
 
 const NAV_LINKS = [
-  { href: "#features", label: "Features" },
-  { href: "#how-it-works", label: "How It Works" },
-  { href: "#pricing", label: "Pricing" },
-  { href: "#compliance", label: "Compliance" },
+  { label: "How it works", href: "#how-it-works" },
+  { label: "Features", href: "#features" },
+  { label: "Pricing", href: "#pricing" },
+  { label: "FAQ", href: "#faq" },
 ];
 
 export function Navbar() {
-  const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 16);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   return (
-    <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-sm border-b border-[#F0F0F0]">
+    <motion.header
+      initial={{ y: -24, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.4, ease: "easeOut" }}
+      className={`fixed top-0 inset-x-0 z-50 transition-all duration-300 ${
+        scrolled
+          ? "bg-white/80 backdrop-blur-md border-b border-mist shadow-sm"
+          : "bg-transparent"
+      }`}
+    >
       <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-        <Link href="/" className="flex items-center" aria-label="Callora home">
+        <Link href="/" className="flex items-center gap-2 group">
           <Image
-            src="https://ik.imagekit.io/z85ct1wzn/callora-logo-dark.png"
+            src="/callora-logo-light.png"
             alt="Callora"
-            width={140}
-            height={40}
+            width={130}
+            height={28}
+            className="h-7 w-auto"
             priority
-            className="h-8 w-auto"
           />
         </Link>
 
-        <nav className="hidden md:flex items-center gap-8">
-          {NAV_LINKS.map((l) => (
+        <nav className="hidden md:flex items-center gap-1">
+          {NAV_LINKS.map((link) => (
             <a
-              key={l.href}
-              href={l.href}
-              className="text-sm text-[#666] hover:text-[#1A1A1A] transition-colors"
+              key={link.href}
+              href={link.href}
+              className="relative group px-3 py-2 text-sm font-medium text-steel hover:text-ink transition-colors"
             >
-              {l.label}
+              {link.label}
+              <span className="absolute inset-x-3 -bottom-px h-px bg-callora-500 scale-x-0 group-hover:scale-x-100 origin-left transition-transform" />
             </a>
           ))}
         </nav>
 
-        <div className="hidden md:flex items-center gap-4">
+        <div className="hidden md:flex items-center gap-2">
           <Link
             href="/login"
-            className="text-sm text-[#666] hover:text-[#1A1A1A] transition-colors"
+            className="px-4 py-2 text-sm font-medium text-steel hover:text-ink transition-colors"
           >
             Sign in
           </Link>
           <Link
             href="/register"
-            className="bg-[#DC0014] text-white rounded-full px-5 py-2 text-sm font-semibold hover:bg-[#b8000f] transition-colors"
+            className="relative inline-flex items-center justify-center px-5 py-2.5 text-sm font-semibold text-white bg-callora-500 rounded-full overflow-hidden group"
           >
-            Start Free Trial
+            <span className="absolute inset-0 bg-callora-600 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />
+            <span className="relative">Get started</span>
           </Link>
         </div>
 
         <button
-          type="button"
-          aria-label={open ? "Close menu" : "Open menu"}
-          aria-expanded={open}
-          className="md:hidden p-2 -mr-2 text-[#1A1A1A]"
-          onClick={() => setOpen((v) => !v)}
+          aria-label="Toggle menu"
+          onClick={() => setMobileOpen((v) => !v)}
+          className="md:hidden p-2 text-ink"
         >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            {open ? (
-              <path d="M6 6l12 12M6 18L18 6" strokeLinecap="round" />
-            ) : (
-              <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
-            )}
-          </svg>
+          {mobileOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
       </div>
 
-      {open && (
-        <div className="md:hidden border-t border-[#F0F0F0] bg-white">
-          <div className="max-w-7xl mx-auto px-6 py-4 flex flex-col gap-3">
-            {NAV_LINKS.map((l) => (
-              <a
-                key={l.href}
-                href={l.href}
-                onClick={() => setOpen(false)}
-                className="text-sm text-[#666] hover:text-[#1A1A1A] py-2"
-              >
-                {l.label}
-              </a>
-            ))}
-            <div className="h-px bg-[#F0F0F0] my-1" />
-            <Link
-              href="/login"
-              onClick={() => setOpen(false)}
-              className="text-sm text-[#666] py-2"
-            >
-              Sign in
-            </Link>
-            <Link
-              href="/register"
-              onClick={() => setOpen(false)}
-              className="bg-[#DC0014] text-white rounded-full px-5 py-2.5 text-sm font-semibold text-center hover:bg-[#b8000f]"
-            >
-              Start Free Trial
-            </Link>
-          </div>
-        </div>
-      )}
-    </header>
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="md:hidden overflow-hidden bg-white border-t border-mist"
+          >
+            <div className="px-6 py-4 flex flex-col gap-1">
+              {NAV_LINKS.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileOpen(false)}
+                  className="px-3 py-3 rounded-lg text-base font-medium text-ink hover:bg-cloud"
+                >
+                  {link.label}
+                </a>
+              ))}
+              <div className="border-t border-mist mt-2 pt-3 flex flex-col gap-2">
+                <Link
+                  href="/login"
+                  className="px-3 py-3 rounded-lg text-base font-medium text-ink hover:bg-cloud"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  href="/register"
+                  className="px-3 py-3 rounded-lg text-base font-semibold text-white bg-callora-500 text-center"
+                >
+                  Get started
+                </Link>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.header>
   );
 }

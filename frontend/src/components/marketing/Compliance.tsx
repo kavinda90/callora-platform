@@ -1,66 +1,46 @@
+"use client";
+
+import { motion } from "framer-motion";
+import { Shield, Lock, FileCheck, Globe } from "lucide-react";
+
+const ITEMS = [
+  { icon: Shield, label: "SOC2-aligned", body: "Tenant isolation enforced at every query." },
+  { icon: Lock, label: "Encrypted at rest", body: "AWS Secrets Manager, AES-256 backups." },
+  { icon: FileCheck, label: "DNC + suppression", body: "Platform-wide scrub before every dial." },
+  { icon: Globe, label: "CASL · PDPA · TCPA", body: "Consent logging built in." },
+];
+
 export function Compliance() {
   return (
-    <section id="compliance" className="bg-white py-24">
-      <div className="max-w-6xl mx-auto px-6">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="border border-[#E0E0E0] text-[#666] text-xs font-medium px-3 py-1 rounded-full inline-block mb-6">
-            COMPLIANCE
-          </span>
-          <h2 className="text-4xl md:text-5xl font-bold text-[#1A1A1A] tracking-tight leading-tight">
-            Built for Canada and Singapore.
-          </h2>
+    <section id="compliance" className="relative py-20 bg-snow border-y border-mist">
+      <div className="max-w-7xl mx-auto px-6">
+        <motion.p
+          initial={{ opacity: 0 }}
+          whileInView={{ opacity: 1 }}
+          viewport={{ once: true }}
+          className="text-center text-xs font-semibold tracking-[0.2em] uppercase text-fog mb-10"
+        >
+          Trust &amp; compliance
+        </motion.p>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+          {ITEMS.map((item, i) => (
+            <motion.div
+              key={item.label}
+              initial={{ opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.4, delay: i * 0.08 }}
+              className="flex flex-col items-center text-center"
+            >
+              <div className="w-12 h-12 rounded-xl bg-callora-50 text-callora-500 flex items-center justify-center mb-3">
+                <item.icon size={20} />
+              </div>
+              <div className="font-semibold text-ink text-sm">{item.label}</div>
+              <div className="text-xs text-steel mt-1">{item.body}</div>
+            </motion.div>
+          ))}
         </div>
-
-        <div className="grid md:grid-cols-2 gap-6">
-          <div className="bg-[#F9F9F9] border border-[#E8E8E8] rounded-2xl p-8">
-            <div className="text-3xl mb-4">🇨🇦</div>
-            <div className="text-xl font-bold text-[#1A1A1A]">Canada</div>
-            <div className="mt-4 space-y-4">
-              <div>
-                <div className="text-sm font-semibold text-[#1A1A1A]">CASL</div>
-                <p className="mt-1 text-sm text-[#666] leading-relaxed">
-                  Every campaign honours Canada&apos;s Anti-Spam Legislation rules
-                  for commercial outreach, including identification and unsubscribe
-                  pathways.
-                </p>
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-[#1A1A1A]">DNCL</div>
-                <p className="mt-1 text-sm text-[#666] leading-relaxed">
-                  Numbers are scrubbed against Canada&apos;s National Do Not Call
-                  List before any dial attempt is made.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-[#F9F9F9] border border-[#E8E8E8] rounded-2xl p-8">
-            <div className="text-3xl mb-4">🇸🇬</div>
-            <div className="text-xl font-bold text-[#1A1A1A]">Singapore</div>
-            <div className="mt-4 space-y-4">
-              <div>
-                <div className="text-sm font-semibold text-[#1A1A1A]">PDPA</div>
-                <p className="mt-1 text-sm text-[#666] leading-relaxed">
-                  Personal Data Protection Act compliance — including consent
-                  handling, data minimisation and PDPC do-not-call register
-                  checks.
-                </p>
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-[#1A1A1A]">MAS Guidelines</div>
-                <p className="mt-1 text-sm text-[#666] leading-relaxed">
-                  Aligned with Monetary Authority of Singapore conduct guidelines
-                  for outbound contact in regulated sectors.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <p className="mt-10 text-center text-sm text-[#999] max-w-2xl mx-auto">
-          All campaigns are automatically checked against national do-not-call
-          registries before dialling.
-        </p>
       </div>
     </section>
   );

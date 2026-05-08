@@ -1,175 +1,161 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { motion } from "framer-motion";
+import { Check } from "lucide-react";
 
-type Currency = "CAD" | "SGD";
-
-type Plan = {
-  name: string;
-  price: { CAD: string; SGD: string };
-  tagline: string;
-  cta: string;
-  ctaHref: string;
-  highlighted?: boolean;
-  features: string[];
-};
-
-const PLANS: Plan[] = [
+const TIERS = [
   {
     name: "Starter",
-    price: { CAD: "CA$99", SGD: "S$109" },
-    tagline: "For solo founders testing outbound.",
-    cta: "Start Free Trial",
-    ctaHref: "/register",
+    price: 199,
+    blurb: "For founders running their own outbound.",
     features: [
       "500 calls / month",
-      "1,000 leads scraped",
-      "1 user seat",
-      "Basic analytics",
+      "1 user, 1 campaign",
+      "Cold email — 2,000 sends",
+      "Built-in CRM",
       "Email support",
     ],
+    cta: "Start free trial",
+    ctaHref: "/register?plan=starter",
+    highlighted: false,
   },
   {
     name: "Pro",
-    price: { CAD: "CA$249", SGD: "S$279" },
-    tagline: "For growing sales teams.",
-    cta: "Start Free Trial",
-    ctaHref: "/register",
+    price: 599,
+    blurb: "For sales teams of 2–10 reps.",
+    features: [
+      "2,500 calls / month",
+      "Unlimited users & campaigns",
+      "Cold email — 15,000 sends",
+      "Calling intelligence (RAG, A/B prompts)",
+      "GoHighLevel + calendar sync",
+      "Priority support",
+    ],
+    cta: "Start free trial",
+    ctaHref: "/register?plan=pro",
     highlighted: true,
-    features: [
-      "2,000 calls / month",
-      "5,000 leads scraped",
-      "5 user seats",
-      "Full analytics dashboard",
-      "Priority email support",
-    ],
-  },
-  {
-    name: "Business",
-    price: { CAD: "CA$499", SGD: "S$559" },
-    tagline: "For agencies & high-volume teams.",
-    cta: "Start Free Trial",
-    ctaHref: "/register",
-    features: [
-      "5,000 calls / month",
-      "15,000 leads scraped",
-      "15 user seats",
-      "Custom AI voice training",
-      "Priority chat support",
-    ],
   },
   {
     name: "Enterprise",
-    price: { CAD: "Custom", SGD: "Custom" },
-    tagline: "For large operations.",
-    cta: "Talk to Sales",
-    ctaHref: "mailto:hello@callora.ai",
+    price: null,
+    blurb: "Volume, dedicated numbers, custom SLA.",
     features: [
-      "Unlimited calls",
-      "Unlimited leads",
-      "Unlimited seats",
-      "Dedicated account manager",
-      "SLA & onboarding",
+      "Unlimited calls (PAYG)",
+      "Dedicated number pool",
+      "Custom Vapi assistants",
+      "SOC2-aligned controls",
+      "Dedicated success engineer",
     ],
+    cta: "Talk to sales",
+    ctaHref: "/contact",
+    highlighted: false,
   },
 ];
 
 export function Pricing({ showHeading = true }: { showHeading?: boolean } = {}) {
-  const [currency, setCurrency] = useState<Currency>("CAD");
-
   return (
-    <section id="pricing" className="bg-[#F9F9F9] py-24">
+    <section id="pricing" className="relative py-24 md:py-32 bg-cloud">
       <div className="max-w-7xl mx-auto px-6">
         {showHeading && (
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="border border-[#E0E0E0] text-[#666] text-xs font-medium px-3 py-1 rounded-full inline-block mb-6 bg-white">
-              PRICING
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+            className="text-center max-w-3xl mx-auto mb-16"
+          >
+            <span className="inline-block text-xs font-semibold tracking-[0.2em] uppercase text-callora-500 mb-4">
+              Pricing
             </span>
-            <h2 className="text-4xl md:text-5xl font-bold text-[#1A1A1A] tracking-tight leading-tight">
-              Straightforward pricing. No surprises.
+            <h2 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-ink text-balance">
+              Cheaper than one SDR.
+              <br />
+              <span className="text-callora-500">Works 24/7.</span>
             </h2>
-          </div>
+            <p className="mt-5 text-lg text-steel">
+              Every plan starts in sandbox — test on synthetic calls before you
+              spend a dollar.
+            </p>
+          </motion.div>
         )}
 
-        <div className="flex justify-center mb-10">
-          <div className="inline-flex p-1 rounded-full bg-white border border-[#E8E8E8]">
-            {(["CAD", "SGD"] as const).map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setCurrency(c)}
-                className={`px-5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                  currency === c
-                    ? "bg-[#DC0014] text-white"
-                    : "text-[#666] hover:text-[#1A1A1A]"
-                }`}
-              >
-                {c === "CAD" ? "CAD $" : "SGD $"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {PLANS.map((plan) => (
-            <div
-              key={plan.name}
-              className={`relative bg-white rounded-2xl p-6 flex flex-col border transition-shadow ${
-                plan.highlighted
-                  ? "border-[#DC0014] shadow-xl"
-                  : "border-[#E8E8E8] hover:shadow-md"
+        <div className="grid md:grid-cols-3 gap-6 max-w-6xl mx-auto">
+          {TIERS.map((tier, i) => (
+            <motion.div
+              key={tier.name}
+              initial={{ opacity: 0, y: 30 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.5, delay: i * 0.1 }}
+              whileHover={{ y: -6 }}
+              className={`relative rounded-2xl p-8 border transition-all ${
+                tier.highlighted
+                  ? "bg-ink text-white border-callora-500 shadow-glow-lg"
+                  : "bg-white border-mist hover:border-callora-200 hover:shadow-xl"
               }`}
             >
-              {plan.highlighted && (
-                <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-[#DC0014] text-white text-[10px] font-semibold px-3 py-1 rounded-full uppercase tracking-wider">
-                  Most Popular
-                </span>
+              {tier.highlighted && (
+                <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-callora-500 text-white text-[11px] font-bold uppercase tracking-wider">
+                  Most popular
+                </div>
               )}
 
-              <div className="text-sm font-semibold text-[#1A1A1A]">{plan.name}</div>
-              <div className="mt-3 flex items-baseline gap-1">
-                <span className="text-4xl font-bold text-[#1A1A1A]">
-                  {plan.price[currency]}
-                </span>
-                {plan.price[currency] !== "Custom" && (
-                  <span className="text-sm text-[#999]">/mo</span>
+              <div className="mb-6">
+                <h3 className="font-display text-xl font-bold mb-2">
+                  {tier.name}
+                </h3>
+                <p
+                  className={`text-sm ${tier.highlighted ? "text-mist" : "text-steel"}`}
+                >
+                  {tier.blurb}
+                </p>
+              </div>
+
+              <div className="mb-7">
+                {tier.price !== null ? (
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-5xl font-extrabold tabular-nums">
+                      ${tier.price}
+                    </span>
+                    <span
+                      className={`text-sm ${tier.highlighted ? "text-mist" : "text-fog"}`}
+                    >
+                      /month
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-3xl font-extrabold">Custom</div>
                 )}
               </div>
-              <p className="mt-2 text-sm text-[#666]">{plan.tagline}</p>
 
-              <div className="my-6 h-px bg-[#F0F0F0]" />
+              <Link
+                href={tier.ctaHref}
+                className={`block w-full text-center py-3 rounded-full font-semibold mb-7 transition-colors ${
+                  tier.highlighted
+                    ? "bg-callora-500 text-white hover:bg-callora-600"
+                    : "bg-ink text-white hover:bg-graphite"
+                }`}
+              >
+                {tier.cta}
+              </Link>
 
-              <ul className="space-y-3 flex-1">
-                {plan.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm text-[#444]">
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#DC0014"
-                      strokeWidth="3"
-                      className="shrink-0 mt-1"
+              <ul className="space-y-3">
+                {tier.features.map((f) => (
+                  <li key={f} className="flex items-start gap-2 text-sm">
+                    <Check
+                      size={16}
+                      className={`shrink-0 mt-0.5 ${tier.highlighted ? "text-callora-400" : "text-callora-500"}`}
+                    />
+                    <span
+                      className={tier.highlighted ? "text-mist" : "text-steel"}
                     >
-                      <path d="M5 12l5 5L20 7" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                    {f}
+                      {f}
+                    </span>
                   </li>
                 ))}
               </ul>
-
-              <Link
-                href={plan.ctaHref}
-                className={`mt-6 inline-flex justify-center rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
-                  plan.highlighted
-                    ? "bg-[#DC0014] text-white hover:bg-[#b8000f]"
-                    : "border border-[#1A1A1A] text-[#1A1A1A] hover:bg-[#F9F9F9]"
-                }`}
-              >
-                {plan.cta}
-              </Link>
-            </div>
+            </motion.div>
           ))}
         </div>
       </div>

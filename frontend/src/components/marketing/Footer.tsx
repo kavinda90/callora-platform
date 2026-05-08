@@ -1,22 +1,26 @@
-import Image from "next/image";
+"use client";
+
 import Link from "next/link";
+import Image from "next/image";
 
 const COLUMNS = [
   {
     title: "Product",
     links: [
-      { label: "Features", href: "/#features" },
-      { label: "How it works", href: "/#how-it-works" },
-      { label: "Pricing", href: "/pricing" },
-      { label: "Compliance", href: "/#compliance" },
+      { label: "How it works", href: "#how-it-works" },
+      { label: "Features", href: "#features" },
+      { label: "Pricing", href: "#pricing" },
+      { label: "Integrations", href: "/integrations" },
+      { label: "Status", href: "/status" },
     ],
   },
   {
     title: "Company",
     links: [
-      { label: "About Redot Global", href: "https://redot.global", external: true },
-      { label: "Careers", href: "#" },
-      { label: "Blog", href: "#" },
+      { label: "About Redot Global", href: "https://redot.global" },
+      { label: "Careers", href: "/careers" },
+      { label: "Contact", href: "/contact" },
+      { label: "Blog", href: "/blog" },
     ],
   },
   {
@@ -24,88 +28,53 @@ const COLUMNS = [
     links: [
       { label: "Terms", href: "/terms" },
       { label: "Privacy", href: "/privacy" },
-      { label: "CASL Notice", href: "/privacy" },
-      { label: "PDPA Notice", href: "/privacy" },
+      { label: "DPA", href: "/dpa" },
+      { label: "Acceptable use", href: "/acceptable-use" },
     ],
   },
-  {
-    title: "Contact",
-    links: [
-      { label: "hello@callora.ai", href: "mailto:hello@callora.ai" },
-      { label: "Vancouver · Singapore", href: "#" },
-      { label: "Support", href: "/login" },
-    ],
-  },
-] as const;
+];
 
 export function Footer() {
   return (
-    <footer className="bg-[#1A1A1A] text-white py-16">
-      <div className="max-w-7xl mx-auto px-6">
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-8 pb-12 border-b border-white/10">
-          <div className="max-w-sm">
-            <Image
-              src="https://ik.imagekit.io/z85ct1wzn/callora-logo-light.png"
-              alt="Callora"
-              width={140}
-              height={40}
-              className="h-8 w-auto mb-4"
-            />
-            <p className="text-sm text-white/60">
-              AI-powered lead generation by Redot Global.
+    <footer className="bg-ink text-mist">
+      <div className="max-w-7xl mx-auto px-6 pt-16 pb-10">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-10">
+          <div className="col-span-2">
+            <Link href="/" className="inline-block mb-5">
+              <Image
+                src="/callora-logo-dark.png"
+                alt="Callora"
+                width={140}
+                height={32}
+                className="h-8 w-auto"
+              />
+            </Link>
+            <p className="text-sm text-fog max-w-sm leading-relaxed">
+              The AI sales rep that doesn&apos;t sleep. Find prospects, qualify
+              with AI, book meetings — on autopilot.
+            </p>
+            <p className="mt-6 text-xs text-fog">
+              By{" "}
+              <a href="https://redot.global" className="hover:text-white transition-colors">
+                Redot Global
+              </a>
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <a
-              href="https://www.linkedin.com"
-              aria-label="LinkedIn"
-              target="_blank"
-              rel="noreferrer"
-              className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center transition-colors"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M4.98 3.5C4.98 4.88 3.87 6 2.5 6S0 4.88 0 3.5 1.12 1 2.5 1s2.48 1.12 2.48 2.5zM.22 8h4.56v14H.22V8zm7.34 0h4.37v1.92h.06c.61-1.15 2.1-2.36 4.32-2.36 4.62 0 5.47 3.04 5.47 6.99V22h-4.56v-6.62c0-1.58-.03-3.6-2.19-3.6-2.19 0-2.53 1.71-2.53 3.49V22H7.56V8z" />
-              </svg>
-            </a>
-            <a
-              href="https://x.com"
-              aria-label="X (Twitter)"
-              target="_blank"
-              rel="noreferrer"
-              className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center transition-colors"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M18.244 2H21l-6.51 7.44L22 22h-6.16l-4.83-6.32L5.4 22H2.64l6.96-7.96L2 2h6.32l4.36 5.78L18.24 2zm-1.08 18h1.7L7.93 4H6.12l11.04 16z" />
-              </svg>
-            </a>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-8 py-12">
           {COLUMNS.map((col) => (
             <div key={col.title}>
-              <div className="text-sm font-semibold mb-4">{col.title}</div>
+              <h4 className="text-xs font-bold uppercase tracking-[0.15em] text-white mb-4">
+                {col.title}
+              </h4>
               <ul className="space-y-3">
-                {col.links.map((l) => (
-                  <li key={l.label}>
-                    {"external" in l && l.external ? (
-                      <a
-                        href={l.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-sm text-white/60 hover:text-white transition-colors"
-                      >
-                        {l.label}
-                      </a>
-                    ) : (
-                      <Link
-                        href={l.href}
-                        className="text-sm text-white/60 hover:text-white transition-colors"
-                      >
-                        {l.label}
-                      </Link>
-                    )}
+                {col.links.map((link) => (
+                  <li key={link.href}>
+                    <Link
+                      href={link.href}
+                      className="text-sm text-fog hover:text-white transition-colors"
+                    >
+                      {link.label}
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -113,15 +82,17 @@ export function Footer() {
           ))}
         </div>
 
-        <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm text-white/50">
-          <div>© {new Date().getFullYear()} Redot Global. All rights reserved.</div>
-          <div className="flex items-center gap-6">
-            <Link href="/terms" className="hover:text-white transition-colors">
-              Terms
-            </Link>
-            <Link href="/privacy" className="hover:text-white transition-colors">
-              Privacy
-            </Link>
+        <div className="mt-14 pt-8 border-t border-slate flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <p className="text-xs text-fog">
+            © {new Date().getFullYear()} Redot Global. Callora is a Redot
+            Global product.
+          </p>
+          <div className="flex items-center gap-2 text-xs text-fog">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full rounded-full bg-success opacity-75 animate-ping" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-success" />
+            </span>
+            All systems operational
           </div>
         </div>
       </div>

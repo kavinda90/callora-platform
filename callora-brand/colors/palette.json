@@ -1,0 +1,54 @@
+{
+  "name": "Callora Brand Color System",
+  "version": "1.0.0",
+  "primary": {
+    "name": "Callora Crimson",
+    "hex": "#E70D41",
+    "rgb": "231, 13, 65",
+    "hsl": "346, 89%, 48%",
+    "usage": "Primary CTAs, brand accents, logo, key data viz highlights"
+  },
+  "primaryScale": {
+    "50":  "#FFE5EC",
+    "100": "#FFB8C9",
+    "200": "#FF8AA3",
+    "300": "#FA577A",
+    "400": "#F02E5C",
+    "500": "#E70D41",
+    "600": "#C00832",
+    "700": "#960624",
+    "800": "#6B0418",
+    "900": "#42020E"
+  },
+  "neutrals": {
+    "ink":        { "hex": "#0A0A0F", "usage": "Primary text on light, app background on dark" },
+    "graphite":   { "hex": "#1A1A24", "usage": "Surface elevated on dark theme, dense data tables" },
+    "slate":      { "hex": "#2E2E3A", "usage": "Borders on dark, secondary surfaces" },
+    "steel":      { "hex": "#5A5A6B", "usage": "Body text on light, tertiary text on dark" },
+    "fog":        { "hex": "#9499A8", "usage": "Disabled states, placeholder text" },
+    "mist":       { "hex": "#D9DCE4", "usage": "Borders on light theme, dividers" },
+    "cloud":      { "hex": "#F1F2F6", "usage": "Subtle surfaces on light, hover backgrounds" },
+    "snow":       { "hex": "#FAFAFC", "usage": "Page background light theme" },
+    "white":      { "hex": "#FFFFFF", "usage": "Cards, modals, primary surface light" }
+  },
+  "semantic": {
+    "success":  { "hex": "#10B981", "usage": "QUALIFIED leads, RUNNING campaigns, positive deltas" },
+    "warning":  { "hex": "#F59E0B", "usage": "PAUSED_QUOTA, throttle warnings, near-cap states" },
+    "danger":   { "hex": "#EF4444", "usage": "DISQUALIFIED, DO_NOT_CALL, errors. Distinct from primary" },
+    "info":     { "hex": "#3B82F6", "usage": "Sandbox banners, informational tooltips, NEW state" },
+    "neutral":  { "hex": "#6B7280", "usage": "DRAFT campaigns, COMPLETED, archived states" }
+  },
+  "dataViz": {
+    "series1": "#E70D41",
+    "series2": "#3B82F6",
+    "series3": "#10B981",
+    "series4": "#F59E0B",
+    "series5": "#8B5CF6",
+    "series6": "#06B6D4"
+  },
+  "gradients": {
+    "primary":  "linear-gradient(135deg, #E70D41 0%, #960624 100%)",
+    "subtle":   "linear-gradient(180deg, #FFE5EC 0%, #FAFAFC 100%)",
+    "darkHero": "linear-gradient(135deg, #1A1A24 0%, #0A0A0F 100%)"
+  }
+}

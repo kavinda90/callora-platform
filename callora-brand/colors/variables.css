@@ -1,0 +1,79 @@
+/* Callora Brand — CSS Variables
+ * Import into any web platform. Works with light + dark themes.
+ */
+
+:root {
+  /* === Brand === */
+  --callora-50:  #FFE5EC;
+  --callora-100: #FFB8C9;
+  --callora-200: #FF8AA3;
+  --callora-300: #FA577A;
+  --callora-400: #F02E5C;
+  --callora-500: #E70D41; /* primary */
+  --callora-600: #C00832;
+  --callora-700: #960624;
+  --callora-800: #6B0418;
+  --callora-900: #42020E;
+
+  /* === Neutrals === */
+  --ink:      #0A0A0F;
+  --graphite: #1A1A24;
+  --slate:    #2E2E3A;
+  --steel:    #5A5A6B;
+  --fog:      #9499A8;
+  --mist:     #D9DCE4;
+  --cloud:    #F1F2F6;
+  --snow:     #FAFAFC;
+  --white:    #FFFFFF;
+
+  /* === Semantic === */
+  --success: #10B981;
+  --warning: #F59E0B;
+  --danger:  #EF4444;
+  --info:    #3B82F6;
+
+  /* === Theme tokens (light default) === */
+  --bg-page:       var(--snow);
+  --bg-surface:    var(--white);
+  --bg-elevated:   var(--white);
+  --bg-subtle:     var(--cloud);
+  --text-primary:  var(--ink);
+  --text-secondary:var(--steel);
+  --text-tertiary: var(--fog);
+  --border:        var(--mist);
+  --border-strong: var(--steel);
+  --accent:        var(--callora-500);
+  --accent-hover:  var(--callora-600);
+  --accent-soft:   var(--callora-50);
+
+  /* === Typography === */
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* === Radius === */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* === Shadows === */
+  --shadow-sm: 0 1px 2px 0 rgba(10, 10, 15, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(10, 10, 15, 0.08);
+  --shadow-lg: 0 10px 15px -3px rgba(10, 10, 15, 0.10);
+  --shadow-glow: 0 0 0 4px rgba(231, 13, 65, 0.18);
+}
+
+[data-theme="dark"] {
+  --bg-page:       var(--ink);
+  --bg-surface:    var(--graphite);
+  --bg-elevated:   var(--slate);
+  --bg-subtle:     var(--graphite);
+  --text-primary:  var(--snow);
+  --text-secondary:var(--mist);
+  --text-tertiary: var(--fog);
+  --border:        var(--slate);
+  --border-strong: var(--steel);
+  --accent:        var(--callora-500);
+  --accent-hover:  var(--callora-400);
+  --accent-soft:   rgba(231, 13, 65, 0.12);
+}
