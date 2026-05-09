@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { BtnLink, Section, SectionHead } from "./primitives";
+import { Reveal } from "./Reveal";
 
 const TIERS = [
   {
@@ -54,32 +55,34 @@ export function Pricing({ showHeading = true }: { showHeading?: boolean } = {}) 
   return (
     <Section id="pricing" surface="white">
       {showHeading && (
-        <SectionHead
-          eyebrow="04 — Pricing"
-          title={
-            <>
-              Cheaper than one SDR.
-              <br />
-              Works 24/7.
-            </>
-          }
-          lead="Every plan starts in sandbox — test on synthetic calls before you spend a dollar."
-        />
+        <Reveal>
+          <SectionHead
+            eyebrow="04 — Pricing"
+            title={
+              <>
+                Cheaper than one SDR.
+                <br />
+                Works 24/7.
+              </>
+            }
+            lead="Every plan starts in sandbox — test on synthetic calls before you spend a dollar."
+          />
+        </Reveal>
       )}
 
       <div className="mx-auto grid max-w-[1080px] gap-6 md:grid-cols-3">
-        {TIERS.map((tier) => (
+        {TIERS.map((tier, i) => (
+          <Reveal key={tier.name} delay={i * 0.08}>
           <article
-            key={tier.name}
             className={
               tier.highlighted
-                ? "relative rounded-2xl border-2 border-red-500 bg-paper p-8"
-                : "relative rounded-2xl border border-ink-200 bg-paper p-8"
+                ? "relative h-full rounded-2xl border-2 border-red-500 bg-paper p-6 transition-shadow duration-300 hover:shadow-card sm:p-8"
+                : "relative h-full rounded-2xl border border-ink-200 bg-paper p-6 transition-shadow duration-300 hover:shadow-card sm:p-8"
             }
           >
             {tier.highlighted && (
               <div
-                className="absolute -top-3 left-7 rounded-md bg-red-500 px-2.5 py-1 font-mono uppercase text-white"
+                className="absolute -top-3 left-5 rounded-md bg-red-500 px-2.5 py-1 font-mono uppercase text-white sm:left-7"
                 style={{ fontSize: "10px", letterSpacing: "0.12em" }}
               >
                 Most popular
@@ -136,6 +139,7 @@ export function Pricing({ showHeading = true }: { showHeading?: boolean } = {}) 
               ))}
             </ul>
           </article>
+          </Reveal>
         ))}
       </div>
     </Section>

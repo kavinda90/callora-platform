@@ -35,7 +35,7 @@
   --info: #0B6BCB;
   --danger: var(--red-500);
 
-  --gutter: clamp(20px, 4vw, 56px);
+  --gutter: clamp(20px, 5.5vw, 72px);
   --page: 1240px;
 }
 
@@ -66,12 +66,19 @@
   .text-balance {
     text-wrap: balance;
   }
-  /* Spec section padding: 96 vertical, gutter horizontal. */
+  /* Spec section padding: 96 vertical, gutter horizontal.
+     On mobile compress to 56 so sections aren't half the viewport. */
   .section-pad {
-    padding-top: 96px;
-    padding-bottom: 96px;
+    padding-top: 56px;
+    padding-bottom: 56px;
     padding-left: var(--gutter);
     padding-right: var(--gutter);
+  }
+  @media (min-width: 768px) {
+    .section-pad {
+      padding-top: 96px;
+      padding-bottom: 96px;
+    }
   }
   .gutter-x {
     padding-left: var(--gutter);

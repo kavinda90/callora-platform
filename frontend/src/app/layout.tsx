@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import CookieConsent from "@/components/cookie-consent";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://coldcalling.redotglobal.agency"),
   title: "Callora — The voice of connection",
   description:
     "Callora is a unified call & communications platform for modern teams. Find prospects, qualify with AI, book meetings — on autopilot.",

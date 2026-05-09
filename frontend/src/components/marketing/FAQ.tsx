@@ -66,7 +66,7 @@ export function FAQ() {
                   </span>
                 </button>
                 {isOpen && (
-                  <div className="pb-6 pr-12 text-[14px] leading-relaxed text-ink-600">
+                  <div className="pb-6 pr-2 text-[14px] leading-relaxed text-ink-600 sm:pr-12">
                     {item.a}
                   </div>
                 )}

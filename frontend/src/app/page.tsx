@@ -19,11 +19,30 @@ export const metadata = {
     title: "Callora — The voice of connection",
     description:
       "Callora is a unified call & communications platform for modern teams.",
-    url: "https://callora.com",
+    url: "https://coldcalling.redotglobal.agency",
     type: "website",
-    images: ["/og-card.png"],
+    // Brand mark on solid red. Replace with a 1200x630 designed OG card when available.
+    images: [
+      {
+        url: "/callora-icon-on-red.png",
+        width: 1024,
+        height: 1024,
+        alt: "Callora",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Callora — The voice of connection",
+    description:
+      "Callora is a unified call & communications platform for modern teams.",
+    images: ["/callora-icon-on-red.png"],
   },
 };
+
+// Testimonials hidden until real customer quotes are collected.
+// Set NEXT_PUBLIC_SHOW_TESTIMONIALS=1 in .env to re-enable.
+const SHOW_TESTIMONIALS = process.env.NEXT_PUBLIC_SHOW_TESTIMONIALS === "1";
 
 export default function Home() {
   return (
@@ -37,7 +56,7 @@ export default function Home() {
         <BeforeAfter />
         <Pricing />
         <Compliance />
-        <Testimonials />
+        {SHOW_TESTIMONIALS && <Testimonials />}
         <FAQ />
         <CTABanner />
       </main>
