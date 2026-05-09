@@ -1,24 +1,29 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Toaster } from "react-hot-toast";
 import { ThemeProvider } from "@/components/theme-provider";
 import CookieConsent from "@/components/cookie-consent";
 
 export const metadata: Metadata = {
-  title: "Callora — AI sales rep that doesn't sleep",
+  title: "Callora — The voice of connection",
   description:
-    "AI-powered outbound calling, cold email, and CRM. Callora finds your ideal prospects, qualifies them, and books meetings — while you focus on closing.",
+    "Callora is a unified call & communications platform for modern teams. Find prospects, qualify with AI, book meetings — on autopilot.",
   icons: {
     icon: [
       { url: "/favicon.ico" },
-      { url: "/callora-icon-16x16.png", sizes: "16x16", type: "image/png" },
-      { url: "/callora-icon-32x32.png", sizes: "32x32", type: "image/png" },
-      { url: "/android-chrome-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/favicon-16.png", sizes: "16x16", type: "image/png" },
+      { url: "/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/favicon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/favicon-64.png", sizes: "64x64", type: "image/png" },
+      { url: "/callora-app-tile-512.png", sizes: "192x192", type: "image/png" },
     ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+    apple: [{ url: "/callora-app-tile-512.png", sizes: "180x180" }],
   },
   manifest: "/site.webmanifest",
-  themeColor: "#E70D41",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#E80C40",
 };
 
 export default function RootLayout({

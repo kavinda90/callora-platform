@@ -12,14 +12,14 @@ import { CTABanner } from "@/components/marketing/CTABanner";
 import { Footer } from "@/components/marketing/Footer";
 
 export const metadata = {
-  title: "Callora — AI sales rep that doesn't sleep",
+  title: "Callora — The voice of connection",
   description:
-    "AI-powered outbound calling, cold email, and CRM. Callora finds your ideal prospects, qualifies them, and books meetings — while you focus on closing.",
+    "Callora is a unified call & communications platform for modern teams. Find prospects, qualify with AI, book meetings — on autopilot.",
   openGraph: {
-    title: "Callora — Calls that close.",
+    title: "Callora — The voice of connection",
     description:
-      "AI sales rep that finds, qualifies, and books meetings on your behalf.",
-    url: "https://callora.ai",
+      "Callora is a unified call & communications platform for modern teams.",
+    url: "https://callora.com",
     type: "website",
     images: ["/og-card.png"],
   },
@@ -27,7 +27,7 @@ export const metadata = {
 
 export default function Home() {
   return (
-    <div className="bg-snow text-ink">
+    <div className="bg-paper text-ink-900">
       <Navbar />
       <main>
         <Hero />

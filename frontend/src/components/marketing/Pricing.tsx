@@ -1,8 +1,5 @@
-"use client";
-
-import Link from "next/link";
-import { motion } from "framer-motion";
 import { Check } from "lucide-react";
+import { BtnLink, Section, SectionHead } from "./primitives";
 
 const TIERS = [
   {
@@ -55,110 +52,92 @@ const TIERS = [
 
 export function Pricing({ showHeading = true }: { showHeading?: boolean } = {}) {
   return (
-    <section id="pricing" className="relative py-24 md:py-32 bg-cloud">
-      <div className="max-w-7xl mx-auto px-6">
-        {showHeading && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5 }}
-            className="text-center max-w-3xl mx-auto mb-16"
-          >
-            <span className="inline-block text-xs font-semibold tracking-[0.2em] uppercase text-callora-500 mb-4">
-              Pricing
-            </span>
-            <h2 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-ink text-balance">
+    <Section id="pricing" surface="white">
+      {showHeading && (
+        <SectionHead
+          eyebrow="04 — Pricing"
+          title={
+            <>
               Cheaper than one SDR.
               <br />
-              <span className="text-callora-500">Works 24/7.</span>
-            </h2>
-            <p className="mt-5 text-lg text-steel">
-              Every plan starts in sandbox — test on synthetic calls before you
-              spend a dollar.
-            </p>
-          </motion.div>
-        )}
+              Works 24/7.
+            </>
+          }
+          lead="Every plan starts in sandbox — test on synthetic calls before you spend a dollar."
+        />
+      )}
 
-        <div className="grid md:grid-cols-3 gap-6 max-w-6xl mx-auto">
-          {TIERS.map((tier, i) => (
-            <motion.div
-              key={tier.name}
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.5, delay: i * 0.1 }}
-              whileHover={{ y: -6 }}
-              className={`relative rounded-2xl p-8 border transition-all ${
-                tier.highlighted
-                  ? "bg-ink text-white border-callora-500 shadow-glow-lg"
-                  : "bg-white border-mist hover:border-callora-200 hover:shadow-xl"
-              }`}
+      <div className="mx-auto grid max-w-[1080px] gap-6 md:grid-cols-3">
+        {TIERS.map((tier) => (
+          <article
+            key={tier.name}
+            className={
+              tier.highlighted
+                ? "relative rounded-2xl border-2 border-red-500 bg-paper p-8"
+                : "relative rounded-2xl border border-ink-200 bg-paper p-8"
+            }
+          >
+            {tier.highlighted && (
+              <div
+                className="absolute -top-3 left-7 rounded-md bg-red-500 px-2.5 py-1 font-mono uppercase text-white"
+                style={{ fontSize: "10px", letterSpacing: "0.12em" }}
+              >
+                Most popular
+              </div>
+            )}
+            <h3
+              className="font-sans font-semibold text-ink-900"
+              style={{ fontSize: "22px", letterSpacing: "-0.014em" }}
             >
-              {tier.highlighted && (
-                <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-callora-500 text-white text-[11px] font-bold uppercase tracking-wider">
-                  Most popular
+              {tier.name}
+            </h3>
+            <p className="mt-2 text-[14px] text-ink-600">{tier.blurb}</p>
+
+            <div className="mt-6">
+              {tier.price !== null ? (
+                <div className="flex items-baseline gap-1">
+                  <span
+                    className="font-sans font-bold tabular-nums text-ink-900"
+                    style={{ fontSize: "44px", letterSpacing: "-0.022em", lineHeight: 1 }}
+                  >
+                    ${tier.price}
+                  </span>
+                  <span className="text-[13px] text-ink-500">/month</span>
+                </div>
+              ) : (
+                <div
+                  className="font-sans font-bold text-ink-900"
+                  style={{ fontSize: "30px", letterSpacing: "-0.022em" }}
+                >
+                  Custom
                 </div>
               )}
+            </div>
 
-              <div className="mb-6">
-                <h3 className="font-display text-xl font-bold mb-2">
-                  {tier.name}
-                </h3>
-                <p
-                  className={`text-sm ${tier.highlighted ? "text-mist" : "text-steel"}`}
-                >
-                  {tier.blurb}
-                </p>
-              </div>
+            <BtnLink
+              href={tier.ctaHref}
+              variant={tier.highlighted ? "red" : "outline"}
+              shape="square"
+              className="mt-7 w-full justify-center"
+            >
+              {tier.cta}
+            </BtnLink>
 
-              <div className="mb-7">
-                {tier.price !== null ? (
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-5xl font-extrabold tabular-nums">
-                      ${tier.price}
-                    </span>
-                    <span
-                      className={`text-sm ${tier.highlighted ? "text-mist" : "text-fog"}`}
-                    >
-                      /month
-                    </span>
-                  </div>
-                ) : (
-                  <div className="text-3xl font-extrabold">Custom</div>
-                )}
-              </div>
-
-              <Link
-                href={tier.ctaHref}
-                className={`block w-full text-center py-3 rounded-full font-semibold mb-7 transition-colors ${
-                  tier.highlighted
-                    ? "bg-callora-500 text-white hover:bg-callora-600"
-                    : "bg-ink text-white hover:bg-graphite"
-                }`}
-              >
-                {tier.cta}
-              </Link>
-
-              <ul className="space-y-3">
-                {tier.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm">
-                    <Check
-                      size={16}
-                      className={`shrink-0 mt-0.5 ${tier.highlighted ? "text-callora-400" : "text-callora-500"}`}
-                    />
-                    <span
-                      className={tier.highlighted ? "text-mist" : "text-steel"}
-                    >
-                      {f}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </motion.div>
-          ))}
-        </div>
+            <ul className="mt-7 space-y-3">
+              {tier.features.map((f) => (
+                <li key={f} className="flex items-start gap-2 text-[14px]">
+                  <Check
+                    size={16}
+                    strokeWidth={2}
+                    className="mt-0.5 shrink-0 text-red-500"
+                  />
+                  <span className="text-ink-700">{f}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))}
       </div>
-    </section>
+    </Section>
   );
 }

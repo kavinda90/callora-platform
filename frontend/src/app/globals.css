@@ -1,65 +1,59 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --callora-50: #FFE5EC;
-  --callora-100: #FFB8C9;
-  --callora-200: #FF8AA3;
-  --callora-300: #FA577A;
-  --callora-400: #F02E5C;
-  --callora-500: #E70D41;
-  --callora-600: #C00832;
-  --callora-700: #960624;
-  --callora-800: #6B0418;
-  --callora-900: #42020E;
+  --red-50: #FFF1F4;
+  --red-100: #FFE0E7;
+  --red-200: #FFC1CF;
+  --red-300: #FF8AA1;
+  --red-400: #FA4566;
+  --red-500: #E80C40;
+  --red-600: #C40835;
+  --red-700: #9E0729;
+  --red-800: #78051F;
+  --red-900: #530417;
+  --red-950: #2E0309;
 
-  --ink: #0A0A0F;
-  --graphite: #1A1A24;
-  --slate: #2E2E3A;
-  --steel: #5A5A6B;
-  --fog: #9499A8;
-  --mist: #D9DCE4;
-  --cloud: #F1F2F6;
-  --snow: #FAFAFC;
+  --ink-50: #F7F8FA;
+  --ink-100: #EFF1F4;
+  --ink-200: #E1E5EA;
+  --ink-300: #C4CAD2;
+  --ink-400: #98A0AB;
+  --ink-500: #6B7280;
+  --ink-600: #4B525C;
+  --ink-700: #2D333C;
+  --ink-800: #1E232A;
+  --ink-900: #15181D;
+  --ink-950: #0B0D10;
+  --paper: #FBFAF8;
 
-  --success: #10B981;
-  --warning: #F59E0B;
-  --danger: #EF4444;
-  --info: #3B82F6;
+  --success: #058A4F;
+  --warning: #C97A05;
+  --info: #0B6BCB;
+  --danger: var(--red-500);
 
-  --bg-page: var(--snow);
-  --bg-surface: #FFFFFF;
-  --text-primary: var(--ink);
-  --text-secondary: var(--steel);
-  --border: var(--mist);
-  --accent: var(--callora-500);
-}
-
-[data-theme="dark"], .dark {
-  --bg-page: var(--ink);
-  --bg-surface: var(--graphite);
-  --text-primary: var(--snow);
-  --text-secondary: var(--mist);
-  --border: var(--slate);
-  --accent: var(--callora-500);
+  --gutter: clamp(20px, 4vw, 56px);
+  --page: 1240px;
 }
 
 @layer base {
   html {
-    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    font-family: 'Manrope', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
   body {
-    background: var(--bg-page);
-    color: var(--text-primary);
+    background: var(--paper);
+    color: var(--ink-900);
+    font-size: 15px;
+    line-height: 1.6;
   }
   ::selection {
-    background: var(--callora-500);
+    background: var(--red-500);
     color: #fff;
   }
 }
@@ -72,56 +66,43 @@
   .text-balance {
     text-wrap: balance;
   }
-  .gradient-radial-crimson {
-    background: radial-gradient(circle at 50% 0%, rgba(231, 13, 65, 0.18), transparent 60%);
+  /* Spec section padding: 96 vertical, gutter horizontal. */
+  .section-pad {
+    padding-top: 96px;
+    padding-bottom: 96px;
+    padding-left: var(--gutter);
+    padding-right: var(--gutter);
   }
-  .gradient-hero-dark {
-    background: linear-gradient(180deg, #0A0A0F 0%, #1A1A24 100%);
+  .gutter-x {
+    padding-left: var(--gutter);
+    padding-right: var(--gutter);
   }
-  .grid-bg {
-    background-image:
-      linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-    background-size: 56px 56px;
+  /* Hero radial — single source-of-truth glow used in hero + CTA billboard. */
+  .hero-glow {
+    background: radial-gradient(ellipse at 50% 0%, rgba(232, 12, 64, 0.55), transparent 60%);
   }
-  .grid-bg-light {
-    background-image:
-      linear-gradient(rgba(10, 10, 15, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(10, 10, 15, 0.04) 1px, transparent 1px);
-    background-size: 56px 56px;
+  .billboard-glow {
+    background: radial-gradient(ellipse at 75% 50%, rgba(232, 12, 64, 0.55), transparent 55%);
   }
-}
-
-input.defaultCheckbox {
-  color: white;
-}
-
-input.defaultCheckbox::before {
-  content: url("data:image/svg+xml,%3Csvg width='16' height='16' viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M6.66662 10.115L12.7946 3.98633L13.7379 4.92899L6.66662 12.0003L2.42395 7.75766L3.36662 6.81499L6.66662 10.115Z' fill='white'/%3E%3C/svg%3E%0A");
-  fill: currentColor;
-  opacity: 0;
-  height: 16px;
-  width: 16px;
-  top: 0;
-  position: absolute;
-  left: 50%;
-  transform: translate(-50%, 0px);
-}
-
-input:checked.defaultCheckbox::before {
-  opacity: 1;
+  .web-hero-glow {
+    background: radial-gradient(circle at 30% 40%, var(--red-500), transparent 55%);
+  }
+  /* App-frame backdrop blur for sticky topbar. */
+  .topbar-blur {
+    background: rgba(251, 250, 248, 0.85);
+    backdrop-filter: saturate(140%) blur(12px);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+  }
 }
 
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 153, 168, 0.35);
+  background: rgba(107, 114, 128, 0.35);
   border-radius: 4px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 153, 168, 0.6);
+  background: rgba(107, 114, 128, 0.6);
 }

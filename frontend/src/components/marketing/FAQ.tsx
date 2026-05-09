@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Plus } from "lucide-react";
+import { Plus, Minus } from "lucide-react";
+import { Eyebrow, SectionTitle } from "./primitives";
 
 const ITEMS = [
   {
@@ -35,68 +35,42 @@ export function FAQ() {
   const [open, setOpen] = useState<number | null>(0);
 
   return (
-    <section id="faq" className="relative py-24 md:py-32 bg-snow">
-      <div className="max-w-3xl mx-auto px-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5 }}
-          className="text-center mb-14"
-        >
-          <span className="inline-block text-xs font-semibold tracking-[0.2em] uppercase text-callora-500 mb-4">
-            FAQ
-          </span>
-          <h2 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-ink text-balance">
-            Questions, answered.
-          </h2>
-        </motion.div>
+    <section id="faq" className="section-pad border-t border-ink-200 bg-paper">
+      <div className="mx-auto max-w-page">
+        <div className="mb-14">
+          <Eyebrow>07 — FAQ</Eyebrow>
+          <SectionTitle>Questions, answered.</SectionTitle>
+        </div>
 
-        <div className="space-y-3">
+        <div className="mx-auto max-w-[760px] divide-y divide-ink-200 border-y border-ink-200">
           {ITEMS.map((item, i) => {
             const isOpen = open === i;
             return (
-              <motion.div
-                key={item.q}
-                initial={{ opacity: 0, y: 12 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.3, delay: i * 0.04 }}
-                className="rounded-xl border border-mist bg-white overflow-hidden"
-              >
+              <div key={item.q}>
                 <button
                   onClick={() => setOpen(isOpen ? null : i)}
-                  className="w-full flex items-center justify-between gap-6 px-6 py-5 text-left hover:bg-cloud transition-colors"
+                  className="flex w-full items-start justify-between gap-6 py-6 text-left transition-colors hover:text-red-500"
+                  aria-expanded={isOpen}
                 >
-                  <span className="font-semibold text-ink">{item.q}</span>
-                  <motion.div
-                    animate={{ rotate: isOpen ? 45 : 0 }}
-                    transition={{ duration: 0.25 }}
-                    className={`shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${
+                  <span className="text-[16px] font-semibold text-ink-900">
+                    {item.q}
+                  </span>
+                  <span
+                    className={
                       isOpen
-                        ? "bg-callora-500 text-white"
-                        : "bg-cloud text-steel"
-                    }`}
+                        ? "mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-red-500 text-white"
+                        : "mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink-100 text-ink-600"
+                    }
                   >
-                    <Plus size={16} strokeWidth={2.5} />
-                  </motion.div>
+                    {isOpen ? <Minus size={14} /> : <Plus size={14} />}
+                  </span>
                 </button>
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.3 }}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-6 pb-5 text-sm text-steel leading-relaxed">
-                        {item.a}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.div>
+                {isOpen && (
+                  <div className="pb-6 pr-12 text-[14px] leading-relaxed text-ink-600">
+                    {item.a}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>

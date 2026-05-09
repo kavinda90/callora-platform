@@ -1,0 +1,1302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Callora — Brand System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="logo-pack/favicon-32.png?v=2" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    /* Brand */
+    --red-50:  #fff1f4;
+    --red-100: #ffe0e7;
+    --red-200: #ffc1cf;
+    --red-300: #ff8aa1;
+    --red-400: #fa4566;
+    --red-500: #e80c40; /* CALLORA RED — primary */
+    --red-600: #c40835;
+    --red-700: #9e0729;
+    --red-800: #78051f;
+    --red-900: #530417;
+    --red-950: #2e0309;
+
+    /* Neutrals */
+    --ink-950: #0b0d10;
+    --ink-900: #15181d;
+    --ink-800: #1e232a;
+    --ink-700: #2d333c;
+    --ink-600: #4b525c;
+    --ink-500: #6b7280;
+    --ink-400: #98a0ab;
+    --ink-300: #c4cad2;
+    --ink-200: #e1e5ea;
+    --ink-100: #eff1f4;
+    --ink-50:  #f7f8fa;
+    --paper:   #fbfaf8;
+
+    /* Semantic */
+    --success: #058a4f;
+    --warning: #c97a05;
+    --info:    #0b6bcb;
+    --danger:  var(--red-500);
+
+    /* Type */
+    --sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+    /* Layout */
+    --gutter: clamp(20px, 4vw, 56px);
+    --page: 1240px;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body {
+    background: var(--paper);
+    color: var(--ink-900);
+    font-family: var(--sans);
+    font-weight: 400;
+    font-size: 15px;
+    line-height: 1.6;
+    text-rendering: optimizeLegibility;
+  }
+
+  img { display: block; max-width: 100%; }
+
+  /* ——— Top spec strip ——— */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(251,250,248,0.85);
+    backdrop-filter: saturate(140%) blur(12px);
+    -webkit-backdrop-filter: saturate(140%) blur(12px);
+    border-bottom: 1px solid var(--ink-200);
+  }
+  .topbar-inner {
+    max-width: var(--page);
+    margin: 0 auto;
+    padding: 14px var(--gutter);
+    display: flex; align-items: center; gap: 24px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-600);
+  }
+  .topbar img { height: 22px; width: auto; }
+  .topbar-spec { display: flex; gap: 18px; margin-left: auto; flex-wrap: wrap; }
+  .topbar-spec span b { color: var(--ink-900); font-weight: 600; letter-spacing: .02em; }
+
+  /* ——— Section scaffolding ——— */
+  section { padding: 96px var(--gutter); border-top: 1px solid var(--ink-200); }
+  section:first-of-type { border-top: none; }
+  .wrap { max-width: var(--page); margin: 0 auto; }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 11px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--red-500);
+    display: inline-flex; align-items: center; gap: 10px;
+    margin-bottom: 22px;
+  }
+  .eyebrow::before {
+    content: ""; display: inline-block; width: 22px; height: 1px;
+    background: var(--red-500);
+  }
+
+  h1, h2, h3, h4 { font-family: var(--sans); margin: 0; letter-spacing: -0.02em; }
+  h1.section-title {
+    font-size: clamp(40px, 5.4vw, 64px);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+    max-width: 18ch;
+    margin-bottom: 18px;
+  }
+  .section-lead {
+    font-size: clamp(17px, 1.4vw, 19px);
+    line-height: 1.6;
+    color: var(--ink-600);
+    max-width: 64ch;
+    margin: 0;
+  }
+  .section-head { margin-bottom: 56px; }
+
+  /* ——— HERO ——— */
+  .hero {
+    background: var(--ink-950);
+    color: var(--paper);
+    padding: 112px var(--gutter) 96px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: auto -20% -40% -20%;
+    height: 70%;
+    background: radial-gradient(ellipse at 50% 0%, rgba(232,12,64,0.55), transparent 60%);
+    pointer-events: none;
+  }
+  .hero-inner { max-width: var(--page); margin: 0 auto; position: relative; }
+  .hero-mark {
+    width: 220px; height: auto; margin-bottom: 44px;
+    filter: drop-shadow(0 24px 60px rgba(232,12,64,0.35));
+  }
+  .hero h1 {
+    font-size: clamp(56px, 9vw, 128px);
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: -0.045em;
+    margin: 0;
+  }
+  .hero h1 em {
+    font-style: normal;
+    color: var(--red-400);
+  }
+  .hero-sub {
+    margin-top: 32px;
+    font-size: clamp(16px, 1.5vw, 20px);
+    color: var(--ink-300);
+    max-width: 56ch;
+    line-height: 1.55;
+  }
+  .hero-meta {
+    margin-top: 64px;
+    display: flex; flex-wrap: wrap; gap: 32px 56px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-400);
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .hero-meta div b {
+    display: block;
+    font-family: var(--sans);
+    color: var(--paper);
+    font-size: 17px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: -0.01em;
+    margin-top: 4px;
+  }
+
+  /* ——— Generic helpers ——— */
+  .grid { display: grid; gap: 24px; }
+  .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  @media (max-width: 900px) {
+    .grid-2, .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 600px) {
+    .grid-3, .grid-4, .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .card {
+    background: #fff;
+    border: 1px solid var(--ink-200);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .card-pad { padding: 28px; }
+  .card-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .08em;
+    color: var(--ink-500);
+    text-transform: uppercase;
+  }
+  .stage {
+    aspect-ratio: 16 / 10;
+    display: grid; place-items: center;
+    background: var(--paper);
+  }
+  .stage-dark { background: var(--ink-950); }
+  .stage-red  { background: var(--red-500); }
+  .stage-grid {
+    background-image:
+      linear-gradient(var(--ink-100) 1px, transparent 1px),
+      linear-gradient(90deg, var(--ink-100) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  /* ——— LOGO section ——— */
+  .logo-grid img { max-width: 72%; height: auto; }
+  .stage img.icon-only { max-width: 28%; }
+
+  /* Clear space diagram */
+  .clear-space {
+    position: relative; aspect-ratio: 16/10;
+    background: var(--paper);
+    display: grid; place-items: center;
+    overflow: hidden;
+  }
+  .clear-space-img {
+    position: relative;
+    padding: 80px;
+  }
+  .clear-space-img img { max-height: 130px; width: auto; max-width: none; }
+  .clear-space-img::before, .clear-space-img::after,
+  .cs-l, .cs-r {
+    content: ""; position: absolute;
+    border: 1px dashed var(--red-500);
+    pointer-events: none;
+  }
+  .clear-space-img::before { top: 0; left: 0; right: 0; height: 80px; border-width: 0 0 1px 0; }
+  .clear-space-img::after  { bottom: 0; left: 0; right: 0; height: 80px; border-width: 1px 0 0 0; }
+  .cs-l { top: 0; bottom: 0; left: 0; width: 80px; border-width: 0 1px 0 0; }
+  .cs-r { top: 0; bottom: 0; right: 0; width: 80px; border-width: 0 0 0 1px; }
+  .cs-tag {
+    position: absolute; left: 50%; top: 38px; transform: translate(-50%,-50%);
+    background: var(--red-500); color: white;
+    font-family: var(--mono); font-size: 11px; padding: 3px 8px;
+    border-radius: 4px; letter-spacing: .04em;
+  }
+
+  /* Sizing ladder */
+  .size-ladder {
+    display: flex; align-items: flex-end; gap: 48px; flex-wrap: wrap;
+    padding: 56px 28px;
+  }
+  .size-step { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .size-step img { display: block; }
+  .size-step span { font-family: var(--mono); font-size: 11px; color: var(--ink-500); }
+
+  /* Misuse */
+  .dont .stage { position: relative; }
+  .dont .stage::after {
+    content: ""; position: absolute; inset: 0;
+    background:
+      linear-gradient(to top right, transparent calc(50% - 1px), var(--red-500) calc(50% - 1px), var(--red-500) calc(50% + 1px), transparent calc(50% + 1px));
+    opacity: .28;
+    pointer-events: none;
+  }
+  .dont .badge {
+    position: absolute; top: 16px; left: 16px;
+    background: var(--red-500); color: white;
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: .12em; text-transform: uppercase;
+    padding: 4px 8px; border-radius: 4px;
+    z-index: 2;
+  }
+  .dont-caption {
+    padding: 18px 24px;
+    font-size: 14px;
+    color: var(--ink-700);
+    border-top: 1px solid var(--ink-200);
+  }
+
+  /* ——— COLOR section ——— */
+  .swatch {
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--ink-200);
+    background: #fff;
+  }
+  .swatch-color { aspect-ratio: 1.4 / 1; }
+  .swatch-meta { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .swatch-meta b { font-weight: 600; font-size: 14px; }
+  .swatch-meta span { font-family: var(--mono); font-size: 11px; color: var(--ink-500); }
+
+  .scale-row {
+    display: grid;
+    grid-template-columns: 140px repeat(11, minmax(0,1fr));
+    gap: 6px;
+    align-items: stretch;
+  }
+  .scale-row .scale-label {
+    display: flex; flex-direction: column; justify-content: center;
+    font-family: var(--mono); font-size: 12px; color: var(--ink-700);
+  }
+  .scale-cell {
+    aspect-ratio: 1/1.1;
+    border-radius: 10px;
+    position: relative;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    padding: 10px;
+    color: var(--ink-700);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.2;
+    border: 1px solid rgba(0,0,0,0.04);
+  }
+  .scale-cell.dark { color: rgba(255,255,255,0.85); }
+  .scale-cell .step { font-weight: 600; color: inherit; opacity: .9; }
+  .scale-cell .hex { opacity: .75; font-size: 9.5px; }
+  .scale-cell.brand-marker::before {
+    content: "BRAND"; position: absolute; top: 8px; left: 8px;
+    background: rgba(255,255,255,.18);
+    color: white;
+    border: 1px solid rgba(255,255,255,.35);
+    font-size: 8.5px; padding: 2px 5px; border-radius: 3px; letter-spacing: .08em;
+  }
+  @media (max-width: 1000px) {
+    .scale-row { grid-template-columns: 1fr; }
+    .scale-row .scale-label { flex-direction: row; gap: 8px; }
+    .scale-cell { aspect-ratio: 4/1; flex-direction: row; align-items: center; justify-content: space-between; padding: 8px 14px; }
+  }
+
+  /* Semantic strip */
+  .semantic-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .semantic-card { padding: 22px 22px 26px; border-radius: 14px; color: white; display: flex; flex-direction: column; gap: 4px; }
+  .semantic-card b { font-weight: 600; font-size: 14px; letter-spacing: -0.005em; }
+  .semantic-card span { font-family: var(--mono); font-size: 11px; opacity: .8; }
+  .semantic-card small { font-size: 12px; opacity: .9; margin-top: 12px; }
+  @media (max-width: 700px) { .semantic-grid { grid-template-columns: repeat(2, 1fr); } }
+
+  /* ——— Type section ——— */
+  .type-spec {
+    display: grid; grid-template-columns: 180px 1fr; gap: 0 32px;
+    align-items: baseline;
+    padding: 28px 0;
+    border-top: 1px solid var(--ink-200);
+  }
+  .type-spec:first-child { border-top: none; }
+  .type-spec .lhs {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-500);
+    line-height: 1.6;
+  }
+  .type-spec .lhs b { display: block; color: var(--ink-900); font-family: var(--sans); font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .type-spec .rhs { color: var(--ink-900); }
+  .t-display { font-size: clamp(48px, 7vw, 96px); font-weight: 700; letter-spacing: -0.035em; line-height: 1; }
+  .t-h1 { font-size: clamp(40px, 5vw, 56px); font-weight: 700; letter-spacing: -0.028em; line-height: 1.05; }
+  .t-h2 { font-size: clamp(28px, 3.4vw, 40px); font-weight: 700; letter-spacing: -0.022em; line-height: 1.15; }
+  .t-h3 { font-size: clamp(22px, 2.4vw, 28px); font-weight: 600; letter-spacing: -0.014em; line-height: 1.25; }
+  .t-bodyl { font-size: 18px; font-weight: 400; line-height: 1.55; max-width: 56ch; color: var(--ink-700); }
+  .t-body { font-size: 15px; font-weight: 400; line-height: 1.65; max-width: 64ch; color: var(--ink-700); }
+  .t-small { font-size: 13px; font-weight: 500; color: var(--ink-600); }
+  .t-caption { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-500); }
+
+  .charset {
+    border: 1px solid var(--ink-200); border-radius: 16px;
+    padding: 36px; background: #fff;
+    font-size: clamp(28px, 3vw, 36px); font-weight: 600;
+    letter-spacing: -0.02em; line-height: 1.2;
+    color: var(--ink-900);
+  }
+  .charset .row { padding: 6px 0; border-top: 1px dashed var(--ink-200); }
+  .charset .row:first-child { border-top: none; }
+  .charset .row span { color: var(--ink-300); margin-right: 4px; font-weight: 400; }
+
+  /* ——— Iconography ——— */
+  .icon-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+  @media (max-width: 800px) { .icon-grid { grid-template-columns: repeat(4, 1fr); } }
+  .icon-tile {
+    aspect-ratio: 1; background: #fff; border: 1px solid var(--ink-200);
+    display: grid; place-items: center; border-radius: 12px;
+    color: var(--ink-900);
+    transition: background .12s ease, color .12s ease;
+  }
+  .icon-tile:hover { background: var(--ink-950); color: var(--red-400); }
+  .icon-tile svg { width: 28px; height: 28px; }
+
+  /* ——— App Icon ladder ——— */
+  .app-ladder {
+    display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap;
+    padding: 40px;
+  }
+  .app-ladder .step { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .app-ladder .step span { font-family: var(--mono); font-size: 11px; color: var(--ink-500); }
+  .app-ladder img { border-radius: 22%; box-shadow: 0 8px 24px rgba(11,13,16,0.10); }
+
+  /* ——— Marketing surfaces ——— */
+  .web-hero {
+    aspect-ratio: 16/9;
+    background: var(--ink-950);
+    color: var(--paper);
+    border-radius: 18px;
+    overflow: hidden;
+    position: relative;
+    padding: 6%;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .web-hero::before {
+    content: ""; position: absolute; right: -10%; top: -20%; width: 70%; height: 130%;
+    background: radial-gradient(circle at 30% 40%, var(--red-500), transparent 55%);
+    opacity: .85;
+  }
+  .web-nav { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 2; font-size: 13px; color: var(--ink-300); }
+  .web-nav img { height: 22px; }
+  .web-nav .nav-links { display: flex; gap: 26px; }
+  .web-nav .cta {
+    background: var(--paper); color: var(--ink-950);
+    padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13px;
+  }
+  .web-content { position: relative; z-index: 2; }
+  .web-content h2 {
+    font-size: clamp(36px, 5vw, 72px);
+    font-weight: 700; line-height: 1.0; letter-spacing: -0.04em;
+    max-width: 14ch; margin: 0 0 22px;
+  }
+  .web-content p { color: var(--ink-300); max-width: 44ch; margin: 0 0 28px; font-size: clamp(13px,1.3vw,17px); }
+  .web-cta { display: flex; gap: 12px; align-items: center; }
+  .web-cta .btn-primary { background: var(--red-500); color: white; padding: 12px 20px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+  .web-cta .btn-ghost { color: var(--paper); padding: 12px 18px; font-size: 14px; opacity: .9; }
+
+  /* Social card */
+  .social-card {
+    aspect-ratio: 1/1;
+    background: var(--red-500);
+    color: white;
+    padding: 9%;
+    border-radius: 18px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    position: relative; overflow: hidden;
+  }
+  .social-card::before {
+    content: ""; position: absolute; inset: -40% -10% auto auto; width: 70%; aspect-ratio: 1;
+    background: radial-gradient(circle, rgba(255,255,255,.15), transparent 60%);
+  }
+  .social-card .quote {
+    font-size: clamp(22px, 3.2vw, 36px);
+    font-weight: 700; line-height: 1.1; letter-spacing: -0.02em;
+    max-width: 14ch;
+  }
+  .social-card .meta { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .social-card img.mark-w { height: 22px; opacity: .95; }
+
+  /* Billboard */
+  .billboard {
+    aspect-ratio: 24/9;
+    background: var(--ink-950); color: var(--paper);
+    border-radius: 18px; overflow: hidden; position: relative;
+    display: grid; place-items: center;
+    padding: 4%;
+  }
+  .billboard::before {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 75% 50%, rgba(232,12,64,.55), transparent 55%);
+  }
+  .billboard-inner { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 5%; }
+  .billboard h3 {
+    font-size: clamp(28px, 5vw, 76px);
+    font-weight: 700; line-height: 0.95; letter-spacing: -0.04em;
+    max-width: 16ch;
+  }
+  .billboard h3 em { font-style: normal; color: var(--red-400); }
+  .billboard img { max-height: clamp(80px, 12vw, 180px); width: auto; }
+
+  /* ——— UI components mock ——— */
+  .ui-app {
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid var(--ink-200);
+    background: var(--paper);
+    box-shadow: 0 30px 60px -30px rgba(11,13,16,0.18);
+  }
+  .ui-bar {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--ink-100);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--ink-200);
+  }
+  .ui-bar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ink-300); }
+  .ui-bar .dot.r { background: #ff6259; }
+  .ui-bar .dot.y { background: #ffbf2f; }
+  .ui-bar .dot.g { background: #26c93f; }
+  .ui-bar .url {
+    margin-left: 16px; flex: 1; background: white;
+    border-radius: 8px; font-family: var(--mono); font-size: 11px;
+    padding: 6px 12px; color: var(--ink-600);
+    border: 1px solid var(--ink-200);
+  }
+  .ui-body { display: grid; grid-template-columns: 240px 1fr; min-height: 540px; }
+  .ui-side {
+    background: white; border-right: 1px solid var(--ink-200);
+    padding: 22px 18px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .ui-side .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+  .ui-side .brand img { height: 22px; }
+  .ui-side .nav-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 9px 12px; border-radius: 8px;
+    font-size: 13.5px; color: var(--ink-700); font-weight: 500;
+    cursor: pointer;
+  }
+  .ui-side .nav-item.active { background: var(--red-50); color: var(--red-700); font-weight: 600; }
+  .ui-side .nav-item .ico { width: 16px; height: 16px; color: currentColor; }
+  .ui-side .nav-item .count { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--ink-500); }
+  .ui-side .nav-item.active .count { color: var(--red-600); }
+  .ui-side .group-label { font-family: var(--mono); font-size: 10px; color: var(--ink-400); letter-spacing: .12em; text-transform: uppercase; padding: 14px 12px 6px; }
+
+  .ui-main { padding: 28px 32px; display: flex; flex-direction: column; gap: 24px; }
+  .ui-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  .ui-h h3 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .ui-h p { margin: 4px 0 0; color: var(--ink-500); font-size: 13px; }
+  .ui-h .actions { display: flex; gap: 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 16px; border-radius: 8px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    border: 1px solid transparent;
+    font-family: var(--sans);
+  }
+  .btn-red { background: var(--red-500); color: white; }
+  .btn-red:hover { background: var(--red-600); }
+  .btn-outline { background: white; color: var(--ink-800); border-color: var(--ink-200); }
+  .btn-ghost-ink { background: transparent; color: var(--ink-700); }
+
+  .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .stat {
+    background: white; border: 1px solid var(--ink-200); border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .stat .lab { font-family: var(--mono); font-size: 10px; color: var(--ink-500); letter-spacing: .08em; text-transform: uppercase; }
+  .stat .val { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-top: 4px; }
+  .stat .delta { font-family: var(--mono); font-size: 11px; margin-top: 4px; color: var(--success); }
+  .stat .delta.neg { color: var(--danger); }
+
+  .table {
+    background: white; border: 1px solid var(--ink-200); border-radius: 12px;
+    overflow: hidden;
+  }
+  .table .row {
+    display: grid; grid-template-columns: 1.6fr 1fr 1fr .8fr 100px;
+    align-items: center; gap: 16px;
+    padding: 14px 18px;
+    border-top: 1px solid var(--ink-100);
+    font-size: 13.5px;
+  }
+  .table .row.head {
+    border-top: none;
+    background: var(--ink-50);
+    font-family: var(--mono); font-size: 10.5px;
+    letter-spacing: .1em; color: var(--ink-500); text-transform: uppercase;
+  }
+  .table .row .cust { display: flex; align-items: center; gap: 12px; }
+  .table .row .cust .avatar {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--ink-200); color: var(--ink-700);
+    display: grid; place-items: center;
+    font-size: 12px; font-weight: 600;
+  }
+  .table .row .cust .avatar.r { background: var(--red-100); color: var(--red-700); }
+  .table .row .cust b { font-weight: 600; font-size: 13px; }
+  .table .row .cust small { color: var(--ink-500); font-size: 11.5px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600;
+    font-family: var(--sans);
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .9; }
+  .pill.live   { background: rgba(5,138,79,.10);  color: var(--success); }
+  .pill.warm   { background: rgba(201,122,5,.12); color: var(--warning); }
+  .pill.dead   { background: rgba(232,12,64,.10); color: var(--red-700); }
+  .pill.ghost  { background: var(--ink-100); color: var(--ink-600); }
+
+  .duration-bar {
+    height: 6px; background: var(--ink-100); border-radius: 99px; overflow: hidden;
+  }
+  .duration-bar > i { display: block; height: 100%; background: var(--red-500); border-radius: inherit; }
+
+  /* ——— Footer ——— */
+  footer {
+    background: var(--ink-950); color: var(--ink-300);
+    padding: 80px var(--gutter) 56px;
+  }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 48px; justify-content: space-between; align-items: flex-start; }
+  footer img { height: 28px; }
+  footer h4 { color: white; font-size: 13px; font-family: var(--mono); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 12px; font-weight: 500; }
+  footer ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  footer .meta-line { font-family: var(--mono); font-size: 11px; color: var(--ink-500); margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--ink-800); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+
+  /* small util */
+  .stack-md > * + * { margin-top: 14px; }
+  .muted { color: var(--ink-500); }
+  .row-flex { display: flex; align-items: center; gap: 16px; }
+
+</style>
+</head>
+<body>
+
+<!-- ============ TOP STRIP ============ -->
+<div class="topbar">
+  <div class="topbar-inner">
+    <img src="logo-pack/callora-horizontal.png" alt="Callora" />
+    <div class="topbar-spec">
+      <span><b>v1.0</b> · brand system</span>
+      <span>updated <b>may 2026</b></span>
+      <span>maintained by <b>redot global</b></span>
+    </div>
+  </div>
+</div>
+
+<!-- ============ HERO ============ -->
+<section class="hero" data-screen-label="01 Cover">
+  <div class="hero-inner">
+    <img class="hero-mark" src="logo-pack/callora-icon.png" alt="" />
+    <h1>The voice of <em>connection.</em></h1>
+    <p class="hero-sub">
+      Callora is a unified call &amp; communications platform for modern teams.
+      This document is the source of truth for every place the brand lives — product, marketing, sales, and partner surfaces.
+    </p>
+    <div class="hero-meta">
+      <div>System<b>Callora · v1.0</b></div>
+      <div>Primary<b>#E80C40</b></div>
+      <div>Typeface<b>Manrope · JetBrains Mono</b></div>
+      <div>Owner<b>Redot Global</b></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ESSENCE ============ -->
+<section data-screen-label="02 Essence">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">01 — Essence</span>
+      <h1 class="section-title">A system, not a logo.</h1>
+      <p class="section-lead">
+        The Callora brand is built on three constants: a confident crimson, a dimensional <b>C</b> wrapped in equalizer bars, and a clean geometric wordmark.
+        Everything else — type, layout, motion, photography — exists to amplify those three.
+      </p>
+    </div>
+
+    <div class="grid grid-3">
+      <div class="card card-pad stack-md">
+        <span class="card-label">Pillar 01</span>
+        <h3 class="t-h3">Voice-forward</h3>
+        <p class="t-body">The mark is a speaker. Every surface should feel like sound made visible — bars, rhythm, signal.</p>
+      </div>
+      <div class="card card-pad stack-md">
+        <span class="card-label">Pillar 02</span>
+        <h3 class="t-h3">Signal red</h3>
+        <p class="t-body">One saturated, unmistakable red. Used with restraint, it cuts through every channel — feed, billboard, dashboard.</p>
+      </div>
+      <div class="card card-pad stack-md">
+        <span class="card-label">Pillar 03</span>
+        <h3 class="t-h3">Geometric calm</h3>
+        <p class="t-body">Tight, low-contrast typography and ample negative space. The system is loud where it counts and quiet everywhere else.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LOGO ============ -->
+<section data-screen-label="03 Logo">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">02 — Logo</span>
+      <h1 class="section-title">The Callora mark.</h1>
+      <p class="section-lead">
+        A faceted <b>C</b> framed by equalizer bars. The horizontal lockup is the default; the icon stands alone for app, social, and small-scale use.
+      </p>
+    </div>
+
+    <div class="grid grid-2 logo-grid">
+      <div class="card">
+        <div class="stage">
+          <img src="logo-pack/callora-horizontal.png" alt="Callora horizontal logo on light" />
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>Primary lockup · light</b><div class="muted" style="font-size:12px">Default usage. Black wordmark on warm paper.</div></div>
+          <span class="card-label">callora-horizontal.png</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="stage stage-dark">
+          <img src="logo-pack/callora-horizontal-on-dark.png" alt="Callora horizontal logo on dark" />
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>Primary lockup · dark</b><div class="muted" style="font-size:12px">Reverse on ink. White wordmark, full-color icon.</div></div>
+          <span class="card-label">callora-horizontal-on-dark.png</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="stage stage-red">
+          <img src="logo-pack/callora-icon-white.png?v=2" class="icon-only" alt="Callora icon, knockout white" />
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>Icon · knockout</b><div class="muted" style="font-size:12px">For app tiles, avatars, watermarks on imagery.</div></div>
+          <span class="card-label">callora-icon-white.png</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="stage">
+          <img src="logo-pack/callora-icon.png" class="icon-only" alt="Callora icon, full color" />
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>Icon · brand</b><div class="muted" style="font-size:12px">Full-color C+wave on neutral surfaces.</div></div>
+          <span class="card-label">callora-icon.png</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CLEAR SPACE ============ -->
+<section data-screen-label="04 Clear space">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">03 — Clear space &amp; sizing</span>
+      <h1 class="section-title">Give it room.</h1>
+      <p class="section-lead">
+        Minimum clear space on all sides equals the height of the icon (the <b>X</b> unit). Don't crowd the mark with copy, edges, or other logos.
+      </p>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="clear-space">
+          <div class="clear-space-img">
+            <img src="logo-pack/callora-horizontal.png" alt="" />
+            <span class="cs-tag">X</span>
+            <span class="cs-l"></span>
+            <span class="cs-r"></span>
+          </div>
+        </div>
+        <div class="card-pad">
+          <b>Clear space</b>
+          <div class="muted" style="font-size:13px; margin-top:4px">
+            X = height of the icon. No element — type, photo edge, button — may enter the dashed region.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="size-ladder">
+          <div class="size-step"><img src="logo-pack/callora-horizontal.png" style="height:14px" alt="" /><span>14&nbsp;px · min digital</span></div>
+          <div class="size-step"><img src="logo-pack/callora-horizontal.png" style="height:24px" alt="" /><span>24&nbsp;px</span></div>
+          <div class="size-step"><img src="logo-pack/callora-horizontal.png" style="height:40px" alt="" /><span>40&nbsp;px</span></div>
+          <div class="size-step"><img src="logo-pack/callora-horizontal.png" style="height:64px" alt="" /><span>64&nbsp;px</span></div>
+        </div>
+        <div class="card-pad">
+          <b>Sizing ladder</b>
+          <div class="muted" style="font-size:13px; margin-top:4px">
+            Below 14&nbsp;px the wordmark loses legibility — switch to the icon-only mark.
+            Print minimum: 8&nbsp;mm height.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MISUSE ============ -->
+<section data-screen-label="05 Misuse">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">04 — Misuse</span>
+      <h1 class="section-title">Don't do these.</h1>
+      <p class="section-lead">
+        The mark is fixed. Any modification — colour, proportion, treatment — breaks recognition and trust.
+      </p>
+    </div>
+
+    <div class="grid grid-3 dont">
+      <div class="card">
+        <div class="stage" style="position:relative">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-horizontal.png" style="max-width:40%; transform: scaleX(1.5);" alt="" />
+        </div>
+        <div class="dont-caption">Don't stretch, squeeze, or distort the proportions.</div>
+      </div>
+      <div class="card">
+        <div class="stage" style="position:relative; background:#7BC243">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-horizontal-on-dark.png" style="max-width:60%" alt="" />
+        </div>
+        <div class="dont-caption">Don't place the mark on off-brand backgrounds.</div>
+      </div>
+      <div class="card">
+        <div class="stage" style="position:relative">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-icon.png" class="icon-only" style="filter: hue-rotate(170deg)" alt="" />
+        </div>
+        <div class="dont-caption">Don't recolor the icon. Crimson is non-negotiable.</div>
+      </div>
+      <div class="card">
+        <div class="stage" style="position:relative">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-horizontal.png" style="max-width:60%; filter: drop-shadow(0 6px 0 rgba(0,0,0,.4)) drop-shadow(0 0 16px rgba(232,12,64,.7))" alt="" />
+        </div>
+        <div class="dont-caption">Don't apply shadows, glows, bevels, or other effects.</div>
+      </div>
+      <div class="card">
+        <div class="stage stage-grid" style="position:relative; background-color: var(--paper)">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-horizontal.png" style="max-width:60%" alt="" />
+        </div>
+        <div class="dont-caption">Don't place over busy patterns or photography without a scrim.</div>
+      </div>
+      <div class="card">
+        <div class="stage" style="position:relative">
+          <span class="badge">don't</span>
+          <img src="logo-pack/callora-horizontal.png" style="max-width:60%; transform: rotate(-9deg)" alt="" />
+        </div>
+        <div class="dont-caption">Don't rotate, tilt, or animate-warp the lockup.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ COLOR ============ -->
+<section data-screen-label="06 Color">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">05 — Color</span>
+      <h1 class="section-title">Crimson as the through-line.</h1>
+      <p class="section-lead">
+        Callora Red <b>#E80C40</b> is the brand. Use it for marks, accents, primary actions, and key data. Lead 80% with neutrals and let red do the work in the remaining 20%.
+      </p>
+    </div>
+
+    <!-- primary swatches -->
+    <div class="grid grid-3" style="margin-bottom: 56px">
+      <div class="swatch">
+        <div class="swatch-color" style="background: var(--red-500)"></div>
+        <div class="swatch-meta"><b>Callora Red</b><span>HEX #E80C40 · RGB 232 12 64 · Pantone 192 C</span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-color" style="background: var(--ink-950)"></div>
+        <div class="swatch-meta"><b>Callora Ink</b><span>HEX #0B0D10 · RGB 11 13 16</span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-color" style="background: var(--paper); border-bottom: 1px solid var(--ink-200)"></div>
+        <div class="swatch-meta"><b>Callora Paper</b><span>HEX #FBFAF8 · RGB 251 250 248</span></div>
+      </div>
+    </div>
+
+    <!-- red scale -->
+    <h3 class="t-h3" style="margin-bottom: 18px">Red — tints &amp; shades</h3>
+    <div class="scale-row" style="margin-bottom: 36px">
+      <div class="scale-label"><b>Red</b><span class="muted" style="font-size:11px">CSS var --red-*</span></div>
+      <div class="scale-cell" style="background:#fff1f4"><span class="step">50</span><span class="hex">#FFF1F4</span></div>
+      <div class="scale-cell" style="background:#ffe0e7"><span class="step">100</span><span class="hex">#FFE0E7</span></div>
+      <div class="scale-cell" style="background:#ffc1cf"><span class="step">200</span><span class="hex">#FFC1CF</span></div>
+      <div class="scale-cell" style="background:#ff8aa1"><span class="step">300</span><span class="hex">#FF8AA1</span></div>
+      <div class="scale-cell dark" style="background:#fa4566"><span class="step">400</span><span class="hex">#FA4566</span></div>
+      <div class="scale-cell dark brand-marker" style="background:#e80c40"><span class="step">500</span><span class="hex">#E80C40</span></div>
+      <div class="scale-cell dark" style="background:#c40835"><span class="step">600</span><span class="hex">#C40835</span></div>
+      <div class="scale-cell dark" style="background:#9e0729"><span class="step">700</span><span class="hex">#9E0729</span></div>
+      <div class="scale-cell dark" style="background:#78051f"><span class="step">800</span><span class="hex">#78051F</span></div>
+      <div class="scale-cell dark" style="background:#530417"><span class="step">900</span><span class="hex">#530417</span></div>
+      <div class="scale-cell dark" style="background:#2e0309"><span class="step">950</span><span class="hex">#2E0309</span></div>
+    </div>
+
+    <!-- ink scale -->
+    <h3 class="t-h3" style="margin-bottom: 18px">Ink — neutral scale</h3>
+    <div class="scale-row" style="margin-bottom: 56px">
+      <div class="scale-label"><b>Ink</b><span class="muted" style="font-size:11px">CSS var --ink-*</span></div>
+      <div class="scale-cell" style="background:#f7f8fa"><span class="step">50</span><span class="hex">#F7F8FA</span></div>
+      <div class="scale-cell" style="background:#eff1f4"><span class="step">100</span><span class="hex">#EFF1F4</span></div>
+      <div class="scale-cell" style="background:#e1e5ea"><span class="step">200</span><span class="hex">#E1E5EA</span></div>
+      <div class="scale-cell" style="background:#c4cad2"><span class="step">300</span><span class="hex">#C4CAD2</span></div>
+      <div class="scale-cell" style="background:#98a0ab"><span class="step">400</span><span class="hex">#98A0AB</span></div>
+      <div class="scale-cell dark" style="background:#6b7280"><span class="step">500</span><span class="hex">#6B7280</span></div>
+      <div class="scale-cell dark" style="background:#4b525c"><span class="step">600</span><span class="hex">#4B525C</span></div>
+      <div class="scale-cell dark" style="background:#2d333c"><span class="step">700</span><span class="hex">#2D333C</span></div>
+      <div class="scale-cell dark" style="background:#1e232a"><span class="step">800</span><span class="hex">#1E232A</span></div>
+      <div class="scale-cell dark" style="background:#15181d"><span class="step">900</span><span class="hex">#15181D</span></div>
+      <div class="scale-cell dark" style="background:#0b0d10"><span class="step">950</span><span class="hex">#0B0D10</span></div>
+    </div>
+
+    <!-- semantic -->
+    <h3 class="t-h3" style="margin-bottom: 18px">Semantic — UI states</h3>
+    <div class="semantic-grid">
+      <div class="semantic-card" style="background: var(--success)">
+        <b>Success</b><span>#058A4F</span>
+        <small>Connected calls, completed flows, "live" state.</small>
+      </div>
+      <div class="semantic-card" style="background: var(--warning)">
+        <b>Warning</b><span>#C97A05</span>
+        <small>Approaching limits, missed callbacks, attention needed.</small>
+      </div>
+      <div class="semantic-card" style="background: var(--info)">
+        <b>Info</b><span>#0B6BCB</span>
+        <small>Tips, in-product messaging, neutral notifications.</small>
+      </div>
+      <div class="semantic-card" style="background: var(--red-500)">
+        <b>Danger</b><span>#E80C40</span>
+        <small>Destructive actions, errors. Same as brand red.</small>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TYPE ============ -->
+<section data-screen-label="07 Type">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">06 — Typography</span>
+      <h1 class="section-title">Manrope, set tight.</h1>
+      <p class="section-lead">
+        One typeface family covers display, UI, and body. JetBrains Mono handles spec, code, and metadata. No third face.
+      </p>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom: 56px">
+      <div class="charset">
+        <div class="row"><span>Aa Bb Cc</span></div>
+        <div class="row" style="font-weight:700">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+        <div class="row" style="font-weight:500">abcdefghijklmnopqrstuvwxyz</div>
+        <div class="row" style="font-family: var(--mono); font-size: 22px; font-weight: 500">0123456789 &amp; @ # % $ — →</div>
+        <div class="row t-caption" style="border-top: 1px dashed var(--ink-200); margin-top: 12px; padding-top: 14px;">Manrope · 300 / 400 / 500 / 600 / 700</div>
+      </div>
+      <div class="charset" style="font-family: var(--mono); font-size: clamp(20px,2.4vw,28px);">
+        <div class="row">Aa Bb Cc</div>
+        <div class="row" style="font-weight: 600">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+        <div class="row" style="font-weight: 400">abcdefghijklmnopqrstuvwxyz</div>
+        <div class="row">0123456789 &amp; @ # % $ — →</div>
+        <div class="row t-caption" style="border-top: 1px dashed var(--ink-200); margin-top: 12px; padding-top: 14px; font-family: var(--sans); font-size: 11px">JetBrains Mono · 400 / 500 / 600</div>
+      </div>
+    </div>
+
+    <!-- type scale -->
+    <div class="card">
+      <div class="card-pad" style="padding: 0 28px;">
+        <div class="type-spec">
+          <div class="lhs"><b>Display</b>Manrope&nbsp;700<br/>96 / 96<br/>tracking −3.5%</div>
+          <div class="rhs t-display">Calls that connect.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>H1 — Section</b>Manrope&nbsp;700<br/>56 / 60<br/>tracking −2.8%</div>
+          <div class="rhs t-h1">A unified inbox for every conversation.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>H2 — Subhead</b>Manrope&nbsp;700<br/>40 / 46<br/>tracking −2.2%</div>
+          <div class="rhs t-h2">Pick up where you left off.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>H3 — Card</b>Manrope&nbsp;600<br/>28 / 35<br/>tracking −1.4%</div>
+          <div class="rhs t-h3">AI summaries on every call</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>Body L</b>Manrope&nbsp;400<br/>18 / 28</div>
+          <div class="rhs t-bodyl">Callora is a unified call &amp; communications platform that brings voice, SMS, and team collaboration into a single, AI-augmented surface — built for SMBs and the agencies that serve them.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>Body</b>Manrope&nbsp;400<br/>15 / 25</div>
+          <div class="rhs t-body">Use Body for paragraphs in product, marketing, and documentation. Keep measure under 64ch for comfortable reading.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>Small</b>Manrope&nbsp;500<br/>13 / 20</div>
+          <div class="rhs t-small">Used for table cells, captions, helper text, and dense UI where Body would feel oversized.</div>
+        </div>
+        <div class="type-spec">
+          <div class="lhs"><b>Caption / Eyebrow</b>JetBrains Mono&nbsp;500<br/>11 / 16<br/>tracking +12%, uppercase</div>
+          <div class="rhs t-caption">Section labels · metadata · spec values</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ICONOGRAPHY ============ -->
+<section data-screen-label="08 Iconography">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">07 — Iconography</span>
+      <h1 class="section-title">1.75&nbsp;px stroke. Round caps. No fills.</h1>
+      <p class="section-lead">
+        Icons are drawn on a 24&nbsp;px grid, outlined-only, with rounded line ends. They never carry brand red — they inherit text colour from the surface.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-pad">
+        <div class="icon-grid">
+          <!-- Phone -->
+          <div class="icon-tile" title="Phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5C5 3.7 5.7 3 6.5 3h2.7c.7 0 1.3.5 1.4 1.1l.7 3.4c.1.6-.2 1.2-.7 1.5L9 10.2c1.3 2.6 3.4 4.7 6 6l1.2-1.6c.3-.5.9-.7 1.5-.6l3.4.7c.6.1 1.1.7 1.1 1.4v2.7c0 .8-.7 1.5-1.5 1.5C11.6 20.3 3.7 12.4 3.7 4.7"/></svg></div>
+          <!-- Mic -->
+          <div class="icon-tile" title="Microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0"/><path d="M12 18.5V21.5"/><path d="M9 21.5h6"/></svg></div>
+          <!-- Wave -->
+          <div class="icon-tile" title="Waveform"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 12h2"/><path d="M7 8.5v7"/><path d="M11 5v14"/><path d="M15 9v6"/><path d="M19 7.5v9"/><path d="M21 12h0"/></svg></div>
+          <!-- Chat -->
+          <div class="icon-tile" title="Chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H8.5L5 20v-3.5h-.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"/></svg></div>
+          <!-- Inbox -->
+          <div class="icon-tile" title="Inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5 6 5.5h12l2 8"/><path d="M4 13.5h4l1.5 2.5h5L16 13.5h4v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/></svg></div>
+          <!-- Contact -->
+          <div class="icon-tile" title="Contact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="3.5"/><path d="M5 20.5c.5-3.5 3.5-5.5 7-5.5s6.5 2 7 5.5"/></svg></div>
+          <!-- Calendar -->
+          <div class="icon-tile" title="Calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16"/><path d="M8 3.5v4M16 3.5v4"/></svg></div>
+          <!-- Bell -->
+          <div class="icon-tile" title="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 17h12l-1.5-2v-3.5a4.5 4.5 0 0 0-9 0V15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></div>
+          <!-- Search -->
+          <div class="icon-tile" title="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.4-4.4"/></svg></div>
+          <!-- Settings -->
+          <div class="icon-tile" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2"/></svg></div>
+          <!-- Shield -->
+          <div class="icon-tile" title="Shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4 3 7.5 7 9 4-1.5 7-5 7-9V6Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <!-- Plus -->
+          <div class="icon-tile" title="Plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
+          <!-- Arrow -->
+          <div class="icon-tile" title="Arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></div>
+          <!-- Headphones -->
+          <div class="icon-tile" title="Headphones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 0 1 16 0"/><rect x="3.5" y="13.5" width="4" height="6.5" rx="1.3"/><rect x="16.5" y="13.5" width="4" height="6.5" rx="1.3"/></svg></div>
+          <!-- Hashtag -->
+          <div class="icon-tile" title="Channel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M9 4 7.5 20"/><path d="M16.5 4 15 20"/><path d="M4 9h17"/><path d="M3 15h17"/></svg></div>
+          <!-- Spark -->
+          <div class="icon-tile" title="AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v6"/><path d="M12 14v6"/><path d="M4 12h6"/><path d="M14 12h6"/><path d="m6.5 6.5 3 3M14.5 14.5l3 3M17.5 6.5l-3 3M9.5 14.5l-3 3"/></svg></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ APP ICON ============ -->
+<section data-screen-label="09 App icon">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">08 — App icon &amp; favicon</span>
+      <h1 class="section-title">Built for the home screen.</h1>
+      <p class="section-lead">
+        On iOS &amp; Android, ship the white-knockout C on Callora Red. The favicon variant rounds at 18% on sizes ≥&nbsp;32&nbsp;px and renders edge-to-edge below.
+      </p>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="stage" style="background: var(--ink-100)">
+          <div class="app-ladder">
+            <div class="step"><img src="logo-pack/callora-app-tile-1024.png?v=2" style="width:128px" alt="" /><span>1024 · App Store</span></div>
+            <div class="step"><img src="logo-pack/callora-app-tile-512.png?v=2"  style="width:96px"  alt="" /><span>512</span></div>
+            <div class="step"><img src="logo-pack/callora-app-tile-256.png?v=2"  style="width:72px"  alt="" /><span>256</span></div>
+            <div class="step"><img src="logo-pack/callora-app-tile-128.png?v=2"  style="width:48px"  alt="" /><span>128</span></div>
+          </div>
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>App icon · ladder</b><div class="muted" style="font-size:12px">Asset rounded to platform mask. Don't pre-round.</div></div>
+          <span class="card-label">callora-app-tile-*.png</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="stage" style="background: var(--ink-100)">
+          <div class="app-ladder" style="gap: 36px">
+            <div class="step"><img src="logo-pack/favicon-64.png?v=2" style="width:64px; border-radius: 12px" alt="" /><span>64</span></div>
+            <div class="step"><img src="logo-pack/favicon-48.png?v=2" style="width:48px; border-radius: 9px" alt="" /><span>48</span></div>
+            <div class="step"><img src="logo-pack/favicon-32.png?v=2" style="width:32px; border-radius: 6px" alt="" /><span>32</span></div>
+            <div class="step"><img src="logo-pack/favicon-16.png?v=2" style="width:16px;" alt="" /><span>16</span></div>
+          </div>
+        </div>
+        <div class="card-pad row-flex" style="justify-content:space-between">
+          <div><b>Favicon ladder</b><div class="muted" style="font-size:12px">Square at 16&nbsp;px to maximise pixel real estate.</div></div>
+          <span class="card-label">favicon-*.png</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MARKETING ============ -->
+<section data-screen-label="10 Marketing">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">09 — Marketing surfaces</span>
+      <h1 class="section-title">Where the system meets the world.</h1>
+      <p class="section-lead">
+        Reference compositions for web, social, and out-of-home. They show the system working in concert: dark surface, focused crimson, calm typography.
+      </p>
+    </div>
+
+    <!-- Web hero -->
+    <div style="margin-bottom: 32px">
+      <div class="web-hero">
+        <div class="web-nav">
+          <img src="logo-pack/callora-horizontal-on-dark.png" alt="Callora" />
+          <div class="nav-links">
+            <span>Product</span><span>Solutions</span><span>Pricing</span><span>Customers</span>
+          </div>
+          <span class="cta">Book a demo →</span>
+        </div>
+        <div class="web-content">
+          <h2>Calls that<br/><em>connect.</em></h2>
+          <p>One inbox for voice, SMS, and team chat — with AI that summarises, routes, and follows up. Built for SMBs and the agencies serving them.</p>
+          <div class="web-cta">
+            <span class="btn-primary">Start free trial</span>
+            <span class="btn-ghost">Watch the demo →</span>
+          </div>
+        </div>
+      </div>
+      <p class="muted" style="font-size: 12px; font-family: var(--mono); margin-top: 8px">callora.com — homepage hero · 16:9</p>
+    </div>
+
+    <!-- Social + billboard -->
+    <div class="grid" style="grid-template-columns: 1fr 2fr; gap: 24px">
+      <div>
+        <div class="social-card">
+          <img class="mark-w" src="logo-pack/callora-icon-white.png?v=2" alt="" style="width:42px; height:42px"/>
+          <div class="quote">"We replaced four tools with Callora and answered 38% more calls in the first month."</div>
+          <div class="meta">
+            <span style="opacity:.85">— Maya R., Head of Ops · Northbridge</span>
+            <span style="font-family: var(--mono); opacity:.7">@callora</span>
+          </div>
+        </div>
+        <p class="muted" style="font-size: 12px; font-family: var(--mono); margin-top: 8px">Instagram / LinkedIn · 1:1</p>
+      </div>
+      <div>
+        <div class="billboard">
+          <div class="billboard-inner">
+            <h3>The voice of <em>connection.</em></h3>
+            <img src="logo-pack/callora-icon-white.png?v=2" alt="" />
+          </div>
+        </div>
+        <p class="muted" style="font-size: 12px; font-family: var(--mono); margin-top: 8px">OOH billboard · 24:9</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ UI COMPONENTS ============ -->
+<section data-screen-label="11 UI">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">10 — UI in the wild</span>
+      <h1 class="section-title">The system at 1×.</h1>
+      <p class="section-lead">
+        A reference frame from the Callora dashboard — every token from this guide visible in production context.
+      </p>
+    </div>
+
+    <div class="ui-app">
+      <div class="ui-bar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="url">app.callora.com / inbox / live</span>
+      </div>
+      <div class="ui-body">
+        <aside class="ui-side">
+          <div class="brand">
+            <img src="logo-pack/callora-horizontal.png" alt="" />
+          </div>
+          <div class="nav-item active">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5 6 5.5h12l2 8"/><path d="M4 13.5h4l1.5 2.5h5L16 13.5h4v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/></svg>
+            Inbox <span class="count">12</span>
+          </div>
+          <div class="nav-item">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5C5 3.7 5.7 3 6.5 3h2.7c.7 0 1.3.5 1.4 1.1l.7 3.4c.1.6-.2 1.2-.7 1.5L9 10.2c1.3 2.6 3.4 4.7 6 6l1.2-1.6c.3-.5.9-.7 1.5-.6l3.4.7c.6.1 1.1.7 1.1 1.4v2.7c0 .8-.7 1.5-1.5 1.5C11.6 20.3 3.7 12.4 3.7 4.7"/></svg>
+            Calls <span class="count">238</span>
+          </div>
+          <div class="nav-item">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H8.5L5 20v-3.5h-.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"/></svg>
+            Messages <span class="count">47</span>
+          </div>
+          <div class="nav-item">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="3.5"/><path d="M5 20.5c.5-3.5 3.5-5.5 7-5.5s6.5 2 7 5.5"/></svg>
+            Contacts
+          </div>
+          <div class="group-label">Workspace</div>
+          <div class="nav-item">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16"/><path d="M8 3.5v4M16 3.5v4"/></svg>
+            Schedule
+          </div>
+          <div class="nav-item">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2"/></svg>
+            Settings
+          </div>
+        </aside>
+
+        <main class="ui-main">
+          <div class="ui-h">
+            <div>
+              <h3>Live calls</h3>
+              <p>Real-time across Sales · Support · Onboarding</p>
+            </div>
+            <div class="actions">
+              <button class="btn btn-outline">Filter</button>
+              <button class="btn btn-red">+ New campaign</button>
+            </div>
+          </div>
+
+          <div class="stat-row">
+            <div class="stat"><div class="lab">In progress</div><div class="val">14</div><div class="delta">↑ 4 vs last hr</div></div>
+            <div class="stat"><div class="lab">Avg. handle</div><div class="val">3:42</div><div class="delta">↓ 0:18</div></div>
+            <div class="stat"><div class="lab">Answer rate</div><div class="val">94%</div><div class="delta">↑ 2.1pt</div></div>
+            <div class="stat"><div class="lab">Missed</div><div class="val">3</div><div class="delta neg">↑ 1</div></div>
+          </div>
+
+          <div class="table">
+            <div class="row head">
+              <span>Customer</span><span>Agent</span><span>Status</span><span>Duration</span><span></span>
+            </div>
+            <div class="row">
+              <div class="cust"><span class="avatar r">MR</span><div><b>Maya Reyes</b><br/><small>+1 (415) 555-0142 · Northbridge</small></div></div>
+              <span>S. Park</span>
+              <span><span class="pill live">Live</span></span>
+              <span>4:12</span>
+              <span><div class="duration-bar"><i style="width:62%"></i></div></span>
+            </div>
+            <div class="row">
+              <div class="cust"><span class="avatar">JT</span><div><b>Jonas Tervonen</b><br/><small>+358 50 555 0118 · Helsinki Studio</small></div></div>
+              <span>K. Iyer</span>
+              <span><span class="pill warm">Hold</span></span>
+              <span>2:08</span>
+              <span><div class="duration-bar"><i style="width:30%; background: var(--warning)"></i></div></span>
+            </div>
+            <div class="row">
+              <div class="cust"><span class="avatar r">AC</span><div><b>Aliyah Chen</b><br/><small>+1 (628) 555-0193 · Cleo &amp; Co.</small></div></div>
+              <span>S. Park</span>
+              <span><span class="pill live">Live</span></span>
+              <span>1:54</span>
+              <span><div class="duration-bar"><i style="width:24%"></i></div></span>
+            </div>
+            <div class="row">
+              <div class="cust"><span class="avatar">DB</span><div><b>Daniel Brookes</b><br/><small>+44 20 7946 0511 · Kindred Studio</small></div></div>
+              <span>R. Naidu</span>
+              <span><span class="pill ghost">Queued</span></span>
+              <span>—</span>
+              <span><div class="duration-bar"><i style="width:0%"></i></div></span>
+            </div>
+            <div class="row">
+              <div class="cust"><span class="avatar r">EM</span><div><b>Esme Moreau</b><br/><small>+33 1 70 70 5512 · Atelier Sud</small></div></div>
+              <span>S. Park</span>
+              <span><span class="pill dead">Dropped</span></span>
+              <span>0:42</span>
+              <span><div class="duration-bar"><i style="width:8%; background: var(--red-500)"></i></div></span>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="wrap">
+    <div style="max-width: 360px">
+      <img src="logo-pack/callora-horizontal-on-dark.png" alt="Callora" />
+      <p style="margin-top: 22px; font-size: 14px; line-height: 1.6; color: var(--ink-300)">
+        The Callora Brand System is the source of truth for everywhere this brand appears. Use it. When something isn't covered, follow the spirit — calm, confident, voice-forward.
+      </p>
+    </div>
+
+    <div>
+      <h4>Asset library</h4>
+      <ul>
+        <li>logo-pack/callora-horizontal.png</li>
+        <li>logo-pack/callora-horizontal-on-dark.png</li>
+        <li>logo-pack/callora-icon.png</li>
+        <li>logo-pack/callora-icon-white.png?v=2</li>
+        <li>logo-pack/callora-icon-ink.png</li>
+        <li>logo-pack/callora-app-tile-{128…1024}.png</li>
+        <li>logo-pack/favicon-{16…64}.png</li>
+      </ul>
+    </div>
+
+    <div>
+      <h4>Tokens</h4>
+      <ul>
+        <li>--red-50 → --red-950</li>
+        <li>--ink-50 → --ink-950</li>
+        <li>--paper · --success · --warning · --info · --danger</li>
+        <li>--sans · --mono</li>
+      </ul>
+    </div>
+  </div>
+  <div class="wrap meta-line">
+    <span>Callora · Brand System v1.0 · maintained by Redot Global</span>
+    <span>For questions: brand@callora.com</span>
+  </div>
+</footer>
+
+</body>
+</html>
