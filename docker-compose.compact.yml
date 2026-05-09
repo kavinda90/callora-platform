@@ -189,8 +189,15 @@ services:
       NODE_ENV: production
       NEXTAUTH_URL: ${TENANT_APP_ORIGIN}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
-      API_URL: http://edge:4000
-      NEXT_PUBLIC_API_URL: http://${PUBLIC_HOST}:4000
+      # Frontend code (auth.ts, actions/*, api.ts) expects API_URL to include
+      # the /api prefix — every default fallback is "http://backend:4000/api".
+      # Without it, NextAuth.authorize() POSTs /auth/login (404) and returns
+      # null, which NextAuth surfaces as a 401 "invalid credentials" error.
+      API_URL: http://edge:4000/api
+      # Browser-facing — must go through Caddy on the public domain (port 4000
+      # is bound to 127.0.0.1 only). TENANT_APP_ORIGIN already includes the
+      # scheme + host, so just append /api.
+      NEXT_PUBLIC_API_URL: ${TENANT_APP_ORIGIN}/api
       # Admin section (/admin) lives inside the frontend now. It POSTs to the
       # platform API server-side via PLATFORM_API_URL and stores a separate
       # platform JWT in an httpOnly cookie.
