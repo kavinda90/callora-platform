@@ -35,7 +35,7 @@ export default function DlqActions({
       <button
         onClick={() => call("discard")}
         disabled={busy}
-        className="text-xs px-2 py-1 rounded bg-red-600 hover:bg-red-500 disabled:opacity-50"
+        className="text-xs px-2 py-1 rounded bg-brand-600 hover:bg-brand-500 disabled:opacity-50"
       >
         Discard
       </button>

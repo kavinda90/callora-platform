@@ -48,10 +48,10 @@ export default function ConcurrencyEditor({ initial }: { initial: Row[] }) {
 
   return (
     <>
-      {error && <div className="text-xs text-red-500 mb-2">{error}</div>}
-      <div className="rounded-lg border border-zinc-200 overflow-hidden">
+      {error && <div className="text-xs text-danger mb-2">{error}</div>}
+      <div className="rounded-lg border border-ink-200 overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-zinc-50 text-zinc-500">
+          <thead className="bg-ink-50 text-ink-500">
             <tr>
               <th className="text-left px-3 py-2 font-medium">Org</th>
               <th className="text-right px-3 py-2 font-medium">Call slots</th>
@@ -65,19 +65,19 @@ export default function ConcurrencyEditor({ initial }: { initial: Row[] }) {
             {initial.map((r) => {
               const throttled = r.throttledUntil && new Date(r.throttledUntil) > new Date();
               return (
-                <tr key={r.id} className={`border-t border-zinc-200 ${throttled ? "bg-amber-50" : ""}`}>
-                  <td className="px-3 py-2">{r.orgName}<div className="text-[10px] font-mono text-zinc-400">{r.organizationId}</div></td>
+                <tr key={r.id} className={`border-t border-ink-200 ${throttled ? "bg-amber-50" : ""}`}>
+                  <td className="px-3 py-2">{r.orgName}<div className="text-[10px] font-mono text-ink-500">{r.organizationId}</div></td>
                   <td className="px-3 py-2 text-right">
                     <input type="number" defaultValue={r.callConcurrency} min={1} max={50}
                       onBlur={(e) => { const v = Number(e.target.value); if (v !== r.callConcurrency) update(r.organizationId, "callConcurrency", v); }}
                       disabled={pending}
-                      className="w-16 text-right rounded border border-zinc-300 bg-transparent px-2 py-1" />
+                      className="w-16 text-right rounded border border-ink-300 bg-transparent px-2 py-1" />
                   </td>
                   <td className="px-3 py-2 text-right">
                     <input type="number" defaultValue={r.emailConcurrency} min={1} max={200}
                       onBlur={(e) => { const v = Number(e.target.value); if (v !== r.emailConcurrency) update(r.organizationId, "emailConcurrency", v); }}
                       disabled={pending}
-                      className="w-16 text-right rounded border border-zinc-300 bg-transparent px-2 py-1" />
+                      className="w-16 text-right rounded border border-ink-300 bg-transparent px-2 py-1" />
                   </td>
                   <td className="px-3 py-2 text-xs">{throttled ? `until ${new Date(r.throttledUntil!).toLocaleString()}` : "—"}</td>
                   <td className="px-3 py-2 text-xs font-mono">{r.throttledReason ?? ""}</td>
