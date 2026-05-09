@@ -28,6 +28,22 @@
 {$PUBLIC_DOMAIN:coldcalling.redotglobal.agency} {
 	encode zstd gzip
 
+	# NextAuth handlers live on the frontend at /api/auth/[...nextauth].
+	# Must be matched BEFORE the generic /api/* → edge rule below, otherwise
+	# /api/auth/session, /api/auth/callback/credentials, /api/auth/error etc.
+	# get proxied to the express gateway (which only owns /api/auth/login,
+	# /register, /forgot-password, /reset-password, /verify-email, /2fa/*,
+	# /sso/exchange, /me, /resend-verification, /resend-verify).
+	@nextauth path /api/auth/session /api/auth/session/* /api/auth/csrf /api/auth/csrf/* /api/auth/signin /api/auth/signin/* /api/auth/signout /api/auth/signout/* /api/auth/callback /api/auth/callback/* /api/auth/error /api/auth/providers /api/auth/providers/* /api/auth/_log
+	handle @nextauth {
+		reverse_proxy frontend:3000 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
 	# API gateway — raw body passthrough.
 	handle /api/* {
 		reverse_proxy edge:4000 {
