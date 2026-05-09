@@ -141,13 +141,8 @@ pipeline {
                         }
                     }
                 }
-                stage('Build admin') {
-                    steps {
-                        script {
-                            docker.build("fitisol/callora-admin:${IMAGE_TAG}", "./admin")
-                        }
-                    }
-                }
+                // Standalone admin app was merged into frontend at /admin/* in
+                // commit 861698e — no separate admin image to build.
             }
         }
 
@@ -155,7 +150,7 @@ pipeline {
             steps {
                 script {
                     docker.withRegistry('https://index.docker.io/v1/', 'dockerhub-credentials') {
-                        ['callora-edge', 'callora-core', 'callora-io', 'callora-frontend', 'callora-admin'].each { name ->
+                        ['callora-edge', 'callora-core', 'callora-io', 'callora-frontend'].each { name ->
                             def img = docker.image("fitisol/${name}:${IMAGE_TAG}")
                             img.push("${IMAGE_TAG}")
                             img.push('latest')

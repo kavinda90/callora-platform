@@ -50,20 +50,20 @@ export default async function AuditPage({ searchParams }: Props) {
 
       <form className="mb-4 flex gap-2 items-end flex-wrap" action="/audit" method="get">
         <label className="text-sm">
-          <span className="block text-slate-400 mb-1">Organization ID</span>
+          <span className="block text-ink-500 mb-1">Organization ID</span>
           <input
             name="organizationId"
             defaultValue={params.organizationId ?? ""}
             placeholder="cuid"
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm w-64"
+            className="bg-white border border-ink-200 rounded px-2 py-1 text-sm w-64"
           />
         </label>
         <label className="text-sm">
-          <span className="block text-slate-400 mb-1">Actor</span>
+          <span className="block text-ink-500 mb-1">Actor</span>
           <select
             name="actorType"
             defaultValue={params.actorType ?? ""}
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm"
+            className="bg-white border border-ink-200 rounded px-2 py-1 text-sm"
           >
             <option value="">Any</option>
             <option value="PLATFORM_USER">Platform user</option>
@@ -72,27 +72,27 @@ export default async function AuditPage({ searchParams }: Props) {
           </select>
         </label>
         <label className="text-sm">
-          <span className="block text-slate-400 mb-1">Action contains</span>
+          <span className="block text-ink-500 mb-1">Action contains</span>
           <input
             name="action"
             defaultValue={params.action ?? ""}
             placeholder="billing.checkout"
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm w-56"
+            className="bg-white border border-ink-200 rounded px-2 py-1 text-sm w-56"
           />
         </label>
-        <button className="bg-cyan-600 hover:bg-cyan-500 px-3 py-1 rounded text-sm font-medium">
+        <button className="bg-brand-600 hover:bg-brand-500 px-3 py-1 rounded text-sm font-medium">
           Filter
         </button>
         {(params.organizationId || params.actorType || params.action) && (
-          <Link href="/audit" className="text-slate-400 hover:text-slate-200 text-sm">
+          <Link href="/audit" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear
           </Link>
         )}
       </form>
 
-      <div className="bg-slate-900 rounded-xl overflow-hidden">
+      <div className="bg-white rounded-xl overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-slate-800 text-slate-300">
+          <thead className="bg-ink-50 text-ink-700">
             <tr>
               <th className="text-left p-3">When</th>
               <th className="text-left p-3">Actor</th>
@@ -105,32 +105,32 @@ export default async function AuditPage({ searchParams }: Props) {
           <tbody>
             {data.items.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-6 text-center text-slate-500">
+                <td colSpan={6} className="p-6 text-center text-ink-400">
                   No audit entries match these filters.
                 </td>
               </tr>
             )}
             {data.items.map((row) => (
-              <tr key={row.id} className="border-t border-slate-800 align-top">
-                <td className="p-3 whitespace-nowrap text-slate-300">
+              <tr key={row.id} className="border-t border-ink-200 align-top">
+                <td className="p-3 whitespace-nowrap text-ink-700">
                   {new Date(row.createdAt).toLocaleString()}
                 </td>
                 <td className="p-3 whitespace-nowrap">
-                  <div className="text-slate-200">{row.actorType}</div>
-                  <div className="text-xs text-slate-500">{row.actorId ?? "—"}</div>
+                  <div className="text-ink-800">{row.actorType}</div>
+                  <div className="text-xs text-ink-400">{row.actorId ?? "—"}</div>
                 </td>
                 <td className="p-3 font-mono text-xs">{row.action}</td>
-                <td className="p-3 text-slate-400 text-xs">{row.target ?? "—"}</td>
+                <td className="p-3 text-ink-500 text-xs">{row.target ?? "—"}</td>
                 <td className="p-3 text-xs">
                   {row.organizationId ? (
-                    <Link href={`/tenants/${row.organizationId}`} className="text-cyan-400">
+                    <Link href={`/tenants/${row.organizationId}`} className="text-brand-600">
                       {row.organizationId.slice(0, 8)}…
                     </Link>
                   ) : (
-                    <span className="text-slate-600">—</span>
+                    <span className="text-ink-400">—</span>
                   )}
                 </td>
-                <td className="p-3 text-xs text-slate-400 max-w-xs overflow-hidden">
+                <td className="p-3 text-xs text-ink-500 max-w-xs overflow-hidden">
                   {row.metadata ? (
                     <code className="block truncate">{JSON.stringify(row.metadata)}</code>
                   ) : (
@@ -147,7 +147,7 @@ export default async function AuditPage({ searchParams }: Props) {
         <div className="mt-4">
           <Link
             href={filterHref({ cursor: data.nextCursor })}
-            className="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded text-sm"
+            className="bg-ink-50 hover:bg-ink-100 px-4 py-2 rounded text-sm"
           >
             Load more
           </Link>

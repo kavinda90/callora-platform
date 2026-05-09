@@ -40,25 +40,25 @@ export default async function SpendCapsPage({ searchParams }: Props) {
       <form
         action="/spend-caps"
         method="get"
-        className="mb-6 bg-slate-900 rounded-xl p-4 flex gap-2 items-end"
+        className="mb-6 bg-white rounded-xl p-4 flex gap-2 items-end"
       >
         <label className="text-sm flex-1">
-          <span className="block text-slate-400 mb-1">Organization ID</span>
+          <span className="block text-ink-500 mb-1">Organization ID</span>
           <input
             name="orgId"
             defaultValue={orgId}
             placeholder="cuid"
-            className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm w-full"
+            className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
           />
         </label>
         <button
           type="submit"
-          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3 py-2 rounded text-sm font-semibold"
+          className="bg-brand-500 hover:bg-brand-400 text-white px-3 py-2 rounded text-sm font-semibold"
         >
           Load
         </button>
         {orgId && (
-          <Link href="/spend-caps" className="text-slate-400 hover:text-slate-200 text-sm">
+          <Link href="/spend-caps" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear
           </Link>
         )}
@@ -71,23 +71,23 @@ export default async function SpendCapsPage({ searchParams }: Props) {
       )}
 
       {result && (
-        <div className="bg-slate-900 rounded-xl p-6 space-y-6 max-w-2xl">
+        <div className="bg-white rounded-xl p-6 space-y-6 max-w-2xl">
           <div>
-            <div className="text-xs text-slate-500 uppercase">Organization</div>
+            <div className="text-xs text-ink-400 uppercase">Organization</div>
             <div className="text-lg font-semibold">{result.organization.name}</div>
-            <div className="text-xs text-slate-500 font-mono">{result.organization.id}</div>
+            <div className="text-xs text-ink-400 font-mono">{result.organization.id}</div>
           </div>
 
           {result.spendCap && (
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <div className="text-slate-400">Current Day</div>
+                <div className="text-ink-500">Current Day</div>
                 <div className="text-lg">
                   ${(result.spendCap.currentDayCents / 100).toFixed(2)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-400">Current Month</div>
+                <div className="text-ink-500">Current Month</div>
                 <div className="text-lg">
                   ${(result.spendCap.currentMonthCents / 100).toFixed(2)}
                 </div>
@@ -98,7 +98,7 @@ export default async function SpendCapsPage({ searchParams }: Props) {
           <form action={updateSpendCapAction} className="space-y-4">
             <input type="hidden" name="orgId" value={result.organization.id} />
             <label className="block text-sm">
-              <span className="block text-slate-400 mb-1">
+              <span className="block text-ink-500 mb-1">
                 Daily Cap (cents)
               </span>
               <input
@@ -106,11 +106,11 @@ export default async function SpendCapsPage({ searchParams }: Props) {
                 type="number"
                 min="0"
                 defaultValue={result.spendCap?.dailyCapCents ?? 0}
-                className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm w-full"
+                className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
               />
             </label>
             <label className="block text-sm">
-              <span className="block text-slate-400 mb-1">
+              <span className="block text-ink-500 mb-1">
                 Monthly Cap (cents)
               </span>
               <input
@@ -118,12 +118,12 @@ export default async function SpendCapsPage({ searchParams }: Props) {
                 type="number"
                 min="0"
                 defaultValue={result.spendCap?.monthlyCapCents ?? 0}
-                className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm w-full"
+                className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
               />
             </label>
             <button
               type="submit"
-              className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3 py-2 rounded text-sm font-semibold"
+              className="bg-brand-500 hover:bg-brand-400 text-white px-3 py-2 rounded text-sm font-semibold"
             >
               Save Spend Cap
             </button>

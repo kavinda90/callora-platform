@@ -8,14 +8,14 @@ export default async function DlqPage() {
     <div className="space-y-4">
       <div className="flex items-baseline justify-between">
         <h1 className="text-3xl font-bold">Dead-letter queue</h1>
-        <span className="text-slate-400 text-sm">
+        <span className="text-ink-500 text-sm">
           {data.total} failed jobs{data.capped ? " (capped at 200)" : ""}
         </span>
       </div>
 
-      <div className="bg-slate-900 rounded-xl overflow-hidden">
+      <div className="bg-white rounded-xl overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-slate-800">
+          <thead className="bg-ink-50">
             <tr>
               <th className="text-left p-3">Queue</th>
               <th className="text-left p-3">Job ID</th>
@@ -30,7 +30,7 @@ export default async function DlqPage() {
             {data.items.map((j: any) => (
               <tr
                 key={`${j.queue}:${j.jobId}`}
-                className="border-t border-slate-800 align-top"
+                className="border-t border-ink-200 align-top"
               >
                 <td className="p-3 font-mono text-xs">{j.queue}</td>
                 <td className="p-3 font-mono text-xs">{j.jobId}</td>
@@ -39,7 +39,7 @@ export default async function DlqPage() {
                   {j.failedReason}
                 </td>
                 <td className="p-3">{j.attemptsMade}</td>
-                <td className="p-3 whitespace-nowrap text-xs text-slate-400">
+                <td className="p-3 whitespace-nowrap text-xs text-ink-500">
                   {j.finishedOn
                     ? new Date(j.finishedOn).toLocaleString()
                     : new Date(j.timestamp).toLocaleString()}
@@ -51,7 +51,7 @@ export default async function DlqPage() {
             ))}
             {data.items.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-3 text-slate-400">
+                <td colSpan={7} className="p-3 text-ink-500">
                   No failed jobs.
                 </td>
               </tr>

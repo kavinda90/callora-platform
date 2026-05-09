@@ -30,12 +30,12 @@ export default function StatusControls({
   }
 
   return (
-    <div className="bg-slate-900 rounded-xl p-4 space-y-4">
+    <div className="bg-white rounded-xl p-4 space-y-4">
       <h2 className="text-lg font-semibold">Controls</h2>
       <div className="flex gap-2 items-center">
-        <label className="text-sm text-slate-400 w-20">Status</label>
+        <label className="text-sm text-ink-500 w-20">Status</label>
         <select
-          className="bg-slate-800 p-2 rounded"
+          className="bg-ink-50 p-2 rounded"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
@@ -46,15 +46,15 @@ export default function StatusControls({
         <button
           disabled={busy}
           onClick={() => save(`/organizations/${orgId}/status`, { status })}
-          className="bg-cyan-500 text-slate-950 px-3 py-2 rounded font-semibold"
+          className="bg-brand-500 text-white px-3 py-2 rounded font-semibold"
         >
           Apply Status
         </button>
       </div>
       <div className="flex gap-2 items-center">
-        <label className="text-sm text-slate-400 w-20">Plan</label>
+        <label className="text-sm text-ink-500 w-20">Plan</label>
         <select
-          className="bg-slate-800 p-2 rounded"
+          className="bg-ink-50 p-2 rounded"
           value={planId}
           onChange={(e) => setPlanId(e.target.value)}
         >
@@ -68,7 +68,7 @@ export default function StatusControls({
         <button
           disabled={busy || !planId}
           onClick={() => save(`/organizations/${orgId}/plan`, { planId })}
-          className="bg-cyan-500 text-slate-950 px-3 py-2 rounded font-semibold"
+          className="bg-brand-500 text-white px-3 py-2 rounded font-semibold"
         >
           Apply Plan
         </button>

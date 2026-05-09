@@ -63,7 +63,7 @@ function SecretRow({ item }: { item: SecretItem }) {
   }
 
   return (
-    <div className="border border-slate-800 rounded-lg p-4">
+    <div className="border border-ink-200 rounded-lg p-4">
       <div className="flex items-start justify-between gap-4 mb-2">
         <div className="flex-1">
           <div className="flex items-center gap-2">
@@ -74,15 +74,15 @@ function SecretRow({ item }: { item: SecretItem }) {
             {item.isSet ? (
               <span className="text-xs bg-emerald-900/60 text-emerald-200 px-2 py-0.5 rounded">set</span>
             ) : (
-              <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded">empty</span>
+              <span className="text-xs bg-ink-50 text-ink-700 px-2 py-0.5 rounded">empty</span>
             )}
           </div>
-          <div className="text-slate-400 text-xs mt-1">{item.description}</div>
-          <code className="text-slate-500 text-xs">{item.key}</code>
+          <div className="text-ink-500 text-xs mt-1">{item.description}</div>
+          <code className="text-ink-400 text-xs">{item.key}</code>
         </div>
         {item.isSet && !editing && (
-          <div className="text-right text-xs text-slate-400">
-            <div className="font-mono text-slate-300">{item.preview}</div>
+          <div className="text-right text-xs text-ink-500">
+            <div className="font-mono text-ink-700">{item.preview}</div>
             {item.updatedAt && (
               <div className="mt-1">
                 Updated {new Date(item.updatedAt).toLocaleString()}
@@ -100,13 +100,13 @@ function SecretRow({ item }: { item: SecretItem }) {
             value={value}
             onChange={(e) => setValue(e.target.value)}
             placeholder={item.isSet ? "Enter new value to overwrite" : "Enter value"}
-            className="flex-1 bg-slate-950 border border-slate-700 rounded px-3 py-2 font-mono text-sm"
+            className="flex-1 bg-paper border border-ink-200 rounded px-3 py-2 font-mono text-sm"
             autoComplete="off"
           />
           <button
             onClick={handleSave}
             disabled={pending || !value}
-            className="bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-semibold px-4 rounded"
+            className="bg-brand-500 hover:bg-brand-400 disabled:opacity-50 text-white font-semibold px-4 rounded"
           >
             {pending ? "Saving…" : "Save"}
           </button>
@@ -116,7 +116,7 @@ function SecretRow({ item }: { item: SecretItem }) {
                 setEditing(false);
                 setValue("");
               }}
-              className="bg-slate-800 hover:bg-slate-700 px-4 rounded text-sm"
+              className="bg-ink-50 hover:bg-ink-100 px-4 rounded text-sm"
             >
               Cancel
             </button>
@@ -126,7 +126,7 @@ function SecretRow({ item }: { item: SecretItem }) {
         <div className="flex gap-2 mt-3">
           <button
             onClick={() => setEditing(true)}
-            className="bg-slate-800 hover:bg-slate-700 px-4 py-1.5 rounded text-sm"
+            className="bg-ink-50 hover:bg-ink-100 px-4 py-1.5 rounded text-sm"
           >
             Replace
           </button>
@@ -140,7 +140,7 @@ function SecretRow({ item }: { item: SecretItem }) {
         </div>
       )}
 
-      {msg && <div className="text-xs text-slate-400 mt-2">{msg}</div>}
+      {msg && <div className="text-xs text-ink-500 mt-2">{msg}</div>}
     </div>
   );
 }

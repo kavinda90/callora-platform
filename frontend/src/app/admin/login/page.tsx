@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
@@ -38,6 +39,11 @@ async function loginAction(formData: FormData) {
   redirect("/admin");
 }
 
+export const metadata = {
+  title: "Sign in · Callora Admin",
+  description: "Callora platform administration — by Redot Global",
+};
+
 export default async function AdminLoginPage({
   searchParams,
 }: {
@@ -45,33 +51,105 @@ export default async function AdminLoginPage({
 }) {
   const sp = await searchParams;
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950">
-      <form
-        action={loginAction}
-        className="bg-slate-900 p-8 rounded-xl w-96 space-y-4 border border-slate-800"
-      >
-        <h1 className="text-2xl font-bold text-white">Platform Admin</h1>
-        <input
-          name="email"
-          type="email"
-          placeholder="Email"
-          required
-          className="w-full p-2 rounded bg-slate-800 text-white"
+    <div className="min-h-screen grid lg:grid-cols-2 bg-paper">
+      <div className="flex items-center justify-center px-6 py-12">
+        <div className="w-full max-w-sm">
+          <Image
+            src="/callora-horizontal.png"
+            alt="Callora"
+            width={156}
+            height={40}
+            priority
+            className="mb-10"
+          />
+          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-500 mb-2">
+            Platform admin
+          </p>
+          <h1 className="text-h3 font-bold text-ink-900 mb-3">
+            Sign in to Callora
+          </h1>
+          <p className="text-ink-600 mb-8">
+            Super-admin access for organizations, plans, and platform health.
+          </p>
+
+          <form action={loginAction} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-ink-800 mb-1.5">
+                Email
+              </label>
+              <input
+                name="email"
+                type="email"
+                required
+                autoFocus
+                placeholder="you@redot.global"
+                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-ink-800 mb-1.5">
+                Password
+              </label>
+              <input
+                name="password"
+                type="password"
+                required
+                placeholder="••••••••"
+                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
+              />
+            </div>
+
+            {sp.error && (
+              <p className="rounded-lg border border-danger/30 bg-red-50 px-3 py-2 text-sm text-brand-700">
+                Invalid credentials. Try again.
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-tile transition hover:bg-brand-600 focus:outline-none focus:ring-4 focus:ring-brand-500/25"
+            >
+              Sign in
+            </button>
+          </form>
+
+          <p className="mt-10 text-xs text-ink-400">
+            Callora platform · by Redot Global
+          </p>
+        </div>
+      </div>
+
+      <div className="relative hidden lg:flex items-center justify-center bg-ink-950 overflow-hidden">
+        <div
+          aria-hidden
+          className="absolute -top-24 -right-24 h-[480px] w-[480px] rounded-full opacity-40 blur-3xl"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(232,12,64,0.55) 0%, rgba(232,12,64,0) 70%)",
+          }}
         />
-        <input
-          name="password"
-          type="password"
-          placeholder="Password"
-          required
-          className="w-full p-2 rounded bg-slate-800 text-white"
-        />
-        {sp.error && (
-          <p className="text-red-400 text-sm">Invalid credentials</p>
-        )}
-        <button className="w-full bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold p-2 rounded">
-          Sign In
-        </button>
-      </form>
+        <div className="relative z-10 max-w-md text-center px-8">
+          <Image
+            src="/callora-horizontal-on-dark.png"
+            alt="Callora"
+            width={220}
+            height={56}
+            className="mx-auto mb-8"
+            priority
+          />
+          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-brand-400 mb-3">
+            By Redot Global
+          </p>
+          <p className="text-xl font-semibold text-white leading-snug">
+            AI-powered cold calling, fully automated lead generation, and
+            tenant-grade controls.
+          </p>
+          <p className="mt-4 text-sm text-ink-400">
+            Sign in to manage organizations, plans, spend caps, and platform
+            health.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

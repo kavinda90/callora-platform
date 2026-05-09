@@ -37,7 +37,7 @@ export default async function SecretsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold mb-2">Platform Secrets</h1>
-        <p className="text-slate-400 text-sm">
+        <p className="text-ink-500 text-sm">
           Vendor API keys and platform-wide settings. Values are AES-256-GCM encrypted at rest.
           Existing values are masked; saving a new value overwrites the old one.
         </p>
@@ -58,7 +58,7 @@ export default async function SecretsPage() {
         const items = grouped[group];
         if (!items?.length) return null;
         return (
-          <section key={group} className="bg-slate-900 rounded-xl p-6 space-y-4">
+          <section key={group} className="bg-white rounded-xl p-6 space-y-4">
             <h2 className="text-xl font-semibold">{GROUP_TITLES[group]}</h2>
             <SecretsForm items={items} />
           </section>

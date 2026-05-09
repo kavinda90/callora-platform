@@ -81,14 +81,14 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
   }
 
   return (
-    <section className="bg-slate-900 rounded-xl p-4 space-y-3">
+    <section className="bg-white rounded-xl p-4 space-y-3">
       <div className="flex items-baseline justify-between">
         <h2 className="text-lg font-semibold">Billing mode</h2>
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-ink-500">
           Current: <strong>{currentBillingMode ?? "—"}</strong>
         </span>
       </div>
-      <p className="text-sm text-slate-400">
+      <p className="text-sm text-ink-500">
         Flip a tenant between PAYG, SUBSCRIPTION (dormant), or BYOK. BYOK
         requires the tenant&apos;s vendor keys; we encrypt at rest.
         Audited via AuditLog (BILLING_MODE_CHANGED).
@@ -96,12 +96,12 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
 
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs text-slate-400">
+          <label className="text-xs text-ink-500">
             Mode
             <select
               value={mode}
               onChange={(e) => setMode(e.target.value as Mode)}
-              className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm"
+              className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm"
             >
               {MODES.map((m) => (
                 <option key={m} value={m}>
@@ -110,7 +110,7 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
               ))}
             </select>
           </label>
-          <label className="text-xs text-slate-400">
+          <label className="text-xs text-ink-500">
             Reason (required)
             <input
               type="text"
@@ -118,18 +118,18 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
               onChange={(e) => setReason(e.target.value)}
               required
               placeholder="e.g. Customer requested BYOK migration"
-              className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm"
+              className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm"
             />
           </label>
         </div>
 
         {mode === "BYOK" && (
-          <div className="space-y-2 border border-slate-700 rounded p-3">
-            <p className="text-xs text-slate-400">
+          <div className="space-y-2 border border-ink-200 rounded p-3">
+            <p className="text-xs text-ink-500">
               Keys are encrypted at rest. Leave a field blank to keep the
               tenant&apos;s current key.
             </p>
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-500 block">
               Vapi private key
               <input
                 type="password"
@@ -137,10 +137,10 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
                 value={vapiPrivateKey}
                 onChange={(e) => setVapiPrivateKey(e.target.value)}
                 placeholder="(unchanged)"
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm font-mono"
+                className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm font-mono"
               />
             </label>
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-500 block">
               Vapi phone number id
               <input
                 type="password"
@@ -148,10 +148,10 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
                 value={vapiPhoneNumberId}
                 onChange={(e) => setVapiPhoneNumberId(e.target.value)}
                 placeholder="(unchanged)"
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm font-mono"
+                className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm font-mono"
               />
             </label>
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-500 block">
               Gemini API key
               <input
                 type="password"
@@ -159,10 +159,10 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
                 value={geminiApiKey}
                 onChange={(e) => setGeminiApiKey(e.target.value)}
                 placeholder="(unchanged)"
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm font-mono"
+                className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm font-mono"
               />
             </label>
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-500 block">
               Google Maps / Places key
               <input
                 type="password"
@@ -170,7 +170,7 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
                 value={googleMapsKey}
                 onChange={(e) => setGoogleMapsKey(e.target.value)}
                 placeholder="(unchanged)"
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm font-mono"
+                className="block w-full mt-1 bg-paper border border-ink-200 rounded p-2 text-sm font-mono"
               />
             </label>
           </div>
@@ -179,11 +179,11 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
         <button
           type="submit"
           disabled={busy || !reason}
-          className="px-3 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-semibold disabled:opacity-50"
+          className="px-3 py-1.5 rounded-md bg-brand-500 hover:bg-brand-400 text-white text-sm font-semibold disabled:opacity-50"
         >
           {busy ? "Applying..." : "Apply billing mode"}
         </button>
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-sm text-danger">{error}</p>}
         {lastChange && (
           <p className="text-xs text-emerald-400">
             {lastChange.when}: {lastChange.summary}

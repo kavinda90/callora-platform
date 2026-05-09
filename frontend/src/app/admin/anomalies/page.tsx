@@ -16,13 +16,13 @@ export default async function AnomaliesPage() {
   return (
     <div>
       <h1 className="text-3xl font-bold mb-6">Anomaly Alerts</h1>
-      <p className="text-slate-400 text-sm mb-4">
+      <p className="text-ink-500 text-sm mb-4">
         Auto-suspended organisations from risk-engine anomaly detection.
       </p>
 
-      <div className="bg-slate-900 rounded-xl overflow-hidden">
+      <div className="bg-white rounded-xl overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-slate-800 text-slate-300">
+          <thead className="bg-ink-50 text-ink-700">
             <tr>
               <th className="text-left p-3">When</th>
               <th className="text-left p-3">Organization</th>
@@ -34,7 +34,7 @@ export default async function AnomaliesPage() {
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="p-6 text-center text-slate-500">
+                <td colSpan={5} className="p-6 text-center text-ink-400">
                   No anomaly events recorded.
                 </td>
               </tr>
@@ -42,20 +42,20 @@ export default async function AnomaliesPage() {
             {rows.map((row) => {
               const isSuspended = row.organization?.status === "SUSPENDED";
               return (
-                <tr key={row.id} className="border-t border-slate-800 align-top">
-                  <td className="p-3 whitespace-nowrap text-slate-300">
+                <tr key={row.id} className="border-t border-ink-200 align-top">
+                  <td className="p-3 whitespace-nowrap text-ink-700">
                     {new Date(row.createdAt).toLocaleString()}
                   </td>
                   <td className="p-3">
                     {row.organizationId ? (
                       <Link
                         href={`/tenants/${row.organizationId}`}
-                        className="text-cyan-400"
+                        className="text-brand-600"
                       >
                         {row.organization?.name ?? row.organizationId.slice(0, 8) + "…"}
                       </Link>
                     ) : (
-                      <span className="text-slate-600">—</span>
+                      <span className="text-ink-400">—</span>
                     )}
                   </td>
                   <td className="p-3">
@@ -69,7 +69,7 @@ export default async function AnomaliesPage() {
                       {row.organization?.status ?? "—"}
                     </span>
                   </td>
-                  <td className="p-3 text-xs text-slate-400 max-w-md">
+                  <td className="p-3 text-xs text-ink-500 max-w-md">
                     {row.metadata ? (
                       <code className="block truncate">{JSON.stringify(row.metadata)}</code>
                     ) : (
@@ -82,13 +82,13 @@ export default async function AnomaliesPage() {
                         <input type="hidden" name="orgId" value={row.organizationId} />
                         <button
                           type="submit"
-                          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3 py-1 rounded text-xs font-semibold"
+                          className="bg-brand-500 hover:bg-brand-400 text-white px-3 py-1 rounded text-xs font-semibold"
                         >
                           Unsuspend
                         </button>
                       </form>
                     ) : (
-                      <span className="text-slate-600 text-xs">resolved</span>
+                      <span className="text-ink-400 text-xs">resolved</span>
                     )}
                   </td>
                 </tr>

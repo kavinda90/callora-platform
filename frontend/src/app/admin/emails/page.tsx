@@ -21,42 +21,42 @@ export default async function EmailLogPage({
       <h1 className="text-3xl font-bold">Email log</h1>
 
       <form className="flex flex-wrap gap-2 items-end">
-        <label className="text-xs text-slate-400">
+        <label className="text-xs text-ink-500">
           Organization ID
           <input
             name="organizationId"
             defaultValue={sp.organizationId ?? ""}
-            className="block bg-slate-950 border border-slate-700 rounded p-1 text-sm"
+            className="block bg-paper border border-ink-200 rounded p-1 text-sm"
           />
         </label>
-        <label className="text-xs text-slate-400">
+        <label className="text-xs text-ink-500">
           Recipient
           <input
             name="recipient"
             defaultValue={sp.recipient ?? ""}
-            className="block bg-slate-950 border border-slate-700 rounded p-1 text-sm"
+            className="block bg-paper border border-ink-200 rounded p-1 text-sm"
           />
         </label>
-        <label className="text-xs text-slate-400">
+        <label className="text-xs text-ink-500">
           Status
           <select
             name="status"
             defaultValue={sp.status ?? ""}
-            className="block bg-slate-950 border border-slate-700 rounded p-1 text-sm"
+            className="block bg-paper border border-ink-200 rounded p-1 text-sm"
           >
             <option value="">All</option>
             <option value="SENT">SENT</option>
             <option value="FAILED">FAILED</option>
           </select>
         </label>
-        <button className="px-3 py-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-sm">
+        <button className="px-3 py-1.5 rounded-md bg-ink-100 hover:bg-ink-200 text-sm">
           Filter
         </button>
       </form>
 
-      <div className="bg-slate-900 rounded-xl overflow-hidden">
+      <div className="bg-white rounded-xl overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-slate-800">
+          <thead className="bg-ink-50">
             <tr>
               <th className="text-left p-3">Sent</th>
               <th className="text-left p-3">Recipient</th>
@@ -69,19 +69,19 @@ export default async function EmailLogPage({
           </thead>
           <tbody>
             {data.items.map((e: any) => (
-              <tr key={e.id} className="border-t border-slate-800">
+              <tr key={e.id} className="border-t border-ink-200">
                 <td className="p-3 whitespace-nowrap">
                   {new Date(e.createdAt).toLocaleString()}
                 </td>
                 <td className="p-3">{e.recipient}</td>
                 <td className="p-3">{e.subject}</td>
-                <td className="p-3 text-slate-400">{e.template ?? "—"}</td>
+                <td className="p-3 text-ink-500">{e.template ?? "—"}</td>
                 <td className="p-3">
                   <span
                     className={
                       e.status === "SENT"
                         ? "text-emerald-400"
-                        : "text-red-400"
+                        : "text-danger"
                     }
                   >
                     {e.status}
@@ -97,7 +97,7 @@ export default async function EmailLogPage({
             ))}
             {data.items.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-3 text-slate-400">
+                <td colSpan={7} className="p-3 text-ink-500">
                   No emails match this filter.
                 </td>
               </tr>

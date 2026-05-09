@@ -27,8 +27,8 @@ export default async function MetricsPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {cards.map((c) => (
-          <div key={c.label} className="bg-slate-900 rounded-xl p-4">
-            <div className="text-slate-400 text-sm">{c.label}</div>
+          <div key={c.label} className="bg-white rounded-xl p-4">
+            <div className="text-ink-500 text-sm">{c.label}</div>
             <div className="text-2xl font-semibold mt-1">{c.value}</div>
           </div>
         ))}
@@ -36,9 +36,9 @@ export default async function MetricsPage() {
 
       <section>
         <h2 className="text-xl font-semibold mb-3">By plan</h2>
-        <div className="bg-slate-900 rounded-xl overflow-hidden">
+        <div className="bg-white rounded-xl overflow-hidden">
           <table className="w-full text-sm">
-            <thead className="bg-slate-800">
+            <thead className="bg-ink-50">
               <tr>
                 <th className="text-left p-3">Plan</th>
                 <th className="text-left p-3">Tier</th>
@@ -48,7 +48,7 @@ export default async function MetricsPage() {
             </thead>
             <tbody>
               {data.breakdownByPlan.map((b: any) => (
-                <tr key={b.tier} className="border-t border-slate-800">
+                <tr key={b.tier} className="border-t border-ink-200">
                   <td className="p-3">{b.plan}</td>
                   <td className="p-3">{b.tier}</td>
                   <td className="p-3 text-right">{b.count}</td>
@@ -57,7 +57,7 @@ export default async function MetricsPage() {
               ))}
               {data.breakdownByPlan.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="p-3 text-slate-400">
+                  <td colSpan={4} className="p-3 text-ink-500">
                     No active subscriptions.
                   </td>
                 </tr>
