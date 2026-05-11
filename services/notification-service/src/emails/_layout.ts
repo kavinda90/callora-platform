@@ -36,19 +36,19 @@ export function escapeHtml(s: string): string {
 }
 
 function brandHeader(): string {
+  // Hosted from the frontend's public dir at ${APP_URL}/callora-horizontal.png.
+  // Falls back to a text wordmark if the image fails to load.
   return `
     <tr>
       <td style="padding:24px 32px; border-bottom:1px solid ${E.ink200}; background:${E.paper};">
-        <table cellpadding="0" cellspacing="0" border="0">
-          <tr>
-            <td style="vertical-align:middle; padding-right:10px;">
-              <div style="width:10px; height:10px; border-radius:50%; background:${E.red}; box-shadow:0 0 0 3px ${E.red50};"></div>
-            </td>
-            <td style="vertical-align:middle;">
-              <span style="font-family:${E.font}; font-weight:800; font-size:18px; letter-spacing:-0.01em; color:${E.ink};">Callora</span>
-            </td>
-          </tr>
-        </table>
+        <a href="${APP_URL}" style="text-decoration:none; color:${E.ink};">
+          <img
+            src="${APP_URL}/callora-horizontal.png"
+            alt="Callora"
+            width="120"
+            style="display:block; width:120px; height:auto; max-width:120px; border:0; outline:none;"
+          />
+        </a>
       </td>
     </tr>
   `;

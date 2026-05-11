@@ -166,6 +166,10 @@ services:
       SMTP_USER: ${SMTP_USER}
       SMTP_PASS: ${SMTP_PASS}
       SMTP_FROM: ${SMTP_FROM}
+      EMAIL_FROM: ${SMTP_FROM}
+      # Public URL used in email links and logo asset. Falls back to localhost
+      # which makes dashboard buttons unclickable from mailbox apps.
+      APP_URL: ${TENANT_APP_ORIGIN}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
