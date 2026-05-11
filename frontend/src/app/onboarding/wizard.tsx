@@ -55,8 +55,8 @@ export default function OnboardingWizard({ initial }: WizardProps) {
         </Link>
       </header>
 
-      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-4 py-10 sm:py-12">
-        <div className="w-full max-w-[1080px]">
+      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-4 py-8 sm:py-10">
+        <div className="w-full max-w-[960px]">
           {step === "intro" ? (
             <IntroSlider
               onTestDrive={() => router.push("/dashboard")}
@@ -133,80 +133,98 @@ function IntroSlider({
           Welcome to Callora
         </span>
         <h1
-          className="mt-4 font-sans font-bold text-ink-900"
+          className="mt-3 font-sans font-bold text-ink-900"
           style={{
-            fontSize: "clamp(34px, 4.2vw, 46px)",
-            lineHeight: 1.04,
-            letterSpacing: "-0.030em",
+            fontSize: "clamp(28px, 3.6vw, 38px)",
+            lineHeight: 1.05,
+            letterSpacing: "-0.028em",
           }}
         >
           Your AI sales rep is ready.
         </h1>
-        <p className="mx-auto mt-4 max-w-[52ch] text-[15.5px] leading-relaxed text-ink-600">
-          Two ways to begin. Slide through and pick the one that fits — you can
-          always switch later.
+        <p className="mx-auto mt-3 max-w-[48ch] text-[14.5px] leading-relaxed text-ink-600">
+          Pick how you want to start. You can always switch later.
         </p>
       </div>
 
+      {/* Segmented toggle */}
+      <div className="mt-7 flex justify-center">
+        <div className="inline-flex items-center gap-1 rounded-full border border-ink-200 bg-white p-1 shadow-card">
+          <ToggleButton
+            active={active === 0}
+            onClick={() => setActive(0)}
+            label="Try for free"
+            badge="Trial"
+          />
+          <ToggleButton
+            active={active === 1}
+            onClick={() => setActive(1)}
+            label="Go live"
+            badge="Paid"
+            activeColor="ink"
+          />
+        </div>
+      </div>
+
       {/* Slider track */}
-      <div className="relative mt-10 overflow-hidden rounded-3xl">
+      <div className="relative mt-6 overflow-hidden rounded-3xl">
         <div
           className="flex transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${active * 100}%)` }}
         >
-          <div className="w-full shrink-0 px-1">
+          <div className="w-full shrink-0 px-px">
             <TrialCard onClick={onTestDrive} />
           </div>
-          <div className="w-full shrink-0 px-1">
+          <div className="w-full shrink-0 px-px">
             <GoLiveCard onClick={onGoLive} />
           </div>
         </div>
       </div>
 
-      {/* Slider nav */}
-      <div className="mt-6 flex items-center justify-center gap-4">
-        <button
-          type="button"
-          onClick={() => setActive(0)}
-          aria-label="Previous"
-          disabled={active === 0}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-ink-200 bg-white text-ink-700 transition-all hover:border-ink-400 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <span aria-hidden>←</span>
-        </button>
-
-        <div className="flex items-center gap-2">
-          {[0, 1].map((i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => setActive(i as 0 | 1)}
-              aria-label={`Slide ${i + 1}`}
-              className={`h-1.5 rounded-full transition-all ${
-                active === i ? "w-8 bg-red-500" : "w-2 bg-ink-300"
-              }`}
-            />
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setActive(1)}
-          aria-label="Next"
-          disabled={active === 1}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-ink-200 bg-white text-ink-700 transition-all hover:border-ink-400 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <span aria-hidden>→</span>
-        </button>
-      </div>
-
       <p
-        className="mt-8 text-center font-mono uppercase text-ink-400"
+        className="mt-6 text-center font-mono uppercase text-ink-400"
         style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
       >
         No credit card required for the trial.
       </p>
     </div>
+  );
+}
+
+function ToggleButton({
+  active,
+  onClick,
+  label,
+  badge,
+  activeColor = "red",
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  badge: string;
+  activeColor?: "red" | "ink";
+}) {
+  const activeBg = activeColor === "red" ? "bg-red-500" : "bg-ink-900";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-[13px] font-semibold transition-all ${
+        active ? `${activeBg} text-white` : "text-ink-700 hover:text-ink-900"
+      }`}
+    >
+      <span
+        className={`rounded-full px-2 py-0.5 font-mono uppercase ${
+          active
+            ? "bg-white/20 text-white"
+            : "bg-ink-100 text-ink-600 group-hover:bg-ink-200"
+        }`}
+        style={{ fontSize: "9.5px", letterSpacing: "0.12em" }}
+      >
+        {badge}
+      </span>
+      {label}
+    </button>
   );
 }
 
@@ -218,7 +236,7 @@ function TrialCard({ onClick }: { onClick: () => void }) {
   ];
   return (
     <article className="relative grid overflow-hidden rounded-3xl border border-ink-200 bg-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
-      <div className="relative p-8 sm:p-12">
+      <div className="relative p-7 sm:p-10">
         <span
           className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
           style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
@@ -288,7 +306,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
   ];
   return (
     <article className="relative grid overflow-hidden rounded-3xl border border-ink-800 bg-ink-950 text-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
-      <div className="relative p-8 sm:p-12">
+      <div className="relative p-7 sm:p-10">
         <span
           className="inline-flex items-center gap-2.5 font-mono uppercase text-red-400"
           style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
