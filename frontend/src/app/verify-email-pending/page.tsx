@@ -5,11 +5,13 @@ import VerifyEmailPendingClient from "./verify-email-pending-client";
 export default async function VerifyEmailPendingPage({
   searchParams,
 }: {
-  searchParams: { email?: string };
+  searchParams: Promise<{ email?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
-  // Prefer the URL `?email=` (post-register flow when there's no session yet).
-  const email = searchParams?.email || session?.user?.email || null;
+  const [session, params] = await Promise.all([
+    getServerSession(authOptions),
+    searchParams,
+  ]);
+  const email = params?.email || session?.user?.email || null;
 
   return <VerifyEmailPendingClient email={email} />;
 }
