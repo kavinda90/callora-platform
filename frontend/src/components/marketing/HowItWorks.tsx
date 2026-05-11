@@ -6,17 +6,17 @@ const STEPS = [
   {
     icon: Search,
     title: "Discover",
-    body: "Tell Callora your ideal customer profile — industry, geography, role. We pull matching businesses from Google Places and verify them in seconds.",
+    body: "Tell Callora your ideal customer profile — industry, geography, role. We pull matching businesses from verified business directories and enrich them in seconds.",
   },
   {
     icon: Sparkles,
     title: "Qualify",
-    body: "Gemini scores every lead 0–100 with a plain-language rationale and live intent signals. Only warm prospects make the dial queue.",
+    body: "Our AI scores every lead 0–100 with a plain-language rationale and live intent signals. Only warm prospects make the dial queue.",
   },
   {
     icon: PhoneCall,
     title: "Call",
-    body: "A Vapi-powered AI agent dials at the predicted best time, handles objections with transcript-grounded RAG, and adapts mid-call.",
+    body: "Our AI voice agent dials at the predicted best time, handles objections using your past winning conversations as context, and adapts mid-call.",
   },
   {
     icon: Calendar,

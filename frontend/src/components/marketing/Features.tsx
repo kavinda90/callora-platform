@@ -13,7 +13,7 @@ const FEATURES = [
   {
     icon: Brain,
     title: "Calling intelligence",
-    body: "Per-lead enrichment, predicted best-time-to-call, prompt A/B testing, and pgvector RAG for objection handling — built in.",
+    body: "Per-lead enrichment, predicted best-time-to-call, prompt A/B testing, and transcript-grounded objection handling — built in.",
   },
   {
     icon: Mail,
@@ -38,7 +38,7 @@ const FEATURES = [
   {
     icon: Plug,
     title: "Native integrations",
-    body: "GoHighLevel sync, Google Calendar, Outlook, Stripe metered billing — all bidirectional.",
+    body: "Bidirectional CRM sync, calendar (Google &amp; Outlook), and metered billing — all built in.",
   },
 ];
 

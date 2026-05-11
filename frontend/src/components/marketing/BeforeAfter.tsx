@@ -8,7 +8,7 @@ const ROWS = [
   { feature: "SDR ramp time", before: "60–90 days", after: "10 minutes" },
   { feature: "Calls per day per rep", before: "40–60", after: "500+" },
   { feature: "After-hours coverage", before: "0%", after: "24/7" },
-  { feature: "Objection handling consistency", before: "Variable", after: "RAG-grounded" },
+  { feature: "Objection handling consistency", before: "Variable", after: "AI-grounded" },
 ];
 
 export function BeforeAfter() {

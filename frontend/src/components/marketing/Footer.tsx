@@ -8,7 +8,7 @@ const COLUMNS = [
       { label: "How it works", href: "/#how-it-works" },
       { label: "Features", href: "/#features" },
       { label: "Pricing", href: "/#pricing" },
-      { label: "Integrations", href: "/integrations" },
+      { label: "FAQ", href: "/#faq" },
       { label: "Status", href: "/status" },
     ],
   },
@@ -16,9 +16,7 @@ const COLUMNS = [
     title: "Company",
     links: [
       { label: "About Redot Global", href: "https://redot.global" },
-      { label: "Careers", href: "/careers" },
-      { label: "Contact", href: "/contact" },
-      { label: "Blog", href: "/blog" },
+      { label: "Contact sales", href: "mailto:hello@callora.com" },
     ],
   },
   {
@@ -26,8 +24,6 @@ const COLUMNS = [
     links: [
       { label: "Terms", href: "/terms" },
       { label: "Privacy", href: "/privacy" },
-      { label: "DPA", href: "/dpa" },
-      { label: "Acceptable use", href: "/acceptable-use" },
     ],
   },
 ];

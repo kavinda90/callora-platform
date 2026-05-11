@@ -4,6 +4,7 @@ import { signIn } from "next-auth/react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -26,7 +27,6 @@ export default function LoginPage() {
       router.push("/dashboard");
       return;
     }
-    // NextAuth surfaces our thrown Error.message via res.error
     const errMsg = res?.error || "";
     if (errMsg.startsWith("REQUIRES_2FA:")) {
       const challenge = errMsg.slice("REQUIRES_2FA:".length);
@@ -41,128 +41,248 @@ export default function LoginPage() {
     setError("Invalid email or password. Please try again.");
   };
 
+  const ssoGoogle = process.env.NEXT_PUBLIC_SSO_GOOGLE_ENABLED === "true";
+  const ssoMicrosoft = process.env.NEXT_PUBLIC_SSO_MICROSOFT_ENABLED === "true";
+  const hasSSO = ssoGoogle || ssoMicrosoft;
+
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-lightPrimary px-4 py-12 dark:bg-navy-900">
-      <div className="w-full max-w-md">
-        <div className="mb-8 flex items-center justify-center">
-          <span className="font-poppins text-[32px] font-bold uppercase text-navy-700 dark:text-white">
-            Callora
-          </span>
-        </div>
+    <div className="relative min-h-screen bg-paper text-ink-900">
+      {/* Soft red halo under the form */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-[18%] -z-0 h-[420px] w-[420px] -translate-x-1/2"
+        style={{
+          background:
+            "radial-gradient(circle, rgba(232,12,64,0.10), transparent 65%)",
+        }}
+      />
 
-        <div className="rounded-[20px] bg-white p-8 shadow-3xl shadow-shadow-500 dark:!bg-navy-800 dark:shadow-none">
-          <h1 className="mb-2 text-3xl font-bold text-navy-700 dark:text-white">
-            Sign In
-          </h1>
-          <p className="mb-7 text-sm text-gray-600">
-            Enter your email and password to sign in.
-          </p>
+      <header className="relative z-10 flex items-center justify-between px-6 pt-6 sm:px-10">
+        <Link href="/" aria-label="Callora" className="inline-flex">
+          <Image
+            src="/callora-horizontal.png"
+            alt="Callora"
+            width={140}
+            height={26}
+            priority
+            className="h-[26px] w-auto"
+          />
+        </Link>
+        <Link
+          href="/register"
+          className="font-mono uppercase text-ink-500 transition-colors hover:text-ink-900"
+          style={{ fontSize: "11px", letterSpacing: "0.14em" }}
+        >
+          New here?
+          <span className="ml-2 text-red-500">Create an account →</span>
+        </Link>
+      </header>
 
-          {/* Phase 3 Agent 12 — SSO buttons. NEXT_PUBLIC_* env flags so the
-              buttons hide cleanly when SSO isn't configured server-side. */}
-          {(process.env.NEXT_PUBLIC_SSO_GOOGLE_ENABLED === "true" ||
-            process.env.NEXT_PUBLIC_SSO_MICROSOFT_ENABLED === "true") && (
-            <div className="mb-6 space-y-3">
-              {process.env.NEXT_PUBLIC_SSO_GOOGLE_ENABLED === "true" && (
-                <button
-                  type="button"
-                  onClick={() => signIn("google", { callbackUrl: "/dashboard" })}
-                  className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-navy-700 transition hover:bg-gray-50 dark:border-white/10 dark:bg-navy-700 dark:text-white"
-                >
-                  Continue with Google
-                </button>
-              )}
-              {process.env.NEXT_PUBLIC_SSO_MICROSOFT_ENABLED === "true" && (
-                <button
-                  type="button"
-                  onClick={() => signIn("azure-ad", { callbackUrl: "/dashboard" })}
-                  className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-navy-700 transition hover:bg-gray-50 dark:border-white/10 dark:bg-navy-700 dark:text-white"
-                >
-                  Continue with Microsoft
-                </button>
-              )}
-              <div className="relative my-2 flex items-center">
-                <div className="flex-1 border-t border-gray-200 dark:border-white/10" />
-                <span className="mx-3 text-xs text-gray-400">or</span>
-                <div className="flex-1 border-t border-gray-200 dark:border-white/10" />
-              </div>
-            </div>
-          )}
+      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-center justify-center px-6 py-12">
+        <div className="w-full max-w-[420px]">
+          <div className="mb-8 text-center">
+            <span
+              className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
+              style={{ fontSize: "11px", letterSpacing: "0.14em" }}
+            >
+              <span aria-hidden className="inline-block h-px w-[22px] bg-red-500" />
+              Sign in
+            </span>
+            <h1
+              className="mt-4 font-sans font-bold text-ink-900"
+              style={{
+                fontSize: "clamp(32px, 4vw, 40px)",
+                lineHeight: 1.05,
+                letterSpacing: "-0.028em",
+              }}
+            >
+              Welcome back.
+            </h1>
+            <p className="mt-3 text-[14px] text-ink-600">
+              Sign in to your Callora account to keep the pipeline moving.
+            </p>
+          </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy-700 dark:text-white">
-                Email
-              </label>
-              <input
+          <div className="rounded-2xl border border-ink-200 bg-white p-7 shadow-card">
+            {hasSSO && (
+              <>
+                <div className="space-y-2.5">
+                  {ssoGoogle && (
+                    <SSOButton
+                      label="Continue with Google"
+                      onClick={() =>
+                        signIn("google", { callbackUrl: "/dashboard" })
+                      }
+                    />
+                  )}
+                  {ssoMicrosoft && (
+                    <SSOButton
+                      label="Continue with Microsoft"
+                      onClick={() =>
+                        signIn("azure-ad", { callbackUrl: "/dashboard" })
+                      }
+                    />
+                  )}
+                </div>
+                <div className="my-5 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-ink-200" />
+                  <span
+                    className="font-mono uppercase text-ink-400"
+                    style={{ fontSize: "10px", letterSpacing: "0.14em" }}
+                  >
+                    or
+                  </span>
+                  <div className="h-px flex-1 bg-ink-200" />
+                </div>
+              </>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormField
+                label="Email"
                 type="email"
-                required
-                autoComplete="email"
-                className="h-12 w-full rounded-xl border border-gray-200 bg-white px-4 text-sm text-navy-700 placeholder:text-gray-400 focus:border-brand-500 focus:outline-none dark:!border-white/10 dark:!bg-navy-800 dark:text-white"
-                placeholder="you@company.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={setEmail}
+                autoComplete="email"
+                placeholder="you@company.com"
               />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy-700 dark:text-white">
-                Password
-              </label>
-              <input
+              <FormField
+                label="Password"
                 type="password"
-                required
-                autoComplete="current-password"
-                className="h-12 w-full rounded-xl border border-gray-200 bg-white px-4 text-sm text-navy-700 placeholder:text-gray-400 focus:border-brand-500 focus:outline-none dark:!border-white/10 dark:!bg-navy-800 dark:text-white"
-                placeholder="Enter your password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                hint={
+                  <Link
+                    href="/forgot-password"
+                    className="text-[12px] font-semibold text-red-500 transition-colors hover:text-red-600"
+                  >
+                    Forgot password?
+                  </Link>
+                }
               />
-              <div className="mt-2 text-right">
-                <Link
-                  href="/forgot-password"
-                  className="text-xs font-medium text-brand-500 hover:text-brand-600 dark:text-brand-400"
+
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-[13px] text-red-700"
                 >
-                  Forgot your password?
-                </Link>
-              </div>
-            </div>
-
-            {error ? (
-              <div className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-600 dark:bg-red-500/10">
-                {error}
-              </div>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="linear flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-3 text-sm font-bold text-white transition duration-200 hover:bg-brand-600 active:bg-brand-700 disabled:opacity-60 dark:bg-brand-400 dark:hover:bg-brand-300"
-            >
-              {loading ? (
-                <>
-                  <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Signing in...
-                </>
-              ) : (
-                "Sign In"
+                  {error}
+                </div>
               )}
-            </button>
-          </form>
 
-          <p className="mt-6 text-center text-sm text-gray-600">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register"
-              className="font-bold text-brand-500 hover:text-brand-600 dark:text-brand-400"
-            >
-              Create one
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+                style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+              >
+                {loading ? (
+                  <>
+                    <Spinner />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Sign in
+                    <span aria-hidden>→</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+
+          <p
+            className="mt-6 text-center font-mono uppercase text-ink-400"
+            style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+          >
+            By signing in you agree to our{" "}
+            <Link href="/terms" className="text-ink-700 hover:text-ink-900">
+              Terms
+            </Link>{" "}
+            and{" "}
+            <Link href="/privacy" className="text-ink-700 hover:text-ink-900">
+              Privacy
             </Link>
           </p>
         </div>
-      </div>
+      </main>
     </div>
+  );
+}
+
+/* ─────────────── Helpers ─────────────── */
+
+function SSOButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-11 w-full items-center justify-center gap-3 rounded-md border border-ink-200 bg-white px-4 text-[13.5px] font-semibold text-ink-800 transition-colors hover:bg-ink-50"
+    >
+      {label}
+    </button>
+  );
+}
+
+function FormField({
+  label,
+  type,
+  value,
+  onChange,
+  autoComplete,
+  placeholder,
+  hint,
+}: {
+  label: string;
+  type: string;
+  value: string;
+  onChange: (v: string) => void;
+  autoComplete?: string;
+  placeholder?: string;
+  hint?: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[13px] font-semibold text-ink-900">{label}</span>
+        {hint}
+      </div>
+      <input
+        type={type}
+        required
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        className="h-11 w-full rounded-md border border-ink-200 bg-white px-3.5 text-[14px] text-ink-900 placeholder:text-ink-400 outline-none transition-colors focus:border-red-500 focus:ring-2 focus:ring-red-100"
+      />
+    </label>
+  );
+}
+
+function Spinner() {
+  return (
+    <svg
+      className="h-4 w-4 animate-spin"
+      fill="none"
+      viewBox="0 0 24 24"
+      aria-hidden
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+      />
+    </svg>
   );
 }

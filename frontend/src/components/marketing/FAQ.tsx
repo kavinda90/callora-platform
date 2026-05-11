@@ -11,7 +11,7 @@ const ITEMS = [
   },
   {
     q: "Does it sound robotic?",
-    a: "Vapi's voice models pass for human in 80%+ of calls. The AI also handles objections in real time using transcript-grounded RAG over your past wins, so it doesn't repeat the same line every call.",
+    a: "Our voice models pass for human in 80%+ of calls. The AI also handles objections in real time using your past winning conversations as context, so it doesn't repeat the same line every call.",
   },
   {
     q: "What about compliance?",
@@ -19,7 +19,7 @@ const ITEMS = [
   },
   {
     q: "Can I bring my own data?",
-    a: "Yes — CSV upload for leads, GoHighLevel bidirectional sync, Google Calendar / Outlook calendar sync. The CRM is built in but plays nicely with what you already use.",
+    a: "Yes — CSV upload for leads, bidirectional CRM sync, and Google Calendar / Outlook integration. The CRM is built in but plays nicely with what you already use.",
   },
   {
     q: "How is this priced?",
@@ -27,7 +27,7 @@ const ITEMS = [
   },
   {
     q: "What if a number gets flagged as spam?",
-    a: "The reputation defense scans your dedicated numbers daily against Hiya, FreeCallerRegistry, and answer-rate decay. Anything trending bad gets auto-quarantined before it poisons your pickup rate.",
+    a: "Our reputation defense scans your dedicated numbers daily against carrier reputation feeds and answer-rate decay. Anything trending bad gets auto-quarantined before it poisons your pickup rate.",
   },
 ];
 

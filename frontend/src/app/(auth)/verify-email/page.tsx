@@ -8,11 +8,7 @@ export default async function VerifyEmailPage() {
   const isLoggedIn = Boolean(session?.user?.accessToken);
 
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-lightPrimary dark:bg-navy-900" />
-      }
-    >
+    <Suspense fallback={<div className="min-h-screen bg-paper" />}>
       <VerifyEmailClient isLoggedIn={isLoggedIn} />
     </Suspense>
   );
