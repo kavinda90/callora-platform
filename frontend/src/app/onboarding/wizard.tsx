@@ -45,16 +45,16 @@ export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
         }}
       />
 
-      <header className="sticky top-0 z-20 border-b border-ink-200 bg-paper/95 backdrop-blur-md">
-        <div className="mx-auto flex h-[60px] w-full max-w-[1240px] items-center justify-between px-5 sm:px-8">
+      <header className="fixed inset-x-0 top-3 z-50 px-3 sm:top-4 sm:px-5">
+        <div className="mx-auto flex h-[52px] max-w-[1080px] items-center justify-between rounded-2xl border border-ink-200 bg-white/95 px-4 shadow-card backdrop-blur-xl sm:px-5">
           <Link href="/" aria-label="Callora" className="inline-flex">
             <Image
               src="/callora-horizontal.png"
               alt="Callora"
-              width={140}
-              height={26}
+              width={120}
+              height={22}
               priority
-              className="h-[26px] w-auto"
+              className="h-[22px] w-auto"
             />
           </Link>
           <div className="flex items-center gap-3">
@@ -64,11 +64,11 @@ export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
             >
               Onboarding
             </span>
-            <div className="flex items-center gap-2.5 rounded-full border border-ink-200 bg-white px-2 py-1.5">
+            <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-white px-2 py-1">
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-red-50 text-[11px] font-semibold text-red-600">
                 {accountInitial}
               </div>
-              <span className="hidden max-w-[180px] truncate text-[12.5px] font-medium text-ink-700 sm:block">
+              <span className="hidden max-w-[160px] truncate text-[12.5px] font-medium text-ink-700 sm:block">
                 {userEmail ?? "Account"}
               </span>
             </div>
@@ -76,7 +76,10 @@ export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
         </div>
       </header>
 
-      <main className="relative z-10 flex items-start justify-center px-4 pb-10 pt-4 sm:pb-12 sm:pt-6">
+      {/* Header spacer — floating header sits above content */}
+      <div className="h-[76px] sm:h-[80px]" aria-hidden />
+
+      <main className="relative z-10 flex items-start justify-center px-4 pb-10 sm:pb-12">
         <div className="w-full max-w-[960px]">
           {step === "intro" ? (
             <IntroSlider
@@ -154,22 +157,22 @@ function IntroSlider({
           Welcome to Callora
         </span>
         <h1
-          className="mt-3 font-sans font-bold text-ink-900"
+          className="mt-2 font-sans font-bold text-ink-900"
           style={{
-            fontSize: "clamp(28px, 3.6vw, 38px)",
-            lineHeight: 1.05,
-            letterSpacing: "-0.028em",
+            fontSize: "clamp(26px, 3vw, 34px)",
+            lineHeight: 1.06,
+            letterSpacing: "-0.026em",
           }}
         >
           Your AI sales rep is ready.
         </h1>
-        <p className="mx-auto mt-3 max-w-[48ch] text-[14.5px] leading-relaxed text-ink-600">
+        <p className="mx-auto mt-2 max-w-[48ch] text-[14px] leading-relaxed text-ink-600">
           Pick how you want to start. You can always switch later.
         </p>
       </div>
 
       {/* Segmented toggle */}
-      <div className="mt-7 flex justify-center">
+      <div className="mt-5 flex justify-center">
         <div className="inline-flex items-center gap-1 rounded-full border border-ink-200 bg-white p-1 shadow-card">
           <ToggleButton
             active={active === 0}
@@ -188,7 +191,7 @@ function IntroSlider({
       </div>
 
       {/* Slider track */}
-      <div className="relative mt-6 overflow-hidden rounded-3xl">
+      <div className="relative mt-5 overflow-hidden rounded-3xl">
         <div
           className="flex transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${active * 100}%)` }}
@@ -203,7 +206,7 @@ function IntroSlider({
       </div>
 
       <p
-        className="mt-6 text-center font-mono uppercase text-ink-400"
+        className="mt-5 text-center font-mono uppercase text-ink-400"
         style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
       >
         No credit card required for the trial.
