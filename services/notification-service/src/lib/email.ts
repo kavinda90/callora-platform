@@ -1,7 +1,10 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { prisma, meterAndCharge, QuotaExceededError } from "@callora/shared";
 
-const FROM = process.env.EMAIL_FROM ?? "Callora <noreply@callora.ai>";
+const FROM =
+  process.env.EMAIL_FROM ??
+  process.env.SMTP_FROM ??
+  "Callora <noreply@callora.ai>";
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
 export const LOGO_DARK = "https://ik.imagekit.io/z85ct1wzn/callora-logo-dark.png";
