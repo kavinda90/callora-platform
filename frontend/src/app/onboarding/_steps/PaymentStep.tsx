@@ -50,7 +50,7 @@ export default function PaymentStep({ onComplete }: { onComplete: () => void }) 
 
   if (loadFailed) {
     return (
-      <div className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-600 dark:bg-red-500/10">
+      <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700">
         {error ?? "Payment setup failed. Please refresh and try again."}
       </div>
     );
@@ -58,7 +58,7 @@ export default function PaymentStep({ onComplete }: { onComplete: () => void }) 
 
   if (!clientSecret) {
     return (
-      <div className="flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400">
+      <div className="flex items-center gap-3 text-[13px] text-ink-500">
         <Spinner /> Preparing secure payment form…
       </div>
     );
@@ -153,18 +153,18 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      <p className="text-sm text-gray-600 dark:text-gray-300">
-        Add your card to start. We charge a one-time $25 to seed your call
-        credits — every call, lead-discovery search, and email send is
-        deducted from this balance. You can pause or refill any time.
+      <p className="text-[14px] leading-relaxed text-ink-600">
+        We charge a one-time <strong className="text-ink-900">$25</strong> to
+        seed your call credits. Every call, lead-discovery search, and email
+        send is deducted from this balance. Pause or refill any time.
       </p>
 
-      <div className="rounded-xl border border-gray-200 p-4 dark:border-white/10">
+      <div className="rounded-md border border-ink-200 bg-white p-4">
         <PaymentElement />
       </div>
 
       {error ? (
-        <div className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-600 dark:bg-red-500/10">
+        <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700">
           {error}
         </div>
       ) : null}
@@ -172,14 +172,19 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
       <button
         type="submit"
         disabled={!stripe || busy}
-        className="linear flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-3 text-sm font-bold text-white transition duration-200 hover:bg-brand-600 active:bg-brand-700 disabled:opacity-60 dark:bg-brand-400 dark:hover:bg-brand-300"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+        style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
       >
         {busy ? <Spinner /> : null}
         {buttonLabel}
+        {!busy ? <span aria-hidden>→</span> : null}
       </button>
 
-      <p className="text-center text-[11px] text-gray-400 dark:text-gray-500">
-        Payments are processed securely by Stripe. We never store your card.
+      <p
+        className="text-center font-mono uppercase text-ink-400"
+        style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+      >
+        Payments processed securely by Stripe. We never store your card.
       </p>
     </form>
   );

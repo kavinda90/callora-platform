@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import PaymentStep from "./_steps/PaymentStep";
 import BusinessStep from "./_steps/BusinessStep";
 import ProvisioningStep from "./_steps/ProvisioningStep";
 
@@ -24,14 +25,11 @@ interface WizardProps {
   };
 }
 
-// In trial / sandbox mode the wizard collapses to a single "set up your AI
-// caller" step. Payment + Vapi provisioning kick in only when the user clicks
-// "Go live" from the dashboard checklist.
-type WizardStep = "trial-start" | "business" | "provisioning";
+type WizardStep = "intro" | "payment" | "business" | "provisioning";
 
 export default function OnboardingWizard({ initial }: WizardProps) {
   const router = useRouter();
-  const [step, setStep] = useState<WizardStep>("trial-start");
+  const [step, setStep] = useState<WizardStep>("intro");
 
   return (
     <div className="relative min-h-screen bg-paper text-ink-900">
@@ -44,7 +42,7 @@ export default function OnboardingWizard({ initial }: WizardProps) {
         }}
       />
 
-      <header className="relative z-10 flex items-center justify-between px-6 pt-6 sm:px-10">
+      <header className="relative z-10 flex items-center px-6 pt-6 sm:px-10">
         <Link href="/" aria-label="Callora" className="inline-flex">
           <Image
             src="/callora-horizontal.png"
@@ -55,22 +53,26 @@ export default function OnboardingWizard({ initial }: WizardProps) {
             className="h-[26px] w-auto"
           />
         </Link>
-        <Link
-          href="/dashboard"
-          className="font-mono uppercase text-ink-500 transition-colors hover:text-ink-900"
-          style={{ fontSize: "11px", letterSpacing: "0.14em" }}
-        >
-          Skip onboarding <span className="text-red-500">→</span>
-        </Link>
       </header>
 
       <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-6 py-12">
         <div className="w-full max-w-[640px]">
-          {step === "trial-start" ? (
-            <TrialIntro
-              onPickTemplate={() => router.push("/dashboard")}
-              onCustom={() => setStep("business")}
+          {step === "intro" ? (
+            <Intro
+              onTestDrive={() => router.push("/dashboard")}
+              onGoLive={() => setStep("payment")}
             />
+          ) : null}
+
+          {step === "payment" ? (
+            <BrandedCard
+              eyebrow="Activate your account"
+              title="Add your billing details."
+              subtitle="One-time $25 seeds your call credits. Cancel any time — unused credits stay on your account."
+              onBack={() => setStep("intro")}
+            >
+              <PaymentStep onComplete={() => setStep("business")} />
+            </BrandedCard>
           ) : null}
 
           {step === "business" ? (
@@ -78,6 +80,7 @@ export default function OnboardingWizard({ initial }: WizardProps) {
               eyebrow="Tell us about your AI caller"
               title="Give your AI rep a personality."
               subtitle="Two minutes. You can edit any of this later from Settings."
+              onBack={() => setStep("payment")}
             >
               <BusinessStep
                 initial={{
@@ -85,7 +88,7 @@ export default function OnboardingWizard({ initial }: WizardProps) {
                   aiCallerCompany: initial.aiCallerCompany,
                   aiSystemPrompt: initial.aiSystemPrompt,
                 }}
-                onComplete={() => router.push("/dashboard")}
+                onComplete={() => setStep("provisioning")}
               />
             </BrandedCard>
           ) : null}
@@ -108,12 +111,12 @@ export default function OnboardingWizard({ initial }: WizardProps) {
   );
 }
 
-function TrialIntro({
-  onPickTemplate,
-  onCustom,
+function Intro({
+  onTestDrive,
+  onGoLive,
 }: {
-  onPickTemplate: () => void;
-  onCustom: () => void;
+  onTestDrive: () => void;
+  onGoLive: () => void;
 }) {
   return (
     <div>
@@ -135,31 +138,30 @@ function TrialIntro({
         >
           Your AI sales rep is ready.
         </h1>
-        <p className="mx-auto mt-4 max-w-[42ch] text-[15px] leading-relaxed text-ink-600">
-          You&rsquo;re on the 14-day trial. Sandbox mode is on, so you can
-          test end-to-end without spending a cent. Pick a starter campaign or
-          jump straight to the dashboard.
+        <p className="mx-auto mt-4 max-w-[44ch] text-[15px] leading-relaxed text-ink-600">
+          Pick how you want to start. Take it for a spin without spending a
+          cent, or activate your account to start dialing real prospects today.
         </p>
       </div>
 
       <div className="mt-8 grid gap-3.5 sm:grid-cols-2">
         <button
           type="button"
-          onClick={onPickTemplate}
+          onClick={onTestDrive}
           className="group flex flex-col items-start gap-2 rounded-2xl border border-ink-200 bg-white p-5 text-left transition-all hover:border-red-300 hover:shadow-card"
         >
           <span
             className="font-mono uppercase text-red-500"
             style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
           >
-            Fast track · recommended
+            Trial · free
           </span>
           <span className="text-[16px] font-semibold text-ink-900">
-            Start with a template
+            Take it for a spin
           </span>
           <span className="text-[13.5px] leading-relaxed text-ink-600">
-            Local services, SaaS outbound, or real-estate — opens your
-            dashboard with a starter campaign ready to launch in sandbox.
+            Experience the full product end-to-end with synthetic leads and
+            simulated calls. See the workflow before you commit.
           </span>
           <span className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-red-500 group-hover:text-red-600">
             Open dashboard <span aria-hidden>→</span>
@@ -168,24 +170,24 @@ function TrialIntro({
 
         <button
           type="button"
-          onClick={onCustom}
+          onClick={onGoLive}
           className="group flex flex-col items-start gap-2 rounded-2xl border border-ink-200 bg-white p-5 text-left transition-all hover:border-red-300 hover:shadow-card"
         >
           <span
-            className="font-mono uppercase text-ink-500"
+            className="font-mono uppercase text-ink-700"
             style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
           >
-            Build your own
+            Ready to dial
           </span>
           <span className="text-[16px] font-semibold text-ink-900">
-            Custom AI caller
+            Go live now
           </span>
           <span className="text-[13.5px] leading-relaxed text-ink-600">
-            Define your AI agent&rsquo;s name, voice, and system prompt now —
-            takes about two minutes.
+            Connect a payment method, provision your dedicated number, and
+            place real outbound calls. Charged $25 in starter credits.
           </span>
           <span className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink-700 group-hover:text-ink-900">
-            Set up caller <span aria-hidden>→</span>
+            Activate account <span aria-hidden>→</span>
           </span>
         </button>
       </div>
@@ -194,8 +196,7 @@ function TrialIntro({
         className="mt-8 text-center font-mono uppercase text-ink-400"
         style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
       >
-        No credit card required. Add a payment method when you&rsquo;re ready
-        to go live.
+        No credit card required for the trial.
       </p>
     </div>
   );
@@ -206,11 +207,13 @@ function BrandedCard({
   title,
   subtitle,
   children,
+  onBack,
 }: {
   eyebrow: string;
   title: string;
   subtitle: string;
   children: React.ReactNode;
+  onBack?: () => void;
 }) {
   return (
     <div>
@@ -232,13 +235,25 @@ function BrandedCard({
         >
           {title}
         </h1>
-        <p className="mx-auto mt-3 max-w-[42ch] text-[14.5px] leading-relaxed text-ink-600">
+        <p className="mx-auto mt-3 max-w-[44ch] text-[14.5px] leading-relaxed text-ink-600">
           {subtitle}
         </p>
       </div>
       <div className="mt-7 rounded-2xl border border-ink-200 bg-white p-7 shadow-card">
         {children}
       </div>
+      {onBack ? (
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={onBack}
+            className="font-mono uppercase text-ink-500 transition-colors hover:text-ink-900"
+            style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+          >
+            <span aria-hidden>←</span> Back
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
