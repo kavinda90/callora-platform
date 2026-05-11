@@ -3,6 +3,14 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { Fragment, type ReactNode } from "react";
 
+/**
+ * Scroll-reveal wrapper. Designed to be FAIL-SAFE on mobile:
+ * - `initial` does not set `opacity: 0`. If hydration / IntersectionObserver
+ *   ever fails to fire, the element stays VISIBLE (just at a tiny y offset).
+ *   When motion does run, the slide-up still reads as an entrance.
+ * - No negative `viewport.margin` — some mobile browsers were not firing
+ *   the in-view callback with `-80px`, leaving cards stuck off-screen.
+ */
 export function Reveal({
   children,
   className,
@@ -21,9 +29,9 @@ export function Reveal({
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once, margin: "-80px" }}
+      initial={{ y }}
+      whileInView={{ y: 0 }}
+      viewport={{ once }}
       transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
@@ -34,9 +42,9 @@ export function Reveal({
 type Word = { text: string; className?: string };
 
 /**
- * Letter-level stagger animation. Each word stays atomic (no mid-word
- * break) via inline-block + whitespace-nowrap, but letters inside fade up
- * one-by-one when the heading enters the viewport.
+ * Letter-level stagger. Same fail-safe contract as Reveal — letters are
+ * always painted; only their y position animates. If motion fails, the
+ * heading is visible at its final layout.
  */
 export function Words({
   groups,
@@ -89,9 +97,9 @@ export function Words({
                       <motion.span
                         key={ci}
                         className="inline-block"
-                        initial={{ opacity: 0, y: 24 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, margin: "-80px" }}
+                        initial={{ y: 24 }}
+                        whileInView={{ y: 0 }}
+                        viewport={{ once: true }}
                         transition={{
                           duration: 0.45,
                           delay,
@@ -113,6 +121,11 @@ export function Words({
   );
 }
 
+/**
+ * Above-the-fold entrance. Fires on mount (no scroll trigger), so the
+ * IntersectionObserver risk doesn't apply — but we still avoid `opacity: 0`
+ * in initial to harden against any client-side JS failure.
+ */
 export function HeroFade({
   children,
   delay = 0,
@@ -129,8 +142,8 @@ export function HeroFade({
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, y }}
-      animate={{ opacity: 1, y: 0 }}
+      initial={{ y }}
+      animate={{ y: 0 }}
       transition={{ duration: 0.6, delay, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
