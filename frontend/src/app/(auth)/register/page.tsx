@@ -48,7 +48,7 @@ export default function RegisterPage() {
             }}
           />
 
-          <div className="relative z-10 flex h-full flex-col p-10 xl:p-14">
+          <div className="relative z-10 grid h-full grid-rows-[auto_1fr_auto] p-10 xl:p-14">
             <Link href="/" aria-label="Callora" className="inline-flex">
               <Image
                 src="/callora-horizontal-on-dark.png"
@@ -60,7 +60,7 @@ export default function RegisterPage() {
               />
             </Link>
 
-            <div className="mt-auto">
+            <div className="flex flex-col justify-center">
               <span
                 className="inline-flex items-center gap-2.5 font-mono uppercase text-red-400"
                 style={{ fontSize: "11px", letterSpacing: "0.14em" }}
@@ -103,7 +103,7 @@ export default function RegisterPage() {
             </div>
 
             <p
-              className="mt-10 font-mono uppercase text-white/35"
+              className="font-mono uppercase text-white/35"
               style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
             >
               By Redot Global · redot.global
