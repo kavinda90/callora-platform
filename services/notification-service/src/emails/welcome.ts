@@ -1,11 +1,24 @@
-import { APP_URL, wrapEmail, ctaButton, highlightBox } from "./_layout.js";
+import {
+  APP_URL,
+  composeEmail,
+  section,
+  eyebrow,
+  h1,
+  bodyText,
+  ctaButton,
+  divider,
+  highlightBox,
+  escapeHtml,
+  E,
+} from "./_layout.js";
 
 export function welcomeEmail(
   name: string,
   orgName: string,
-  trialEndDate: Date | null
+  trialEndDate: Date | null,
 ): { subject: string; html: string } {
-  const safeName = name || "there";
+  const safeName = (name && name.trim()) || "there";
+  const safeOrg = (orgName && orgName.trim()) || "your workspace";
   const formattedDate = trialEndDate
     ? new Date(trialEndDate).toLocaleDateString("en-US", {
         month: "long",
@@ -14,74 +27,46 @@ export function welcomeEmail(
       })
     : "the end of your trial";
 
-  const hero = `
-    <tr>
-      <td style="background:#DC0014; padding:48px 40px 40px; text-align:center;">
-        <table cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 16px;">
-          <tr>
-            <td style="width:56px; height:56px; background:rgba(255,255,255,0.15); border-radius:50%; text-align:center; vertical-align:middle;">
-              <span style="font-size:28px; line-height:56px; display:block;">&#128075;</span>
-            </td>
-          </tr>
-        </table>
-        <h2 style="color:#fff;font-size:28px;font-weight:700;margin:0 0 12px;line-height:1.3;">
-          Welcome to Callora, ${safeName}
-        </h2>
-        <p style="color:rgba(255,255,255,0.85);font-size:15px;margin:0;line-height:1.6;">
-          Your AI-powered calling platform is ready.<br/>You have 14 days to explore everything — free.
-        </p>
-      </td>
-    </tr>
-  `;
-
   const step = (n: number, title: string, desc: string) => `
-    <tr>
-      <td style="padding:8px 0; vertical-align:top;">
-        <table cellpadding="0" cellspacing="0" border="0"><tr>
-          <td style="width:32px; vertical-align:top;">
-            <div style="width:28px; height:28px; border-radius:14px; background:#DC0014; color:#fff; font-weight:700; font-size:13px; text-align:center; line-height:28px;">
-              ${n}
-            </div>
-          </td>
-          <td style="padding-left:14px;">
-            <p style="margin:0 0 4px; color:#0D0D0D; font-weight:600; font-size:15px;">${title}</p>
-            <p style="margin:0; color:#444; font-size:14px; line-height:1.6;">${desc}</p>
-          </td>
-        </tr></table>
-      </td>
-    </tr>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:14px;">
+      <tr>
+        <td style="width:32px; vertical-align:top; padding-top:2px;">
+          <div style="width:26px; height:26px; border-radius:13px; background:${E.red}; color:#ffffff; font-family:${E.font}; font-weight:700; font-size:13px; text-align:center; line-height:26px;">${n}</div>
+        </td>
+        <td style="padding-left:14px; vertical-align:top;">
+          <div style="font-family:${E.font}; font-weight:700; font-size:15px; color:${E.ink};">${title}</div>
+          <div style="font-family:${E.font}; font-size:14px; line-height:1.6; color:${E.ink700}; margin-top:2px;">${desc}</div>
+        </td>
+      </tr>
+    </table>
   `;
 
-  const body = `
-    <tr>
-      <td style="padding:40px 40px 32px; color:#444; font-size:15px; line-height:1.7;">
-        <p style="margin:0 0 12px; color:#0D0D0D; font-weight:600; font-size:17px;">
-          Hi ${safeName}, you're all set.
-        </p>
-        <p style="margin:0 0 24px;">
-          <strong>${orgName}</strong> is now live on Callora. Here's how to get your first qualified lead in the next 48 hours:
-        </p>
-        <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;">
-          ${step(1, "Connect your API keys", "Add your Google Maps, Gemini, and Vapi keys in Settings to unlock the full pipeline.")}
-          ${step(2, "Create your first campaign", "Pick a business category, set a radius, and let Callora discover your leads automatically.")}
-          ${step(3, "Launch and let the AI call", "Your AI agent calls, qualifies, and logs every conversation while you focus on closing.")}
-        </table>
-        ${highlightBox(`Your free trial ends on <strong>${formattedDate}</strong>. No credit card needed until then — explore everything.`)}
-        <div style="text-align:center; margin:28px 0 16px;">
-          ${ctaButton("Go to Dashboard &rarr;", `${APP_URL}/dashboard`)}
-        </div>
-        <p style="text-align:center; margin:0 0 24px;">
-          <a href="${APP_URL}/settings" style="color:#DC0014; font-size:14px; text-decoration:none;">Connect API keys first</a>
-        </p>
-        <p style="margin:0; color:#888; font-size:13px; line-height:1.6; border-top:1px solid #EEE; padding-top:20px;">
-          Questions? Just reply to this email — we're a small team and we actually read these.
-        </p>
-      </td>
-    </tr>
-  `;
+  const content = section(`
+    ${eyebrow("Welcome to Callora")}
+    ${h1(`The voice of <span style="color:${E.red};">connection</span> is yours, ${escapeHtml(safeName)}.`)}
+    ${bodyText(
+      `<strong>${escapeHtml(safeOrg)}</strong> is live on Callora. Your AI sales rep is ready — here's how to book your first meeting this week.`,
+    )}
+    <div style="margin-top:8px;">
+      ${step(1, "Pick a starter campaign", "Choose a template (local services, SaaS outbound, real estate) or start blank.")}
+      ${step(2, "Run a sandbox call", "Test end-to-end with synthetic leads — no credits used. Feel the product before you spend.")}
+      ${step(3, "Go live when you're ready", "Add a payment method and provision a number to start dialing real prospects.")}
+    </div>
+    ${highlightBox(`Your free trial runs through <strong>${escapeHtml(formattedDate)}</strong>. No credit card required to explore — sandbox mode is on by default.`)}
+    <div style="text-align:center; margin-top:24px;">
+      ${ctaButton("Open your dashboard →", `${APP_URL}/dashboard`)}
+    </div>
+    ${divider()}
+    ${eyebrow("Questions?", E.ink500)}
+    ${bodyText("Reply to this email — we're a small team and we actually read these.", E.ink600)}
+  `);
 
   return {
     subject: `Welcome to Callora, ${safeName}`,
-    html: wrapEmail({ hero, body, includeUnsubscribe: true }),
+    html: composeEmail({
+      preheader: `${safeOrg} is ready. Here's how to book your first meeting this week.`,
+      content,
+      includeUnsubscribe: true,
+    }),
   };
 }
