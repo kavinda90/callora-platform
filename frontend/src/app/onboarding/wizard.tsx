@@ -7,6 +7,7 @@ import { useState } from "react";
 import PaymentStep from "./_steps/PaymentStep";
 import BusinessStep from "./_steps/BusinessStep";
 import ProvisioningStep from "./_steps/ProvisioningStep";
+import { markOnboardingComplete } from "@/app/actions/onboarding";
 
 interface WizardProps {
   initialStep: 1 | 2 | 3;
@@ -83,7 +84,15 @@ export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
         <div className="w-full max-w-[960px]">
           {step === "intro" ? (
             <IntroSlider
-              onTestDrive={() => router.push("/dashboard")}
+              onTestDrive={async () => {
+                try {
+                  await markOnboardingComplete();
+                } catch {
+                  // Tolerate transient backend failure — dashboard layout will
+                  // retry the redirect chain next page load.
+                }
+                router.push("/dashboard");
+              }}
               onGoLive={() => setStep("payment")}
             />
           ) : null}
@@ -141,7 +150,7 @@ function IntroSlider({
   onTestDrive,
   onGoLive,
 }: {
-  onTestDrive: () => void;
+  onTestDrive: () => void | Promise<void>;
   onGoLive: () => void;
 }) {
   const [active, setActive] = useState<0 | 1>(0);
@@ -252,7 +261,7 @@ function ToggleButton({
   );
 }
 
-function TrialCard({ onClick }: { onClick: () => void }) {
+function TrialCard({ onClick }: { onClick: () => void | Promise<void> }) {
   const bullets = [
     "Synthetic leads dialed by your AI rep — see the full pipeline in action",
     "Full dashboard access: campaigns, transcripts, qualified leads, analytics",

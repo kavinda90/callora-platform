@@ -129,6 +129,19 @@ export async function markPlanChosen(): Promise<{ success: true }> {
   return { success: true };
 }
 
+// Flips onboardingStep to "complete" so the dashboard layout's gate
+// stops bouncing trial users back to /onboarding when they pick the
+// sandbox path.
+export async function markOnboardingComplete(): Promise<{ success: true }> {
+  await fetchWithAuth("/settings", {
+    method: "PATCH",
+    body: JSON.stringify({ onboardingStep: "complete" }),
+  });
+  revalidatePath("/onboarding");
+  revalidatePath("/dashboard");
+  return { success: true };
+}
+
 export async function saveCallerSettings(data: {
   aiCallerName: string;
   aiCallerCompany: string;
