@@ -55,7 +55,7 @@ export default function OnboardingWizard({ initial }: WizardProps) {
         </Link>
       </header>
 
-      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-4 py-8 sm:py-10">
+      <main className="relative z-10 flex items-start justify-center px-4 pb-10 pt-4 sm:pb-12 sm:pt-6">
         <div className="w-full max-w-[960px]">
           {step === "intro" ? (
             <IntroSlider
@@ -236,7 +236,7 @@ function TrialCard({ onClick }: { onClick: () => void }) {
   ];
   return (
     <article className="relative grid overflow-hidden rounded-3xl border border-ink-200 bg-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
-      <div className="relative p-7 sm:p-10">
+      <div className="relative p-6 sm:p-8">
         <span
           className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
           style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
@@ -245,22 +245,21 @@ function TrialCard({ onClick }: { onClick: () => void }) {
           Trial · free
         </span>
         <h2
-          className="mt-4 font-sans font-bold text-ink-900"
+          className="mt-3 font-sans font-bold text-ink-900"
           style={{
-            fontSize: "clamp(28px, 3.4vw, 38px)",
-            lineHeight: 1.06,
-            letterSpacing: "-0.026em",
+            fontSize: "clamp(24px, 2.8vw, 30px)",
+            lineHeight: 1.08,
+            letterSpacing: "-0.024em",
           }}
         >
           Take it for a spin.
         </h2>
-        <p className="mt-4 max-w-[42ch] text-[14.5px] leading-relaxed text-ink-600">
-          Experience the full product end-to-end without spending a cent. Your
-          AI rep makes simulated calls against synthetic leads so you can see
-          the workflow before you commit.
+        <p className="mt-2.5 max-w-[40ch] text-[14px] leading-relaxed text-ink-600">
+          Experience the full product without spending a cent. Your AI rep
+          makes simulated calls so you see the workflow before you commit.
         </p>
 
-        <ul className="mt-7 space-y-3.5">
+        <ul className="mt-5 space-y-2.5">
           {bullets.map((b) => (
             <li key={b} className="flex items-start gap-3">
               <span
@@ -275,7 +274,7 @@ function TrialCard({ onClick }: { onClick: () => void }) {
         <button
           type="button"
           onClick={onClick}
-          className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-7 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600"
+          className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3 text-[13.5px] font-semibold text-white transition-colors hover:bg-red-600"
           style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
         >
           Open sandbox dashboard <span aria-hidden>→</span>
@@ -290,7 +289,7 @@ function TrialCard({ onClick }: { onClick: () => void }) {
             "radial-gradient(circle at 70% 30%, rgba(232,12,64,0.16), transparent 60%), linear-gradient(135deg, #FFF1F4 0%, #FBFAF8 100%)",
         }}
       >
-        <div className="absolute inset-0 flex items-center justify-center p-10">
+        <div className="absolute inset-0 flex items-center justify-center p-6">
           <SandboxPreview />
         </div>
       </div>
@@ -306,7 +305,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
   ];
   return (
     <article className="relative grid overflow-hidden rounded-3xl border border-ink-800 bg-ink-950 text-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
-      <div className="relative p-7 sm:p-10">
+      <div className="relative p-6 sm:p-8">
         <span
           className="inline-flex items-center gap-2.5 font-mono uppercase text-red-400"
           style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
@@ -315,21 +314,21 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
           Ready to dial
         </span>
         <h2
-          className="mt-4 font-sans font-bold text-white"
+          className="mt-3 font-sans font-bold text-white"
           style={{
-            fontSize: "clamp(28px, 3.4vw, 38px)",
-            lineHeight: 1.06,
-            letterSpacing: "-0.026em",
+            fontSize: "clamp(24px, 2.8vw, 30px)",
+            lineHeight: 1.08,
+            letterSpacing: "-0.024em",
           }}
         >
           Go live now.
         </h2>
-        <p className="mt-4 max-w-[42ch] text-[14.5px] leading-relaxed text-white/70">
-          Connect your billing, provision a dedicated number, and start placing
-          real outbound calls. Your AI rep is in the seat — give it the keys.
+        <p className="mt-2.5 max-w-[40ch] text-[14px] leading-relaxed text-white/70">
+          Connect billing, provision a number, and start dialing real
+          prospects. Your AI rep is in the seat — give it the keys.
         </p>
 
-        <ul className="mt-7 space-y-3.5">
+        <ul className="mt-5 space-y-2.5">
           {bullets.map((b) => (
             <li key={b} className="flex items-start gap-3">
               <span
@@ -344,7 +343,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
         <button
           type="button"
           onClick={onClick}
-          className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-7 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600"
+          className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3 text-[13.5px] font-semibold text-white transition-colors hover:bg-red-600"
           style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
         >
           Activate account <span aria-hidden>→</span>
@@ -361,7 +360,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
               "radial-gradient(circle, rgba(232,12,64,0.45), transparent 70%)",
           }}
         />
-        <div className="absolute inset-0 flex items-center justify-center p-10">
+        <div className="absolute inset-0 flex items-center justify-center p-6">
           <LivePreview />
         </div>
       </div>
