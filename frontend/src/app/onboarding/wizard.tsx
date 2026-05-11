@@ -10,6 +10,7 @@ import ProvisioningStep from "./_steps/ProvisioningStep";
 
 interface WizardProps {
   initialStep: 1 | 2 | 3;
+  userEmail?: string | null;
   initial: {
     aiCallerName: string;
     aiCallerCompany: string;
@@ -27,32 +28,52 @@ interface WizardProps {
 
 type WizardStep = "intro" | "payment" | "business" | "provisioning";
 
-export default function OnboardingWizard({ initial }: WizardProps) {
+export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
   const router = useRouter();
   const [step, setStep] = useState<WizardStep>("intro");
+
+  const accountInitial = userEmail ? userEmail.charAt(0).toUpperCase() : "C";
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-paper text-ink-900">
       <div
         aria-hidden
-        className="pointer-events-none absolute left-1/2 top-[8%] -z-0 h-[560px] w-[560px] -translate-x-1/2"
+        className="pointer-events-none absolute left-1/2 top-[10%] -z-0 h-[560px] w-[560px] -translate-x-1/2"
         style={{
           background:
             "radial-gradient(circle, rgba(232,12,64,0.10), transparent 65%)",
         }}
       />
 
-      <header className="relative z-10 flex items-center px-6 pt-6 sm:px-10">
-        <Link href="/" aria-label="Callora" className="inline-flex">
-          <Image
-            src="/callora-horizontal.png"
-            alt="Callora"
-            width={140}
-            height={26}
-            priority
-            className="h-[26px] w-auto"
-          />
-        </Link>
+      <header className="sticky top-0 z-20 border-b border-ink-200 bg-paper/95 backdrop-blur-md">
+        <div className="mx-auto flex h-[60px] w-full max-w-[1240px] items-center justify-between px-5 sm:px-8">
+          <Link href="/" aria-label="Callora" className="inline-flex">
+            <Image
+              src="/callora-horizontal.png"
+              alt="Callora"
+              width={140}
+              height={26}
+              priority
+              className="h-[26px] w-auto"
+            />
+          </Link>
+          <div className="flex items-center gap-3">
+            <span
+              className="hidden font-mono uppercase text-ink-500 sm:inline-flex"
+              style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+            >
+              Onboarding
+            </span>
+            <div className="flex items-center gap-2.5 rounded-full border border-ink-200 bg-white px-2 py-1.5">
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-red-50 text-[11px] font-semibold text-red-600">
+                {accountInitial}
+              </div>
+              <span className="hidden max-w-[180px] truncate text-[12.5px] font-medium text-ink-700 sm:block">
+                {userEmail ?? "Account"}
+              </span>
+            </div>
+          </div>
+        </div>
       </header>
 
       <main className="relative z-10 flex items-start justify-center px-4 pb-10 pt-4 sm:pb-12 sm:pt-6">
