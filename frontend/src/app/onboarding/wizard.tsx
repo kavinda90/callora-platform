@@ -32,10 +32,10 @@ export default function OnboardingWizard({ initial }: WizardProps) {
   const [step, setStep] = useState<WizardStep>("intro");
 
   return (
-    <div className="relative min-h-screen bg-paper text-ink-900">
+    <div className="relative min-h-screen overflow-hidden bg-paper text-ink-900">
       <div
         aria-hidden
-        className="pointer-events-none absolute left-1/2 top-[12%] -z-0 h-[480px] w-[480px] -translate-x-1/2"
+        className="pointer-events-none absolute left-1/2 top-[8%] -z-0 h-[560px] w-[560px] -translate-x-1/2"
         style={{
           background:
             "radial-gradient(circle, rgba(232,12,64,0.10), transparent 65%)",
@@ -55,10 +55,10 @@ export default function OnboardingWizard({ initial }: WizardProps) {
         </Link>
       </header>
 
-      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-6 py-12">
-        <div className="w-full max-w-[640px]">
+      <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-start justify-center px-4 py-10 sm:py-12">
+        <div className="w-full max-w-[1080px]">
           {step === "intro" ? (
-            <Intro
+            <IntroSlider
               onTestDrive={() => router.push("/dashboard")}
               onGoLive={() => setStep("payment")}
             />
@@ -111,13 +111,17 @@ export default function OnboardingWizard({ initial }: WizardProps) {
   );
 }
 
-function Intro({
+/* ─────────────── Intro slider ─────────────── */
+
+function IntroSlider({
   onTestDrive,
   onGoLive,
 }: {
   onTestDrive: () => void;
   onGoLive: () => void;
 }) {
+  const [active, setActive] = useState<0 | 1>(0);
+
   return (
     <div>
       <div className="text-center">
@@ -131,64 +135,68 @@ function Intro({
         <h1
           className="mt-4 font-sans font-bold text-ink-900"
           style={{
-            fontSize: "clamp(32px, 4vw, 40px)",
-            lineHeight: 1.05,
-            letterSpacing: "-0.028em",
+            fontSize: "clamp(34px, 4.2vw, 46px)",
+            lineHeight: 1.04,
+            letterSpacing: "-0.030em",
           }}
         >
           Your AI sales rep is ready.
         </h1>
-        <p className="mx-auto mt-4 max-w-[44ch] text-[15px] leading-relaxed text-ink-600">
-          Pick how you want to start. Take it for a spin without spending a
-          cent, or activate your account to start dialing real prospects today.
+        <p className="mx-auto mt-4 max-w-[52ch] text-[15.5px] leading-relaxed text-ink-600">
+          Two ways to begin. Slide through and pick the one that fits — you can
+          always switch later.
         </p>
       </div>
 
-      <div className="mt-8 grid gap-3.5 sm:grid-cols-2">
+      {/* Slider track */}
+      <div className="relative mt-10 overflow-hidden rounded-3xl">
+        <div
+          className="flex transition-transform duration-500 ease-out"
+          style={{ transform: `translateX(-${active * 100}%)` }}
+        >
+          <div className="w-full shrink-0 px-1">
+            <TrialCard onClick={onTestDrive} />
+          </div>
+          <div className="w-full shrink-0 px-1">
+            <GoLiveCard onClick={onGoLive} />
+          </div>
+        </div>
+      </div>
+
+      {/* Slider nav */}
+      <div className="mt-6 flex items-center justify-center gap-4">
         <button
           type="button"
-          onClick={onTestDrive}
-          className="group flex flex-col items-start gap-2 rounded-2xl border border-ink-200 bg-white p-5 text-left transition-all hover:border-red-300 hover:shadow-card"
+          onClick={() => setActive(0)}
+          aria-label="Previous"
+          disabled={active === 0}
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-ink-200 bg-white text-ink-700 transition-all hover:border-ink-400 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <span
-            className="font-mono uppercase text-red-500"
-            style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
-          >
-            Trial · free
-          </span>
-          <span className="text-[16px] font-semibold text-ink-900">
-            Take it for a spin
-          </span>
-          <span className="text-[13.5px] leading-relaxed text-ink-600">
-            Experience the full product end-to-end with synthetic leads and
-            simulated calls. See the workflow before you commit.
-          </span>
-          <span className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-red-500 group-hover:text-red-600">
-            Open dashboard <span aria-hidden>→</span>
-          </span>
+          <span aria-hidden>←</span>
         </button>
+
+        <div className="flex items-center gap-2">
+          {[0, 1].map((i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setActive(i as 0 | 1)}
+              aria-label={`Slide ${i + 1}`}
+              className={`h-1.5 rounded-full transition-all ${
+                active === i ? "w-8 bg-red-500" : "w-2 bg-ink-300"
+              }`}
+            />
+          ))}
+        </div>
 
         <button
           type="button"
-          onClick={onGoLive}
-          className="group flex flex-col items-start gap-2 rounded-2xl border border-ink-200 bg-white p-5 text-left transition-all hover:border-red-300 hover:shadow-card"
+          onClick={() => setActive(1)}
+          aria-label="Next"
+          disabled={active === 1}
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-ink-200 bg-white text-ink-700 transition-all hover:border-ink-400 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <span
-            className="font-mono uppercase text-ink-700"
-            style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
-          >
-            Ready to dial
-          </span>
-          <span className="text-[16px] font-semibold text-ink-900">
-            Go live now
-          </span>
-          <span className="text-[13.5px] leading-relaxed text-ink-600">
-            Connect a payment method, provision your dedicated number, and
-            place real outbound calls. Charged $25 in starter credits.
-          </span>
-          <span className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink-700 group-hover:text-ink-900">
-            Activate account <span aria-hidden>→</span>
-          </span>
+          <span aria-hidden>→</span>
         </button>
       </div>
 
@@ -201,6 +209,219 @@ function Intro({
     </div>
   );
 }
+
+function TrialCard({ onClick }: { onClick: () => void }) {
+  const bullets = [
+    "Synthetic leads dialed by your AI rep — see the full pipeline in action",
+    "Full dashboard access: campaigns, transcripts, qualified leads, analytics",
+    "Zero spend. Switch to live mode any time without losing your setup",
+  ];
+  return (
+    <article className="relative grid overflow-hidden rounded-3xl border border-ink-200 bg-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
+      <div className="relative p-8 sm:p-12">
+        <span
+          className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
+          style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+        >
+          <span aria-hidden className="inline-block h-px w-[22px] bg-red-500" />
+          Trial · free
+        </span>
+        <h2
+          className="mt-4 font-sans font-bold text-ink-900"
+          style={{
+            fontSize: "clamp(28px, 3.4vw, 38px)",
+            lineHeight: 1.06,
+            letterSpacing: "-0.026em",
+          }}
+        >
+          Take it for a spin.
+        </h2>
+        <p className="mt-4 max-w-[42ch] text-[14.5px] leading-relaxed text-ink-600">
+          Experience the full product end-to-end without spending a cent. Your
+          AI rep makes simulated calls against synthetic leads so you can see
+          the workflow before you commit.
+        </p>
+
+        <ul className="mt-7 space-y-3.5">
+          {bullets.map((b) => (
+            <li key={b} className="flex items-start gap-3">
+              <span
+                aria-hidden
+                className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+              />
+              <span className="text-[14px] leading-relaxed text-ink-700">{b}</span>
+            </li>
+          ))}
+        </ul>
+
+        <button
+          type="button"
+          onClick={onClick}
+          className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-7 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600"
+          style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+        >
+          Open sandbox dashboard <span aria-hidden>→</span>
+        </button>
+      </div>
+
+      {/* Visual side */}
+      <div
+        className="relative hidden overflow-hidden sm:block"
+        style={{
+          background:
+            "radial-gradient(circle at 70% 30%, rgba(232,12,64,0.16), transparent 60%), linear-gradient(135deg, #FFF1F4 0%, #FBFAF8 100%)",
+        }}
+      >
+        <div className="absolute inset-0 flex items-center justify-center p-10">
+          <SandboxPreview />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function GoLiveCard({ onClick }: { onClick: () => void }) {
+  const bullets = [
+    "Dedicated phone number provisioned in 30 seconds",
+    "$25 starter credits funded directly to your account — every call deducts from this balance",
+    "Real outbound calls to real prospects. Stripe-secured payment, cancel any time",
+  ];
+  return (
+    <article className="relative grid overflow-hidden rounded-3xl border border-ink-800 bg-ink-950 text-white shadow-card sm:grid-cols-[1.15fr_minmax(0,1fr)]">
+      <div className="relative p-8 sm:p-12">
+        <span
+          className="inline-flex items-center gap-2.5 font-mono uppercase text-red-400"
+          style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
+        >
+          <span aria-hidden className="inline-block h-px w-[22px] bg-red-400" />
+          Ready to dial
+        </span>
+        <h2
+          className="mt-4 font-sans font-bold text-white"
+          style={{
+            fontSize: "clamp(28px, 3.4vw, 38px)",
+            lineHeight: 1.06,
+            letterSpacing: "-0.026em",
+          }}
+        >
+          Go live now.
+        </h2>
+        <p className="mt-4 max-w-[42ch] text-[14.5px] leading-relaxed text-white/70">
+          Connect your billing, provision a dedicated number, and start placing
+          real outbound calls. Your AI rep is in the seat — give it the keys.
+        </p>
+
+        <ul className="mt-7 space-y-3.5">
+          {bullets.map((b) => (
+            <li key={b} className="flex items-start gap-3">
+              <span
+                aria-hidden
+                className="mt-[7px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-red-400"
+              />
+              <span className="text-[14px] leading-relaxed text-white/85">{b}</span>
+            </li>
+          ))}
+        </ul>
+
+        <button
+          type="button"
+          onClick={onClick}
+          className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-7 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600"
+          style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+        >
+          Activate account <span aria-hidden>→</span>
+        </button>
+      </div>
+
+      {/* Visual side */}
+      <div className="relative hidden overflow-hidden sm:block">
+        <div
+          aria-hidden
+          className="absolute -right-16 -top-16 h-[340px] w-[340px] rounded-full"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(232,12,64,0.45), transparent 70%)",
+          }}
+        />
+        <div className="absolute inset-0 flex items-center justify-center p-10">
+          <LivePreview />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/* ─────────────── Visual preview tiles ─────────────── */
+
+function SandboxPreview() {
+  return (
+    <div className="w-full max-w-[280px] rounded-2xl border border-ink-200 bg-white p-5 shadow-card">
+      <div
+        className="font-mono uppercase text-ink-500"
+        style={{ fontSize: "9px", letterSpacing: "0.12em" }}
+      >
+        Sandbox · Live demo
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-50 font-semibold text-red-600">
+          SF
+        </div>
+        <div>
+          <div className="text-[13px] font-semibold text-ink-900">Sienna Fox</div>
+          <div className="font-mono text-[10.5px] text-ink-500">Brookline Dental</div>
+        </div>
+      </div>
+      <div className="mt-4 rounded-lg bg-ink-50 px-3 py-2.5 text-[12px] leading-relaxed text-ink-700">
+        &ldquo;Yes, please email me your pricing. I&rsquo;m the decision-maker.&rdquo;
+      </div>
+      <div className="mt-3 flex items-center justify-between">
+        <span
+          className="rounded-full bg-green-50 px-2.5 py-1 font-mono uppercase text-green-700"
+          style={{ fontSize: "9px", letterSpacing: "0.1em" }}
+        >
+          ● Qualified
+        </span>
+        <span className="font-mono text-[10.5px] text-ink-500">Score 94/100</span>
+      </div>
+    </div>
+  );
+}
+
+function LivePreview() {
+  return (
+    <div className="w-full max-w-[280px] rounded-2xl border border-ink-800 bg-ink-900 p-5">
+      <div
+        className="font-mono uppercase text-red-400"
+        style={{ fontSize: "9px", letterSpacing: "0.12em" }}
+      >
+        Production · Live
+      </div>
+      <div className="mt-3 flex items-baseline gap-2">
+        <span className="font-sans text-[28px] font-bold tracking-tight text-white">
+          +1
+        </span>
+        <span className="font-mono text-[15px] text-white/80">555 · 0142</span>
+      </div>
+      <div
+        className="mt-1 font-mono uppercase text-white/50"
+        style={{ fontSize: "9px", letterSpacing: "0.12em" }}
+      >
+        Dedicated outbound number
+      </div>
+      <div className="mt-4 border-t border-white/10 pt-3">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-white/60">Starter credits</span>
+          <span className="font-semibold text-white">$25.00</span>
+        </div>
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div className="h-full w-full bg-red-500" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────── Branded card wrapper ─────────────── */
 
 function BrandedCard({
   eyebrow,
@@ -216,7 +437,7 @@ function BrandedCard({
   onBack?: () => void;
 }) {
   return (
-    <div>
+    <div className="mx-auto max-w-[640px]">
       <div className="text-center">
         <span
           className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
