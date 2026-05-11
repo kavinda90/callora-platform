@@ -314,17 +314,15 @@ function TrialCard({ onClick }: { onClick: () => void | Promise<void> }) {
         </button>
       </div>
 
-      {/* Visual side */}
+      {/* Visual side — full panel on desktop, compact strip on mobile */}
       <div
-        className="relative hidden overflow-hidden sm:block"
+        className="relative flex items-center justify-center overflow-hidden p-6 sm:p-6"
         style={{
           background:
             "radial-gradient(circle at 70% 30%, rgba(232,12,64,0.16), transparent 60%), linear-gradient(135deg, #FFF1F4 0%, #FBFAF8 100%)",
         }}
       >
-        <div className="absolute inset-0 flex items-center justify-center p-6">
-          <SandboxPreview />
-        </div>
+        <SandboxPreview />
       </div>
     </article>
   );
@@ -384,7 +382,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
       </div>
 
       {/* Visual side */}
-      <div className="relative hidden overflow-hidden sm:block">
+      <div className="relative flex items-center justify-center overflow-hidden p-6 sm:p-6">
         <div
           aria-hidden
           className="absolute -right-16 -top-16 h-[340px] w-[340px] rounded-full"
@@ -393,7 +391,7 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
               "radial-gradient(circle, rgba(232,12,64,0.45), transparent 70%)",
           }}
         />
-        <div className="absolute inset-0 flex items-center justify-center p-6">
+        <div className="relative">
           <LivePreview />
         </div>
       </div>
