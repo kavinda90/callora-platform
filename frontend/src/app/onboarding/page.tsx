@@ -31,6 +31,7 @@ export default async function OnboardingPage(_props: PageProps) {
     <OnboardingWizard
       initialStep={1}
       userEmail={session.user?.email ?? null}
+      userName={session.user?.name ?? null}
       initial={{
         aiCallerName: status?.aiCallerName ?? "Alex",
         aiCallerCompany: status?.aiCallerCompany ?? "",

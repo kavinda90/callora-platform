@@ -12,6 +12,7 @@ import { markOnboardingComplete } from "@/app/actions/onboarding";
 interface WizardProps {
   initialStep: 1 | 2 | 3;
   userEmail?: string | null;
+  userName?: string | null;
   initial: {
     aiCallerName: string;
     aiCallerCompany: string;
@@ -29,11 +30,18 @@ interface WizardProps {
 
 type WizardStep = "intro" | "payment" | "business" | "provisioning";
 
-export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
+export default function OnboardingWizard({
+  initial,
+  userEmail,
+  userName,
+}: WizardProps) {
   const router = useRouter();
   const [step, setStep] = useState<WizardStep>("intro");
 
-  const accountInitial = userEmail ? userEmail.charAt(0).toUpperCase() : "C";
+  const displayName = userName?.trim() || userEmail || "Account";
+  const accountInitial = (userName?.trim() || userEmail || "C")
+    .charAt(0)
+    .toUpperCase();
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-paper text-ink-900">
@@ -69,8 +77,8 @@ export default function OnboardingWizard({ initial, userEmail }: WizardProps) {
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-red-50 text-[11px] font-semibold text-red-600">
                 {accountInitial}
               </div>
-              <span className="hidden max-w-[160px] truncate text-[12.5px] font-medium text-ink-700 sm:block">
-                {userEmail ?? "Account"}
+              <span className="hidden max-w-[180px] truncate text-[12.5px] font-medium text-ink-700 sm:block">
+                {displayName}
               </span>
             </div>
           </div>
