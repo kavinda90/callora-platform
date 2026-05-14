@@ -82,46 +82,7 @@
   --sidebar-ring: 352 100% 55%;
 }
 
-.dark {
-  /* Dark theme: navy-900 background, paper-ish foreground.
-     Mirrors the tailwind `navy` palette already used by legacy dashboard. */
-  --background: 0 0% 0%;               /* navy-900 #000000 */
-  --foreground: 40 28% 98%;            /* paper */
-
-  --card: 0 0% 5%;                     /* navy-800 #0D0D0D */
-  --card-foreground: 40 28% 98%;
-
-  --popover: 0 0% 5%;
-  --popover-foreground: 40 28% 98%;
-
-  --primary: 352 100% 55%;
-  --primary-foreground: 0 0% 100%;
-
-  --secondary: 0 0% 11%;               /* navy-700 #1C1C1C */
-  --secondary-foreground: 40 28% 98%;
-
-  --muted: 0 0% 11%;
-  --muted-foreground: 220 9% 60%;
-
-  --accent: 0 0% 11%;
-  --accent-foreground: 40 28% 98%;
-
-  --destructive: 352 100% 55%;
-  --destructive-foreground: 0 0% 100%;
-
-  --border: 0 0% 20%;
-  --input: 0 0% 20%;
-  --ring: 352 100% 55%;
-
-  --sidebar-background: 0 0% 5%;
-  --sidebar-foreground: 40 28% 98%;
-  --sidebar-primary: 352 100% 55%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 0 0% 11%;
-  --sidebar-accent-foreground: 40 28% 98%;
-  --sidebar-border: 0 0% 20%;
-  --sidebar-ring: 352 100% 55%;
-}
+/* Dark theme variables removed — light-only. */
 
 @layer base {
   html {

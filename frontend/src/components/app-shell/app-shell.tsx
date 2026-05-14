@@ -145,15 +145,18 @@ function MobileNav({
   const pathname = usePathname() || "";
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-16 items-center border-b border-sidebar-border px-4">
+      <div className="flex h-16 items-center gap-3 border-b border-sidebar-border px-4">
         <Image
-          src="/callora-horizontal.png"
+          src="/callora-app-tile-256.png"
           alt="Callora"
-          width={140}
-          height={28}
+          width={36}
+          height={36}
           priority
-          className="h-7 w-auto"
+          className="h-9 w-9 rounded-lg"
         />
+        <span className="font-sans text-[17px] font-bold tracking-tight">
+          Callora
+        </span>
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-4">
         {NAV_SECTIONS.map((section) => (

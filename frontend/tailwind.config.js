@@ -31,7 +31,9 @@ const ink = {
 };
 
 module.exports = {
-  darkMode: 'class',
+  // Dark mode disabled — light theme only. Stray `dark:` classes in the
+  // codebase are deliberately no-ops via this selector that can never match.
+  darkMode: ['selector', '[data-theme="__never__"]'],
   mode: 'jit',
   content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {

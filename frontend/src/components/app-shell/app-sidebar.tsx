@@ -58,19 +58,18 @@ export function AppSidebar({
             className="flex items-center"
             aria-label="Callora dashboard"
           >
-            {collapsed ? (
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <span className="text-[15px] font-bold leading-none">C</span>
-              </div>
-            ) : (
-              <Image
-                src="/callora-horizontal.png"
-                alt="Callora"
-                width={140}
-                height={28}
-                priority
-                className="h-7 w-auto"
-              />
+            <Image
+              src="/callora-app-tile-256.png"
+              alt="Callora"
+              width={36}
+              height={36}
+              priority
+              className="h-9 w-9 rounded-lg"
+            />
+            {!collapsed && (
+              <span className="ml-3 font-sans text-[17px] font-bold tracking-tight text-ink-900">
+                Callora
+              </span>
             )}
           </Link>
           {!collapsed && (

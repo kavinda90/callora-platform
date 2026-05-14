@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { Bell, Menu, Moon, Search, Sun, User as UserIcon, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { Bell, Menu, Search, User as UserIcon, LogOut, Settings as SettingsIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -94,7 +93,6 @@ export function AppTopbar({
 
         {/* Right cluster */}
         <div className="flex items-center gap-1.5 md:ml-3">
-          <ThemeToggle />
           <Button
             variant="ghost"
             size="icon"
@@ -153,49 +151,3 @@ export function AppTopbar({
   );
 }
 
-/**
- * Light/dark toggle. Manipulates the `class` on <html> (tailwind darkMode strategy).
- * Persists choice in localStorage. Hydration-safe — first render shows Sun without
- * relying on any storage access.
- */
-function ThemeToggle() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-
-  useEffect(() => {
-    const stored = (typeof window !== "undefined" &&
-      localStorage.getItem("callora-theme")) as "light" | "dark" | null;
-    const initial =
-      stored ||
-      (window.matchMedia?.("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light");
-    setTheme(initial);
-    document.documentElement.classList.toggle("dark", initial === "dark");
-  }, []);
-
-  const flip = () => {
-    const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    document.documentElement.classList.toggle("dark", next === "dark");
-    try {
-      localStorage.setItem("callora-theme", next);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label="Toggle theme"
-      onClick={flip}
-    >
-      {theme === "light" ? (
-        <Sun className="h-[18px] w-[18px]" />
-      ) : (
-        <Moon className="h-[18px] w-[18px]" />
-      )}
-    </Button>
-  );
-}
