@@ -18,6 +18,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import {
   createProxyMiddleware,
+  fixRequestBody,
   type Options,
 } from "http-proxy-middleware";
 import {
@@ -179,10 +180,18 @@ app.use(
 app.use(express.json());
 
 // ---- Tenant proxy targets (core / io) -----------------------------------
+// express.json() (line 179) consumes the request body for downstream proxied
+// routes. Without fixRequestBody the upstream (core/io) hangs waiting for
+// body bytes that never arrive — manifests as 120s gateway timeouts on every
+// PATCH/POST that the frontend issues. fixRequestBody re-writes req.body as
+// the outbound body when the proxy fires its `proxyReq` event.
 const tenantProxy = (target: string): RequestHandler =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
+    on: {
+      proxyReq: fixRequestBody,
+    },
   }) as unknown as RequestHandler;
 
 // core bundle: campaigns, leads, crm, analytics, settings, blacklist, privacy
