@@ -25,13 +25,22 @@ function rawRequest(
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
     const lib = url.protocol === "https:" ? https : http;
+
+    // Explicit Content-Length when sending a body — without it Node uses
+    // chunked transfer-encoding, which the edge gateway's body parser rejects
+    // with 400 after fixRequestBody runs on the proxied request.
+    const headers = { ...init.headers };
+    if (init.body !== undefined && headers["Content-Length"] === undefined) {
+      headers["Content-Length"] = String(Buffer.byteLength(init.body));
+    }
+
     const req = lib.request(
       {
         hostname: url.hostname,
         port: url.port || (url.protocol === "https:" ? 443 : 80),
         path: url.pathname + url.search,
         method: init.method,
-        headers: init.headers,
+        headers,
         agent: false, // brand new socket per request — no pool reuse
       },
       (res) => {
