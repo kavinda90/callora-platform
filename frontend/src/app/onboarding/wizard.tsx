@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { signOut } from "next-auth/react";
 import PaymentStep from "./_steps/PaymentStep";
 import BusinessStep from "./_steps/BusinessStep";
 import ProvisioningStep from "./_steps/ProvisioningStep";
@@ -81,6 +82,13 @@ export default function OnboardingWizard({
                 {displayName}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: "/login" })}
+              className="inline-flex items-center rounded-full border border-ink-200 bg-white px-3 py-1 text-[12px] font-medium text-ink-700 transition-colors hover:bg-ink-50"
+            >
+              Log out
+            </button>
           </div>
         </div>
       </header>
