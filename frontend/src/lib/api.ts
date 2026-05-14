@@ -1,53 +1,89 @@
 import { getServerSession } from "next-auth";
+import http from "node:http";
+import https from "node:https";
+import { URL } from "node:url";
 import { authOptions } from "./auth";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
+interface RawResponse {
+  status: number;
+  statusText: string;
+  ok: boolean;
+  text: string;
+}
+
+// Plain Node http(s) request — sidesteps Next.js 16's instrumented global
+// fetch, which has been observed hanging indefinitely on server-side calls
+// from Server Actions even though the same upstream responds in <10ms over
+// a fresh socket (`node -e fetch(url)` from the same container works fine).
+function rawRequest(
+  urlStr: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+  timeoutMs = 15_000
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlStr);
+    const lib = url.protocol === "https:" ? https : http;
+    const req = lib.request(
+      {
+        hostname: url.hostname,
+        port: url.port || (url.protocol === "https:" ? 443 : 80),
+        path: url.pathname + url.search,
+        method: init.method,
+        headers: init.headers,
+        agent: false, // brand new socket per request — no pool reuse
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          const status = res.statusCode ?? 0;
+          resolve({
+            status,
+            statusText: res.statusMessage ?? "",
+            ok: status >= 200 && status < 300,
+            text,
+          });
+        });
+        res.on("error", reject);
+      }
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`upstream timeout (${timeoutMs}ms)`));
+    });
+    req.on("error", reject);
+    if (init.body) req.write(init.body);
+    req.end();
+  });
+}
+
 export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   const session = await getServerSession(authOptions);
-
-  // If no session, backend will likely reject, or it's public usage which shouldn't use this util
   const token = session?.user?.accessToken;
 
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...options.headers,
+    ...((options.headers as Record<string, string>) || {}),
   };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  if (token) {
-    (headers as any)["Authorization"] = `Bearer ${token}`;
-  }
+  const res = await rawRequest(`${API_URL}${path}`, {
+    method: (options.method as string) || "GET",
+    headers,
+    body: options.body as string | undefined,
+  });
 
-  // Hard 15s timeout — any longer means an upstream is hung; better to fail
-  // fast and surface a real error than to let Caddy/Cloudflare 520 us at 120s.
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(new Error("upstream timeout (15s)")), 15_000);
-
-  let res: Response;
+  let data: any;
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      ...options,
-      headers,
-      cache: options.cache || "no-store",
-      signal: ac.signal,
-      // Disable connection keep-alive on this single request — undici's
-      // global dispatcher can poison reusable sockets after a long idle.
-      keepalive: false,
-    } as RequestInit);
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const text = await res.text();
-  let data;
-  try {
-    data = JSON.parse(text);
+    data = JSON.parse(res.text);
   } catch {
-    data = text;
+    data = res.text;
   }
 
   if (!res.ok) {
-    throw new Error(data.error || `API Error: ${res.status} ${res.statusText}`);
+    throw new Error(data?.error || `API Error: ${res.status} ${res.statusText}`);
   }
   return data;
 }
