@@ -18,11 +18,25 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
     (headers as any)["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-    cache: options.cache || "no-store", // Default to no-store for dynamic data
-  });
+  // Hard 15s timeout — any longer means an upstream is hung; better to fail
+  // fast and surface a real error than to let Caddy/Cloudflare 520 us at 120s.
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new Error("upstream timeout (15s)")), 15_000);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers,
+      cache: options.cache || "no-store",
+      signal: ac.signal,
+      // Disable connection keep-alive on this single request — undici's
+      // global dispatcher can poison reusable sockets after a long idle.
+      keepalive: false,
+    } as RequestInit);
+  } finally {
+    clearTimeout(timer);
+  }
 
   const text = await res.text();
   let data;
