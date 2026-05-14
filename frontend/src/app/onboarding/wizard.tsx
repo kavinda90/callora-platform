@@ -95,11 +95,16 @@ export default function OnboardingWizard({
               onTestDrive={async () => {
                 try {
                   await markOnboardingComplete();
-                } catch {
-                  // Tolerate transient backend failure — dashboard layout will
-                  // retry the redirect chain next page load.
+                } catch (err) {
+                  alert(
+                    "Couldn't open the sandbox dashboard — please try again. " +
+                      (err instanceof Error ? err.message : "")
+                  );
+                  return;
                 }
-                router.push("/dashboard");
+                // Full reload so the dashboard layout re-reads onboardingStep
+                // from the server (router.push can race with revalidation).
+                window.location.assign("/dashboard");
               }}
               onGoLive={() => setStep("payment")}
             />
