@@ -215,12 +215,26 @@ app.use("/api/blacklist", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
 // GDPR export + delete (lives in crm-service, part of core bundle).
 app.use("/api/privacy", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
 
-// io bundle: vapi (calling), billing, demo, compliance
+// Wave F2-F4 + F5 + F7-F8 — additional routes in campaign-service / crm /
+// calling. All live inside the core or io bundle in compact deploy.
+app.use("/api/onboarding", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
+app.use("/api/coaching", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
+app.use("/api/analytics-pro", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
+// GoHighLevel integration (crm-service in core).
+app.use("/api/ghl", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
+app.use("/api/ghl-oauth", apiLimiter, tenantProxy(CORE_URL));
+app.use("/api/ghl-workflow", apiLimiter, tenantProxy(CORE_URL));
+app.use("/api/ghl-embed", apiLimiter, tenantProxy(CORE_URL));
+
+// io bundle: vapi (calling), billing, demo, compliance, call-config, calendar
 app.use("/api/vapi", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 app.use("/api/billing", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 // Demo + TCPA/CAN-SPAM compliance both live in calling-service (io bundle).
 app.use("/api/demo", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 app.use("/api/compliance", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+// Wave F2-F4 — mid-call tools / prompt lab / calendar OAuth callback.
+app.use("/api/call-config", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+app.use("/api/calendar-oauth", apiLimiter, tenantProxy(IO_URL));
 
 // Public API v1 lives in lead-service (core bundle). Auth is via the
 // publishable api-key inside the service — no tenantAuth here so the
