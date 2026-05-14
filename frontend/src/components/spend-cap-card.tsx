@@ -1,5 +1,5 @@
 import Link from "next/link";
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
 import { getSpendCap } from "@/app/actions/spend-cap";
 
 function fmt(cents: number): string {

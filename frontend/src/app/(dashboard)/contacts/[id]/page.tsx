@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getContact, getContactTimeline } from "@/app/actions/contacts";
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
 import { MdArrowBack } from "react-icons/md";
 import { Timeline } from "@/components/timeline/timeline";
 

@@ -1,6 +1,6 @@
 import { getAiCallerSettings } from "@/app/actions/ai-caller";
 import { AiCallerForm } from "@/components/ai-caller-form";
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
 import PhoneNumberCard from "@/components/phone-number-card";
 import SpendCapCard from "@/components/spend-cap-card";
 

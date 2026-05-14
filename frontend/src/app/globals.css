@@ -37,6 +37,90 @@
 
   --gutter: clamp(20px, 5.5vw, 72px);
   --page: 1240px;
+
+  /* —— shadcn/ui tokens (HSL, no hsl() wrapper) ————————————————
+     Light theme: paper background, ink-900 text, brand red primary.
+     Values mirror the brand tokens above so dashboard + landing stay in sync. */
+  --background: 40 28% 98%;            /* #FBFAF8 paper */
+  --foreground: 213 14% 10%;           /* ink-900 #15181D */
+
+  --card: 0 0% 100%;                   /* white */
+  --card-foreground: 213 14% 10%;
+
+  --popover: 0 0% 100%;
+  --popover-foreground: 213 14% 10%;
+
+  --primary: 352 100% 55%;             /* brandLinear #FF1A2E */
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 220 14% 96%;            /* ink-100-ish */
+  --secondary-foreground: 213 14% 10%;
+
+  --muted: 220 17% 97%;                /* ink-50 #F7F8FA */
+  --muted-foreground: 220 9% 46%;      /* ink-500 #6B7280 */
+
+  --accent: 220 14% 96%;
+  --accent-foreground: 213 14% 10%;
+
+  --destructive: 352 100% 55%;
+  --destructive-foreground: 0 0% 100%;
+
+  --border: 213 14% 90%;               /* ink-200 #E1E5EA */
+  --input: 213 14% 90%;
+  --ring: 352 100% 55%;                /* brand red focus ring */
+
+  --radius: 0.5rem;
+
+  /* Sidebar tokens (lighter than card, used by the new app shell). */
+  --sidebar-background: 40 28% 98%;
+  --sidebar-foreground: 213 14% 10%;
+  --sidebar-primary: 352 100% 55%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 220 14% 96%;
+  --sidebar-accent-foreground: 213 14% 10%;
+  --sidebar-border: 213 14% 90%;
+  --sidebar-ring: 352 100% 55%;
+}
+
+.dark {
+  /* Dark theme: navy-900 background, paper-ish foreground.
+     Mirrors the tailwind `navy` palette already used by legacy dashboard. */
+  --background: 0 0% 0%;               /* navy-900 #000000 */
+  --foreground: 40 28% 98%;            /* paper */
+
+  --card: 0 0% 5%;                     /* navy-800 #0D0D0D */
+  --card-foreground: 40 28% 98%;
+
+  --popover: 0 0% 5%;
+  --popover-foreground: 40 28% 98%;
+
+  --primary: 352 100% 55%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 0 0% 11%;               /* navy-700 #1C1C1C */
+  --secondary-foreground: 40 28% 98%;
+
+  --muted: 0 0% 11%;
+  --muted-foreground: 220 9% 60%;
+
+  --accent: 0 0% 11%;
+  --accent-foreground: 40 28% 98%;
+
+  --destructive: 352 100% 55%;
+  --destructive-foreground: 0 0% 100%;
+
+  --border: 0 0% 20%;
+  --input: 0 0% 20%;
+  --ring: 352 100% 55%;
+
+  --sidebar-background: 0 0% 5%;
+  --sidebar-foreground: 40 28% 98%;
+  --sidebar-primary: 352 100% 55%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 0 0% 11%;
+  --sidebar-accent-foreground: 40 28% 98%;
+  --sidebar-border: 0 0% 20%;
+  --sidebar-ring: 352 100% 55%;
 }
 
 @layer base {

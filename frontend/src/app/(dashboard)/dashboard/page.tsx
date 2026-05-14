@@ -1,7 +1,31 @@
 import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
-import Widget from "@/horizon-ui/components/widget/Widget";
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
+
+// Inlined replacement for the deprecated horizon-ui Widget. Same visual
+// contract — circular icon chip + title + big number — restyled to use
+// shadcn `Card` + landing-page tokens (ink, brand red).
+function Widget({
+  icon,
+  title,
+  subtitle,
+}: {
+  icon: React.ReactElement;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <Card extra="!flex-row flex items-center p-5">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+        {icon}
+      </div>
+      <div className="ml-4 flex flex-col">
+        <p className="text-sm font-medium text-muted-foreground">{title}</p>
+        <h4 className="text-xl font-bold text-foreground">{subtitle}</h4>
+      </div>
+    </Card>
+  );
+}
 import {
   MdCampaign,
   MdPeople,

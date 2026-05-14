@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getContacts } from "@/app/actions/contacts";
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
 import { MdContacts, MdSearch } from "react-icons/md";
 import { ContactsBulkList } from "@/components/contacts-bulk-list";
 

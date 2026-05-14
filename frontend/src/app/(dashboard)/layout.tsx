@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import HorizonShell from "@/components/horizon-shell";
+import AppShell from "@/components/app-shell/app-shell";
 import { ToastProvider } from "@/components/ui/toast";
 import {
   getOnboardingStatus,
@@ -55,12 +55,12 @@ export default async function DashboardLayout({
         isLowBalance={billing?.payg?.isLowBalance}
         balanceCents={billing?.balanceCents}
       />
-      <HorizonShell
+      <AppShell
         userName={session.user?.name || "User"}
         userEmail={session.user?.email || ""}
       >
         {children}
-      </HorizonShell>
+      </AppShell>
     </ToastProvider>
   );
 }

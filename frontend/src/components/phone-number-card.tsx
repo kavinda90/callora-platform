@@ -1,4 +1,4 @@
-import Card from "@/horizon-ui/components/card";
+import { Card } from "@/components/ui/card";
 import { getAssignedNumber } from "@/app/actions/phone-number";
 
 /**
