@@ -193,7 +193,9 @@ const tenantProxy = (target: string): RequestHandler =>
     changeOrigin: true,
     on: {
       proxyReq: (proxyReq, req) => {
-        if (req.originalUrl) proxyReq.path = req.originalUrl;
+        const originalUrl = (req as unknown as { originalUrl?: string })
+          .originalUrl;
+        if (originalUrl) proxyReq.path = originalUrl;
         fixRequestBody(proxyReq, req);
       },
     },
