@@ -1,6 +1,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { cookies } from "next/headers";
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Building2,
+  CreditCard,
+  DollarSign,
+  Gauge,
+  Inbox,
+  KeyRound,
+  LayoutDashboard,
+  Mail,
+  PhoneCall,
+  ShieldOff,
+  ScrollText,
+  type LucideIcon,
+} from "lucide-react";
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
 import { logoutAction } from "./logoutAction";
 import type { ReactNode } from "react";
@@ -10,41 +27,41 @@ export const metadata = {
   description: "Callora platform administration — by Redot Global",
 };
 
-type NavItem = { name: string; href: string };
+type NavItem = { name: string; href: string; icon: LucideIcon };
 type NavGroup = { label: string; items: NavItem[] };
 
 const NAV: NavGroup[] = [
   {
     label: "Platform",
     items: [
-      { name: "Dashboard", href: "/admin" },
-      { name: "Tenants", href: "/admin/tenants" },
-      { name: "Plans", href: "/admin/plans" },
-      { name: "Number pool", href: "/admin/numbers" },
+      { name: "Dashboard", href: "/admin", icon: LayoutDashboard },
+      { name: "Tenants", href: "/admin/tenants", icon: Building2 },
+      { name: "Plans", href: "/admin/plans", icon: CreditCard },
+      { name: "Number pool", href: "/admin/numbers", icon: PhoneCall },
     ],
   },
   {
     label: "Operations",
     items: [
-      { name: "Spend caps", href: "/admin/spend-caps" },
-      { name: "Concurrency", href: "/admin/concurrency" },
-      { name: "Anomalies", href: "/admin/anomalies" },
-      { name: "DLQ", href: "/admin/dlq" },
-      { name: "DNC list", href: "/admin/dnc" },
+      { name: "Spend caps", href: "/admin/spend-caps", icon: DollarSign },
+      { name: "Concurrency", href: "/admin/concurrency", icon: Gauge },
+      { name: "Anomalies", href: "/admin/anomalies", icon: AlertTriangle },
+      { name: "DLQ", href: "/admin/dlq", icon: Inbox },
+      { name: "DNC list", href: "/admin/dnc", icon: ShieldOff },
     ],
   },
   {
     label: "Insights",
     items: [
-      { name: "Metrics", href: "/admin/metrics" },
-      { name: "Unit economics", href: "/admin/unit-economics" },
-      { name: "Audit log", href: "/admin/audit" },
-      { name: "Emails", href: "/admin/emails" },
+      { name: "Metrics", href: "/admin/metrics", icon: Activity },
+      { name: "Unit economics", href: "/admin/unit-economics", icon: BarChart3 },
+      { name: "Audit log", href: "/admin/audit", icon: ScrollText },
+      { name: "Emails", href: "/admin/emails", icon: Mail },
     ],
   },
   {
     label: "System",
-    items: [{ name: "Secrets", href: "/admin/secrets" }],
+    items: [{ name: "Secrets", href: "/admin/secrets", icon: KeyRound }],
   },
 ];
 
@@ -63,15 +80,19 @@ export default async function AdminLayout({
   return (
     <div className="bg-paper min-h-screen text-ink-900 flex">
       <aside className="fixed inset-y-0 left-0 z-30 w-[240px] bg-white border-r border-ink-200 flex flex-col">
-        <div className="px-[18px] py-6 border-b border-ink-100">
-          <Link href="/admin" className="block">
+        <div className="flex h-16 items-center gap-3 border-b border-ink-100 px-[18px]">
+          <Link href="/admin" className="flex items-center gap-3">
             <Image
-              src="/callora-horizontal.png"
+              src="/callora-app-tile-256.png"
               alt="Callora"
-              width={140}
+              width={36}
               height={36}
               priority
+              className="h-9 w-9 rounded-lg"
             />
+            <span className="font-sans text-[17px] font-bold tracking-tight text-ink-900">
+              Callora
+            </span>
           </Link>
         </div>
 
@@ -82,16 +103,20 @@ export default async function AdminLayout({
                 {group.label}
               </p>
               <ul className="space-y-0.5">
-                {group.items.map((item) => (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      className="block rounded-lg px-3 py-2 text-[13.5px] font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
-                    >
-                      {item.name}
-                    </Link>
-                  </li>
-                ))}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13.5px] font-medium text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.name}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}
