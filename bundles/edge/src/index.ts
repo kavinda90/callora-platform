@@ -180,17 +180,22 @@ app.use(
 app.use(express.json());
 
 // ---- Tenant proxy targets (core / io) -----------------------------------
-// express.json() (line 179) consumes the request body for downstream proxied
-// routes. Without fixRequestBody the upstream (core/io) hangs waiting for
-// body bytes that never arrive — manifests as 120s gateway timeouts on every
-// PATCH/POST that the frontend issues. fixRequestBody re-writes req.body as
-// the outbound body when the proxy fires its `proxyReq` event.
+// Two things have to happen on every proxied request:
+//   1. fixRequestBody — re-emit the JSON body that express.json() already
+//      consumed (without this, PATCH/POST hangs 120s waiting for body bytes).
+//   2. Restore req.originalUrl — Express strips the app.use mount path before
+//      calling the proxy, so /api/settings becomes /, and core 404s with
+//      "Cannot PATCH /". Setting proxyReq.path back to originalUrl preserves
+//      the full path for the upstream router to match on.
 const tenantProxy = (target: string): RequestHandler =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
     on: {
-      proxyReq: fixRequestBody,
+      proxyReq: (proxyReq, req) => {
+        if (req.originalUrl) proxyReq.path = req.originalUrl;
+        fixRequestBody(proxyReq, req);
+      },
     },
   }) as unknown as RequestHandler;
 
