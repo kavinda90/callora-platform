@@ -23,7 +23,7 @@ export default async function OnboardingPage(_props: PageProps) {
   if (status && !status.emailVerified) {
     redirect("/verify-email-pending");
   }
-  if (status?.provisioningStatus === "READY") {
+  if (status?.onboardingStep === "complete") {
     redirect("/dashboard");
   }
 

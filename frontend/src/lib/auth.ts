@@ -169,6 +169,8 @@ export const authOptions: NextAuthOptions = {
         token.organizationId = (user as any).organizationId;
         token.role = (user as any).role;
         token.accessToken = (user as any).accessToken;
+        if (user.name) token.name = user.name;
+        if (user.email) token.email = user.email;
       }
       return token;
     },
@@ -178,6 +180,8 @@ export const authOptions: NextAuthOptions = {
         user: {
           ...session.user,
           id: token.id,
+          name: (token.name as string | null) ?? session.user?.name ?? null,
+          email: (token.email as string | null) ?? session.user?.email ?? null,
           organizationId: token.organizationId as string,
           role: token.role as string,
           accessToken: token.accessToken as string,
