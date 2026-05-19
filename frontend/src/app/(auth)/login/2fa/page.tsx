@@ -3,6 +3,7 @@
 import { signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 
 /**
  * Step-2 of the tenant login flow when the account has 2FA enabled.
@@ -95,26 +96,29 @@ export default function TwoFactorLoginPage() {
  </div>
  ) : null}
 
- <button
+ <Button
  type="submit"
  disabled={loading}
- className="linear flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 py-3 text-sm font-bold text-white transition duration-200 hover:bg-red-600 active:bg-red-700 disabled:opacity-60"
+ size="lg"
+ className="w-full"
  >
  {loading ? "Verifying..." : "Verify"}
- </button>
+ </Button>
 
- <button
+ <Button
  type="button"
  onClick={() => {
  setUseRecovery((v) => !v);
  setError("");
  }}
- className="block w-full text-center text-xs text-red-500 hover:text-red-600"
+ variant="link"
+ size="sm"
+ className="w-full"
  >
  {useRecovery
  ? "Use authenticator code instead"
  : "Use a recovery code"}
- </button>
+ </Button>
  </form>
  </div>
  </div>

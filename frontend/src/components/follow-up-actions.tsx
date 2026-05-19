@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { runFollowUps } from "@/app/actions/campaign";
+import { Button } from "@/components/ui/button";
 
 interface FollowUpActionsProps {
   campaignId: string;
@@ -28,10 +29,11 @@ export function FollowUpActions({ campaignId, pendingCount }: FollowUpActionsPro
   }
 
   return (
-    <button
+    <Button
       onClick={handleRun}
       disabled={loading}
-      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+      size="sm"
+      className="bg-amber-600 hover:bg-amber-700"
     >
       {loading ? (
         <>
@@ -49,6 +51,6 @@ export function FollowUpActions({ campaignId, pendingCount }: FollowUpActionsPro
           Run {pendingCount} Follow-Up{pendingCount !== 1 ? "s" : ""}
         </>
       )}
-    </button>
+    </Button>
   );
 }

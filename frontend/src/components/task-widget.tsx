@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { createTask, completeTask, deleteTask } from "@/app/actions/tasks";
+import { Button } from "@/components/ui/button";
 
 interface Task {
  id: string;
@@ -65,9 +66,13 @@ export function TaskWidget({ tasks, contactId }: TaskWidgetProps) {
  {/* Open tasks */}
  {open.map((task) => (
  <div key={task.id} className="flex items-start gap-2 group">
- <button
+ <Button
+ type="button"
+ aria-label="Complete task"
+ variant="outline"
+ size="icon"
  onClick={() => handleToggle(task.id)}
- className="w-4 h-4 rounded border border-ink-200 flex-shrink-0 mt-0.5 hover:border-red-500 transition-colors"
+ className="w-4 h-4 min-w-0 p-0 flex-shrink-0 mt-0.5 hover:border-red-500"
  />
  <div className="flex-1 min-w-0">
  <p className="text-sm text-ink-900 ">{task.title}</p>
@@ -77,12 +82,15 @@ export function TaskWidget({ tasks, contactId }: TaskWidgetProps) {
  </p>
  )}
  </div>
- <button
+ <Button
  onClick={() => handleDelete(task.id)}
- className="text-xs text-ink-200 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+ variant="ghost"
+ size="icon"
+ aria-label="Delete task"
+ className="h-6 w-6 opacity-0 group-hover:opacity-100"
  >
  ×
- </button>
+ </Button>
  </div>
  ))}
 
@@ -113,29 +121,32 @@ export function TaskWidget({ tasks, contactId }: TaskWidgetProps) {
  className={inputCls}
  />
  <div className="flex gap-2">
- <button
+ <Button
  type="submit"
  disabled={loading || !title.trim()}
- className="px-3 py-1.5 rounded-lg bg-red-500 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-50"
+ size="sm"
  >
  {loading ? "…" : "Add"}
- </button>
- <button
+ </Button>
+ <Button
  type="button"
  onClick={() => setShowForm(false)}
- className="px-3 py-1.5 text-xs text-ink-500 hover:text-ink-700 "
+ variant="ghost"
+ size="sm"
  >
  Cancel
- </button>
+ </Button>
  </div>
  </form>
  ) : (
- <button
+ <Button
  onClick={() => setShowForm(true)}
- className="text-xs text-red-500 hover:text-red-700 font-medium"
+ variant="link"
+ size="sm"
+ className="h-auto p-0"
  >
  + Add task
- </button>
+ </Button>
  )}
  </div>
  );

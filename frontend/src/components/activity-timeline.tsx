@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { format, formatDistanceToNow } from "date-fns";
 import { createNote, deleteNote } from "@/app/actions/notes";
+import { Button } from "@/components/ui/button";
 
 const TYPE_CONFIG = {
  NOTE: {
@@ -96,13 +97,12 @@ export function ActivityTimeline({ notes, contactId, leadId }: ActivityTimelineP
  placeholder="Add a note…"
  className="flex-1 rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400 focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500"
  />
- <button
+ <Button
  type="submit"
  disabled={loading || !content.trim()}
- className="px-3 py-2 rounded-lg bg-red-500 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed"
  >
  {loading ? "…" : "Add"}
- </button>
+ </Button>
  </form>
 
  {/* Timeline */}
@@ -127,12 +127,15 @@ export function ActivityTimeline({ notes, contactId, leadId }: ActivityTimelineP
  <span className="text-xs text-ink-400 " title={format(new Date(note.createdAt), "PPpp")}>
  {formatDistanceToNow(new Date(note.createdAt), { addSuffix: true })}
  </span>
- <button
+ <Button
  onClick={() => handleDelete(note.id)}
- className="ml-auto text-xs text-ink-300 hover:text-red-400 transition-colors"
+ variant="ghost"
+ size="icon"
+ aria-label="Delete note"
+ className="ml-auto h-6 w-6"
  >
  ×
- </button>
+ </Button>
  </div>
  <p className="text-sm text-ink-700 mt-0.5 whitespace-pre-wrap">{note.content}</p>
  </div>

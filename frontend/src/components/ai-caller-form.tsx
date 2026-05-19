@@ -6,6 +6,7 @@ import {
  AiCallerSettings,
  updateAiCallerSettings,
 } from "@/app/actions/ai-caller";
+import { Button } from "@/components/ui/button";
 
 interface AiCallerFormProps {
  initial: AiCallerSettings;
@@ -148,11 +149,7 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  </div>
 
  <div className="pt-1">
- <button
- type="submit"
- disabled={pending}
- className="inline-flex items-center gap-2 rounded-lg bg-red-500 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-60 transition-colors"
- >
+ <Button type="submit" disabled={pending}>
  {pending ? (
  <>
  <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
@@ -164,7 +161,7 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  ) : (
  "Save AI Caller"
  )}
- </button>
+ </Button>
  </div>
  </form>
  );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 
 interface CallLog {
  id: string;
@@ -47,9 +48,10 @@ export function LeadCallDetails({ leads }: { leads: Lead[] }) {
  return (
  <div key={lead.id} className="bg-white border border-ink-200 rounded-xl overflow-hidden">
  {/* Row */}
- <button
+ <Button
  onClick={() => setOpenId(isOpen ? null : lead.id)}
- className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-ink-50 transition-colors text-left gap-4"
+ variant="ghost"
+ className="w-full flex items-center justify-between px-5 py-3.5 h-auto text-left gap-4 rounded-none"
  >
  <div className="flex items-center gap-3 min-w-0">
  <div className="min-w-0">
@@ -90,7 +92,7 @@ export function LeadCallDetails({ leads }: { leads: Lead[] }) {
  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
  </svg>
  </div>
- </button>
+ </Button>
 
  {/* Expanded */}
  {isOpen && (

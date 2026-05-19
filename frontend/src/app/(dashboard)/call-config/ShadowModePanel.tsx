@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { startShadowRun, getShadowRun } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 interface Variant { id: string; name: string; status: string; industry: string | null; persona: string | null }
 interface ShadowRun {
@@ -67,9 +68,9 @@ export default function ShadowModePanel({ variants, runs }: { variants: Variant[
  </label>
  <label className="text-sm"><span>Days back</span><input type="number" min={1} max={60} value={days} onChange={(e) => setDays(Number(e.target.value))} className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
  <label className="text-sm"><span>Sample size</span><input type="number" min={1} max={100} value={size} onChange={(e) => setSize(Number(e.target.value))} className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
- <button onClick={run} disabled={pending} className="col-span-4 text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 mt-2">
+ <Button onClick={run} disabled={pending} size="sm" className="col-span-4 mt-2">
  {pending ? "Starting…" : "Run shadow eval"}
- </button>
+ </Button>
  {error && <div className="col-span-4 text-xs text-red-500">{error}</div>}
  {polling && <div className="col-span-4 text-xs text-zinc-500">Run {polling.slice(0, 12)}… polling every 10s.</div>}
  {latest && (

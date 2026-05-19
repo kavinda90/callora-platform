@@ -6,6 +6,7 @@ import {
  pauseColdSequence,
  resumeColdSequence,
 } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 export default function SequenceControls({
  sequenceId,
@@ -30,7 +31,7 @@ export default function SequenceControls({
  return (
  <div className="flex gap-2">
  {(status === "DRAFT" || status === "PAUSED") && (
- <button
+ <Button
  onClick={() =>
  fire(async () => {
  if (status === "DRAFT") await launchColdSequence(sequenceId);
@@ -38,19 +39,21 @@ export default function SequenceControls({
  })
  }
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+ size="sm"
+ className="bg-emerald-600 hover:bg-emerald-700"
  >
  {status === "DRAFT" ? "Launch" : "Resume"}
- </button>
+ </Button>
  )}
  {status === "RUNNING" && (
- <button
+ <Button
  onClick={() => fire(() => pauseColdSequence(sequenceId))}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  Pause
- </button>
+ </Button>
  )}
  </div>
  );

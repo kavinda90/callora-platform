@@ -5,6 +5,7 @@ import {
  addOutreachStep,
  deleteOutreachStep,
 } from "@/app/actions/outreach";
+import { Button } from "@/components/ui/button";
 
 interface Step {
  id: string;
@@ -47,17 +48,19 @@ export default function OutreachBuilder({
  <span className="ml-2 font-medium">Step {s.order}</span>
  <span className="ml-2 text-zinc-500">wait {s.waitDays}d</span>
  </div>
- <button
+ <Button
  onClick={() => start(async () => {
  if (!confirm("Delete this step?")) return;
  await deleteOutreachStep(sequenceId, s.id);
  router.refresh();
  })}
  disabled={pending}
- className="text-xs text-red-500 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0 text-red-500"
  >
  Delete
- </button>
+ </Button>
  </div>
  {s.kind === "EMAIL" && (
  <div className="text-xs text-zinc-500 mt-2">
@@ -73,12 +76,13 @@ export default function OutreachBuilder({
  </div>
  ))}
  {!adding ? (
- <button
+ <Button
  onClick={() => setAdding(true)}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 "
+ variant="outline"
+ size="sm"
  >
  + Add Step
- </button>
+ </Button>
  ) : (
  <NewStepForm sequenceId={sequenceId} isFirst={steps.length === 0} onDone={() => { setAdding(false); router.refresh(); }} />
  )}
@@ -165,12 +169,12 @@ function NewStepForm({ sequenceId, isFirst, onDone }: { sequenceId: string; isFi
  )}
  {error && <div className="text-xs text-red-500">{error}</div>}
  <div className="flex gap-2">
- <button type="submit" disabled={submitting} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm">
  {submitting ? "Adding…" : "Add Step"}
- </button>
- <button type="button" onClick={onDone} className="text-sm px-3 py-1.5 rounded border border-zinc-300 ">
+ </Button>
+ <Button type="button" onClick={onDone} variant="outline" size="sm">
  Cancel
- </button>
+ </Button>
  </div>
  </form>
  );

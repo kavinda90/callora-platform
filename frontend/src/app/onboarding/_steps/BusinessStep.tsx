@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { saveBusinessProfile } from "@/app/actions/onboarding";
+import { Button } from "@/components/ui/button";
 
 /**
  * Phase 5 Agent M6 — Step 2: caller persona.
@@ -150,10 +151,11 @@ export default function BusinessStep({ initial, onComplete }: Props) {
  </div>
  ) : null}
 
- <button
+ <Button
  type="submit"
  disabled={pending}
- className="linear flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 py-3 text-sm font-bold text-white transition duration-200 hover:bg-red-600 active:bg-red-700 disabled:opacity-60 "
+ size="lg"
+ className="w-full"
  >
  {pending ? (
  <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -173,7 +175,7 @@ export default function BusinessStep({ initial, onComplete }: Props) {
  </svg>
  ) : null}
  {pending ? "Saving…" : "Continue"}
- </button>
+ </Button>
  </form>
  );
 }

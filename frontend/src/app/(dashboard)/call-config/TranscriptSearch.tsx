@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { searchTranscripts } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 interface Hit {
  callLogId: string;
@@ -59,9 +60,9 @@ export default function TranscriptSearch() {
  <option value="UNKNOWN">UNKNOWN</option>
  </select>
  </label>
- <button type="submit" disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={pending} size="sm">
  {pending ? "Searching…" : "Search"}
- </button>
+ </Button>
  </form>
  {error && <div className="text-xs text-red-500">{error}</div>}
  {!hits.length ? (

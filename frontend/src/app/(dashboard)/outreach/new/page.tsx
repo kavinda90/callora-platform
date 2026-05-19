@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createOutreachSequence } from "@/app/actions/outreach";
+import { Button } from "@/components/ui/button";
 
 export default function NewOutreachPage() {
  const router = useRouter();
@@ -54,9 +55,9 @@ export default function NewOutreachPage() {
  Stop sequence when call is booked
  </label>
  {error && <div className="text-xs text-red-500">{error}</div>}
- <button type="submit" disabled={submitting} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm">
  {submitting ? "Creating…" : "Create"}
- </button>
+ </Button>
  </form>
  </div>
  );

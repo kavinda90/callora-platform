@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { generateCoachingDigest } from "@/app/actions/coaching";
+import { Button } from "@/components/ui/button";
 
 export default function GenerateButton() {
   const router = useRouter();
@@ -23,9 +24,9 @@ export default function GenerateButton() {
   return (
     <div className="flex items-center gap-2">
       {msg && <span className="text-xs text-zinc-500">{msg}</span>}
-      <button onClick={onClick} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+      <Button onClick={onClick} disabled={pending} size="sm">
         {pending ? "Generating…" : "Generate now (org-wide)"}
-      </button>
+      </Button>
     </div>
   );
 }

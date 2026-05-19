@@ -20,6 +20,7 @@ import {
  deleteCampaign,
  getCampaignRecipients,
 } from "@/app/actions/email-marketing";
+import { Button } from "@/components/ui/button";
 
 const RECIPIENT_STATUSES = [
  "",
@@ -193,40 +194,40 @@ export function CampaignDetailClient({
  </div>
  <div className="flex items-center gap-2 flex-shrink-0">
  {campaign.status === "SENDING" && (
- <button
+ <Button
  onClick={onPause}
  disabled={isPending}
- className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm font-medium disabled:opacity-50"
+ variant="outline"
  >
  Pause
- </button>
+ </Button>
  )}
  {campaign.status === "PAUSED" && (
- <button
+ <Button
  onClick={onResume}
  disabled={isPending}
- className="rounded-lg bg-red-500 px-3 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  Resume
- </button>
+ </Button>
  )}
  {canEdit && (
+ <Button asChild variant="outline">
  <a
  href="/email-marketing/campaigns/new"
- className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm font-medium text-ink-700 "
  title="Edit in wizard"
  >
  Edit
  </a>
+ </Button>
  )}
  {canDelete && (
- <button
+ <Button
  onClick={onDelete}
  disabled={isPending}
- className="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-600 disabled:opacity-50"
+ variant="destructive"
  >
  Delete
- </button>
+ </Button>
  )}
  </div>
  </div>
@@ -300,13 +301,14 @@ export function CampaignDetailClient({
  </option>
  ))}
  </select>
- <button
+ <Button
  onClick={onExport}
  disabled={exporting}
- className="rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  {exporting ? "Exporting…" : "Export CSV"}
- </button>
+ </Button>
  </div>
  </div>
  <table className="min-w-full divide-y divide-ink-100 ">
@@ -347,13 +349,14 @@ export function CampaignDetailClient({
  </table>
  {recipientCursor && (
  <div className="px-6 py-3 border-t border-ink-100 flex justify-end">
- <button
+ <Button
  onClick={() => loadRecipients(false, recipientStatus)}
  disabled={loadingMore}
- className="rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  {loadingMore ? "Loading…" : "Load more"}
- </button>
+ </Button>
  </div>
  )}
  </div>

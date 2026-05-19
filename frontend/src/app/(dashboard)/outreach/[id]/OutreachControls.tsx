@@ -7,6 +7,7 @@ import {
  resumeOutreach,
  addOutreachRecipients,
 } from "@/app/actions/outreach";
+import { Button } from "@/components/ui/button";
 
 export default function OutreachControls({
  sequenceId,
@@ -32,26 +33,28 @@ export default function OutreachControls({
  return (
  <div className="space-y-2">
  <div className="flex gap-2">
- <button onClick={() => setShowAdd((v) => !v)} className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 ">
+ <Button onClick={() => setShowAdd((v) => !v)} variant="outline" size="sm">
  {showAdd ? "Cancel" : "Add Recipients"}
- </button>
+ </Button>
  {(status === "DRAFT" || status === "PAUSED") && (
- <button
+ <Button
  onClick={() => fire(() => (status === "DRAFT" ? launchOutreach(sequenceId) : resumeOutreach(sequenceId)))}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+ size="sm"
+ className="bg-emerald-600 hover:bg-emerald-700"
  >
  {status === "DRAFT" ? "Launch" : "Resume"}
- </button>
+ </Button>
  )}
  {status === "RUNNING" && (
- <button
+ <Button
  onClick={() => fire(() => pauseOutreach(sequenceId))}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  Pause
- </button>
+ </Button>
  )}
  </div>
  {showAdd && <RecipientForm sequenceId={sequenceId} onDone={() => { setShowAdd(false); router.refresh(); }} />}
@@ -100,9 +103,9 @@ function RecipientForm({ sequenceId, onDone }: { sequenceId: string; onDone: () 
  <p className="text-xs text-zinc-500 mb-1">One per line: <code>email,phone</code> (either column may be blank).</p>
  <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="w-full rounded border border-zinc-300 bg-transparent p-2 text-sm font-mono" />
  {error && <div className="text-xs text-red-500 mt-1">{error}</div>}
- <button type="submit" disabled={submitting} className="mt-2 text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm" className="mt-2">
  {submitting ? "Adding…" : "Add"}
- </button>
+ </Button>
  </form>
  );
 }

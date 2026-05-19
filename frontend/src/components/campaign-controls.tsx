@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { ConfirmationModal } from "./confirmation-modal";
+import { Button } from "@/components/ui/button";
 
 interface CampaignControlsProps {
  campaignId: string;
@@ -105,13 +106,14 @@ export function CampaignControls({
  </svg>
  Calling leads...
  </div>
- <button
+ <Button
  onClick={handleCancel}
  disabled={loading}
- className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 transition-colors"
+ variant="outline"
+ size="sm"
  >
  {loading ? "Cancelling..." : "Cancel"}
- </button>
+ </Button>
  </div>
  );
  }
@@ -153,44 +155,43 @@ export function CampaignControls({
  )}
 
  {campaignType === "AI" && canAction && (
- <button
+ <Button
  onClick={handleFindLeads}
  disabled={loading}
- className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-4 py-2 text-sm font-medium text-ink-700 hover:bg-ink-50 disabled:opacity-50 transition-colors"
+ variant="outline"
  >
  <svg className="w-4 h-4 text-ink-500 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
  </svg>
  {loading ? "Searching..." : leadsCount > 0 ? "Find More Leads" : "Find Leads"}
- </button>
+ </Button>
  )}
 
  {/* Start Calls — visible when leads exist */}
  {leadsCount > 0 && canAction && (
- <button
+ <Button
  onClick={() => setIsConfirmOpen(true)}
  disabled={loading}
- className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50 transition-colors"
  >
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
  </svg>
  Start Calls
- </button>
+ </Button>
  )}
 
  {/* Run Follow-Ups — visible when leads are due for retry or callback */}
  {pendingFollowUps > 0 && canAction && (
- <button
+ <Button
  onClick={handleRunFollowUps}
  disabled={loading}
- className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+ className="bg-amber-600 hover:bg-amber-700"
  >
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
  </svg>
  Run Follow-Ups ({pendingFollowUps})
- </button>
+ </Button>
  )}
  </div>
  </>

@@ -21,6 +21,7 @@ import {
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
 import { logoutAction } from "./logoutAction";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 
 export const metadata = {
   title: "Callora Admin",
@@ -124,12 +125,13 @@ export default async function AdminLayout({
 
         <div className="border-t border-ink-100 px-3 py-4">
           <form action={logoutAction}>
-            <button
+            <Button
               type="submit"
-              className="w-full rounded-lg px-3 py-2 text-left text-[13.5px] font-medium text-ink-500 transition-colors hover:bg-ink-50 hover:text-danger"
+              variant="ghost"
+              className="w-full justify-start text-ink-500 hover:text-danger"
             >
               Sign out
-            </button>
+            </Button>
           </form>
           <p className="mt-3 px-3 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-400">
             Redot Global

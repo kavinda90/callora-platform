@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createTask, completeTask, deleteTask } from "@/app/actions/tasks";
+import { Button } from "@/components/ui/button";
 
 // Polymorphic component covering create, toggle, and delete modes
 type Props =
@@ -19,7 +20,9 @@ export function TaskActions(props: Props) {
 
  if (props.mode === "toggle") {
  return (
- <button
+ <Button
+ type="button"
+ aria-label="Complete task"
  onClick={async () => {
  setLoading(true);
  await completeTask(props.taskId);
@@ -27,48 +30,50 @@ export function TaskActions(props: Props) {
  setLoading(false);
  }}
  disabled={loading}
- className={`w-5 h-5 rounded border-2 flex-shrink-0 mt-0.5 transition-colors ${
+ variant="outline"
+ size="icon"
+ className={`w-5 h-5 min-w-0 p-0 flex-shrink-0 mt-0.5 ${
  props.completed
- ? "border-emerald-500 bg-emerald-500"
- : "border-ink-200 hover:border-red-500"
- } disabled:opacity-50`}
+ ? "border-emerald-500 bg-emerald-500 hover:bg-emerald-500"
+ : "hover:border-red-500"
+ }`}
  >
  {props.completed && (
  <svg className="w-full h-full text-white p-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
  </svg>
  )}
- </button>
+ </Button>
  );
  }
 
  if (props.mode === "delete") {
  return (
- <button
+ <Button
  onClick={async () => {
  if (!confirm("Delete this task?")) return;
  await deleteTask(props.taskId);
  router.refresh();
  }}
- className="text-ink-300 hover:text-red-400 transition-colors text-lg leading-none flex-shrink-0"
+ variant="ghost"
+ size="icon"
+ aria-label="Delete task"
+ className="h-6 w-6 flex-shrink-0"
  >
  ×
- </button>
+ </Button>
  );
  }
 
  // Create mode
  return (
  <>
- <button
- onClick={() => setShowForm(true)}
- className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-600 transition-colors"
- >
+ <Button onClick={() => setShowForm(true)}>
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
  </svg>
  Add Task
- </button>
+ </Button>
 
  {showForm && (
  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 ">
@@ -108,20 +113,16 @@ export function TaskActions(props: Props) {
  <input name="dueDate" type="date" className={inputCls} />
  </div>
  <div className="flex justify-end gap-2 pt-2">
- <button
+ <Button
  type="button"
  onClick={() => setShowForm(false)}
- className="px-4 py-2 text-sm text-ink-700 hover:text-ink-900 "
+ variant="ghost"
  >
  Cancel
- </button>
- <button
- type="submit"
- disabled={loading}
- className="px-4 py-2 rounded-lg bg-red-500 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
- >
+ </Button>
+ <Button type="submit" disabled={loading}>
  {loading ? "Creating…" : "Create"}
- </button>
+ </Button>
  </div>
  </form>
  </div>

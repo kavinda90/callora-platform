@@ -6,6 +6,7 @@ import {
  deleteColdStep,
  lintColdEmailPreview,
 } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 interface Step {
  id: string;
@@ -42,7 +43,7 @@ export default function StepsEditor({
  <div className="font-medium">
  Step {s.order} {s.useAiOpener && <span className="text-xs px-1.5 py-0.5 rounded bg-red-500/10 text-red-400 ml-2">AI opener</span>}
  </div>
- <button
+ <Button
  onClick={() =>
  start(async () => {
  if (!confirm("Delete this step?")) return;
@@ -51,10 +52,12 @@ export default function StepsEditor({
  })
  }
  disabled={pending}
- className="text-xs text-red-500 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0 text-red-500"
  >
  Delete
- </button>
+ </Button>
  </div>
  <div className="text-xs text-zinc-500 mt-1">
  Wait {s.waitDays}d · Subject: <span className="font-mono">{s.subjectTemplate}</span>
@@ -65,12 +68,13 @@ export default function StepsEditor({
  </div>
  ))}
  {!adding ? (
- <button
+ <Button
  onClick={() => setAdding(true)}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 "
+ variant="outline"
+ size="sm"
  >
  + Add Step
- </button>
+ </Button>
  ) : (
  <NewStepForm
  sequenceId={sequenceId}
@@ -159,9 +163,9 @@ function NewStepForm({
  Use AI opener (Gemini-generated, cached per recipient)
  </label>
  <div className="flex gap-2">
- <button type="button" onClick={runLint} className="text-xs px-2 py-1 rounded border border-zinc-300 ">
+ <Button type="button" onClick={runLint} variant="outline" size="sm">
  Run spam lint
- </button>
+ </Button>
  {lint && (
  <span className={`text-xs px-2 py-1 rounded ${lint.shouldBlock ? "bg-red-500/10 text-red-400" : lint.score > 30 ? "bg-amber-500/10 text-amber-400" : "bg-emerald-500/10 text-emerald-400"}`}>
  Score {lint.score}/100 {lint.shouldBlock && "(BLOCKED)"}
@@ -175,12 +179,12 @@ function NewStepForm({
  )}
  {error && <div className="text-xs text-red-500">{error}</div>}
  <div className="flex gap-2">
- <button type="submit" disabled={submitting} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm">
  {submitting ? "Adding…" : "Add Step"}
- </button>
- <button type="button" onClick={onDone} className="text-sm px-3 py-1.5 rounded border border-zinc-300 ">
+ </Button>
+ <Button type="button" onClick={onDone} variant="outline" size="sm">
  Cancel
- </button>
+ </Button>
  </div>
  </form>
  );

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { platformPost } from "../../actions/platformProxy";
+import { Button } from "@/components/ui/button";
 
 const KINDS = ["VAPI_CALL", "PLACES", "GEMINI_TOKEN", "EMAIL"] as const;
 
@@ -54,13 +55,14 @@ export default function AdminTools({ orgId }: { orgId: string }) {
         <p className="text-sm text-ink-500">
           15-min tenant JWT. Audit-logged. Break-glass only.
         </p>
-        <button
+        <Button
           onClick={impersonate}
           disabled={impBusy}
-          className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-sm disabled:opacity-50"
+          size="sm"
+          className="bg-amber-600 hover:bg-amber-500"
         >
           {impBusy ? "Issuing…" : "Issue impersonation token"}
-        </button>
+        </Button>
         {impError && <p className="text-sm text-danger">{impError}</p>}
         {impersonation && (
           <div className="space-y-2">
@@ -105,12 +107,12 @@ export default function AdminTools({ orgId }: { orgId: string }) {
             placeholder="Reason (audit log)"
             className="w-full bg-ink-50 p-2 rounded"
           />
-          <button
+          <Button
+            type="submit"
             disabled={creditBusy}
-            className="bg-red-500 hover:bg-red-600 text-white font-semibold px-3 py-2 rounded text-sm disabled:opacity-50"
           >
             {creditBusy ? "Crediting…" : "Apply Credit"}
-          </button>
+          </Button>
         </form>
         {creditError && <p className="text-sm text-danger">{creditError}</p>}
         {creditMsg && <p className="text-sm text-emerald-400">{creditMsg}</p>}

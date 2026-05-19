@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { platformFetch } from "@/lib/platformApi";
 import { unsuspendOrgAction } from "@/app/admin/actions";
+import { Button } from "@/components/ui/button";
 
 type Anomaly = {
   id: string;
@@ -80,12 +81,9 @@ export default async function AnomaliesPage() {
                     {isSuspended && row.organizationId ? (
                       <form action={unsuspendOrgAction}>
                         <input type="hidden" name="orgId" value={row.organizationId} />
-                        <button
-                          type="submit"
-                          className="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded text-xs font-semibold"
-                        >
+                        <Button type="submit" size="sm">
                           Unsuspend
-                        </button>
+                        </Button>
                       </form>
                     ) : (
                       <span className="text-ink-400 text-xs">resolved</span>

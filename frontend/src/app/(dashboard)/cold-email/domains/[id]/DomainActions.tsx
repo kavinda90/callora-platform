@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { verifyColdDomain, addColdSender } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 export default function DomainActions({ domainId }: { domainId: string }) {
  const router = useRouter();
@@ -25,19 +26,21 @@ export default function DomainActions({ domainId }: { domainId: string }) {
  return (
  <div className="space-y-3">
  <div className="flex gap-2">
- <button
+ <Button
  onClick={onVerify}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  {pending ? "Verifying…" : "Verify DNS"}
- </button>
- <button
+ </Button>
+ <Button
  onClick={() => setShow((v) => !v)}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 "
+ variant="outline"
+ size="sm"
  >
  {show ? "Cancel" : "Add Sender"}
- </button>
+ </Button>
  </div>
  {msg && <div className="text-xs text-zinc-500">{msg}</div>}
  {show && <SenderForm domainId={domainId} onDone={() => { setShow(false); router.refresh(); }} />}
@@ -93,9 +96,9 @@ function SenderForm({ domainId, onDone }: { domainId: string; onDone: () => void
  </label>
  </div>
  {error && <div className="text-xs text-red-500">{error}</div>}
- <button type="submit" disabled={submitting} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm">
  {submitting ? "Adding…" : "Add Sender"}
- </button>
+ </Button>
  </form>
  );
 }

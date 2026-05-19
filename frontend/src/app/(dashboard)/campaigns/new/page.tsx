@@ -104,9 +104,10 @@ export default function NewCampaignPage() {
  </div>
 
  <div className="grid grid-cols-2 gap-4">
- <button
+ <Button
  onClick={() => setType("AI")}
- className="group text-left bg-white border border-ink-200 hover:border-red-400 rounded-xl p-6 transition-all hover:shadow-sm"
+ variant="outline"
+ className="group h-auto flex-col items-start justify-start text-left p-6 whitespace-normal hover:border-red-400 hover:shadow-sm rounded-xl"
  >
  <div className="w-10 h-10 bg-violet-50 rounded-lg flex items-center justify-center mb-4">
  <svg className="w-5 h-5 text-violet-600 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
@@ -116,15 +117,16 @@ export default function NewCampaignPage() {
  <h3 className="text-sm font-semibold text-ink-900 group-hover:text-red-500 mb-1.5">
  AI Leads
  </h3>
- <p className="text-xs text-ink-500 leading-relaxed">
+ <p className="text-xs text-ink-500 leading-relaxed font-normal">
  Describe your target market and AI will find businesses from Google Maps, filter them, and prepare them for calls.
  </p>
  <p className="mt-3 text-xs text-violet-600 font-medium">Gemini + Google Maps</p>
- </button>
+ </Button>
 
- <button
+ <Button
  onClick={() => setType("CSV")}
- className="group text-left bg-white border border-ink-200 hover:border-red-400 rounded-xl p-6 transition-all hover:shadow-sm"
+ variant="outline"
+ className="group h-auto flex-col items-start justify-start text-left p-6 whitespace-normal hover:border-red-400 hover:shadow-sm rounded-xl"
  >
  <div className="w-10 h-10 bg-emerald-50 rounded-lg flex items-center justify-center mb-4">
  <svg className="w-5 h-5 text-emerald-600 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
@@ -134,11 +136,11 @@ export default function NewCampaignPage() {
  <h3 className="text-sm font-semibold text-ink-900 group-hover:text-red-500 mb-1.5">
  CSV Import
  </h3>
- <p className="text-xs text-ink-500 leading-relaxed">
+ <p className="text-xs text-ink-500 leading-relaxed font-normal">
  Upload your own contact list. Supports Name, Number, Company, Designation, and Discussion Area columns.
  </p>
  <p className="mt-3 text-xs text-emerald-600 font-medium">Your own list</p>
- </button>
+ </Button>
  </div>
  </div>
  );
@@ -149,14 +151,16 @@ export default function NewCampaignPage() {
  <div className="max-w-2xl">
  {/* Header */}
  <div className="flex items-center gap-3 mb-8">
- <button
+ <Button
  onClick={() => { setType(null); setName(""); setPrompt(""); setCsvLeads([]); }}
- className="text-ink-400 hover:text-ink-700 transition-colors"
+ variant="ghost"
+ size="icon"
+ aria-label="Back"
  >
  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
  </svg>
- </button>
+ </Button>
  <div>
  <div className="flex items-center gap-2">
  <h1 className="text-2xl font-semibold text-ink-900 ">

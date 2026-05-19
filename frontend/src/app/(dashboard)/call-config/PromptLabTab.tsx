@@ -6,6 +6,7 @@ import {
  updatePromptVariant,
  deletePromptVariant,
 } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 interface Variant {
  id: string;
@@ -119,15 +120,15 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  <pre className="mt-1 text-xs text-zinc-500 whitespace-pre-wrap line-clamp-3">{v.body.slice(0, 300)}{v.body.length > 300 ? "…" : ""}</pre>
  <div className="mt-2 flex gap-2 text-xs">
  {v.status !== "ACTIVE" && (
- <button onClick={() => bumpStatus(v, "ACTIVE")} disabled={pending} className="px-2 py-0.5 rounded border border-emerald-400 text-emerald-600 hover:bg-emerald-50 ">Activate</button>
+ <Button onClick={() => bumpStatus(v, "ACTIVE")} disabled={pending} variant="outline" size="sm" className="border-emerald-400 text-emerald-600 hover:bg-emerald-50">Activate</Button>
  )}
  {v.status === "ACTIVE" && (
- <button onClick={() => bumpStatus(v, "PAUSED")} disabled={pending} className="px-2 py-0.5 rounded border border-amber-400 text-amber-600 hover:bg-amber-50">Pause</button>
+ <Button onClick={() => bumpStatus(v, "PAUSED")} disabled={pending} variant="outline" size="sm" className="border-amber-400 text-amber-600 hover:bg-amber-50">Pause</Button>
  )}
  {v.status !== "ARCHIVED" && (
- <button onClick={() => bumpStatus(v, "ARCHIVED")} disabled={pending} className="px-2 py-0.5 rounded border border-zinc-300 text-zinc-500 hover:bg-zinc-50 ">Archive</button>
+ <Button onClick={() => bumpStatus(v, "ARCHIVED")} disabled={pending} variant="outline" size="sm">Archive</Button>
  )}
- <button onClick={() => start(async () => { await deletePromptVariant(v.id); router.refresh(); })} disabled={pending} className="ml-auto text-red-500 hover:underline">Delete</button>
+ <Button onClick={() => start(async () => { await deletePromptVariant(v.id); router.refresh(); })} disabled={pending} variant="link" size="sm" className="ml-auto h-auto p-0 text-red-500">Delete</Button>
  </div>
  </li>
  ))}
@@ -149,9 +150,9 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  </label>
  <div className="flex items-end gap-2">
  <label className="text-sm"><span>Weight (0=auto/Thompson)</span><input type="number" value={weight} min={0} max={100} onChange={(e) => setWeight(Number(e.target.value))} className="mt-1 block w-32 rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
- <button type="submit" disabled={pending} className="ml-auto text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={pending} size="sm" className="ml-auto">
  {pending ? "Adding…" : "Add Variant"}
- </button>
+ </Button>
  </div>
  {error && <div className="text-xs text-red-500">{error}</div>}
  </form>

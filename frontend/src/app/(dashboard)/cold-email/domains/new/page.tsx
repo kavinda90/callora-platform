@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createColdDomain } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 export default function NewDomainPage() {
  const router = useRouter();
@@ -48,13 +49,13 @@ export default function NewDomainPage() {
  </div>
  )}
 
- <button
+ <Button
  type="submit"
  disabled={submitting}
- className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50"
+ size="sm"
  >
  {submitting ? "Registering…" : "Register"}
- </button>
+ </Button>
  </form>
  </div>
  );

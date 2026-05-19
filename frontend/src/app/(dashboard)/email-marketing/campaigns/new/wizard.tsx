@@ -13,6 +13,7 @@ import {
  scheduleCampaign,
  sendTestEmail,
 } from "@/app/actions/email-marketing";
+import { Button } from "@/components/ui/button";
 
 const MERGE_TAGS = ["{{firstName}}", "{{lastName}}", "{{company}}", "{{email}}"];
 
@@ -316,13 +317,12 @@ function Step1Setup({
  />
  </Field>
  <div className="flex justify-end pt-2">
- <button
+ <Button
  type="submit"
  disabled={submitting}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {submitting ? "Saving…" : "Next: Content"}
- </button>
+ </Button>
  </div>
  </form>
  );
@@ -438,14 +438,14 @@ function Step2Content({
  placeholder="test@example.com"
  className={`${inputClass} max-w-xs`}
  />
- <button
+ <Button
  type="button"
  onClick={onTestSend}
  disabled={testSending}
- className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm font-medium text-ink-700 hover:bg-ink-50 disabled:opacity-50"
+ variant="outline"
  >
  {testSending ? "Sending…" : "Test send"}
- </button>
+ </Button>
  </div>
 
  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -488,19 +488,18 @@ function Step2Content({
  </div>
 
  <div className="flex justify-between pt-2">
- <button
+ <Button
  onClick={onBack}
- className="rounded-lg border border-ink-200 bg-white px-4 py-2 text-sm font-medium text-ink-700 "
+ variant="outline"
  >
  Back
- </button>
- <button
+ </Button>
+ <Button
  onClick={() => onSubmit(html, text)}
  disabled={submitting}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {submitting ? "Saving…" : "Next: Recipients"}
- </button>
+ </Button>
  </div>
  </div>
  );
@@ -615,23 +614,22 @@ function Step3Recipients({
  </div>
 
  <div className="flex justify-between pt-2">
- <button
+ <Button
  onClick={onBack}
- className="rounded-lg border border-ink-200 bg-white px-4 py-2 text-sm font-medium text-ink-700 "
+ variant="outline"
  >
  Back
- </button>
- <button
+ </Button>
+ <Button
  onClick={onSubmit}
  disabled={submitting || selectedListIds.length === 0}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {submitting
  ? "Working…"
  : sendMode === "now"
  ? "Send campaign"
  : "Schedule campaign"}
- </button>
+ </Button>
  </div>
  </div>
  );

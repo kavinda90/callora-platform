@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { platformPost } from "../actions/platformProxy";
+import { Button } from "@/components/ui/button";
 
 export default function DlqActions({
   queue,
@@ -25,20 +26,21 @@ export default function DlqActions({
 
   return (
     <div className="flex gap-1">
-      <button
+      <Button
         onClick={() => call("retry")}
         disabled={busy}
-        className="text-xs px-2 py-1 rounded bg-red-500 hover:bg-red-600 disabled:opacity-50"
+        size="sm"
       >
         Retry
-      </button>
-      <button
+      </Button>
+      <Button
         onClick={() => call("discard")}
         disabled={busy}
-        className="text-xs px-2 py-1 rounded bg-red-500 hover:bg-red-600 disabled:opacity-50"
+        variant="destructive"
+        size="sm"
       >
         Discard
-      </button>
+      </Button>
     </div>
   );
 }

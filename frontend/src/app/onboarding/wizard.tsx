@@ -9,6 +9,7 @@ import PaymentStep from "./_steps/PaymentStep";
 import BusinessStep from "./_steps/BusinessStep";
 import ProvisioningStep from "./_steps/ProvisioningStep";
 import { markOnboardingComplete } from "@/app/actions/onboarding";
+import { Button } from "@/components/ui/button";
 
 interface WizardProps {
   initialStep: 1 | 2 | 3;
@@ -82,13 +83,14 @@ export default function OnboardingWizard({
                 {displayName}
               </span>
             </div>
-            <button
+            <Button
               type="button"
               onClick={() => signOut({ callbackUrl: "/login" })}
-              className="inline-flex items-center rounded-full border border-ink-200 bg-white px-3 py-1 text-[12px] font-medium text-ink-700 transition-colors hover:bg-ink-50"
+              variant="outline"
+              size="sm"
             >
               Log out
-            </button>
+            </Button>
           </div>
         </div>
       </header>
@@ -260,11 +262,12 @@ function ToggleButton({
 }) {
   const activeBg = activeColor === "red" ? "bg-red-500" : "bg-ink-900";
   return (
-    <button
+    <Button
       type="button"
       onClick={onClick}
-      className={`group inline-flex items-center gap-2.5 rounded-full px-5 py-2.5 text-[13px] font-semibold transition-all ${
-        active ? `${activeBg} text-white` : "text-ink-700 hover:text-ink-900"
+      variant="ghost"
+      className={`group rounded-full px-5 ${
+        active ? `${activeBg} text-white hover:${activeBg} hover:text-white` : "text-ink-700 hover:text-ink-900"
       }`}
     >
       <span
@@ -278,7 +281,7 @@ function ToggleButton({
         {badge}
       </span>
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -325,14 +328,14 @@ function TrialCard({ onClick }: { onClick: () => void | Promise<void> }) {
           ))}
         </ul>
 
-        <button
+        <Button
           type="button"
           onClick={onClick}
-          className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3 text-[13.5px] font-semibold text-white transition-colors hover:bg-red-600"
-          style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+          size="lg"
+          className="mt-6 rounded-full"
         >
           Open sandbox dashboard <span aria-hidden>→</span>
-        </button>
+        </Button>
       </div>
 
       {/* Visual side — full panel on desktop, compact strip on mobile */}
@@ -392,14 +395,14 @@ function GoLiveCard({ onClick }: { onClick: () => void }) {
           ))}
         </ul>
 
-        <button
+        <Button
           type="button"
           onClick={onClick}
-          className="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3 text-[13.5px] font-semibold text-white transition-colors hover:bg-red-600"
-          style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+          size="lg"
+          className="mt-6 rounded-full"
         >
           Activate account <span aria-hidden>→</span>
-        </button>
+        </Button>
       </div>
 
       {/* Visual side */}
@@ -534,14 +537,16 @@ function BrandedCard({
       </div>
       {onBack ? (
         <div className="mt-4 text-center">
-          <button
+          <Button
             type="button"
             onClick={onBack}
-            className="font-mono uppercase text-ink-500 transition-colors hover:text-ink-900"
+            variant="ghost"
+            size="sm"
+            className="font-mono uppercase text-ink-500 hover:text-ink-900"
             style={{ fontSize: "10.5px", letterSpacing: "0.14em" }}
           >
             <span aria-hidden>←</span> Back
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createColdSequence } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 export default function NewSequencePage() {
  const router = useRouter();
@@ -60,9 +61,9 @@ export default function NewSequencePage() {
  Stop sending to a recipient when they reply
  </label>
  {error && <div className="text-xs text-red-500">{error}</div>}
- <button type="submit" disabled={submitting} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button type="submit" disabled={submitting} size="sm">
  {submitting ? "Creating…" : "Create"}
- </button>
+ </Button>
  </form>
  </div>
  );

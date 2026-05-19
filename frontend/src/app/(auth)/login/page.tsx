@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import { Button } from "@/components/ui/button";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -172,11 +173,11 @@ export default function LoginPage() {
                 </div>
               )}
 
-              <button
+              <Button
                 type="submit"
                 disabled={loading}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-                style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+                size="lg"
+                className="w-full"
               >
                 {loading ? (
                   <>
@@ -189,7 +190,7 @@ export default function LoginPage() {
                     <span aria-hidden>→</span>
                   </>
                 )}
-              </button>
+              </Button>
             </form>
           </div>
 
@@ -216,13 +217,15 @@ export default function LoginPage() {
 
 function SSOButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button
+    <Button
       type="button"
       onClick={onClick}
-      className="inline-flex h-11 w-full items-center justify-center gap-3 rounded-md border border-ink-200 bg-white px-4 text-[13.5px] font-semibold text-ink-800 transition-colors hover:bg-ink-50"
+      variant="outline"
+      size="lg"
+      className="w-full"
     >
       {label}
-    </button>
+    </Button>
   );
 }
 

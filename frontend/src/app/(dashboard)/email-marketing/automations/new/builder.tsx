@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { createAutomation } from "@/app/actions/email-marketing";
+import { Button } from "@/components/ui/button";
 
 const TRIGGERS = [
  "LEAD_QUALIFIED",
@@ -177,13 +178,12 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  </div>
 
  <div className="flex justify-end pt-2">
- <button
+ <Button
  onClick={onSave}
  disabled={saving}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {saving ? "Saving…" : "Save automation"}
- </button>
+ </Button>
  </div>
  </div>
  );
@@ -192,24 +192,15 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
 function AddStepBetween({ onAdd }: { onAdd: (kind: Step["kind"]) => void }) {
  return (
  <div className="flex items-center gap-2 justify-center">
- <button
- onClick={() => onAdd("WAIT")}
- className="text-xs px-2 py-1 rounded border border-ink-200 text-ink-700 hover:bg-ink-50 "
- >
+ <Button onClick={() => onAdd("WAIT")} variant="outline" size="sm">
  + Wait
- </button>
- <button
- onClick={() => onAdd("SEND_EMAIL")}
- className="text-xs px-2 py-1 rounded border border-ink-200 text-ink-700 hover:bg-ink-50 "
- >
+ </Button>
+ <Button onClick={() => onAdd("SEND_EMAIL")} variant="outline" size="sm">
  + Send Email
- </button>
- <button
- onClick={() => onAdd("BRANCH")}
- className="text-xs px-2 py-1 rounded border border-ink-200 text-ink-700 hover:bg-ink-50 "
- >
+ </Button>
+ <Button onClick={() => onAdd("BRANCH")} variant="outline" size="sm">
  + Branch
- </button>
+ </Button>
  </div>
  );
 }
@@ -236,12 +227,14 @@ function StepCard({
  Step {index + 1} ·{" "}
  <span className="font-normal text-ink-500 ">{step.kind}</span>
  </h3>
- <button
+ <Button
  onClick={onRemove}
- className="text-xs text-red-600 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0 text-red-600"
  >
  Remove
- </button>
+ </Button>
  </div>
  {step.kind === "WAIT" && (
  <div>

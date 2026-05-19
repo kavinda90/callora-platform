@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createAvailability, deleteAvailability } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 export default function AvailabilityTab({ initial }: { initial: any[] }) {
  const router = useRouter();
@@ -46,13 +47,15 @@ export default function AvailabilityTab({ initial }: { initial: any[] }) {
  {r.slotMinutes}-min slots · {r.timezone}
  </span>
  </div>
- <button
+ <Button
  onClick={() => start(async () => { await deleteAvailability(r.id); router.refresh(); })}
  disabled={pending}
- className="text-xs text-red-500 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0"
  >
  Remove
- </button>
+ </Button>
  </li>
  ))}
  </ul>
@@ -68,9 +71,9 @@ export default function AvailabilityTab({ initial }: { initial: any[] }) {
  <label className="text-sm"><span>End</span><input value={endTime} onChange={(e) => setEndTime(e.target.value)} placeholder="HH:MM" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono" /></label>
  <label className="text-sm"><span>Slot (min)</span><input type="number" min={5} max={240} value={slotMinutes} onChange={(e) => setSlotMinutes(Number(e.target.value))} className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
  <label className="text-sm col-span-1"><span>Timezone</span><input value={tz} onChange={(e) => setTz(e.target.value)} className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono text-xs" /></label>
- <button type="submit" disabled={pending} className="col-span-5 text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 mt-2">
+ <Button type="submit" disabled={pending} size="sm" className="col-span-5 mt-2">
  {pending ? "Adding…" : "Add Rule"}
- </button>
+ </Button>
  {error && <div className="col-span-5 text-xs text-red-500">{error}</div>}
  </form>
  </div>

@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createEscalation, deleteEscalation } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 export default function EscalationTab({ initial }: { initial: any[] }) {
  const router = useRouter();
@@ -42,13 +43,15 @@ export default function EscalationTab({ initial }: { initial: any[] }) {
  <span className="ml-2">{r.label ?? ""}</span>
  <span className="text-xs text-zinc-500 ml-2">priority {r.priority}</span>
  </div>
- <button
+ <Button
  onClick={() => start(async () => { await deleteEscalation(r.id); router.refresh(); })}
  disabled={pending}
- className="text-xs text-red-500 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0"
  >
  Remove
- </button>
+ </Button>
  </li>
  ))}
  </ul>
@@ -57,9 +60,9 @@ export default function EscalationTab({ initial }: { initial: any[] }) {
  <label className="text-sm"><span>Phone (E.164)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} required placeholder="+15551234567" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono" /></label>
  <label className="text-sm col-span-2"><span>Label</span><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Sales team" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
  <label className="text-sm"><span>Priority</span><input type="number" value={priority} onChange={(e) => setPriority(Number(e.target.value))} className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
- <button type="submit" disabled={pending} className="col-span-4 text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 mt-2">
+ <Button type="submit" disabled={pending} size="sm" className="col-span-4 mt-2">
  {pending ? "Adding…" : "Add Route"}
- </button>
+ </Button>
  {error && <div className="col-span-4 text-xs text-red-500">{error}</div>}
  </form>
  </div>

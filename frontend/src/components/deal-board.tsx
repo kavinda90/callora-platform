@@ -6,6 +6,7 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { createDeal, updateDeal, deleteDeal } from "@/app/actions/deals";
 import { getContacts } from "@/app/actions/contacts";
+import { Button } from "@/components/ui/button";
 
 const STAGES = ["PROSPECT", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST"] as const;
 
@@ -81,17 +82,17 @@ export function DealBoard(props: Props) {
  <option key={s} value={s}>{s}</option>
  ))}
  </select>
- <button
+ <Button
  onClick={async () => {
  if (!confirm("Delete this deal?")) return;
  await deleteDeal(deal.id);
  router.push("/pipeline");
  router.refresh();
  }}
- className="px-3 py-1.5 rounded-lg border border-red-200 text-sm font-medium text-red-600 hover:bg-red-50 "
+ variant="destructive"
  >
  Delete
- </button>
+ </Button>
  </div>
  </>
  );
@@ -100,15 +101,12 @@ export function DealBoard(props: Props) {
  // create-button mode
  return (
  <>
- <button
- onClick={() => { setShowForm(true); loadContacts(); }}
- className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-600 transition-colors"
- >
+ <Button onClick={() => { setShowForm(true); loadContacts(); }}>
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
  </svg>
  New Deal
- </button>
+ </Button>
 
  {showForm && (
  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 ">
@@ -176,20 +174,16 @@ export function DealBoard(props: Props) {
  <textarea name="notes" rows={2} className={`${inputCls} resize-none`} />
  </div>
  <div className="flex justify-end gap-2 pt-2">
- <button
+ <Button
  type="button"
  onClick={() => setShowForm(false)}
- className="px-4 py-2 text-sm text-ink-700 hover:text-ink-900 "
+ variant="ghost"
  >
  Cancel
- </button>
- <button
- type="submit"
- disabled={loading}
- className="px-4 py-2 rounded-lg bg-red-500 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
- >
+ </Button>
+ <Button type="submit" disabled={loading}>
  {loading ? "Creating…" : "Create Deal"}
- </button>
+ </Button>
  </div>
  </form>
  </div>

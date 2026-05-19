@@ -11,6 +11,7 @@ import {
  updateList,
  deleteList,
 } from "@/app/actions/email-marketing";
+import { Button } from "@/components/ui/button";
 
 interface Member {
  id: string;
@@ -110,26 +111,28 @@ export function ListDetailClient({
 
  {/* Tabs */}
  <div className="flex items-center gap-1 border-b border-ink-200 ">
- <button
+ <Button
  onClick={() => setTab("members")}
- className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${
+ variant="ghost"
+ className={`rounded-none border-b-2 -mb-px h-auto py-2 ${
  tab === "members"
- ? "border-red-500 text-red-500 "
- : "border-transparent text-ink-500 hover:text-ink-700 "
+ ? "border-red-500 text-red-500"
+ : "border-transparent text-ink-500 hover:text-ink-700"
  }`}
  >
  Members
- </button>
- <button
+ </Button>
+ <Button
  onClick={() => setTab("settings")}
- className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${
+ variant="ghost"
+ className={`rounded-none border-b-2 -mb-px h-auto py-2 ${
  tab === "settings"
- ? "border-red-500 text-red-500 "
- : "border-transparent text-ink-500 hover:text-ink-700 "
+ ? "border-red-500 text-red-500"
+ : "border-transparent text-ink-500 hover:text-ink-700"
  }`}
  >
  Settings
- </button>
+ </Button>
  </div>
 
  {tab === "members" && (
@@ -145,13 +148,12 @@ export function ListDetailClient({
  placeholder="someone@example.com"
  className="flex-1 min-w-[220px] rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm"
  />
- <button
+ <Button
  onClick={onAddEmail}
  disabled={isPending}
- className="rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  Add
- </button>
+ </Button>
  <input
  ref={fileRef}
  type="file"
@@ -159,13 +161,13 @@ export function ListDetailClient({
  onChange={onCsvChange}
  className="hidden"
  />
- <button
+ <Button
  onClick={() => fileRef.current?.click()}
  disabled={isPending}
- className="rounded-lg border border-ink-200 bg-white px-4 py-2 text-sm font-medium text-ink-700 hover:bg-ink-50 disabled:opacity-50"
+ variant="outline"
  >
  Import CSV
- </button>
+ </Button>
  </div>
 
  <div className="bg-white border border-ink-200 rounded-xl overflow-hidden">
@@ -201,12 +203,14 @@ export function ListDetailClient({
  {format(new Date(m.subscribedAt), "MMM d, yyyy")}
  </td>
  <td className="px-6 py-2 text-right">
- <button
+ <Button
  onClick={() => onRemove(m.id)}
- className="text-xs font-medium text-red-600 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0 text-red-600"
  >
  Remove
- </button>
+ </Button>
  </td>
  </tr>
  ))
@@ -280,19 +284,18 @@ function SettingsTab({ list }: { list: List }) {
  />
  </div>
  <div className="flex items-center justify-between pt-2">
- <button
+ <Button
  onClick={onDelete}
- className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-600"
+ variant="destructive"
  >
  Delete list
- </button>
- <button
+ </Button>
+ <Button
  onClick={onSave}
  disabled={saving}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {saving ? "Saving…" : "Save"}
- </button>
+ </Button>
  </div>
  </div>
  );

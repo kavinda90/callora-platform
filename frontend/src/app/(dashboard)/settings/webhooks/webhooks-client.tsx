@@ -207,14 +207,16 @@ export default function WebhooksClient({
  </div>
  </td>
  <td className="p-3">
- <button
+ <Button
  onClick={() => onToggleActive(wh)}
- className={`rounded px-2 py-1 text-xs ${
- wh.active ? "bg-emerald-50 text-emerald-700" : "bg-ink-100 text-ink-700"
- }`}
+ variant="ghost"
+ size="sm"
+ className={
+ wh.active ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-ink-100 text-ink-700 hover:bg-ink-200"
+ }
  >
  {wh.active ? "Active" : "Paused"}
- </button>
+ </Button>
  </td>
  <td className="p-3 text-right space-x-2">
  <Button variant="link" size="sm" onClick={() => onTest(wh.id)}>

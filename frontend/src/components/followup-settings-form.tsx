@@ -3,6 +3,7 @@
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { updateFollowUpSettings } from "@/app/actions/campaign";
+import { Button } from "@/components/ui/button";
 
 interface Campaign {
  id: string;
@@ -75,23 +76,19 @@ export function FollowUpSettingsForm({ campaign }: FollowUpSettingsFormProps) {
 
  <div className="flex items-center gap-2">
  {isDirty && (
- <button
+ <Button
  onClick={handleReset}
- className="text-xs text-ink-500 hover:text-ink-700 transition-colors"
+ variant="ghost"
+ size="sm"
  >
  Reset
- </button>
+ </Button>
  )}
- <button
+ <Button
  onClick={handleSave}
  disabled={saving || !isDirty}
- className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
- saved
- ? "bg-emerald-600 text-white"
- : isDirty
- ? "bg-red-500 text-white hover:bg-red-600 disabled:opacity-50"
- : "bg-ink-100 text-ink-400 cursor-not-allowed"
- }`}
+ size="sm"
+ className={saved ? "bg-emerald-600 hover:bg-emerald-600" : ""}
  >
  {saving ? (
  <>
@@ -111,7 +108,7 @@ export function FollowUpSettingsForm({ campaign }: FollowUpSettingsFormProps) {
  ) : (
  "Save"
  )}
- </button>
+ </Button>
  </div>
  </div>
 

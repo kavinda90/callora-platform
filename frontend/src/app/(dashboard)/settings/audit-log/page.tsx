@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "@/lib/api";
+import { Button } from "@/components/ui/button";
 
 interface AuditRow {
  id: string;
@@ -67,12 +68,9 @@ export default async function AuditLogPage({
  placeholder="Action contains…"
  className="rounded-md border px-3 py-2 text-sm "
  />
- <button
- type="submit"
- className="rounded-md bg-red-500 px-4 py-2 text-sm text-white"
- >
+ <Button type="submit">
  Filter
- </button>
+ </Button>
  </form>
 
  {error && <p className="text-sm text-red-600">{error}</p>}

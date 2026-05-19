@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { retryProvisioning } from "@/app/actions/onboarding";
 import { getProvisioningRawAction } from "./_actions";
+import { Button } from "@/components/ui/button";
 
 /**
  * Phase 5 Agent M6 — Step 3: provisioning progress.
@@ -199,15 +200,16 @@ export default function ProvisioningStep({
  {retryError}
  </div>
  ) : null}
- <button
+ <Button
  type="button"
  onClick={handleRetry}
  disabled={retryPending}
- className="linear flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 py-3 text-sm font-bold text-white transition duration-200 hover:bg-red-600 active:bg-red-700 disabled:opacity-60 "
+ size="lg"
+ className="w-full"
  >
  {retryPending ? <Spinner /> : null}
  {retryPending ? "Retrying…" : "Try again"}
- </button>
+ </Button>
  </div>
  ) : null}
 

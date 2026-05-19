@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { syncVapiHistory } from "@/app/actions/vapi-sync";
 import toast from "react-hot-toast";
+import { Button } from "@/components/ui/button";
 
 export default function VapiSyncCard() {
  const [loading, setLoading] = useState(false);
@@ -42,10 +43,11 @@ export default function VapiSyncCard() {
  </p>
  </div>
  <div className="px-6 py-5 flex items-start gap-4">
- <button
+ <Button
  onClick={handleSync}
  disabled={loading}
- className="inline-flex items-center gap-2 rounded-lg bg-ink-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-ink-700 disabled:opacity-60 transition-colors shrink-0"
+ variant="secondary"
+ className="shrink-0"
  >
  {loading ? (
  <>
@@ -63,7 +65,7 @@ export default function VapiSyncCard() {
  Sync from Vapi
  </>
  )}
- </button>
+ </Button>
 
  {result && (
  <div className="text-sm text-ink-700 space-y-1">

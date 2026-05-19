@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { addToBlacklist, removeFromBlacklist } from "@/app/actions/blacklist";
 import { format } from "date-fns";
 import toast from "react-hot-toast";
+import { Button } from "@/components/ui/button";
 
 interface BlacklistEntry {
  id: string;
@@ -81,11 +82,7 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  className={inputCls}
  />
  </div>
- <button
- type="submit"
- disabled={adding}
- className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-ink-900 text-white text-sm font-medium hover:bg-ink-700 disabled:opacity-50 transition-colors whitespace-nowrap"
- >
+ <Button type="submit" disabled={adding}>
  {adding ? (
  <>
  <svg className="animate-spin h-3.5 w-3.5" fill="none" viewBox="0 0 24 24">
@@ -102,7 +99,7 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  Add to Blacklist
  </>
  )}
- </button>
+ </Button>
  </form>
  </div>
 
@@ -153,12 +150,13 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  {format(new Date(entry.createdAt), "MMM d, yyyy")}
  </td>
  <td className="px-6 py-4 text-right">
- <button
+ <Button
  onClick={() => handleRemove(entry.id, entry.phoneNumber)}
- className="text-xs font-medium text-red-500 hover:text-red-700 transition-colors"
+ variant="destructive"
+ size="sm"
  >
  Remove
- </button>
+ </Button>
  </td>
  </tr>
  ))

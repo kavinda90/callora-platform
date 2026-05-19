@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { startCalendarConnect, deleteCalendarConnection } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 interface Connection {
  id: string;
@@ -46,24 +47,26 @@ export default function CalendarConnectionsTab({ initial }: { initial: Connectio
  {c.lastSyncedAt && <span className="ml-2 text-xs text-zinc-500">last synced {new Date(c.lastSyncedAt).toLocaleString()}</span>}
  {c.errorMessage && <div className="text-xs text-red-500">{c.errorMessage}</div>}
  </div>
- <button
+ <Button
  onClick={() => start(async () => { await deleteCalendarConnection(c.id); router.refresh(); })}
  disabled={pending}
- className="text-xs text-red-500 hover:underline"
+ variant="link"
+ size="sm"
+ className="h-auto p-0"
  >
  Disconnect
- </button>
+ </Button>
  </li>
  ))}
  </ul>
  )}
  <div className="flex gap-2">
- <button onClick={() => connect("GOOGLE")} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button onClick={() => connect("GOOGLE")} disabled={pending} size="sm">
  Connect Google Calendar
- </button>
- <button onClick={() => connect("OUTLOOK")} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-700 disabled:opacity-50">
+ </Button>
+ <Button onClick={() => connect("OUTLOOK")} disabled={pending} size="sm">
  Connect Outlook
- </button>
+ </Button>
  </div>
  {error && <div className="text-xs text-red-500">{error}</div>}
  </div>

@@ -8,6 +8,7 @@ import {
  listTemplates,
  cloneTemplate,
 } from "@/app/actions/onboarding-checklist";
+import { Button } from "@/components/ui/button";
 
 interface Item { key: string; label: string; done: boolean; href?: string }
 interface Checklist { sandboxMode: boolean; completed: number; total: number; items: Item[] }
@@ -67,7 +68,7 @@ export default function OnboardingChecklist() {
  {data.sandboxMode && (
  <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-700">SANDBOX MODE</span>
  )}
- <button className="text-xs text-red-500">{open ? "Hide" : "Show"}</button>
+ <Button variant="link" size="sm" className="h-auto p-0">{open ? "Hide" : "Show"}</Button>
  </div>
  </div>
  <div className="w-full h-1 bg-red-50 rounded mt-3 overflow-hidden">
@@ -87,7 +88,7 @@ export default function OnboardingChecklist() {
  <Link href={i.href} className="ml-auto text-xs text-red-500 hover:underline">Open →</Link>
  )}
  {i.key === "go_live" && data.sandboxMode && !i.done && (
- <button onClick={() => toggleSandbox(false)} disabled={pending} className="ml-auto text-xs text-red-500 hover:underline">Switch to live →</button>
+ <Button onClick={() => toggleSandbox(false)} disabled={pending} variant="link" size="sm" className="ml-auto h-auto p-0">Switch to live →</Button>
  )}
  </li>
  ))}
@@ -98,15 +99,16 @@ export default function OnboardingChecklist() {
  <div className="text-xs font-semibold mb-2">Or start from a template</div>
  <div className="grid grid-cols-3 gap-2">
  {templates.map((t) => (
- <button
+ <Button
  key={t.slug}
  onClick={() => clone(t.slug)}
  disabled={pending}
- className="text-left rounded border border-zinc-200 hover:border-red-400 p-2 text-xs disabled:opacity-50"
+ variant="outline"
+ className="text-left h-auto flex-col items-start justify-start p-2 text-xs whitespace-normal"
  >
  <div className="font-medium">{t.name}</div>
- <div className="text-zinc-500 mt-1 line-clamp-2">{t.description}</div>
- </button>
+ <div className="text-zinc-500 mt-1 line-clamp-2 font-normal">{t.description}</div>
+ </Button>
  ))}
  </div>
  </div>

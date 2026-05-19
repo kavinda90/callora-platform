@@ -93,14 +93,16 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
             <h2 className="text-base font-semibold text-ink-900">Schedule Follow-Up</h2>
             <p className="text-xs text-ink-500 mt-0.5">Manually schedule a retry or callback for any lead.</p>
           </div>
-          <button
+          <Button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-ink-100 transition-colors"
+            variant="ghost"
+            size="icon"
+            aria-label="Close"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
-          </button>
+          </Button>
         </div>
 
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
@@ -128,13 +130,15 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                     <span className="text-xs text-red-400 ml-2">— {selectedLead.campaign.name}</span>
                   )}
                 </div>
-                <button
+                <Button
                   type="button"
                   onClick={() => { setLeadId(""); setSearch(""); }}
-                  className="text-red-400 hover:text-red-600 text-xs"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-red-400 hover:text-red-600"
                 >
                   Change
-                </button>
+                </Button>
               </div>
             )}
 
@@ -145,16 +149,17 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                   <p className="px-3 py-3 text-sm text-ink-400">No leads found.</p>
                 ) : (
                   filteredLeads.slice(0, 20).map((lead) => (
-                    <button
+                    <Button
                       key={lead.id}
                       type="button"
                       onClick={() => { setLeadId(lead.id); setSearch(""); }}
-                      className="w-full text-left px-3 py-2.5 hover:bg-ink-50 transition-colors"
+                      variant="ghost"
+                      className="w-full h-auto justify-start text-left px-3 py-2.5 rounded-none"
                     >
                       <span className="text-sm font-medium text-ink-900">{lead.businessName}</span>
-                      <span className="text-xs text-ink-400 ml-2">{lead.phone}</span>
+                      <span className="text-xs text-ink-400 ml-2 font-normal">{lead.phone}</span>
                       {lead.campaign && (
-                        <span className="text-xs text-ink-400 ml-2">— {lead.campaign.name}</span>
+                        <span className="text-xs text-ink-400 ml-2 font-normal">— {lead.campaign.name}</span>
                       )}
                       <span className={`ml-2 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
                         lead.status === "QUALIFIED" ? "bg-emerald-50 text-emerald-700" :
@@ -164,7 +169,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                       }`}>
                         {lead.status}
                       </span>
-                    </button>
+                    </Button>
                   ))
                 )}
               </div>
@@ -177,13 +182,14 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
               Follow-Up Type
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <button
+              <Button
                 type="button"
                 onClick={() => setType("PENDING_RETRY")}
-                className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors ${
+                variant="outline"
+                className={`flex h-auto items-start justify-start gap-2.5 px-4 py-3 text-left whitespace-normal rounded-xl ${
                   type === "PENDING_RETRY"
                     ? "border-amber-400 bg-amber-50 ring-1 ring-amber-400"
-                    : "border-ink-200 hover:bg-ink-50"
+                    : ""
                 }`}
               >
                 <div className={`mt-0.5 w-3.5 h-3.5 rounded-full border-2 flex-shrink-0 ${
@@ -191,17 +197,18 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                 }`} />
                 <div>
                   <p className="text-sm font-medium text-ink-900">Retry Call</p>
-                  <p className="text-xs text-ink-400 mt-0.5">No answer / voicemail</p>
+                  <p className="text-xs text-ink-400 mt-0.5 font-normal">No answer / voicemail</p>
                 </div>
-              </button>
+              </Button>
 
-              <button
+              <Button
                 type="button"
                 onClick={() => setType("PENDING_FOLLOWUP")}
-                className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors ${
+                variant="outline"
+                className={`flex h-auto items-start justify-start gap-2.5 px-4 py-3 text-left whitespace-normal rounded-xl ${
                   type === "PENDING_FOLLOWUP"
                     ? "border-violet-400 bg-violet-50 ring-1 ring-violet-400"
-                    : "border-ink-200 hover:bg-ink-50"
+                    : ""
                 }`}
               >
                 <div className={`mt-0.5 w-3.5 h-3.5 rounded-full border-2 flex-shrink-0 ${
@@ -209,9 +216,9 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                 }`} />
                 <div>
                   <p className="text-sm font-medium text-ink-900">Callback</p>
-                  <p className="text-xs text-ink-400 mt-0.5">Interested lead</p>
+                  <p className="text-xs text-ink-400 mt-0.5 font-normal">Interested lead</p>
                 </div>
-              </button>
+              </Button>
             </div>
           </div>
 

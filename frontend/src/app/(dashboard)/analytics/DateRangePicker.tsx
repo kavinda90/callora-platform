@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect } from "react";
+import { Button } from "@/components/ui/button";
 
 /**
  * Minimal date-range picker. Supports presets (7d / 30d / 90d) and a free-form
@@ -45,24 +46,15 @@ export function DateRangePicker() {
  return (
  <div className="flex flex-wrap items-end gap-2">
  <div className="flex gap-1">
- <button
- onClick={() => applyPreset(7)}
- className="px-2 py-1 text-xs rounded bg-ink-100 hover:bg-ink-200 "
- >
+ <Button onClick={() => applyPreset(7)} variant="secondary" size="sm">
  7d
- </button>
- <button
- onClick={() => applyPreset(30)}
- className="px-2 py-1 text-xs rounded bg-ink-100 hover:bg-ink-200 "
- >
+ </Button>
+ <Button onClick={() => applyPreset(30)} variant="secondary" size="sm">
  30d
- </button>
- <button
- onClick={() => applyPreset(90)}
- className="px-2 py-1 text-xs rounded bg-ink-100 hover:bg-ink-200 "
- >
+ </Button>
+ <Button onClick={() => applyPreset(90)} variant="secondary" size="sm">
  90d
- </button>
+ </Button>
  </div>
  <label className="text-xs text-ink-500 ">
  From
@@ -82,18 +74,12 @@ export function DateRangePicker() {
  className="block bg-white border border-ink-200 rounded px-2 py-1 text-sm"
  />
  </label>
- <button
- onClick={applyCustom}
- className="px-2 py-1 text-xs rounded bg-red-500 hover:bg-red-600 text-white"
- >
+ <Button onClick={applyCustom} size="sm">
  Apply
- </button>
- <button
- onClick={clear}
- className="px-2 py-1 text-xs rounded text-ink-500 hover:text-ink-700"
- >
+ </Button>
+ <Button onClick={clear} variant="ghost" size="sm">
  Clear
- </button>
+ </Button>
  </div>
  );
 }

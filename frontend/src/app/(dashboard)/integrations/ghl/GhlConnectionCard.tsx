@@ -6,6 +6,7 @@ import {
  patchGhlConnection,
  deleteGhlConnection,
 } from "@/app/actions/ghl";
+import { Button } from "@/components/ui/button";
 
 interface Connection {
  id: string;
@@ -74,13 +75,13 @@ export default function GhlConnectionCard({
  <p className="text-sm text-zinc-600 ">
  Connect your GoHighLevel sub-account to sync contacts and push call results back automatically.
  </p>
- <button
+ <Button
  onClick={connect}
  disabled={pending}
- className="text-sm px-4 py-2 rounded bg-[#16182A] text-white hover:bg-[#1f223a] disabled:opacity-50"
+ className="bg-[#16182A] hover:bg-[#1f223a]"
  >
  {pending ? "Redirecting…" : "Connect GoHighLevel"}
- </button>
+ </Button>
  {error && <div className="text-xs text-red-500">{error}</div>}
  </div>
  );
@@ -101,7 +102,7 @@ export default function GhlConnectionCard({
  )}
  {initial.errorMessage && <div className="text-xs text-red-500 mt-1">{initial.errorMessage}</div>}
  </div>
- <button onClick={disconnect} disabled={pending} className="text-xs text-red-500 hover:underline">Disconnect</button>
+ <Button onClick={disconnect} disabled={pending} variant="link" size="sm" className="h-auto p-0">Disconnect</Button>
  </div>
 
  <div className="space-y-2 border-t border-zinc-200 pt-4">

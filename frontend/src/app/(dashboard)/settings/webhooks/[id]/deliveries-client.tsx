@@ -6,6 +6,7 @@ import {
  WebhookDelivery,
  redeliverWebhookDelivery,
 } from "@/app/actions/webhooks";
+import { Button } from "@/components/ui/button";
 
 export default function DeliveriesClient({
  webhook,
@@ -79,13 +80,14 @@ export default function DeliveriesClient({
  </td>
  <td className="p-3 text-right">
  {d.status === "FAILED" && (
- <button
+ <Button
  onClick={() => onRedeliver(d.id)}
  disabled={busy}
- className="text-xs text-red-500"
+ variant="link"
+ size="sm"
  >
  Redeliver
- </button>
+ </Button>
  )}
  </td>
  </tr>

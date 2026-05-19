@@ -11,6 +11,7 @@ import {
   AuthError,
   AuthSuccess,
 } from "@/components/AuthShell";
+import { Button } from "@/components/ui/button";
 
 type Status = "loading" | "success" | "error";
 
@@ -119,12 +120,12 @@ export default function VerifyEmailClient({
 
           {isLoggedIn ? (
             <>
-              <button
+              <Button
                 type="button"
                 onClick={handleResend}
                 disabled={resendState === "sending"}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-                style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+                size="lg"
+                className="w-full"
               >
                 {resendState === "sending" ? (
                   <>
@@ -137,7 +138,7 @@ export default function VerifyEmailClient({
                     <span aria-hidden>→</span>
                   </>
                 )}
-              </button>
+              </Button>
               {resendMsg &&
                 (resendState === "error" ? (
                   <AuthError>{resendMsg}</AuthError>
@@ -146,13 +147,11 @@ export default function VerifyEmailClient({
                 ))}
             </>
           ) : (
-            <Link
-              href="/login"
-              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600"
-              style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
-            >
-              Back to sign in <span aria-hidden>→</span>
-            </Link>
+            <Button asChild size="lg" className="w-full">
+              <Link href="/login">
+                Back to sign in <span aria-hidden>→</span>
+              </Link>
+            </Button>
           )}
         </div>
       )}

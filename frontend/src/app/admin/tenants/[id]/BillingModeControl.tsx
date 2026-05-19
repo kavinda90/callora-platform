@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { platformPatch } from "../../actions/platformProxy";
+import { Button } from "@/components/ui/button";
 
 const MODES = ["PAYG", "SUBSCRIPTION", "BYOK"] as const;
 type Mode = (typeof MODES)[number];
@@ -176,13 +177,13 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
           </div>
         )}
 
-        <button
+        <Button
           type="submit"
           disabled={busy || !reason}
-          className="px-3 py-1.5 rounded-md bg-red-500 hover:bg-red-600 text-white text-sm font-semibold disabled:opacity-50"
+          size="sm"
         >
           {busy ? "Applying..." : "Apply billing mode"}
-        </button>
+        </Button>
         {error && <p className="text-sm text-danger">{error}</p>}
         {lastChange && (
           <p className="text-xs text-emerald-400">

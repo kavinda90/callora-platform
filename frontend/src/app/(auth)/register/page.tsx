@@ -6,6 +6,7 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import PasswordChecklist from "@/components/password-checklist";
+import { Button } from "@/components/ui/button";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -220,11 +221,11 @@ export default function RegisterPage() {
                   </div>
                 )}
 
-                <button
+                <Button
                   type="submit"
                   disabled={loading}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-                  style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+                  size="lg"
+                  className="w-full"
                 >
                   {loading ? (
                     <>
@@ -237,7 +238,7 @@ export default function RegisterPage() {
                       <span aria-hidden>→</span>
                     </>
                   )}
-                </button>
+                </Button>
               </form>
 
               <p

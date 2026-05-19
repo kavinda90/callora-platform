@@ -6,6 +6,7 @@ import {
  updateLocalPresence,
  deleteLocalPresence,
 } from "@/app/actions/call-config";
+import { Button } from "@/components/ui/button";
 
 interface LocalNum {
  id: string;
@@ -62,11 +63,11 @@ export default function LocalPresenceTab({ initial }: { initial: LocalNum[] }) {
  </div>
  <div className="flex gap-2 text-xs">
  {n.status === "ACTIVE" ? (
- <button onClick={() => start(async () => { await updateLocalPresence(n.id, { status: "PAUSED" }); router.refresh(); })} disabled={pending} className="text-amber-600 hover:underline">Pause</button>
+ <Button onClick={() => start(async () => { await updateLocalPresence(n.id, { status: "PAUSED" }); router.refresh(); })} disabled={pending} variant="link" size="sm" className="h-auto p-0 text-amber-600">Pause</Button>
  ) : (
- <button onClick={() => start(async () => { await updateLocalPresence(n.id, { status: "ACTIVE" }); router.refresh(); })} disabled={pending} className="text-emerald-600 hover:underline">Activate</button>
+ <Button onClick={() => start(async () => { await updateLocalPresence(n.id, { status: "ACTIVE" }); router.refresh(); })} disabled={pending} variant="link" size="sm" className="h-auto p-0 text-emerald-600">Activate</Button>
  )}
- <button onClick={() => start(async () => { await deleteLocalPresence(n.id); router.refresh(); })} disabled={pending} className="text-red-500 hover:underline">Remove</button>
+ <Button onClick={() => start(async () => { await deleteLocalPresence(n.id); router.refresh(); })} disabled={pending} variant="link" size="sm" className="h-auto p-0 text-red-500">Remove</Button>
  </div>
  </li>
  ))}
@@ -77,9 +78,9 @@ export default function LocalPresenceTab({ initial }: { initial: LocalNum[] }) {
  <label className="text-sm"><span>E.164</span><input value={e164} onChange={(e) => setE164(e.target.value)} required placeholder="+14155550100" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono" /></label>
  <label className="text-sm"><span>Area code</span><input value={areaCode} onChange={(e) => setAreaCode(e.target.value)} required placeholder="415" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono" /></label>
  <label className="text-sm"><span>State</span><input value={state} onChange={(e) => setState(e.target.value)} placeholder="CA" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono" /></label>
- <button type="submit" disabled={pending} className="col-span-5 text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 mt-2">
+ <Button type="submit" disabled={pending} size="sm" className="col-span-5 mt-2">
  {pending ? "Adding…" : "Attach Number"}
- </button>
+ </Button>
  {error && <div className="col-span-5 text-xs text-red-500">{error}</div>}
  </form>
  </div>

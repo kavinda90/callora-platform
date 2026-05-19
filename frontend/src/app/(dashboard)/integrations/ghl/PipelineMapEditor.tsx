@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveGhlFieldMap } from "@/app/actions/ghl";
+import { Button } from "@/components/ui/button";
 
 interface Pipeline {
  id: string;
@@ -107,9 +108,9 @@ export default function PipelineMapEditor({ pipelines, defaultPipelineId, stageM
 
  <div className="flex justify-end gap-2 items-center">
  {error && <div className="text-xs text-red-500">{error}</div>}
- <button onClick={save} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button onClick={save} disabled={pending} size="sm">
  {pending ? "Saving…" : "Save mapping"}
- </button>
+ </Button>
  </div>
  </div>
  );

@@ -3,6 +3,7 @@ import { getContacts } from "@/app/actions/contacts";
 import { Card } from "@/components/ui/card";
 import { MdContacts, MdSearch } from "react-icons/md";
 import { ContactsBulkList } from "@/components/contacts-bulk-list";
+import { Button } from "@/components/ui/button";
 
 type Contact = {
  id: string;
@@ -54,19 +55,15 @@ export default async function ContactsPage({
  className="ml-2 h-full w-full bg-transparent text-sm text-ink-900 outline-none placeholder:text-ink-500 "
  />
  </div>
- <button
- type="submit"
- className="rounded-xl bg-red-500 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-600"
- >
+ <Button type="submit">
  Search
- </button>
+ </Button>
  {q ? (
- <Link
- href="/contacts"
- className="rounded-xl border border-ink-200 px-4 py-2.5 text-sm font-medium text-ink-900 hover:bg-ink-50 "
- >
+ <Button asChild variant="outline">
+ <Link href="/contacts">
  Clear
  </Link>
+ </Button>
  ) : null}
  </form>
 

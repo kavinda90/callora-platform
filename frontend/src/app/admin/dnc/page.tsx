@@ -1,5 +1,6 @@
 import { platformFetch } from "@/lib/platformApi";
 import { addDncAction, removeDncAction } from "@/app/admin/actions";
+import { Button } from "@/components/ui/button";
 
 type DncEntry = {
   id: string;
@@ -54,12 +55,9 @@ export default async function DncPage({ searchParams }: Props) {
               className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
             />
           </label>
-          <button
-            type="submit"
-            className="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded text-sm font-semibold"
-          >
+          <Button type="submit">
             Add to DNC
-          </button>
+          </Button>
         </form>
 
         <form
@@ -84,12 +82,9 @@ export default async function DncPage({ searchParams }: Props) {
               className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
             />
           </label>
-          <button
-            type="submit"
-            className="bg-ink-100 hover:bg-ink-200 px-3 py-2 rounded text-sm font-semibold"
-          >
+          <Button type="submit" variant="secondary">
             Apply Filter
-          </button>
+          </Button>
         </form>
       </div>
 
@@ -125,12 +120,9 @@ export default async function DncPage({ searchParams }: Props) {
                 <td className="p-3 text-right">
                   <form action={removeDncAction}>
                     <input type="hidden" name="phone" value={row.phoneE164} />
-                    <button
-                      type="submit"
-                      className="bg-red-900 hover:bg-red-800 text-red-100 px-3 py-1 rounded text-xs"
-                    >
+                    <Button type="submit" variant="destructive" size="sm">
                       Remove
-                    </button>
+                    </Button>
                   </form>
                 </td>
               </tr>

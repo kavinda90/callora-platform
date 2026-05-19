@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useToast } from "@/components/ui/toast";
 import { createList } from "@/app/actions/email-marketing";
+import { Button } from "@/components/ui/button";
 
 const schema = z.object({
  name: z.string().min(1, "Required").max(200),
@@ -75,13 +76,12 @@ export default function NewListPage() {
  />
  </div>
  <div className="flex justify-end">
- <button
+ <Button
  type="submit"
  disabled={submitting}
- className="rounded-lg bg-red-500 px-5 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
  >
  {submitting ? "Creating…" : "Create list"}
- </button>
+ </Button>
  </div>
  </form>
  </div>

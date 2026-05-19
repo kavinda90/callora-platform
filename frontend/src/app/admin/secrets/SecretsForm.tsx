@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveSecret, deleteSecret } from "../actions";
+import { Button } from "@/components/ui/button";
 
 interface SecretItem {
   key: string;
@@ -103,40 +104,41 @@ function SecretRow({ item }: { item: SecretItem }) {
             className="flex-1 bg-paper border border-ink-200 rounded px-3 py-2 font-mono text-sm"
             autoComplete="off"
           />
-          <button
+          <Button
             onClick={handleSave}
             disabled={pending || !value}
-            className="bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-semibold px-4 rounded"
           >
             {pending ? "Saving…" : "Save"}
-          </button>
+          </Button>
           {item.isSet && (
-            <button
+            <Button
               onClick={() => {
                 setEditing(false);
                 setValue("");
               }}
-              className="bg-ink-50 hover:bg-ink-100 px-4 rounded text-sm"
+              variant="secondary"
             >
               Cancel
-            </button>
+            </Button>
           )}
         </div>
       ) : (
         <div className="flex gap-2 mt-3">
-          <button
+          <Button
             onClick={() => setEditing(true)}
-            className="bg-ink-50 hover:bg-ink-100 px-4 py-1.5 rounded text-sm"
+            variant="secondary"
+            size="sm"
           >
             Replace
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={handleDelete}
             disabled={pending}
-            className="bg-red-950 hover:bg-red-900 text-red-200 px-4 py-1.5 rounded text-sm"
+            variant="destructive"
+            size="sm"
           >
             Unset
-          </button>
+          </Button>
         </div>
       )}
 

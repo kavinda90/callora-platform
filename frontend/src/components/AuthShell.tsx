@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 
 /**
  * Shared shell for the auth pages (login, register, forgot-password,
@@ -196,11 +197,11 @@ export function AuthSubmit({
   label: string;
 }) {
   return (
-    <button
+    <Button
       type="submit"
       disabled={loading}
-      className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-      style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+      size="lg"
+      className="w-full"
     >
       {loading ? (
         <>
@@ -213,7 +214,7 @@ export function AuthSubmit({
           <span aria-hidden>→</span>
         </>
       )}
-    </button>
+    </Button>
   );
 }
 

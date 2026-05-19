@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { platformFetch } from "@/lib/platformApi";
 import { updateSpendCapAction } from "@/app/admin/actions";
+import { Button } from "@/components/ui/button";
 
 type Props = {
   searchParams: Promise<{ orgId?: string }>;
@@ -51,12 +52,9 @@ export default async function SpendCapsPage({ searchParams }: Props) {
             className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
           />
         </label>
-        <button
-          type="submit"
-          className="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded text-sm font-semibold"
-        >
+        <Button type="submit">
           Load
-        </button>
+        </Button>
         {orgId && (
           <Link href="/spend-caps" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear
@@ -121,12 +119,9 @@ export default async function SpendCapsPage({ searchParams }: Props) {
                 className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
               />
             </label>
-            <button
-              type="submit"
-              className="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded text-sm font-semibold"
-            >
+            <Button type="submit">
               Save Spend Cap
-            </button>
+            </Button>
           </form>
         </div>
       )}

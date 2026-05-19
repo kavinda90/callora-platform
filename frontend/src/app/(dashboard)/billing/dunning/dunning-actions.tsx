@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { openBillingPortal, payDunningNow } from "@/app/actions/billing-status";
+import { Button } from "@/components/ui/button";
 
 export default function DunningActions() {
   const [pending, startTransition] = useTransition();
@@ -40,22 +41,21 @@ export default function DunningActions() {
   return (
     <div className="space-y-3">
       <div className="flex gap-3">
-        <button
+        <Button
           type="button"
           onClick={handlePortal}
           disabled={pending}
-          className="px-4 py-2 rounded bg-zinc-800 hover:bg-zinc-700 text-white text-sm font-semibold disabled:opacity-60"
+          variant="secondary"
         >
           {pending ? "Working..." : "Update Payment Method"}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           onClick={handlePayNow}
           disabled={pending}
-          className="px-4 py-2 rounded bg-red-600 hover:bg-red-600 text-white text-sm font-semibold disabled:opacity-60"
         >
           {pending ? "Charging..." : "Pay Now"}
-        </button>
+        </Button>
       </div>
       {message && (
         <p className={`text-sm ${success ? "text-emerald-400" : "text-amber-300"}`}>

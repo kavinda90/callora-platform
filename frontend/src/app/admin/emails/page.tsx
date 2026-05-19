@@ -1,4 +1,5 @@
 import { platformFetch } from "@/lib/platformApi";
+import { Button } from "@/components/ui/button";
 
 export default async function EmailLogPage({
   searchParams,
@@ -49,9 +50,9 @@ export default async function EmailLogPage({
             <option value="FAILED">FAILED</option>
           </select>
         </label>
-        <button className="px-3 py-1.5 rounded-md bg-ink-100 hover:bg-ink-200 text-sm">
+        <Button type="submit" variant="secondary" size="sm">
           Filter
-        </button>
+        </Button>
       </form>
 
       <div className="bg-white rounded-xl overflow-hidden">

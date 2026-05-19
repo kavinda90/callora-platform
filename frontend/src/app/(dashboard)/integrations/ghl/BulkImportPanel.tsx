@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { bulkImportGhlContacts } from "@/app/actions/ghl";
+import { Button } from "@/components/ui/button";
 
 export default function BulkImportPanel() {
  const [pending, start] = useTransition();
@@ -27,21 +28,22 @@ export default function BulkImportPanel() {
  return (
  <div className="rounded-lg border border-zinc-200 p-3 space-y-2">
  <div className="flex items-center gap-2">
- <button
+ <Button
  onClick={() => run(false)}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50"
+ size="sm"
  >
  {pending ? "Importing…" : "Import contacts (first 2000)"}
- </button>
+ </Button>
  {cursor && (
- <button
+ <Button
  onClick={() => run(true)}
  disabled={pending}
- className="text-sm px-3 py-1.5 rounded border border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+ variant="outline"
+ size="sm"
  >
  Continue (next 2000)
- </button>
+ </Button>
  )}
  {error && <span className="text-xs text-red-500">{error}</span>}
  </div>

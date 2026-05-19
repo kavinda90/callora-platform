@@ -2,6 +2,7 @@ import Image from "next/image";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
+import { Button } from "@/components/ui/button";
 
 const BASE =
   process.env.PLATFORM_API_URL ||
@@ -105,12 +106,9 @@ export default async function AdminLoginPage({
               </p>
             )}
 
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-red-500 px-4 py-2.5 text-sm font-semibold text-white shadow-tile transition hover:bg-red-600 focus:outline-none focus:ring-4 focus:ring-red-500/25"
-            >
+            <Button type="submit" size="lg" className="w-full">
               Sign in
-            </button>
+            </Button>
           </form>
 
           <p className="mt-10 text-xs text-ink-400">

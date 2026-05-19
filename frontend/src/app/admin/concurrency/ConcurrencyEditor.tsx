@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 
 interface Row {
   id: string;
@@ -82,7 +83,7 @@ export default function ConcurrencyEditor({ initial }: { initial: Row[] }) {
                   <td className="px-3 py-2 text-xs">{throttled ? `until ${new Date(r.throttledUntil!).toLocaleString()}` : "—"}</td>
                   <td className="px-3 py-2 text-xs font-mono">{r.throttledReason ?? ""}</td>
                   <td className="px-3 py-2 text-right">
-                    {throttled && <button onClick={() => clear(r.organizationId)} disabled={pending} className="text-xs text-red-500 hover:underline">Clear</button>}
+                    {throttled && <Button onClick={() => clear(r.organizationId)} disabled={pending} variant="link" size="sm" className="h-auto p-0">Clear</Button>}
                   </td>
                 </tr>
               );

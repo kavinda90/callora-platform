@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveGhlFieldMap } from "@/app/actions/ghl";
+import { Button } from "@/components/ui/button";
 
 interface GhlField {
  id: string;
@@ -90,9 +91,9 @@ export default function CustomFieldMapEditor({ ghlFields, initial }: Props) {
  </div>
  <div className="flex justify-end items-center gap-2">
  {error && <span className="text-xs text-red-500">{error}</span>}
- <button onClick={save} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
+ <Button onClick={save} disabled={pending} size="sm">
  {pending ? "Saving…" : "Save field map"}
- </button>
+ </Button>
  </div>
  </div>
  );

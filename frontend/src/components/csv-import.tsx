@@ -5,6 +5,7 @@ import Papa from "papaparse";
 import { importLeads } from "@/app/actions/campaign";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
+import { Button } from "@/components/ui/button";
 
 const PHONE_COLUMN_VARIANTS = [
  "phone",
@@ -137,15 +138,12 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
 
  return (
  <>
- <button
- onClick={() => setOpen(true)}
- className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-4 py-2 text-sm font-medium text-ink-700 hover:bg-ink-50 transition-colors"
- >
+ <Button onClick={() => setOpen(true)} variant="outline">
  <svg className="w-4 h-4 text-ink-500 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
  </svg>
  Upload CSV
- </button>
+ </Button>
 
  {open && (
  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
@@ -153,14 +151,16 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  {/* Header */}
  <div className="flex items-center justify-between px-6 py-4 border-b border-ink-100 ">
  <h2 className="text-base font-semibold text-ink-900 ">Import Leads from CSV</h2>
- <button
+ <Button
  onClick={onClose}
- className="text-ink-400 hover:text-ink-700 transition-colors p-1 rounded"
+ variant="ghost"
+ size="icon"
+ aria-label="Close"
  >
  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
  </svg>
- </button>
+ </Button>
  </div>
 
  <div className="px-6 py-5 space-y-4">
@@ -240,16 +240,12 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
 
  {/* Footer */}
  <div className="flex justify-end gap-2 px-6 py-4 border-t border-ink-100 bg-ink-50 ">
- <button
- onClick={onClose}
- className="px-4 py-2 text-sm font-medium text-ink-700 hover:text-ink-900 transition-colors"
- >
+ <Button onClick={onClose} variant="ghost">
  Cancel
- </button>
- <button
+ </Button>
+ <Button
  onClick={onImport}
  disabled={preview.length === 0 || loading}
- className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50 transition-colors"
  >
  {loading ? (
  <>
@@ -262,7 +258,7 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  ) : (
  `Import ${preview.length > 0 ? preview.length : ""} Leads`
  )}
- </button>
+ </Button>
  </div>
  </div>
  </div>

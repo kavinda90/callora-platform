@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { addColdRecipients } from "@/app/actions/cold-email";
+import { Button } from "@/components/ui/button";
 
 export default function RecipientsAdder({ sequenceId }: { sequenceId: string }) {
  const router = useRouter();
@@ -48,13 +49,13 @@ export default function RecipientsAdder({ sequenceId }: { sequenceId: string }) 
  className="w-full rounded border border-zinc-300 bg-transparent p-2 text-sm font-mono"
  />
  <div className="mt-2 flex items-center gap-3">
- <button
+ <Button
  onClick={onAdd}
  disabled={submitting}
- className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50"
+ size="sm"
  >
  {submitting ? "Adding…" : "Add Recipients"}
- </button>
+ </Button>
  {result && <span className="text-xs text-zinc-500">{result}</span>}
  </div>
  </div>

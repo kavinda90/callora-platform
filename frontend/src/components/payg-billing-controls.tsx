@@ -8,6 +8,7 @@ import {
   type CreditsSummary,
 } from "@/app/actions/billing";
 import { ConfirmationModal } from "@/components/confirmation-modal";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   credits: CreditsSummary;
@@ -85,11 +86,10 @@ export default function PaygBillingControls({ credits }: Props) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-center">
-        <button
+        <Button
           type="button"
           onClick={() => setShowTopUpConfirm(true)}
           disabled={pending || !credits.hasPaymentMethod}
-          className="bg-red-500 hover:bg-red-600 text-white font-semibold px-4 py-2 rounded disabled:opacity-50"
           title={
             credits.hasPaymentMethod
               ? "Add $25 to your credit balance"
@@ -97,14 +97,14 @@ export default function PaygBillingControls({ credits }: Props) {
           }
         >
           Add $25
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           onClick={() => setShowSettings((s) => !s)}
-          className="border border-ink-200 hover:border-ink-400 text-ink-200 px-4 py-2 rounded text-sm"
+          variant="outline"
         >
           {autoRechargeLabel}
-        </button>
+        </Button>
         {!credits.hasPaymentMethod && (
           <span className="text-xs text-amber-400">
             No payment method on file. Add one from Onboarding to enable top-ups.
@@ -158,14 +158,15 @@ export default function PaygBillingControls({ credits }: Props) {
               />
             </label>
           </div>
-          <button
+          <Button
             type="button"
             onClick={handleSaveSettings}
             disabled={pending}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded text-sm disabled:opacity-50"
+            size="sm"
+            className="bg-emerald-600 hover:bg-emerald-500"
           >
             {pending ? "Saving..." : "Save settings"}
-          </button>
+          </Button>
           {settingsError && <p className="text-sm text-red-400">{settingsError}</p>}
           {settingsSavedAt && (
             <p className="text-xs text-emerald-400">Saved at {settingsSavedAt}</p>

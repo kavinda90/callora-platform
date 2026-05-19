@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import * as Sentry from "@sentry/nextjs";
+import { Button } from "@/components/ui/button";
 
 export default function Error({
   error,
@@ -26,32 +27,10 @@ export default function Error({
         </p>
       ) : null}
       <div style={{ display: "flex", gap: "0.75rem" }}>
-        <button
-          onClick={reset}
-          style={{
-            padding: "0.5rem 1rem",
-            background: "#DC0014",
-            color: "#fff",
-            border: 0,
-            borderRadius: 6,
-            cursor: "pointer",
-            fontWeight: 600,
-          }}
-        >
-          Try again
-        </button>
-        <a
-          href="/"
-          style={{
-            padding: "0.5rem 1rem",
-            border: "1px solid #ccc",
-            borderRadius: 6,
-            textDecoration: "none",
-            color: "#333",
-          }}
-        >
-          Go home
-        </a>
+        <Button onClick={reset}>Try again</Button>
+        <Button asChild variant="outline">
+          <a href="/">Go home</a>
+        </Button>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { platformFetch } from "@/lib/platformApi";
+import { Button } from "@/components/ui/button";
 
 type AuditLog = {
   id: string;
@@ -80,9 +81,9 @@ export default async function AuditPage({ searchParams }: Props) {
             className="bg-white border border-ink-200 rounded px-2 py-1 text-sm w-56"
           />
         </label>
-        <button className="bg-red-500 hover:bg-red-600 px-3 py-1 rounded text-sm font-medium">
+        <Button type="submit" size="sm">
           Filter
-        </button>
+        </Button>
         {(params.organizationId || params.actorType || params.action) && (
           <Link href="/audit" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear

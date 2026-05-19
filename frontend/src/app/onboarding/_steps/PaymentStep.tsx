@@ -9,6 +9,7 @@ import {
  createSetupIntent,
  startProvisioning,
 } from "@/app/actions/onboarding";
+import { Button } from "@/components/ui/button";
 
 /**
  * Phase 5 Agent M6 — Step 1: payment method + first $25 top-up.
@@ -169,16 +170,16 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
  </div>
  ) : null}
 
- <button
+ <Button
  type="submit"
  disabled={!stripe || busy}
- className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
- style={{ boxShadow: "0 10px 24px -8px rgba(232,12,64,.45)" }}
+ size="lg"
+ className="w-full"
  >
  {busy ? <Spinner /> : null}
  {buttonLabel}
  {!busy ? <span aria-hidden>→</span> : null}
- </button>
+ </Button>
 
  <p
  className="text-center font-mono uppercase text-ink-400"

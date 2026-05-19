@@ -4,6 +4,7 @@ import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { openBillingPortal } from "@/app/actions/billing-status";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   orgStatus: string | null | undefined;
@@ -49,14 +50,16 @@ export default function BillingStatusBanner({ orgStatus }: Props) {
     <div className={`${wrapperClass} text-sm py-2 px-4 flex items-center justify-center gap-3`}>
       <strong>{isSuspended ? "Account suspended:" : "Payment past due:"}</strong>
       <span>{message}</span>
-      <button
+      <Button
         type="button"
         onClick={handlePortal}
         disabled={pending}
-        className="ml-2 px-3 py-1 rounded bg-black/80 hover:bg-black text-white text-xs font-semibold disabled:opacity-60"
+        variant="secondary"
+        size="sm"
+        className="ml-2"
       >
         {pending ? "Opening..." : "Update Payment Method"}
-      </button>
+      </Button>
       <Link
         href="/billing/dunning"
         className="underline text-xs font-semibold opacity-90 hover:opacity-100"

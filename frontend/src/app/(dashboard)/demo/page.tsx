@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { startDemoCall, getDemoHistory } from "@/app/actions/demo";
 import type { DemoCallResult, DemoCallLog } from "@/app/actions/demo";
+import { Button } from "@/components/ui/button";
 
 const schema = z.object({
  phone: z.string().min(7, "Enter a valid phone number"),
@@ -230,10 +231,11 @@ export default function DemoPage() {
  <p className="text-ink-400 text-xs mt-1">Leave blank to use the default greeting.</p>
  </div>
 
- <button
+ <Button
  type="submit"
  disabled={isRunning}
- className="w-full flex items-center justify-center gap-2 bg-red-500 hover:bg-red-600 disabled:bg-ink-300 disabled:cursor-not-allowed text-white font-medium text-sm py-3 rounded-lg transition-colors"
+ size="lg"
+ className="w-full"
  >
  {isRunning ? (
  <>
@@ -246,12 +248,12 @@ export default function DemoPage() {
  ) : (
  <>
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
- <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+ <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
  </svg>
  {phase === "done" ? "Start Another Call" : phase === "error" ? "Try Again" : "Start Demo Call"}
  </>
  )}
- </button>
+ </Button>
  </form>
 
  {phase === "error" && (
@@ -343,7 +345,7 @@ export default function DemoPage() {
 
  {result && phase === "done" && (
  <div className="relative bg-white border border-ink-200 rounded-xl overflow-hidden">
- <button
+ <Button
  type="button"
  onClick={() => {
  setResult(null);
@@ -352,10 +354,12 @@ export default function DemoPage() {
  setErrorMsg("");
  }}
  aria-label="Close result"
- className="absolute right-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-full text-ink-400 hover:bg-ink-100 hover:text-ink-700 transition-colors"
+ variant="ghost"
+ size="icon"
+ className="absolute right-3 top-3 z-10 h-7 w-7 rounded-full"
  >
  <X className="h-4 w-4" />
- </button>
+ </Button>
  {result.analysis.isQualified && (
  <div className="bg-emerald-50 border-b border-emerald-100 px-6 py-3 flex items-center gap-2">
  <svg className="w-4 h-4 text-emerald-600 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -407,16 +411,16 @@ export default function DemoPage() {
  {result.transcript && (
  <div>
  <div className="flex items-center gap-3 mb-2">
- <button onClick={() => setShowTranscript((v) => !v)} className="flex items-center gap-1.5 text-red-500 hover:text-red-600 text-xs font-medium transition-colors">
+ <Button onClick={() => setShowTranscript((v) => !v)} variant="link" size="sm" className="h-auto p-0">
  <svg className={`w-3.5 h-3.5 transition-transform ${showTranscript ? "rotate-90" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
  </svg>
  {showTranscript ? "Hide Transcript" : "View Full Transcript"}
- </button>
+ </Button>
  {showTranscript && (
- <button onClick={copyTranscript} className="text-ink-400 hover:text-ink-700 text-xs transition-colors">
+ <Button onClick={copyTranscript} variant="ghost" size="sm" className="h-auto p-0 text-ink-400 hover:text-ink-700">
  {copied ? "Copied!" : "Copy"}
- </button>
+ </Button>
  )}
  </div>
  {showTranscript && (
