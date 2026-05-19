@@ -4,6 +4,13 @@ import { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import {
+  PhoneCall,
+  MessageSquare,
+  Sparkles,
+  ClipboardList,
+  X,
+} from "lucide-react";
 import { startDemoCall, getDemoHistory } from "@/app/actions/demo";
 import type { DemoCallResult, DemoCallLog } from "@/app/actions/demo";
 
@@ -180,7 +187,7 @@ export default function DemoPage() {
  {/* Header */}
  <div className="mb-8 flex items-start justify-between">
  <div className="flex items-center gap-3">
- <div className="w-9 h-9 bg-red-500 rounded-xl flex items-center justify-center shadow-lg shadow-blue-600/20">
+ <div className="w-9 h-9 bg-red-500 rounded-xl flex items-center justify-center shadow-lg shadow-red-500/30">
  <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
  </svg>
@@ -335,9 +342,22 @@ export default function DemoPage() {
  )}
 
  {result && phase === "done" && (
- <div className="bg-white border border-ink-200 rounded-xl overflow-hidden">
+ <div className="relative bg-white border border-ink-200 rounded-xl overflow-hidden">
+ <button
+ type="button"
+ onClick={() => {
+ setResult(null);
+ setPhase("idle");
+ setShowTranscript(false);
+ setErrorMsg("");
+ }}
+ aria-label="Close result"
+ className="absolute right-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-full text-ink-400 hover:bg-ink-100 hover:text-ink-700 transition-colors"
+ >
+ <X className="h-4 w-4" />
+ </button>
  {result.analysis.isQualified && (
- <div className="bg-emerald-50 border-b border-green-100 px-6 py-3 flex items-center gap-2">
+ <div className="bg-emerald-50 border-b border-emerald-100 px-6 py-3 flex items-center gap-2">
  <svg className="w-4 h-4 text-emerald-600 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" />
  </svg>
@@ -419,14 +439,16 @@ export default function DemoPage() {
  <h2 className="text-sm font-semibold text-ink-700 mb-4">What happens?</h2>
  <div className="space-y-3">
  {[
- { icon: "🔗", text: "Our AI connects and calls the number in seconds" },
- { icon: "🗣️", text: "It introduces itself and qualifies the lead naturally" },
- { icon: "🧠", text: "Gemini AI analyzes the conversation for intent and sentiment" },
- { icon: "📋", text: "You get a full transcript and qualification summary" },
- ].map((item, i) => (
+ { Icon: PhoneCall, text: "Our AI connects and calls the number in seconds" },
+ { Icon: MessageSquare, text: "It introduces itself and qualifies the lead naturally" },
+ { Icon: Sparkles, text: "Gemini AI analyzes the conversation for intent and sentiment" },
+ { Icon: ClipboardList, text: "You get a full transcript and qualification summary" },
+ ].map(({ Icon, text }, i) => (
  <div key={i} className="flex items-start gap-3">
- <span className="text-lg leading-none mt-0.5">{item.icon}</span>
- <p className="text-ink-500 text-sm leading-relaxed">{item.text}</p>
+ <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-500">
+ <Icon className="h-4 w-4" />
+ </div>
+ <p className="text-ink-500 text-sm leading-relaxed pt-1">{text}</p>
  </div>
  ))}
  </div>
