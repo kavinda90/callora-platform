@@ -7,11 +7,15 @@ import {
   ListChecks,
   CalendarClock,
   Mail,
+  Send,
+  Layers,
   BarChart3,
   Phone,
   Ban,
   CreditCard,
   Settings,
+  Plug,
+  Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -51,6 +55,8 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { name: "Campaigns", path: "/campaigns", icon: Megaphone },
       { name: "Leads", path: "/leads", icon: Users },
+      { name: "Cold Email", path: "/cold-email", icon: Send },
+      { name: "Outreach", path: "/outreach", icon: Layers },
       { name: "Email Marketing", path: "/email-marketing", icon: Mail },
       { name: "Demo Call", path: "/demo", icon: Phone },
     ],
@@ -66,7 +72,18 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     label: "Insights",
-    items: [{ name: "Blacklist", path: "/blacklist", icon: Ban }],
+    items: [
+      { name: "Coaching", path: "/coaching", icon: Sparkles },
+      { name: "Analytics Pro", path: "/analytics-pro", icon: BarChart3 },
+      { name: "Blacklist", path: "/blacklist", icon: Ban },
+    ],
+  },
+  {
+    label: "Integrations",
+    items: [
+      { name: "GoHighLevel", path: "/integrations/ghl", icon: Plug },
+      { name: "Call Tools", path: "/call-config", icon: Phone },
+    ],
   },
   {
     label: "Account",

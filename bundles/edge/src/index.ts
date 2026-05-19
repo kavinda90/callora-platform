@@ -248,6 +248,21 @@ app.use("/api/v1", apiLimiter, tenantProxy(CORE_URL));
 app.use("/api/email-marketing", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 app.use("/api/email", apiLimiter, tenantProxy(IO_URL));
 
+// Cold email (Wave A-E) — notification-service in io bundle.
+//   /api/cold-email/admin/*    pool ops; admin-token auth inside io (NO tenant JWT)
+//   /api/cold-email/sequences  tenant CRUD + launch
+//   /api/cold-email/domains    tenant-owned domains + DNS verify
+//   /api/cold-email/senders    sender mailboxes inside a domain
+//   /api/cold-email/track      public tracking pixels + click redirects (HMAC-signed)
+app.use("/api/cold-email/admin", apiLimiter, tenantProxy(IO_URL));
+app.use("/api/cold-email/sequences", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+app.use("/api/cold-email/domains", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+app.use("/api/cold-email/senders", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+app.use("/api/cold-email/track", apiLimiter, tenantProxy(IO_URL));
+
+// Wave D — multi-channel outreach sequences (interleave email + call).
+app.use("/api/outreach", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+
 // Tenant outbound webhook management lives in crm-service (core bundle).
 app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
 
