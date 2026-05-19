@@ -7,7 +7,7 @@ export function FunnelDisplay({ funnel }: { funnel: Funnel }) {
   const { total, called, qualified } = funnel;
 
   const stages = [
-    { label: "Total Leads", value: total, pct: 100, color: "bg-blue-500" },
+    { label: "Total Leads", value: total, pct: 100, color: "bg-red-500" },
     {
       label: "Called",
       value: called,
@@ -18,7 +18,7 @@ export function FunnelDisplay({ funnel }: { funnel: Funnel }) {
       label: "Qualified",
       value: qualified,
       pct: total > 0 ? Math.round((qualified / total) * 100) : 0,
-      color: "bg-green-500",
+      color: "bg-emerald-500",
     },
   ];
 
@@ -27,12 +27,12 @@ export function FunnelDisplay({ funnel }: { funnel: Funnel }) {
       {stages.map((stage) => (
         <div key={stage.label}>
           <div className="flex justify-between items-center mb-1">
-            <span className="text-xs font-medium text-gray-600">{stage.label}</span>
-            <span className="text-xs text-gray-500">
+            <span className="text-xs font-medium text-ink-700">{stage.label}</span>
+            <span className="text-xs text-ink-500">
               {stage.value.toLocaleString()} ({stage.pct}%)
             </span>
           </div>
-          <div className="h-6 bg-gray-100 rounded-full overflow-hidden">
+          <div className="h-6 bg-ink-100 rounded-full overflow-hidden">
             <div
               className={`h-full ${stage.color} rounded-full transition-all duration-500`}
               style={{ width: `${Math.max(stage.pct, stage.value > 0 ? 2 : 0)}%` }}

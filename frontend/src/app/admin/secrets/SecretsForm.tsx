@@ -106,7 +106,7 @@ function SecretRow({ item }: { item: SecretItem }) {
           <button
             onClick={handleSave}
             disabled={pending || !value}
-            className="bg-brand-500 hover:bg-brand-400 disabled:opacity-50 text-white font-semibold px-4 rounded"
+            className="bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-semibold px-4 rounded"
           >
             {pending ? "Saving…" : "Save"}
           </button>

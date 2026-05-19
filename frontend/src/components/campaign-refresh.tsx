@@ -26,8 +26,8 @@ export function CampaignRefresher({ status, prevStatus }: { status: string; prev
 
   if (status === "RUNNING" || status === "SCRAPING" || status === "CALLING") {
     return (
-      <div className="flex items-center gap-2 text-blue-400 text-xs">
-        <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+      <div className="flex items-center gap-2 text-red-400 text-xs">
+        <span className="w-1.5 h-1.5 rounded-full bg-red-300 animate-pulse" />
         Live — refreshing every 8s
       </div>
     );

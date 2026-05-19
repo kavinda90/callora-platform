@@ -445,7 +445,7 @@ function SandboxPreview() {
       </div>
       <div className="mt-3 flex items-center justify-between">
         <span
-          className="rounded-full bg-green-50 px-2.5 py-1 font-mono uppercase text-green-700"
+          className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono uppercase text-emerald-700"
           style={{ fontSize: "9px", letterSpacing: "0.1em" }}
         >
           ● Qualified

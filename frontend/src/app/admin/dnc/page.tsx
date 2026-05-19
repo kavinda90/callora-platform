@@ -56,7 +56,7 @@ export default async function DncPage({ searchParams }: Props) {
           </label>
           <button
             type="submit"
-            className="bg-brand-500 hover:bg-brand-400 text-white px-3 py-2 rounded text-sm font-semibold"
+            className="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded text-sm font-semibold"
           >
             Add to DNC
           </button>

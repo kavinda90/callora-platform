@@ -83,7 +83,7 @@ export default async function AdminLoginPage({
                 required
                 autoFocus
                 placeholder="you@redot.global"
-                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
+                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-red-500 focus:outline-none focus:ring-4 focus:ring-red-500/15"
               />
             </div>
             <div>
@@ -95,7 +95,7 @@ export default async function AdminLoginPage({
                 type="password"
                 required
                 placeholder="••••••••"
-                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
+                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-ink-900 placeholder:text-ink-400 focus:border-red-500 focus:outline-none focus:ring-4 focus:ring-red-500/15"
               />
             </div>
 
@@ -107,7 +107,7 @@ export default async function AdminLoginPage({
 
             <button
               type="submit"
-              className="w-full rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-tile transition hover:bg-brand-600 focus:outline-none focus:ring-4 focus:ring-brand-500/25"
+              className="w-full rounded-lg bg-red-500 px-4 py-2.5 text-sm font-semibold text-white shadow-tile transition hover:bg-red-600 focus:outline-none focus:ring-4 focus:ring-red-500/25"
             >
               Sign in
             </button>

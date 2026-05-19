@@ -54,7 +54,7 @@ export default async function BillingPage() {
     return (
       <div className="p-8">
         <h1 className="text-3xl font-bold mb-2">Billing</h1>
-        <p className="text-slate-400">Unable to load billing data. Please sign in or try again.</p>
+        <p className="text-ink-400">Unable to load billing data. Please sign in or try again.</p>
       </div>
     );
   }
@@ -66,26 +66,26 @@ export default async function BillingPage() {
     <div className="p-8 space-y-8 max-w-5xl">
       <div className="flex items-baseline justify-between">
         <h1 className="text-3xl font-bold">Billing</h1>
-        <div className="text-xs text-slate-400 space-x-3">
-          <Link href="/billing/portal" className="underline hover:text-slate-200">
+        <div className="text-xs text-ink-400 space-x-3">
+          <Link href="/billing/portal" className="underline hover:text-ink-200">
             Customer portal
           </Link>
-          <Link href="/billing/dunning" className="underline hover:text-slate-200">
+          <Link href="/billing/dunning" className="underline hover:text-ink-200">
             Dunning history
           </Link>
         </div>
       </div>
 
       {/* Balance card */}
-      <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-6">
+      <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6">
         <div className="flex items-baseline">
-          <span className="text-sm text-slate-400">Credit balance</span>
+          <span className="text-sm text-ink-400">Credit balance</span>
           {statusPill(credits.balanceCents, isOutOfCredits, thresholdCents)}
         </div>
         <div className="text-5xl font-bold mt-2">
           {dollars(credits.balanceCents)}
         </div>
-        <div className="mt-1 text-xs text-slate-500">
+        <div className="mt-1 text-xs text-ink-500">
           Low-balance alert at {dollars(thresholdCents)}.
         </div>
         <div className="mt-6">
@@ -96,23 +96,23 @@ export default async function BillingPage() {
       {/* Transactions */}
       <section>
         <h2 className="text-xl font-semibold mb-3">Recent transactions</h2>
-        <div className="rounded-xl border border-slate-700 bg-slate-900/60 overflow-hidden">
+        <div className="rounded-xl border border-ink-700 bg-ink-900/60 overflow-hidden">
           {!transactions || transactions.transactions.length === 0 ? (
-            <p className="p-6 text-slate-400 text-sm">No transactions yet.</p>
+            <p className="p-6 text-ink-400 text-sm">No transactions yet.</p>
           ) : (
             <table className="w-full text-sm">
-              <thead className="bg-slate-800/60">
+              <thead className="bg-ink-900/60">
                 <tr>
-                  <th className="text-left p-3 font-medium text-slate-300">Date</th>
-                  <th className="text-left p-3 font-medium text-slate-300">Type</th>
-                  <th className="text-right p-3 font-medium text-slate-300">Amount</th>
-                  <th className="text-right p-3 font-medium text-slate-300">Balance after</th>
+                  <th className="text-left p-3 font-medium text-ink-300">Date</th>
+                  <th className="text-left p-3 font-medium text-ink-300">Type</th>
+                  <th className="text-right p-3 font-medium text-ink-300">Amount</th>
+                  <th className="text-right p-3 font-medium text-ink-300">Balance after</th>
                 </tr>
               </thead>
               <tbody>
                 {transactions.transactions.map((tx) => (
-                  <tr key={tx.id} className="border-t border-slate-800">
-                    <td className="p-3 text-slate-400">
+                  <tr key={tx.id} className="border-t border-ink-200">
+                    <td className="p-3 text-ink-400">
                       {new Date(tx.createdAt).toLocaleString()}
                     </td>
                     <td className="p-3">{tx.display}</td>
@@ -123,7 +123,7 @@ export default async function BillingPage() {
                     >
                       {dollars(tx.amountCents)}
                     </td>
-                    <td className="p-3 text-right font-mono text-slate-300">
+                    <td className="p-3 text-right font-mono text-ink-300">
                       {dollars(tx.balanceAfterCents)}
                     </td>
                   </tr>
@@ -133,15 +133,15 @@ export default async function BillingPage() {
           )}
         </div>
         {transactions?.nextCursor && (
-          <p className="text-xs text-slate-500 mt-2">
+          <p className="text-xs text-ink-500 mt-2">
             Showing latest 50 transactions. Older entries are available via
             the customer portal.
           </p>
         )}
       </section>
 
-      <p className="text-xs text-slate-500">
-        <Link href="/privacy" className="underline hover:text-slate-300">
+      <p className="text-xs text-ink-500">
+        <Link href="/privacy" className="underline hover:text-ink-300">
           View our Privacy Policy
         </Link>{" "}
         to understand how payment data is handled.

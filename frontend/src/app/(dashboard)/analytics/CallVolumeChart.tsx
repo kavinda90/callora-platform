@@ -15,7 +15,7 @@ type DataPoint = { date: string; count: number };
 export function CallVolumeChart({ data }: { data: DataPoint[] }) {
   if (!data || data.length === 0) {
     return (
-      <div className="flex items-center justify-center h-48 text-sm text-gray-400">
+      <div className="flex items-center justify-center h-48 text-sm text-ink-400">
         No call data in the last 30 days.
       </div>
     );

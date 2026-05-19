@@ -16,16 +16,16 @@ function formatDuration(seconds: number) {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  COMPLETED: "bg-green-50 text-green-700",
-  RUNNING: "bg-blue-50 text-blue-700",
-  DRAFT: "bg-gray-100 text-gray-600",
+  COMPLETED: "bg-emerald-50 text-emerald-700",
+  RUNNING: "bg-red-50 text-red-500",
+  DRAFT: "bg-ink-100 text-ink-700",
   FAILED: "bg-red-50 text-red-700",
 };
 
 export function CampaignTable({ campaigns }: { campaigns: CampaignRow[] }) {
   if (!campaigns || campaigns.length === 0) {
     return (
-      <div className="flex items-center justify-center py-10 text-sm text-gray-400">
+      <div className="flex items-center justify-center py-10 text-sm text-ink-400">
         No campaigns yet.
       </div>
     );
@@ -33,14 +33,14 @@ export function CampaignTable({ campaigns }: { campaigns: CampaignRow[] }) {
 
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-gray-100">
+      <table className="min-w-full divide-y divide-ink-100">
         <thead>
-          <tr className="bg-gray-50">
+          <tr className="bg-ink-50">
             {["Campaign", "Status", "Calls", "Qualified", "Conversion", "Avg Duration", "Total Cost"].map(
               (h) => (
                 <th
                   key={h}
-                  className="px-4 py-2.5 text-left text-xs font-medium text-gray-500 uppercase tracking-wide"
+                  className="px-4 py-2.5 text-left text-xs font-medium text-ink-500 uppercase tracking-wide"
                 >
                   {h}
                 </th>
@@ -48,30 +48,30 @@ export function CampaignTable({ campaigns }: { campaigns: CampaignRow[] }) {
             )}
           </tr>
         </thead>
-        <tbody className="divide-y divide-gray-100 bg-white">
+        <tbody className="divide-y divide-ink-100 bg-white">
           {campaigns.map((c) => (
-            <tr key={c.id} className="hover:bg-gray-50 transition-colors">
-              <td className="px-4 py-3 text-sm font-medium text-gray-900 max-w-[160px] truncate">
+            <tr key={c.id} className="hover:bg-ink-50 transition-colors">
+              <td className="px-4 py-3 text-sm font-medium text-ink-900 max-w-[160px] truncate">
                 {c.name}
               </td>
               <td className="px-4 py-3">
                 <span
                   className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
-                    STATUS_STYLES[c.status] ?? "bg-gray-100 text-gray-600"
+                    STATUS_STYLES[c.status] ?? "bg-ink-100 text-ink-700"
                   }`}
                 >
                   {c.status}
                 </span>
               </td>
-              <td className="px-4 py-3 text-sm text-gray-700">{c.totalCalls}</td>
-              <td className="px-4 py-3 text-sm text-gray-700">
+              <td className="px-4 py-3 text-sm text-ink-700">{c.totalCalls}</td>
+              <td className="px-4 py-3 text-sm text-ink-700">
                 {c.qualifiedLeads} / {c.totalLeads}
               </td>
-              <td className="px-4 py-3 text-sm text-gray-700">{c.conversionRate}%</td>
-              <td className="px-4 py-3 text-sm text-gray-700">
+              <td className="px-4 py-3 text-sm text-ink-700">{c.conversionRate}%</td>
+              <td className="px-4 py-3 text-sm text-ink-700">
                 {formatDuration(c.avgDuration)}
               </td>
-              <td className="px-4 py-3 text-sm font-medium text-gray-900">
+              <td className="px-4 py-3 text-sm font-medium text-ink-900">
                 ${c.totalCost.toFixed(4)}
               </td>
             </tr>

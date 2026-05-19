@@ -73,7 +73,7 @@ export default async function UnitEconomicsPage() {
             <tbody>
               {totals.slice(0, 30).map((r: any) => (
                 <tr key={r.organizationId} className="border-t border-ink-200">
-                  <td className="px-3 py-2"><Link href={`/admin/tenants/${r.organizationId}`} className="text-indigo-600 hover:underline">{r.orgName}</Link></td>
+                  <td className="px-3 py-2"><Link href={`/admin/tenants/${r.organizationId}`} className="text-red-500 hover:underline">{r.orgName}</Link></td>
                   <td className="px-3 py-2">{r.orgStatus}</td>
                   <td className="px-3 py-2 text-right">{r.callsTotal}</td>
                   <td className="px-3 py-2 text-right">{r.qualifiedTotal}</td>

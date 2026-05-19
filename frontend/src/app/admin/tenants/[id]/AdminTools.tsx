@@ -107,7 +107,7 @@ export default function AdminTools({ orgId }: { orgId: string }) {
           />
           <button
             disabled={creditBusy}
-            className="bg-brand-500 hover:bg-brand-400 text-white font-semibold px-3 py-2 rounded text-sm disabled:opacity-50"
+            className="bg-red-500 hover:bg-red-600 text-white font-semibold px-3 py-2 rounded text-sm disabled:opacity-50"
           >
             {creditBusy ? "Crediting…" : "Apply Credit"}
           </button>

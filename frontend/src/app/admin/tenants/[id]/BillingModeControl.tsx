@@ -179,7 +179,7 @@ export default function BillingModeControl({ orgId, currentBillingMode }: Props)
         <button
           type="submit"
           disabled={busy || !reason}
-          className="px-3 py-1.5 rounded-md bg-brand-500 hover:bg-brand-400 text-white text-sm font-semibold disabled:opacity-50"
+          className="px-3 py-1.5 rounded-md bg-red-500 hover:bg-red-600 text-white text-sm font-semibold disabled:opacity-50"
         >
           {busy ? "Applying..." : "Apply billing mode"}
         </button>

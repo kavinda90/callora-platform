@@ -80,7 +80,7 @@ export default async function AuditPage({ searchParams }: Props) {
             className="bg-white border border-ink-200 rounded px-2 py-1 text-sm w-56"
           />
         </label>
-        <button className="bg-brand-600 hover:bg-brand-500 px-3 py-1 rounded text-sm font-medium">
+        <button className="bg-red-500 hover:bg-red-600 px-3 py-1 rounded text-sm font-medium">
           Filter
         </button>
         {(params.organizationId || params.actorType || params.action) && (
@@ -123,7 +123,7 @@ export default async function AuditPage({ searchParams }: Props) {
                 <td className="p-3 text-ink-500 text-xs">{row.target ?? "—"}</td>
                 <td className="p-3 text-xs">
                   {row.organizationId ? (
-                    <Link href={`/tenants/${row.organizationId}`} className="text-brand-600">
+                    <Link href={`/tenants/${row.organizationId}`} className="text-red-500">
                       {row.organizationId.slice(0, 8)}…
                     </Link>
                   ) : (

@@ -16,7 +16,7 @@ const DEFAULT_COLOR = "#94a3b8";
 export function OutcomeDonut({ data }: { data: DataPoint[] }) {
   if (!data || data.length === 0) {
     return (
-      <div className="flex items-center justify-center h-48 text-sm text-gray-400">
+      <div className="flex items-center justify-center h-48 text-sm text-ink-400">
         No call outcome data yet.
       </div>
     );

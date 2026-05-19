@@ -64,7 +64,7 @@ export default async function TenantsPage() {
                 <td className="px-4 py-3.5">
                   <Link
                     href={`/admin/tenants/${o.id}`}
-                    className="font-medium text-ink-900 hover:text-brand-600 transition-colors"
+                    className="font-medium text-ink-900 hover:text-red-600 transition-colors"
                   >
                     {o.name}
                   </Link>

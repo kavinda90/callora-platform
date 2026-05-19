@@ -28,14 +28,14 @@ export default function DlqActions({
       <button
         onClick={() => call("retry")}
         disabled={busy}
-        className="text-xs px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50"
+        className="text-xs px-2 py-1 rounded bg-red-500 hover:bg-red-600 disabled:opacity-50"
       >
         Retry
       </button>
       <button
         onClick={() => call("discard")}
         disabled={busy}
-        className="text-xs px-2 py-1 rounded bg-brand-600 hover:bg-brand-500 disabled:opacity-50"
+        className="text-xs px-2 py-1 rounded bg-red-500 hover:bg-red-600 disabled:opacity-50"
       >
         Discard
       </button>

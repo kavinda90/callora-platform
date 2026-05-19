@@ -23,7 +23,7 @@ export default function GenerateButton() {
   return (
     <div className="flex items-center gap-2">
       {msg && <span className="text-xs text-zinc-500">{msg}</span>}
-      <button onClick={onClick} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+      <button onClick={onClick} disabled={pending} className="text-sm px-3 py-1.5 rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-50">
         {pending ? "Generating…" : "Generate now (org-wide)"}
       </button>
     </div>

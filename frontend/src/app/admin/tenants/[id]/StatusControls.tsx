@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { platformPatch } from "../../actions/platformProxy";
+import { Button } from "@/components/ui/button";
 
 const STATUSES = ["TRIAL", "ACTIVE", "PAST_DUE", "SUSPENDED", "CANCELED"];
 
@@ -43,13 +44,12 @@ export default function StatusControls({
             <option key={s}>{s}</option>
           ))}
         </select>
-        <button
+        <Button
           disabled={busy}
           onClick={() => save(`/organizations/${orgId}/status`, { status })}
-          className="bg-brand-500 text-white px-3 py-2 rounded font-semibold"
         >
           Apply Status
-        </button>
+        </Button>
       </div>
       <div className="flex gap-2 items-center">
         <label className="text-sm text-ink-500 w-20">Plan</label>
@@ -65,13 +65,12 @@ export default function StatusControls({
             </option>
           ))}
         </select>
-        <button
+        <Button
           disabled={busy || !planId}
           onClick={() => save(`/organizations/${orgId}/plan`, { planId })}
-          className="bg-brand-500 text-white px-3 py-2 rounded font-semibold"
         >
           Apply Plan
-        </button>
+        </Button>
       </div>
     </div>
   );

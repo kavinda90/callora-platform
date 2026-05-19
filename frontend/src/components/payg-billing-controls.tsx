@@ -89,7 +89,7 @@ export default function PaygBillingControls({ credits }: Props) {
           type="button"
           onClick={() => setShowTopUpConfirm(true)}
           disabled={pending || !credits.hasPaymentMethod}
-          className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold px-4 py-2 rounded disabled:opacity-50"
+          className="bg-red-500 hover:bg-red-600 text-white font-semibold px-4 py-2 rounded disabled:opacity-50"
           title={
             credits.hasPaymentMethod
               ? "Add $25 to your credit balance"
@@ -101,7 +101,7 @@ export default function PaygBillingControls({ credits }: Props) {
         <button
           type="button"
           onClick={() => setShowSettings((s) => !s)}
-          className="border border-slate-600 hover:border-slate-400 text-slate-200 px-4 py-2 rounded text-sm"
+          className="border border-ink-200 hover:border-ink-400 text-ink-200 px-4 py-2 rounded text-sm"
         >
           {autoRechargeLabel}
         </button>
@@ -117,9 +117,9 @@ export default function PaygBillingControls({ credits }: Props) {
       )}
 
       {showSettings && (
-        <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 space-y-3 max-w-xl">
+        <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-4 space-y-3 max-w-xl">
           <h3 className="text-lg font-semibold">Auto-recharge settings</h3>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-ink-400">
             When your balance drops below the threshold, we&apos;ll
             automatically charge your card for the top-up amount.
           </p>
@@ -132,7 +132,7 @@ export default function PaygBillingControls({ credits }: Props) {
             Enable auto-recharge
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-400 block">
               Threshold ($)
               <input
                 type="number"
@@ -141,10 +141,10 @@ export default function PaygBillingControls({ credits }: Props) {
                 value={thresholdDollars}
                 onChange={(e) => setThresholdDollars(e.target.value)}
                 disabled={!enabled}
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm disabled:opacity-50"
+                className="block w-full mt-1 bg-ink-900 border border-ink-700 rounded p-2 text-sm disabled:opacity-50"
               />
             </label>
-            <label className="text-xs text-slate-400 block">
+            <label className="text-xs text-ink-400 block">
               Top-up amount ($)
               <input
                 type="number"
@@ -154,7 +154,7 @@ export default function PaygBillingControls({ credits }: Props) {
                 value={amountDollars}
                 onChange={(e) => setAmountDollars(e.target.value)}
                 disabled={!enabled}
-                className="block w-full mt-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm disabled:opacity-50"
+                className="block w-full mt-1 bg-ink-900 border border-ink-700 rounded p-2 text-sm disabled:opacity-50"
               />
             </label>
           </div>

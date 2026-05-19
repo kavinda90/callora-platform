@@ -50,7 +50,7 @@ export default async function AnomaliesPage() {
                     {row.organizationId ? (
                       <Link
                         href={`/tenants/${row.organizationId}`}
-                        className="text-brand-600"
+                        className="text-red-500"
                       >
                         {row.organization?.name ?? row.organizationId.slice(0, 8) + "…"}
                       </Link>
@@ -82,7 +82,7 @@ export default async function AnomaliesPage() {
                         <input type="hidden" name="orgId" value={row.organizationId} />
                         <button
                           type="submit"
-                          className="bg-brand-500 hover:bg-brand-400 text-white px-3 py-1 rounded text-xs font-semibold"
+                          className="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded text-xs font-semibold"
                         >
                           Unsuspend
                         </button>

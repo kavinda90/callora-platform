@@ -39,7 +39,7 @@ export function CostBreakdownChart({ breakdown }: { breakdown: Breakdown }) {
 
   if (!hasData) {
     return (
-      <div className="flex items-center justify-center h-48 text-sm text-gray-400">
+      <div className="flex items-center justify-center h-48 text-sm text-ink-400">
         No cost breakdown data yet.
       </div>
     );

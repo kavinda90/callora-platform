@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { scheduleFollowUp } from "@/app/actions/campaign";
+import { Button } from "@/components/ui/button";
 
 interface Lead {
   id: string;
@@ -87,14 +88,14 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
       {/* Modal */}
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
+        <div className="flex items-center justify-between px-6 py-5 border-b border-ink-100">
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Schedule Follow-Up</h2>
-            <p className="text-xs text-gray-500 mt-0.5">Manually schedule a retry or callback for any lead.</p>
+            <h2 className="text-base font-semibold text-ink-900">Schedule Follow-Up</h2>
+            <p className="text-xs text-ink-500 mt-0.5">Manually schedule a retry or callback for any lead.</p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-ink-100 transition-colors"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -105,7 +106,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
           {/* Lead selector */}
           <div>
-            <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">
+            <label className="block text-xs font-semibold text-ink-700 uppercase tracking-wide mb-1.5">
               Lead
             </label>
             <input
@@ -114,23 +115,23 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
               placeholder="Search by name, phone, or campaign…"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setLeadId(""); }}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent mb-2"
+              className="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent mb-2"
             />
 
             {/* Selected lead display */}
             {selectedLead && (
-              <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 mb-2">
+              <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 mb-2">
                 <div>
-                  <span className="text-sm font-medium text-blue-900">{selectedLead.businessName}</span>
-                  <span className="text-xs text-blue-500 ml-2">{selectedLead.phone}</span>
+                  <span className="text-sm font-medium text-red-700">{selectedLead.businessName}</span>
+                  <span className="text-xs text-red-500 ml-2">{selectedLead.phone}</span>
                   {selectedLead.campaign && (
-                    <span className="text-xs text-blue-400 ml-2">— {selectedLead.campaign.name}</span>
+                    <span className="text-xs text-red-400 ml-2">— {selectedLead.campaign.name}</span>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={() => { setLeadId(""); setSearch(""); }}
-                  className="text-blue-400 hover:text-blue-600 text-xs"
+                  className="text-red-400 hover:text-red-600 text-xs"
                 >
                   Change
                 </button>
@@ -139,27 +140,27 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
 
             {/* Dropdown list — shown while searching and no lead selected */}
             {!selectedLead && search.length > 0 && (
-              <div className="max-h-44 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-sm divide-y divide-gray-100">
+              <div className="max-h-44 overflow-y-auto rounded-lg border border-ink-200 bg-white shadow-sm divide-y divide-ink-100">
                 {filteredLeads.length === 0 ? (
-                  <p className="px-3 py-3 text-sm text-gray-400">No leads found.</p>
+                  <p className="px-3 py-3 text-sm text-ink-400">No leads found.</p>
                 ) : (
                   filteredLeads.slice(0, 20).map((lead) => (
                     <button
                       key={lead.id}
                       type="button"
                       onClick={() => { setLeadId(lead.id); setSearch(""); }}
-                      className="w-full text-left px-3 py-2.5 hover:bg-gray-50 transition-colors"
+                      className="w-full text-left px-3 py-2.5 hover:bg-ink-50 transition-colors"
                     >
-                      <span className="text-sm font-medium text-gray-900">{lead.businessName}</span>
-                      <span className="text-xs text-gray-400 ml-2">{lead.phone}</span>
+                      <span className="text-sm font-medium text-ink-900">{lead.businessName}</span>
+                      <span className="text-xs text-ink-400 ml-2">{lead.phone}</span>
                       {lead.campaign && (
-                        <span className="text-xs text-gray-400 ml-2">— {lead.campaign.name}</span>
+                        <span className="text-xs text-ink-400 ml-2">— {lead.campaign.name}</span>
                       )}
                       <span className={`ml-2 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                        lead.status === "QUALIFIED" ? "bg-green-50 text-green-700" :
+                        lead.status === "QUALIFIED" ? "bg-emerald-50 text-emerald-700" :
                         lead.status === "PENDING_FOLLOWUP" ? "bg-violet-50 text-violet-700" :
                         lead.status === "PENDING_RETRY" ? "bg-amber-50 text-amber-700" :
-                        "bg-gray-100 text-gray-500"
+                        "bg-ink-100 text-ink-500"
                       }`}>
                         {lead.status}
                       </span>
@@ -172,7 +173,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
 
           {/* Type selector */}
           <div>
-            <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-2">
+            <label className="block text-xs font-semibold text-ink-700 uppercase tracking-wide mb-2">
               Follow-Up Type
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -182,15 +183,15 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                 className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors ${
                   type === "PENDING_RETRY"
                     ? "border-amber-400 bg-amber-50 ring-1 ring-amber-400"
-                    : "border-gray-200 hover:bg-gray-50"
+                    : "border-ink-200 hover:bg-ink-50"
                 }`}
               >
                 <div className={`mt-0.5 w-3.5 h-3.5 rounded-full border-2 flex-shrink-0 ${
-                  type === "PENDING_RETRY" ? "border-amber-500 bg-amber-500" : "border-gray-300"
+                  type === "PENDING_RETRY" ? "border-amber-500 bg-amber-500" : "border-ink-200"
                 }`} />
                 <div>
-                  <p className="text-sm font-medium text-gray-900">Retry Call</p>
-                  <p className="text-xs text-gray-400 mt-0.5">No answer / voicemail</p>
+                  <p className="text-sm font-medium text-ink-900">Retry Call</p>
+                  <p className="text-xs text-ink-400 mt-0.5">No answer / voicemail</p>
                 </div>
               </button>
 
@@ -200,15 +201,15 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                 className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors ${
                   type === "PENDING_FOLLOWUP"
                     ? "border-violet-400 bg-violet-50 ring-1 ring-violet-400"
-                    : "border-gray-200 hover:bg-gray-50"
+                    : "border-ink-200 hover:bg-ink-50"
                 }`}
               >
                 <div className={`mt-0.5 w-3.5 h-3.5 rounded-full border-2 flex-shrink-0 ${
-                  type === "PENDING_FOLLOWUP" ? "border-violet-500 bg-violet-500" : "border-gray-300"
+                  type === "PENDING_FOLLOWUP" ? "border-violet-500 bg-violet-500" : "border-ink-200"
                 }`} />
                 <div>
-                  <p className="text-sm font-medium text-gray-900">Callback</p>
-                  <p className="text-xs text-gray-400 mt-0.5">Interested lead</p>
+                  <p className="text-sm font-medium text-ink-900">Callback</p>
+                  <p className="text-xs text-ink-400 mt-0.5">Interested lead</p>
                 </div>
               </button>
             </div>
@@ -216,7 +217,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
 
           {/* Date & time */}
           <div>
-            <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">
+            <label className="block text-xs font-semibold text-ink-700 uppercase tracking-wide mb-1.5">
               Scheduled Date & Time
             </label>
             <input
@@ -224,23 +225,22 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
               value={scheduledAt}
               onChange={(e) => setScheduledAt(e.target.value)}
               required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent"
             />
           </div>
 
           {/* Actions */}
           <div className="flex justify-end gap-2 pt-1">
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-800 transition-colors"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
               disabled={saving || !leadId}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
               {saving ? (
                 <>
@@ -253,7 +253,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
               ) : (
                 "Schedule Follow-Up"
               )}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
