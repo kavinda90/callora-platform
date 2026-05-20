@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { MdContacts, MdSearch } from "react-icons/md";
 import { ContactsBulkList } from "@/components/contacts-bulk-list";
 import { Button } from "@/components/ui/button";
+import { Contact as ContactIcon } from "lucide-react";
 
 type Contact = {
  id: string;
@@ -72,27 +73,32 @@ export default async function ContactsPage({
  {error}
  </div>
  ) : contacts.length === 0 ? (
+ q ? (
  <div className="flex flex-col items-center justify-center py-16 text-center">
  <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-lightPrimary ">
  <MdContacts className="h-7 w-7 text-ink-700 " />
  </div>
  <p className="mb-1 text-base font-bold text-ink-900 ">
- {q ? "No contacts match your search" : "No contacts yet"}
+ No contacts match your search
  </p>
  <p className="mb-5 text-sm text-ink-700">
- {q
- ? "Try a different name or phone number."
- : "Contacts are auto-created when you import leads or run campaigns."}
+ Try a different name or phone number.
  </p>
- {!q ? (
- <Link
- href="/campaigns/new"
- className="text-sm font-bold text-red-500 hover:text-red-600"
- >
- Start a campaign →
- </Link>
- ) : null}
  </div>
+ ) : (
+ <div className="rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
+ <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">
+ <ContactIcon className="h-6 w-6" />
+ </div>
+ <h2 className="font-sans text-lg font-semibold text-ink-900">No contacts yet</h2>
+ <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
+ Qualified leads automatically become contacts. Run a campaign and qualified prospects will appear here.
+ </p>
+ <Button asChild className="mt-5">
+ <Link href="/campaigns/new">Run a campaign</Link>
+ </Button>
+ </div>
+ )
  ) : (
  <ContactsBulkList contacts={contacts} />
  )}

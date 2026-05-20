@@ -2,6 +2,7 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { fetchWithAuth } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Megaphone } from "lucide-react";
 
 const STATUS_STYLES: Record<string, string> = {
  COMPLETED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200",
@@ -44,7 +45,21 @@ export default async function CampaignsPage() {
  </Button>
  </div>
 
- {/* Table */}
+ {/* Empty state */}
+ {!campaigns || campaigns.length === 0 ? (
+ <div className="rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
+ <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">
+ <Megaphone className="h-6 w-6" />
+ </div>
+ <h2 className="font-sans text-lg font-semibold text-ink-900">No campaigns yet</h2>
+ <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
+ Launch your first AI calling campaign in under 2 minutes.
+ </p>
+ <Button asChild className="mt-5">
+ <Link href="/campaigns/new">Create your first campaign</Link>
+ </Button>
+ </div>
+ ) : (
  <div className="bg-white border border-ink-200 rounded-xl overflow-hidden">
  <table className="min-w-full divide-y divide-ink-100">
  <thead>
@@ -58,22 +73,7 @@ export default async function CampaignsPage() {
  </tr>
  </thead>
  <tbody className="divide-y divide-ink-100">
- {!campaigns || campaigns.length === 0 ? (
- <tr>
- <td colSpan={6} className="px-6 py-16 text-center">
- <div className="flex flex-col items-center gap-2">
- <div className="w-10 h-10 rounded-full bg-ink-100 flex items-center justify-center">
- <svg className="w-5 h-5 text-ink-400 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
- <path strokeLinecap="round" strokeLinejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z" />
- </svg>
- </div>
- <p className="text-sm font-medium text-ink-500 ">No campaigns yet</p>
- <p className="text-xs text-ink-400 ">Create your first campaign to get started.</p>
- </div>
- </td>
- </tr>
- ) : (
- campaigns.map((campaign) => (
+ {campaigns.map((campaign) => (
  <tr key={campaign.id} className="hover:bg-ink-50 transition-colors">
  <td className="px-6 py-4">
  <span className="text-sm font-medium text-ink-900 ">{campaign.name}</span>
@@ -109,11 +109,11 @@ export default async function CampaignsPage() {
  </Link>
  </td>
  </tr>
- ))
- )}
+ ))}
  </tbody>
  </table>
  </div>
+ )}
  </div>
  );
 }

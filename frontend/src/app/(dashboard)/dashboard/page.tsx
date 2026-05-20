@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Sparkles } from "lucide-react";
 
 // Inlined replacement for the deprecated horizon-ui Widget. Same visual
 // contract — circular icon chip + title + big number — restyled to use
@@ -80,9 +82,28 @@ export default async function DashboardPage() {
 
  if (!stats) return null;
 
+ const isBrandNew =
+ (stats.campaignCount || 0) === 0 && (stats.leadCount || 0) === 0;
+
  return (
  <div>
  <OnboardingChecklist />
+ {isBrandNew ? (
+ <div className="mt-3 rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
+ <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">
+ <Sparkles className="h-6 w-6" />
+ </div>
+ <h2 className="font-sans text-lg font-semibold text-ink-900">
+ Let&apos;s get your first calls out
+ </h2>
+ <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
+ Create a campaign and the AI will start qualifying leads for you.
+ </p>
+ <Button asChild className="mt-5">
+ <Link href="/campaigns/new">Start your first campaign</Link>
+ </Button>
+ </div>
+ ) : null}
  <div className="mt-3 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
  <Widget
  icon={<MdCampaign className="h-7 w-7" />}

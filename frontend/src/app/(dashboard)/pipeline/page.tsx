@@ -1,6 +1,9 @@
+import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
 import { DealBoard } from "@/components/deal-board";
 import { DealsBulkList } from "@/components/deals-bulk-list";
+import { Button } from "@/components/ui/button";
+import { GitBranch } from "lucide-react";
 
 const STAGES = ["PROSPECT", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST"] as const;
 
@@ -40,6 +43,21 @@ export default async function PipelinePage() {
  <DealBoard mode="create-button" />
  </div>
 
+ {deals.length === 0 ? (
+ <div className="rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
+ <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">
+ <GitBranch className="h-6 w-6" />
+ </div>
+ <h2 className="font-sans text-lg font-semibold text-ink-900">Your pipeline is empty</h2>
+ <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
+ Deals are created automatically from qualified contacts. They&apos;ll appear here in the right stage.
+ </p>
+ <Button asChild className="mt-5">
+ <Link href="/contacts">View contacts</Link>
+ </Button>
+ </div>
+ ) : (
+ <>
  {/* Kanban columns */}
  <div className="flex gap-4 overflow-x-auto pb-4">
  {STAGES.map((stage) => (
@@ -48,12 +66,12 @@ export default async function PipelinePage() {
  </div>
 
  {/* Bulk list (Phase 2 Agent 7) — table view with multi-select. */}
- {deals.length > 0 ? (
  <div className="space-y-2">
  <h2 className="text-sm font-semibold text-ink-700 ">All deals (bulk)</h2>
  <DealsBulkList deals={deals} />
  </div>
- ) : null}
+ </>
+ )}
  </div>
  );
 }

@@ -2,6 +2,8 @@ import { fetchWithAuth } from "@/lib/api";
 import { format } from "date-fns";
 import Link from "next/link";
 import { TaskActions } from "@/components/task-actions";
+import { Button } from "@/components/ui/button";
+import { ListChecks } from "lucide-react";
 
 export default async function TasksPage() {
  let tasks: any[] = [];
@@ -30,6 +32,26 @@ export default async function TasksPage() {
  <TaskActions mode="create" />
  </div>
 
+ {tasks.length === 0 ? (
+ <div className="rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
+ <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">
+ <ListChecks className="h-6 w-6" />
+ </div>
+ <h2 className="font-sans text-lg font-semibold text-ink-900">No tasks yet</h2>
+ <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
+ Tasks are created by follow-up automations and from the contact detail page.
+ </p>
+ <Button asChild className="mt-5">
+ <Link href="/follow-ups">Configure follow-ups</Link>
+ </Button>
+ <p className="mt-3 text-xs text-ink-400">
+ <Link href="/contacts" className="text-red-500 hover:underline">
+ View contacts
+ </Link>
+ </p>
+ </div>
+ ) : (
+ <>
  {/* Open tasks */}
  <div className="bg-white border border-ink-200 rounded-xl overflow-hidden">
  <div className="px-6 py-3 bg-ink-50 border-b border-ink-100 ">
@@ -60,6 +82,8 @@ export default async function TasksPage() {
  ))}
  </div>
  </div>
+ )}
+ </>
  )}
  </div>
  );
