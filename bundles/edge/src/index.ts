@@ -128,6 +128,73 @@ app.get("/health", (_req, res) =>
   res.json({ status: "ok", service: SERVICE, ts: new Date().toISOString() })
 );
 
+// ---- Public status aggregator -------------------------------------------
+// GET /api/status — public, unauthenticated. Fans out /health to core + io
+// (and self), aggregates results into one report. 5s in-memory cache.
+type StatusEntry = {
+  service: string;
+  status: "ok" | "degraded" | "down";
+  latencyMs: number | null;
+  error?: string;
+  detail?: Record<string, unknown>;
+};
+
+let _statusCache: { at: number; report: unknown } | null = null;
+const STATUS_TTL_MS = 5_000;
+
+async function probeHealth(label: string, url: string): Promise<StatusEntry> {
+  const started = Date.now();
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    const ms = Date.now() - started;
+    if (!res.ok) {
+      return { service: label, status: "down", latencyMs: ms, error: `HTTP ${res.status}` };
+    }
+    let detail: Record<string, unknown> | undefined;
+    try {
+      detail = (await res.json()) as Record<string, unknown>;
+    } catch {
+      /* ignore non-JSON */
+    }
+    const status: StatusEntry["status"] = ms > 1500 ? "degraded" : "ok";
+    return { service: label, status, latencyMs: ms, detail };
+  } catch (err) {
+    return {
+      service: label,
+      status: "down",
+      latencyMs: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+app.get("/api/status", async (_req, res) => {
+  const now = Date.now();
+  if (_statusCache && now - _statusCache.at < STATUS_TTL_MS) {
+    return res.json(_statusCache.report);
+  }
+  const services = await Promise.all([
+    probeHealth("edge", `http://localhost:${PORT}/health`),
+    probeHealth("core", `${CORE_URL}/health`),
+    probeHealth("io", `${IO_URL}/health`),
+  ]);
+  const worst = services.reduce<"ok" | "degraded" | "down">((acc, s) => {
+    if (s.status === "down") return "down";
+    if (s.status === "degraded" && acc === "ok") return "degraded";
+    return acc;
+  }, "ok");
+  const report = {
+    status: worst,
+    generatedAt: new Date().toISOString(),
+    services,
+  };
+  _statusCache = { at: now, report };
+  res.json(report);
+});
+
 // ---- Stripe webhook proxy (RAW body, BEFORE any json parser) ------------
 const stripeWebhookProxy: Options = {
   target: IO_URL,

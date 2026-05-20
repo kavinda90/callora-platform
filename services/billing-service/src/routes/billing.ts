@@ -7,6 +7,7 @@ import {
   createPortalSession,
   verifyWebhook,
   ensureMeteredItems,
+  ensureStripe,
   clearMeterItemCacheForOrg,
 } from "../services/stripe.js";
 
@@ -113,6 +114,208 @@ router.post(
       `${frontend}/billing`
     );
     res.json({ url: session.url });
+  }
+);
+
+// ===========================================================================
+// Credits — pay-as-you-go top-up flow used by the onboarding wizard.
+//
+// Flow (frontend → these endpoints):
+//   1. GET  /credits                  → { hasPaymentMethod, balanceCents }
+//   2. POST /credits/setup-intent     → { clientSecret } (Stripe SetupIntent
+//                                       on a find-or-create Customer)
+//   3. <Stripe Elements collects card client-side and confirms the
+//       SetupIntent, returning a paymentMethodId>
+//   4. POST /credits/payment-method   { paymentMethodId } → attach + set
+//                                       default + persist on TenantProvisioning
+//   5. POST /credits/topup            { amountCents }     → PaymentIntent
+//                                       off_session, increment CreditLedger
+//                                       balance on success
+// ===========================================================================
+
+async function findOrCreateStripeCustomer(
+  organizationId: string,
+  email: string
+): Promise<string> {
+  const provisioning = await prisma.tenantProvisioning.findUnique({
+    where: { organizationId },
+  });
+  if (provisioning?.stripeCustomerId) return provisioning.stripeCustomerId;
+
+  const stripe = await ensureStripe();
+  const customer = await stripe.customers.create({
+    email,
+    metadata: { organizationId },
+  });
+
+  await prisma.tenantProvisioning.upsert({
+    where: { organizationId },
+    create: {
+      organizationId,
+      stripeCustomerId: customer.id,
+    },
+    update: { stripeCustomerId: customer.id },
+  });
+
+  return customer.id;
+}
+
+router.get(
+  "/credits",
+  jsonParser,
+  authenticate,
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+
+    const [provisioning, ledger] = await Promise.all([
+      prisma.tenantProvisioning.findUnique({ where: { organizationId } }),
+      prisma.creditLedger.findUnique({ where: { organizationId } }),
+    ]);
+
+    res.json({
+      hasPaymentMethod: Boolean(provisioning?.defaultPaymentMethodId),
+      balanceCents: ledger?.balanceCents ?? 0,
+    });
+  }
+);
+
+router.post(
+  "/credits/setup-intent",
+  jsonParser,
+  authenticate,
+  requireRole("ADMIN"),
+  async (req: Request, res: Response) => {
+    const { organizationId, email } = (req as AuthRequest).user!;
+
+    try {
+      const stripe = await ensureStripe();
+      const customerId = await findOrCreateStripeCustomer(organizationId, email);
+      const setupIntent = await stripe.setupIntents.create({
+        customer: customerId,
+        payment_method_types: ["card"],
+        usage: "off_session",
+        metadata: { organizationId },
+      });
+
+      res.json({ clientSecret: setupIntent.client_secret });
+    } catch (err: any) {
+      console.error("[billing] setup-intent failed:", err);
+      res.status(500).json({ error: err.message || "Stripe error" });
+    }
+  }
+);
+
+router.post(
+  "/credits/payment-method",
+  jsonParser,
+  authenticate,
+  requireRole("ADMIN"),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    const paymentMethodId = String(req.body?.paymentMethodId ?? "");
+    if (!paymentMethodId) {
+      return res.status(400).json({ error: "paymentMethodId is required" });
+    }
+
+    try {
+      const stripe = await ensureStripe();
+      const provisioning = await prisma.tenantProvisioning.findUnique({
+        where: { organizationId },
+      });
+      if (!provisioning?.stripeCustomerId) {
+        return res.status(400).json({
+          error: "Run /credits/setup-intent first to bootstrap a Stripe customer",
+        });
+      }
+
+      await stripe.paymentMethods.attach(paymentMethodId, {
+        customer: provisioning.stripeCustomerId,
+      });
+      await stripe.customers.update(provisioning.stripeCustomerId, {
+        invoice_settings: { default_payment_method: paymentMethodId },
+      });
+
+      await prisma.tenantProvisioning.update({
+        where: { organizationId },
+        data: { defaultPaymentMethodId: paymentMethodId },
+      });
+
+      res.json({ ok: true });
+    } catch (err: any) {
+      console.error("[billing] payment-method attach failed:", err);
+      res.status(500).json({ error: err.message || "Stripe error" });
+    }
+  }
+);
+
+const topupSchema = z.object({
+  amountCents: z.number().int().min(100).max(100_000),
+});
+
+router.post(
+  "/credits/topup",
+  jsonParser,
+  authenticate,
+  requireRole("ADMIN"),
+  async (req: Request, res: Response) => {
+    const parsed = topupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid amountCents (100–100000)" });
+    }
+    const { amountCents } = parsed.data;
+    const { organizationId } = (req as AuthRequest).user!;
+
+    try {
+      const stripe = await ensureStripe();
+      const provisioning = await prisma.tenantProvisioning.findUnique({
+        where: { organizationId },
+      });
+      if (!provisioning?.stripeCustomerId || !provisioning.defaultPaymentMethodId) {
+        return res.status(400).json({
+          error: "No payment method on file. Run /credits/payment-method first.",
+        });
+      }
+
+      const intent = await stripe.paymentIntents.create({
+        amount: amountCents,
+        currency: "usd",
+        customer: provisioning.stripeCustomerId,
+        payment_method: provisioning.defaultPaymentMethodId,
+        off_session: true,
+        confirm: true,
+        metadata: { organizationId, kind: "credits-topup" },
+      });
+
+      if (intent.status === "succeeded") {
+        await prisma.creditLedger.upsert({
+          where: { organizationId },
+          create: {
+            organizationId,
+            balanceCents: amountCents,
+            lifetimeAddedCents: amountCents,
+          },
+          update: {
+            balanceCents: { increment: amountCents },
+            lifetimeAddedCents: { increment: amountCents },
+          },
+        });
+
+        await writeAudit({
+          actorType: "TENANT",
+          actorId: (req as AuthRequest).user!.userId,
+          organizationId,
+          action: "credits.topup",
+          metadata: { amountCents, paymentIntentId: intent.id },
+        });
+      }
+
+      res.json({ paymentIntentId: intent.id, status: intent.status });
+    } catch (err: any) {
+      console.error("[billing] topup failed:", err);
+      res
+        .status(500)
+        .json({ error: err.message || "Stripe error", code: err.code });
+    }
   }
 );
 
