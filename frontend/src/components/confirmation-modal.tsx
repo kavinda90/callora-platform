@@ -1,81 +1,77 @@
 "use client";
 
-import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 interface ConfirmationModalProps {
- isOpen: boolean;
- onClose: () => void;
- onConfirm: () => void;
- title: string;
- message: string;
- confirmText?: string;
- cancelText?: string;
- isLoading?: boolean;
- danger?: boolean;
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+  isLoading?: boolean;
+  danger?: boolean;
 }
 
 export function ConfirmationModal({
- isOpen,
- onClose,
- onConfirm,
- title,
- message,
- confirmText = "Confirm",
- cancelText = "Cancel",
- isLoading = false,
- danger = false,
+  isOpen,
+  onClose,
+  onConfirm,
+  title,
+  message,
+  confirmText = "Confirm",
+  cancelText = "Cancel",
+  isLoading = false,
+  danger = false,
 }: ConfirmationModalProps) {
- useEffect(() => {
- if (isOpen) document.body.style.overflow = "hidden";
- else document.body.style.overflow = "unset";
- return () => { document.body.style.overflow = "unset"; };
- }, [isOpen]);
+  return (
+    <Sheet
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent side="right" className="sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>{message}</SheetDescription>
+        </SheetHeader>
 
- if (!isOpen) return null;
-
- return (
- <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
- <div
- className="bg-white rounded-xl shadow-lg border border-ink-200 w-full max-w-sm p-6"
- role="dialog"
- aria-modal="true"
- aria-labelledby="modal-title"
- >
- <h3 id="modal-title" className="text-base font-semibold text-ink-900 ">
- {title}
- </h3>
- <p className="mt-2 text-sm text-ink-500 leading-relaxed">
- {message}
- </p>
-
- <div className="flex justify-end gap-2 mt-6">
- <Button
- variant="outline"
- onClick={onClose}
- disabled={isLoading}
- >
- {cancelText}
- </Button>
- <Button
- variant={danger ? "destructive" : "default"}
- onClick={onConfirm}
- disabled={isLoading}
- >
- {isLoading ? (
- <>
- <svg className="animate-spin h-3.5 w-3.5" fill="none" viewBox="0 0 24 24">
- <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
- <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
- </svg>
- Processing...
- </>
- ) : (
- confirmText
- )}
- </Button>
- </div>
- </div>
- </div>
- );
+        <div className="mt-6 flex justify-end gap-2">
+          <Button
+            variant="outline"
+            onClick={onClose}
+            disabled={isLoading}
+          >
+            {cancelText}
+          </Button>
+          <Button
+            variant={danger ? "destructive" : "default"}
+            onClick={onConfirm}
+            disabled={isLoading}
+          >
+            {isLoading ? (
+              <>
+                <svg className="animate-spin h-3.5 w-3.5" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+                Processing...
+              </>
+            ) : (
+              confirmText
+            )}
+          </Button>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
 }

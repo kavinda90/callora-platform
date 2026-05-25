@@ -53,7 +53,7 @@ export function AppTopbar({
   return (
     <header
       className={cn(
-        "sticky top-0 z-30 h-16 border-b border-ink-200 dark:border-white/10",
+        "sticky top-0 z-30 h-16 border-b border-ink-200",
         "topbar-blur"
       )}
     >
@@ -86,7 +86,7 @@ export function AppTopbar({
             <Input
               type="search"
               placeholder="Search leads, campaigns…"
-              className="h-9 bg-white pl-9 dark:bg-card"
+              className="h-9 bg-white pl-9"
             />
           </div>
         </div>
@@ -109,7 +109,7 @@ export function AppTopbar({
                 aria-label="Account menu"
                 className="flex items-center gap-2 rounded-full p-0.5 outline-none ring-offset-background transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
-                <Avatar className="h-8 w-8 ring-1 ring-ink-200 dark:ring-white/10">
+                <Avatar className="h-8 w-8 ring-1 ring-ink-200">
                   <AvatarFallback>{initials}</AvatarFallback>
                 </Avatar>
               </button>

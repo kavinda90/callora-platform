@@ -104,7 +104,7 @@ export default function AppShell({
             {children}
           </div>
         </main>
-        <footer className="border-t border-ink-200 dark:border-white/10">
+        <footer className="border-t border-ink-200">
           <div className="mx-auto flex max-w-[1400px] flex-col items-start justify-between gap-2 px-4 py-4 text-[12px] text-muted-foreground md:flex-row md:items-center md:px-6">
             <span>
               © {new Date().getFullYear()} Callora by{" "}

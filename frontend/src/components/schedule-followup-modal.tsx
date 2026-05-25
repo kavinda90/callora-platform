@@ -5,6 +5,13 @@ import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { scheduleFollowUp } from "@/app/actions/campaign";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 interface Lead {
   id: string;
@@ -78,34 +85,20 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
     }
   }
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+    <Sheet
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent side="right" className="sm:max-w-lg overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>Schedule Follow-Up</SheetTitle>
+          <SheetDescription>Manually schedule a retry or callback for any lead.</SheetDescription>
+        </SheetHeader>
 
-      {/* Modal */}
-      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4 overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-ink-100">
-          <div>
-            <h2 className="text-base font-semibold text-ink-900">Schedule Follow-Up</h2>
-            <p className="text-xs text-ink-500 mt-0.5">Manually schedule a retry or callback for any lead.</p>
-          </div>
-          <Button
-            onClick={onClose}
-            variant="ghost"
-            size="icon"
-            aria-label="Close"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </Button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+        <form onSubmit={handleSubmit} className="mt-5 space-y-5">
           {/* Lead selector */}
           <div>
             <label className="block text-xs font-semibold text-ink-700 uppercase tracking-wide mb-1.5">
@@ -263,7 +256,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </SheetContent>
+    </Sheet>
   );
 }

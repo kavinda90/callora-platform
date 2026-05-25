@@ -26,13 +26,14 @@ interface EmbedSession {
  syncErrors: number;
 }
 
-export default async function GhlEmbedPage({ searchParams }: { searchParams: { locationId?: string; token?: string } }) {
- const h = headers();
+export default async function GhlEmbedPage({ searchParams }: { searchParams: Promise<{ locationId?: string; token?: string }> }) {
+ const h = await headers();
  const ua = h.get("user-agent") ?? "";
+ const sp = await searchParams;
  let session: EmbedSession | null = null;
  let error: string | null = null;
  try {
- session = await resolveEmbedSession({ locationId: searchParams.locationId, token: searchParams.token });
+ session = await resolveEmbedSession({ locationId: sp.locationId, token: sp.token });
  } catch (err) {
  error = (err as Error).message;
  }
