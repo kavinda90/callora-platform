@@ -54,6 +54,13 @@
 		}
 	}
 
+
+
+	# MMWSS Monitor — internal reporting + digest tool.
+	@mmwss path /mmwss /mmwss/*
+	handle @mmwss {
+		reverse_proxy mmwss-web:8080
+	}
 	# Frontend (Next.js) — owns everything else, including /admin.
 	handle {
 		reverse_proxy frontend:3000 {
