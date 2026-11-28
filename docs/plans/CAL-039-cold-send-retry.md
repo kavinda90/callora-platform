@@ -260,3 +260,4 @@ recipient `{ status: BOUNCED, nextSendAt: null }`, domain score 98, status ACTIV
 ## Log
 - 2026-11-28 product-owner: spec written
 - 2026-11-28 architect: technical plan written
+- 2026-11-28 backend-dev: added lib/coldSendEvents.ts (plan + guarded interactive tx, atomic domain decrement) and wired resendWebhook.ts cold branch to it (1b2d21b)
