@@ -259,3 +259,4 @@ Cost guard and job id
 - 2026-11-28 orchestrator: added inbound partial-failure handling (test 23) and the F3-before-F1 ordering note
 - 2026-11-28 backend-dev: Svix verification, svix-id idempotency, null-org suppression fix and retry-safe inbound handling in notification-service; resendWebhook.test.ts has 4 expected failures pending qa rewrite (791219d)
 - 2026-11-28 backend-dev: applied amendment: colon-free inbound jobId and empty-body early return in classifyReply; same 4 resendWebhook.test.ts failures pending qa (bc72fe1)
+- 2026-11-28 qa: tests for cases 1-25 (resendWebhook rewritten to Svix; svixVerify, coldEmailInbound, coldReplyCost, resendMount added), 175 notification tests and test:all pass, 51/51 mutations caught; it.fails pin F3, F9 and a new cold-send partial-failure retry bug (a9af5a4)
