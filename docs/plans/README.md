@@ -9,3 +9,6 @@ One file per backlog item: `CAL-###-<slug>.md`.
 3. **Log** (each agent appends one line when done): `- YYYY-MM-DD <role>: <what was done> (<commit>)`.
 
 Reviews go in `docs/reviews/`.
+
+Branch names must contain the item id (`cal-###-<slug>`) and each role adds a `## Log` line — the
+factory board (`npm run board`) uses both to show where an item is in the pipeline.
