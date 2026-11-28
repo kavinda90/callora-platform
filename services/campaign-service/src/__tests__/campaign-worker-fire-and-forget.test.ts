@@ -87,6 +87,15 @@ vi.mock("@callora/shared", () => {
           });
           return { id: `cl-${state.callLogs.length}`, ...create };
         }),
+        create: vi.fn(async ({ data }: any) => ({ id: "cl-blocked", ...data })),
+      },
+      // Wave O2 onboarding milestone (first call placed).
+      organization: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      // Compliance/call-window audit trail written by the worker (Phase 2+).
+      auditLog: {
+        create: vi.fn(async ({ data }: any) => ({ id: "al-1", ...data })),
       },
     },
     assertWithinQuota: vi.fn(async () => {}),
@@ -96,6 +105,14 @@ vi.mock("@callora/shared", () => {
   };
 });
 
+// TCPA call-window check depends on the wall clock; pin it open so the test
+// is deterministic. (src/lib/callWindow.ts has no tests yet — tracked in the backlog.)
+vi.mock("../lib/callWindow.js", () => ({
+  isWithinAllowedWindow: () => true,
+  nextAllowedWindow: () => new Date(Date.now() + 60_000),
+  inferStateFromAreaCode: () => null,
+}));
+
 // Mock the queue module so we don't open a real Redis connection.
 vi.mock("../lib/queue.js", () => {
   return {
@@ -104,6 +121,8 @@ vi.mock("../lib/queue.js", () => {
       srem: vi.fn(async () => 1),
     },
     callQueue: { add: vi.fn(async () => ({ id: "fake-job" })) },
+    // Live progress events (SSE) — not under test here.
+    publishCampaignProgress: vi.fn(async () => undefined),
   };
 });
 
@@ -209,8 +228,9 @@ describe("campaign-service campaignWorker (fire-and-forget)", () => {
     // 5 leads on a fully-mocked HTTP layer should complete in well under 100ms.
     expect(elapsed).toBeLessThan(100);
 
-    // Usage recorded exactly N times.
-    expect(state.recordedUsage).toBe(5);
+    // Usage is metered inside calling-service (vapi.initiateCall → meterAndCharge).
+    // The worker must NOT record usage itself, or every call would be billed twice.
+    expect(state.recordedUsage).toBe(0);
   });
 
   it("pauses the campaign when quota is exhausted mid-run", async () => {

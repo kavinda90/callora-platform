@@ -7,6 +7,11 @@ const mocks = vi.hoisted(() => {
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
+    // Wave F4 local-presence rotation: no local number → falls through to org/pool number.
+    localPresenceNumber: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      update: vi.fn().mockResolvedValue(undefined),
+    },
   };
   return {
     prisma,
@@ -66,6 +71,8 @@ vi.mock("../services/vapiClient.js", () => ({
 }));
 vi.mock("../services/numberProvisioner.js", () => ({
   pickPoolNumber: mocks.pickPoolNumber,
+  // Default mode is now "vapi-managed" (no pool fallback); these tests exercise the pool path.
+  getProvisioningMode: () => "pool",
 }));
 
 import { VapiService, TrialCallCapExceededError } from "../services/vapi.js";

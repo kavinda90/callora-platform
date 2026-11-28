@@ -1,0 +1,19 @@
+# Decision log
+
+Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
+
+## D-004 — 2026-11-28 — Frontend lint is non-blocking in CI for now
+~220 existing ESLint errors. CI reports them but doesn't fail until CAL-008 cleans them up.
+New code must not add lint errors. — Kavinda
+
+## D-003 — 2026-11-28 — Keep Gemini (hosted) for lead scoring and qualification in production
+Local models are used for dev/tests only. Cost per qualification on `gemini-2.5-flash-lite` is a fraction
+of a cent, the VPS has no GPU, and accuracy on messy transcripts matters. Revisit with the eval set from
+CAL-007 if volume or data-residency needs change. — Kavinda
+
+## D-002 — 2026-11-28 — Adopt the agent software factory
+Roles and pipeline in `docs/factory/WORKFLOW.md`. Only the human merges to `main` and deploys. — Kavinda
+
+## D-001 — 2026-11-28 — No automatic production deploy on push to `main`
+`deploy.yml` now runs only via manual `workflow_dispatch`, so merged agent work can't reach the VPS by
+accident. Re-enable once the product is live and staging exists. — Kavinda

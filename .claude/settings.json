@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./.env.production)",
+      "Read(./**/.env.production)",
+      "Edit(./shared/src/prisma/migrations/**)",
+      "Edit(./legacy_cli/**)",
+      "Edit(./docs/history/**)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main:*)",
+      "Bash(gh workflow run deploy:*)",
+      "Bash(gh workflow run Deploy:*)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)"
+    ]
+  }
+}
