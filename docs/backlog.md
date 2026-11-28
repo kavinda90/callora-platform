@@ -1,14 +1,13 @@
 # Callora backlog
 
-Owned by the product-owner agent. Rules: max 5 items in **Ready**; features stay in **Parking lot** until
+Owned by the product-owner agent. Rules: max 5 items in **Ready**; finished items move to **Done** with their PR number; features stay in **Parking lot** until
 launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort (1–5 each).
 
 ## Now
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-005 | `npm ci` reproducible: commit synced root `package-lock.json` (was missing @sentry/node + OTel deps) | tech-debt | devops | In PR #1 — merging it is the approval. |
-| CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | Branch `chore/software-factory-phase1`. Repo moved to kavinda90/callora-platform; agents + CI installed. Human merges the PR. |
+| CAL-018 | Local factory board app (`npm run board`) to visualise backlog + pipeline | tooling | devops | |
 
 ## Ready
 
@@ -38,3 +37,10 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 ## Parking lot
 
 _Feature proposals accepted for after launch go here._
+
+## Done
+
+| ID | Title | Type | Owner | Notes |
+|---|---|---|---|---|
+| CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | PR #1, merged 2026-11-28 |
+| CAL-005 | `npm ci` reproducible: synced root `package-lock.json` | tech-debt | devops | PR #1, merged 2026-11-28 |

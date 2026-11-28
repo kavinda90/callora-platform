@@ -38,6 +38,27 @@ proposal ─► product-owner (triage + spec) ─► human approves if needs-app
 > Take CAL-002. Use product-owner to confirm the spec, architect to write the technical plan, then qa to
 > implement it, then security-reviewer on the branch. Stop before merging and summarise for me.
 
+## Seeing it: the factory board
+
+```bash
+npm run board        # → http://localhost:4321  (no install needed; Node 20+)
+```
+
+A local, read-only board built from the same files the agents write. Three views:
+**Backlog** (Parking lot → Next → Ready → Now → Done), **Pipeline** (spec → plan → build → test →
+review → merged, per item) and **Proposals & decisions**. Click a card for its plan, activity log,
+branch commits, PR and security verdict.
+
+- Source **GitHub** (default) reads `origin/main` plus each `cal-###-*` branch, so agent work shows up
+  before it's merged. Press **Fetch** to pull the latest from GitHub. **Local files** reads your working tree.
+- PR status appears if the `gh` CLI is installed and logged in; everything else works without it.
+- How stages are detected: *spec* = `docs/plans/CAL-###-*.md` exists · *plan* = it has `## Technical plan` ·
+  *build* = a `cal-###` branch exists · *test* = a `qa:` line in the plan's `## Log` ·
+  *review* = `docs/reviews/CAL-###-security.md` exists · *merged* = branch merged, PR merged or item in *Done*.
+
+So agents must keep the conventions: branch names `cal-###-<slug>`, one `## Log` line per role
+(`- YYYY-MM-DD <role>: <what> (<commit>)`), and the backlog table columns unchanged.
+
 ## Research cycle (weekly, after launch; ad hoc before)
 
 1. product-researcher writes ≤ 5 proposals.

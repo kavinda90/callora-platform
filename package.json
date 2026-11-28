@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["shared", "services/*", "bundles/*"],
   "scripts": {
+    "board": "node tools/factory-board/server.mjs",
     "test:all": "node scripts/run-all-tests.js",
     "test:root": "vitest run --config vitest.root.config.ts",
     "test:lead": "npm test --workspace @callora/lead-service",
