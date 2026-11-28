@@ -3,84 +3,82 @@
  *
  *   POST /api/email/webhook/resend
  *
- * MUST be mounted BEFORE express.json() — raw body is required for HMAC
+ * MUST be mounted BEFORE express.json() — raw body is required for Svix
  * signature verification. See app.ts.
  *
- * Idempotency: keyed on Resend's event id via ResendWebhookEvent.
+ * Idempotency: keyed on the svix-id header ("email:<svix-id>") via
+ * ResendWebhookEvent.
  */
 import express, { Request, Response } from "express";
-import crypto from "node:crypto";
 import { prisma } from "@callora/shared";
 import { emitTenantEvent } from "../lib/webhookEmit.js";
-import { getServiceSecretSync } from "../config.js";
+import { upsertSuppression } from "../lib/suppression.js";
+import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
+import { getServiceSecret } from "../config.js";
 
 const router = express.Router();
 
-function verifySignature(rawBody: Buffer, signature: string | undefined, secret: string): boolean {
-  if (!signature) return false;
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  const sig = signature.startsWith("sha256=") ? signature.slice(7) : signature;
-  if (sig.length !== expected.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
-  } catch {
-    return false;
-  }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
 }
 
 router.post(
   "/webhook/resend",
   express.raw({ type: "*/*", limit: "1mb" }),
   async (req: Request, res: Response) => {
-    let secret: string;
+    let key: Buffer;
     try {
-      secret = getServiceSecretSync("RESEND_WEBHOOK_SECRET");
+      key = decodeSvixSecret(await getServiceSecret("RESEND_WEBHOOK_SECRET"));
     } catch {
+      console.error("[resend-webhook] RESEND_WEBHOOK_SECRET is missing or malformed");
       return res.status(500).json({ error: "RESEND_WEBHOOK_SECRET not set" });
     }
-    if (!secret) return res.status(500).json({ error: "RESEND_WEBHOOK_SECRET not set" });
 
-    const raw = req.body as Buffer;
+    const raw = req.body as unknown;
     if (!Buffer.isBuffer(raw)) return res.status(400).json({ error: "invalid_body" });
 
-    const signature =
-      (req.headers["resend-signature"] as string | undefined) ||
-      (req.headers["x-resend-signature"] as string | undefined) ||
-      (req.headers["svix-signature"] as string | undefined);
-
-    if (!verifySignature(raw, signature, secret)) {
+    const verification = verifySvixSignature({ rawBody: raw, headers: req.headers, key });
+    if (!verification.ok) {
       return res.status(400).json({ error: "invalid_signature" });
     }
 
-    let event: any;
+    let event: unknown;
     try {
       event = JSON.parse(raw.toString("utf8"));
     } catch {
       return res.status(400).json({ error: "invalid_json" });
     }
+    if (!isRecord(event)) return res.status(400).json({ error: "invalid_json" });
 
-    const eventId: string | undefined = event?.id || event?.data?.id || event?.data?.email_id;
-    const type: string = event?.type || "unknown";
-    if (!eventId) return res.status(400).json({ error: "missing_event_id" });
-
-    const existing = await prisma.resendWebhookEvent.findUnique({ where: { id: eventId } });
-    if (existing?.processedAt) {
-      return res.status(200).json({ received: true, idempotent: true });
-    }
-    await prisma.resendWebhookEvent.upsert({
-      where: { id: eventId },
-      update: { type },
-      create: { id: eventId, type },
-    });
+    const eventId = `email:${verification.id}`;
+    const type = asString(event.type) ?? "unknown";
 
     try {
-      const data = event?.data ?? {};
-      const recipient: string = (data.to || data.email || "").toString().toLowerCase();
-      const providerMessageId: string | undefined = data.email_id || data.id || data.message_id;
+      const existing = await prisma.resendWebhookEvent.findUnique({ where: { id: eventId } });
+      if (existing?.processedAt) {
+        return res.status(200).json({ received: true, idempotent: true });
+      }
+      await prisma.resendWebhookEvent.upsert({
+        where: { id: eventId },
+        update: { type },
+        create: { id: eventId, type },
+      });
 
-      let emailLog = providerMessageId
+      const data = isRecord(event.data) ? event.data : {};
+      const firstTo: unknown = Array.isArray(data.to) ? data.to[0] : data.to;
+      const providerMessageId =
+        asString(data.email_id) ?? asString(data.id) ?? asString(data.message_id);
+
+      const sentLog = providerMessageId
         ? await prisma.emailLog.findFirst({ where: { providerMessageId } })
         : null;
+      const recipient = (sentLog?.recipient || asString(firstTo) || "").toLowerCase();
+
+      let emailLog = sentLog;
       if (!emailLog && recipient) {
         emailLog = await prisma.emailLog.findFirst({
           where: { recipient },
@@ -91,15 +89,11 @@ router.post(
 
       if (type === "email.bounced" || type === "email.delivery_delayed") {
         if (recipient) {
-          await prisma.emailSuppression.upsert({
-            where: { email_organizationId: { email: recipient, organizationId: orgId as string } },
-            update: { reason: "BOUNCED", source: "RESEND_WEBHOOK" },
-            create: {
-              email: recipient,
-              organizationId: orgId,
-              reason: "BOUNCED",
-              source: "RESEND_WEBHOOK",
-            },
+          await upsertSuppression({
+            email: recipient,
+            organizationId: orgId,
+            reason: "BOUNCED",
+            source: "RESEND_WEBHOOK",
           });
         }
         if (emailLog) {
@@ -107,15 +101,11 @@ router.post(
         }
       } else if (type === "email.complained") {
         if (recipient) {
-          await prisma.emailSuppression.upsert({
-            where: { email_organizationId: { email: recipient, organizationId: null as any } },
-            update: { reason: "COMPLAINED", source: "RESEND_WEBHOOK" },
-            create: {
-              email: recipient,
-              organizationId: null,
-              reason: "COMPLAINED",
-              source: "RESEND_WEBHOOK",
-            },
+          await upsertSuppression({
+            email: recipient,
+            organizationId: null,
+            reason: "COMPLAINED",
+            source: "RESEND_WEBHOOK",
           });
         }
         if (emailLog) {
@@ -276,9 +266,9 @@ router.post(
       });
 
       return res.status(200).json({ received: true });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("[resend-webhook] handler error:", err);
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: "internal_error" });
     }
   }
 );

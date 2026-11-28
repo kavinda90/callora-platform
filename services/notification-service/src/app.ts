@@ -13,23 +13,23 @@ import outreachInternalRouter from "./routes/outreachInternal.js";
 import coldEmailDomainsRouter, { senderRouter as coldEmailSendersRouter } from "./routes/coldEmailDomains.js";
 
 /**
- * Mount the Resend inbound webhook on the raw-body parser. MUST be
- * registered BEFORE express.json() so HMAC signature verification sees the
- * unmodified bytes. Same pattern as Stripe in billing-service.
+ * Mount both Resend webhooks (delivery events and inbound replies) on the
+ * raw-body parser. MUST be registered BEFORE express.json() so Svix signature
+ * verification sees the unmodified bytes. Same pattern as Stripe in
+ * billing-service.
  */
-export function mountResendWebhook(app: Express): void {
-  // The router itself calls express.raw() on the only route it owns.
+export function mountResendWebhooks(app: Express): void {
+  // Each router calls express.raw() on the only route it owns.
   app.use("/api/email", resendWebhookRouter);
+  app.use("/api/cold-email/inbound", coldEmailInboundRouter);
 }
 
 export function createApp(): Express {
   const app = express();
   const finishObs = wireObservabilityFront(app, "notification-service");
 
-  // Resend webhook FIRST (raw body for signature verification).
-  mountResendWebhook(app);
-  // Cold-email inbound webhook is also raw-body (HMAC). Mount BEFORE json.
-  app.use("/api/cold-email/inbound", coldEmailInboundRouter);
+  // Resend webhooks FIRST (raw body for signature verification).
+  mountResendWebhooks(app);
 
   // JSON parser for everything else.
   app.use(express.json({ limit: "5mb" }));
