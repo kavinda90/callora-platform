@@ -119,6 +119,14 @@ export async function upsertSuppression(args: {
     - Create the reply, pause the recipient and increment `totalReplied` in one `prisma.$transaction`.
     - If a reply with that id already exists, skip those writes; still do the queue add (same `jobId`) and set `processedAt`.
     - Wrap processing in `try/catch` and return a generic 500 (no `err.message`), so Svix retries and the rejection isn't unhandled.
+- [ ] Amendment after the first backend pass. BullMQ rejects custom job ids containing `:` unless they split into exactly 3
+  parts, so the old `classify:<cuid>` never queued and this item is what first sends inbound replies to Gemini, with no
+  quota or spend-cap check (rule 4).
+  - `routes/coldEmailInbound.ts`: use a job id with no `:` (`classify-` + reply id with `:` replaced by `-`).
+  - `lib/coldEmailAi.ts`: `classifyReply` returns `{ classification: "OTHER", summary: "" }` without calling Gemini when the body
+    is empty or whitespace. Real `email.received` payloads have no body (F2), so real deliveries add no Gemini spend. The job is
+    still queued, so the worker's stop-on-reply propagation runs.
+  - The quota + spend-cap guard itself is not built here. It must land before or with F2 (follow-up F7).
 - [ ] `services/notification-service/src/app.ts`: rename `mountResendWebhook` to `mountResendWebhooks`. It mounts
   `/api/email` → `resendWebhookRouter` and `/api/cold-email/inbound` → `coldEmailInboundRouter`. `createApp()` calls it before
   `express.json()`. Update the comment. Nothing outside `app.ts` imports the old name (checked with grep).
@@ -146,7 +154,8 @@ one address. That is harmless: every reader uses `findFirst`/`findMany`.
   the payload. The global-suppression path must filter `organizationId: null` explicitly (not `undefined`) so it can't update another org's row.
   The existing inbound cross-tenant risk is F3.
 - **DNC/consent (email suppression):** this is a compliance fix. Suppression only gets stronger (it now actually happens). Nothing is weakened.
-- **Quota/spend cap:** no new cost. The inbound route enqueues Gemini classification (`coldReplyWorker`). Dedupe stops retries from causing repeat classifications.
+- **Quota/spend cap:** the inbound route now really enqueues classification (see the amendment above). Empty bodies never reach
+  Gemini. `classifyReply` and `generateOpener` still have no pre-call quota or spend-cap check (F7).
 - **Audit log:** n/a (not a platform mutation).
 - **shared/:** untouched.
 
@@ -187,6 +196,11 @@ one address. That is harmless: every reader uses `findFirst`/`findMany`.
 Partial failure (`coldEmailInbound.test.ts`)
 23. The queue add rejects on the first attempt → 500, event not marked processed. The retry (same svix-id, reply now exists) → 200,
     no second `coldReply.create` or `totalReplied` increment, queue add repeated, event marked processed.
+
+Cost guard and job id
+24. The inbound queue `jobId` is `classify-inbound-<svix-id>` and contains no `:` (this replaces the `classify:<id>` in case 16).
+25. `classifyReply("")` and `classifyReply("  \n")` return `OTHER` and call neither Gemini nor `meterAndCharge`. A non-empty body
+    still calls Gemini.
 
 `app` mount regression (either file)
 22. An Express app that calls `mountResendWebhooks(app)` and then `app.use(express.json())` (the io-bundle order after F1) verifies
@@ -231,8 +245,17 @@ Partial failure (`coldEmailInbound.test.ts`)
   error. Switch it to `upsertSuppression`.
 - **F6 (backend-dev, Medium) — `lib/email.ts:64` `isSuppressed(email, null)`.** `organizationId: undefined` drops the filter, so it matches any org's suppression.
   This is over-suppression, not a leak, but it is wrong.
+- **F7 (backend-dev, High, cost) — Quota + spend cap before Gemini in notification-service.** `lib/coldEmailAi.ts` calls
+  `meterAndCharge` only after the call, for both `classifyReply` and `generateOpener`. Needed before or with F2.
+- **F8 (backend-dev, High, bug) — BullMQ job ids with `:`.** `lib/webhookEmit.ts:47` (`delivery:<id>`) and
+  `routes/emailMarketing.ts:261`, `:297`, `:1047` use 2-part ids, which BullMQ rejects. Tenant email webhooks are never queued;
+  campaign dispatch is affected the same way.
+- **F9 (backend-dev + human, High) — Org attribution for outbound suppressions.** Cold-send workers write no `EmailLog`, so
+  `resendWebhook.ts` scopes a cold-send bounce globally, or to whichever org last logged that address (possibly another tenant,
+  leaving the sender without a suppression). Derive the org from `ColdSend`/`EmailSend` by `providerMessageId`. Decide with F4.
 
 ## Log
 - 2026-11-28 architect: spec + technical plan written (no product-owner pass; spec drafted by architect at orchestrator request)
 - 2026-11-28 orchestrator: added inbound partial-failure handling (test 23) and the F3-before-F1 ordering note
 - 2026-11-28 backend-dev: Svix verification, svix-id idempotency, null-org suppression fix and retry-safe inbound handling in notification-service; resendWebhook.test.ts has 4 expected failures pending qa rewrite (791219d)
+- 2026-11-28 backend-dev: applied amendment: colon-free inbound jobId and empty-body early return in classifyReply; same 4 resendWebhook.test.ts failures pending qa (bc72fe1)
