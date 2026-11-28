@@ -142,8 +142,35 @@ describe("buildReplyTo", () => {
     expect(buildReplyTo({ sendId: SEND_A, configured: looksLike })).toBe(looksLike);
   });
 
-  it("domain set, nothing configured: the token address alone, for this send", () => {
+  it("domain unset: fromEmail is ignored", () => {
+    vi.stubEnv("COLD_EMAIL_REPLY_DOMAIN", "");
+    expect(buildReplyTo({ sendId: SEND_A, configured: null, fromEmail: "sales@acme.test" })).toBeUndefined();
+    expect(buildReplyTo({ sendId: SEND_A, configured: "x@t.test", fromEmail: "sales@acme.test" })).toBe("x@t.test");
+  });
+
+  it("domain set, nothing configured, no fromEmail: the token address alone, for this send", () => {
     expect(buildReplyTo({ sendId: SEND_A, configured: null })).toBe(tokenAddr(SEND_A));
+    expect(buildReplyTo({ sendId: SEND_A, configured: null, fromEmail: null })).toBe(tokenAddr(SEND_A));
+  });
+
+  it("domain set, nothing configured: sender fromEmail first, token second (D-006)", () => {
+    expect(buildReplyTo({ sendId: SEND_A, configured: null, fromEmail: "sales@acme.test" })).toEqual([
+      "sales@acme.test",
+      tokenAddr(SEND_A),
+    ]);
+  });
+
+  it("domain set, configured present: fromEmail is ignored", () => {
+    expect(buildReplyTo({ sendId: SEND_A, configured: "x@t.test", fromEmail: "sales@acme.test" })).toEqual([
+      "x@t.test",
+      tokenAddr(SEND_A),
+    ]);
+  });
+
+  it("domain set: a reserved fromEmail is dropped, token only, no address logged", () => {
+    expect(buildReplyTo({ sendId: SEND_A, configured: null, fromEmail: `box@${DOMAIN}` })).toBe(tokenAddr(SEND_A));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0].join(" "))).not.toContain("@");
   });
 
   it("domain set, configured: tenant address first, token second", () => {

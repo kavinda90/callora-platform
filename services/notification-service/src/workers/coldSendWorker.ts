@@ -298,6 +298,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     const replyTo = buildReplyTo({
       sendId: send.id,
       configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+      fromEmail: allocated.sender.fromEmail,
     });
 
     const out = await sendResendEmail({

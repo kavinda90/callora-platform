@@ -92,21 +92,23 @@ export function isReservedReplyAddress(address: string): boolean {
 
 /**
  * Reply-To for a cold send.
- * - domain unset: today's value exactly (`configured ?? undefined`).
- * - domain set: [configured, token] or just the token.
- * - a reserved `configured` is dropped so a tenant cannot name another send's token address.
+ * - domain unset: today's value exactly (`configured ?? undefined`); fromEmail is not used.
+ * - domain set: [configured ?? fromEmail, token], or just the token when that first address is
+ *   missing or reserved (D-006).
+ * - a reserved first address is dropped so a tenant cannot name another send's token address.
  */
 export function buildReplyTo(args: {
   sendId: string;
   configured: string | null;
+  fromEmail?: string | null;
 }): string | string[] | undefined {
   const token = replyAddressFor(args.sendId);
   if (!token) return args.configured ?? undefined;
 
-  let configured = args.configured;
-  if (configured && isReservedReplyAddress(configured)) {
+  let first = args.configured ?? args.fromEmail ?? null;
+  if (first && isReservedReplyAddress(first)) {
     console.warn(`[cold-send] reserved reply-to dropped sendId=${args.sendId}`);
-    configured = null;
+    first = null;
   }
-  return configured ? [configured, token] : token;
+  return first ? [first, token] : token;
 }

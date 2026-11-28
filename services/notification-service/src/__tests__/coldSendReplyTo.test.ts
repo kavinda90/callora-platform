@@ -110,13 +110,13 @@ describe("coldSendDispatch (sequence step)", () => {
       data: { recipientId: "rcpt-1", sequenceId: "seq-1", organizationId: "org-1", stepId: "step-1" },
     } as unknown as Job<never>);
 
-  it("sends Reply-To as the token of the ColdSend row it just created", async () => {
+  it("with nothing configured, sends [sender fromEmail, token of the ColdSend row it just created]", async () => {
     arrangeSequence(null);
     await run();
 
-    expect(sentReplyTo()).toBe(expectedToken(SEND_ID));
-    expect(parseReplyToken(sentReplyTo() as string)).toBe(SEND_ID);
-    expect(sentReplyTo()).toBe(replyAddressFor(SEND_ID));
+    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(SEND_ID)]);
+    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(SEND_ID);
+    expect((sentReplyTo() as string[])[1]).toBe(replyAddressFor(SEND_ID));
   });
 
   it("lists personaReplyTo first, then the token", async () => {
@@ -185,13 +185,13 @@ describe("dispatchAdhocColdSend (outreach)", () => {
       isFirstStep: true,
     });
 
-  it("sends Reply-To as the token of the ColdSend row it just created", async () => {
+  it("with nothing configured, sends [sender fromEmail, token of the ColdSend row it just created]", async () => {
     arrangeAdhoc(null);
     const result = await run();
 
     expect(result).toEqual({ ok: true, coldSendId: SEND_ID });
-    expect(sentReplyTo()).toBe(expectedToken(SEND_ID));
-    expect(parseReplyToken(sentReplyTo() as string)).toBe(SEND_ID);
+    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(SEND_ID)]);
+    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(SEND_ID);
   });
 
   it("lists the outreach persona's reply-to first, then the token", async () => {

@@ -264,6 +264,7 @@ export async function dispatchAdhocColdSend(
     const replyTo = buildReplyTo({
       sendId: send.id,
       configured: outreachSeq?.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+      fromEmail: allocated.sender.fromEmail,
     });
     const out = await sendResendEmail({
       from: fromHeader,
