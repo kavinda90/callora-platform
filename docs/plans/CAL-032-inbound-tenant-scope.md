@@ -387,3 +387,4 @@ Also confirm the reply domain name, and whether a reply must come from the recip
 - 2026-11-28 product-owner: spec written
 - 2026-11-28 architect: options + recommended plan written
 - 2026-11-28 human: chose option (a), tenant reply-to first + token, no sender check, reply domain at deploy (D-006)
+- 2026-11-28 devops: COLD_EMAIL_REPLY_DOMAIN in both compose files + reply-domain onboarding steps (3496fe1)
