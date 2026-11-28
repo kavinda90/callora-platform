@@ -7,8 +7,6 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-019 | Remove hard-coded JWT / OAuth-state / tracking fallback secrets; fail closed; boot checks; fix cold-email unsubscribe signing | security | backend-dev | PR open |
-| CAL-027 | Resend webhooks: Svix verification, `svix-id` idempotency, global suppression fix. Production delivery still blocked by the compact bundles (follow-ups in the plan) | compliance | backend-dev | PR open |
 
 ## Ready
 
@@ -16,13 +14,22 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 |---|---|---|---|---|---|
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
 | CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
-| CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | 5×4÷3 = 6.7 | qa | no |
 | CAL-028 | GHL webhooks: verify `X-GHL-Signature` (Ed25519, GHL public key) instead of a shared-secret HMAC — inbound GHL sync can't work today | bug | 4×5÷2 = 10 | backend-dev | no |
 
 ## Next
 
 | ID | Title | Type | Owner |
 |---|---|---|---|
+| CAL-032 | CAL-027 F3 (score 5×5÷2 = 12.5, High, unblocks CAL-030): scope inbound reply matching to a tenant. `notification-service/src/routes/coldEmailInbound.ts:178-184` matches `ColdRecipient` by `fromEmail` across all orgs, so a prospect in two tenants' sequences has the reply attached to the most recently updated org. Resolve the org from the `to` mailbox (`ColdEmailSender`) first. Needs spec | security | backend-dev |
+| CAL-038 | CAL-027 F9 (score 4×4÷3 = 5.3, High, unblocks CAL-030 and CAL-037; needs-approval: yes, decide together with CAL-033): org attribution for outbound suppressions. Cold-send workers write no `EmailLog`, so `notification-service/src/routes/resendWebhook.ts` scopes a cold-send bounce globally or to whichever org last logged the address. Derive the org from `ColdSend`/`EmailSend` by `providerMessageId`. Needs spec | compliance | backend-dev + human |
+| CAL-039 | CAL-027 F10 (score 3×5÷2 = 7.5, Medium, unblocks CAL-030): cold-send branch in `resendWebhook.ts` commits `coldSend.bouncedAt`/`complainedAt` before the sequence, recipient and domain writes, so a retry after a failure skips them. Put the writes in one transaction. Needs spec | bug | backend-dev |
+| CAL-033 | CAL-027 F4 (score 4×3÷1 = 12, Medium, needs-approval: yes, unblocks CAL-030): human decision on suppression policy. `resendWebhook.ts:90` suppresses on `email.delivery_delayed` and ignores `data.bounce.type`. Proposed default: suppress only on Permanent bounces and complaints. Decide together with CAL-038 | compliance | product-owner + human |
+| CAL-030 | CAL-027 F1 (score 5×5÷2 = 12.5, High; BLOCKED by CAL-032, CAL-038, CAL-039 and the CAL-033 decision): raw-body routing for Resend webhooks in the compact bundles. `bundles/io/src/index.ts:59` runs `express.json()` before the notification app (`:69`), so both routes return 400; call `mountResendWebhooks(app)` next to `mountStripeWebhook`. `bundles/edge/src/index.ts:214` mounts auth's global `express.json()` first and has no `/api/cold-email/inbound` route; add raw proxies for `/api/email/webhook/resend` and `/api/cold-email/inbound/resend` before `:214`, off `authLimiter` (mirror `services/api-gateway/src/index.ts:148-164`). Add runbook note on `whsec_` secrets. Production Resend delivery stays broken until this ships. Needs spec | ops | devops |
+| CAL-036 | CAL-027 F7 (score 3×4÷2 = 6, High per plan, Low per review; unblocks CAL-031): quota and spend-cap check before Gemini in `notification-service/src/lib/coldEmailAi.ts`; `classifyReply` and `generateOpener` call `meterAndCharge` only after the call. Needs spec | security | backend-dev |
+| CAL-037 | CAL-027 F8 (score 4×4÷2 = 8, High; BLOCKED by CAL-038): BullMQ job ids containing `:` are rejected, so `lib/webhookEmit.ts:47` (`delivery:<id>`) and `routes/emailMarketing.ts:261,297,1047` never queue; tenant email webhooks are lost and campaign dispatch is affected. Needs spec | bug | backend-dev |
+| CAL-031 | CAL-027 F2 (score 3×4÷3 = 4, Medium; BLOCKED by CAL-036): fetch inbound email content. `email.received` carries no html, text or headers; fetch by `email_id` from the Resend receiving API so `In-Reply-To` threading and Gemini classification have input (today: sender-address matching and empty `bodyText`). Completes the CAL-027 feature, not new scope; human may prefer to park it until launch | bug | backend-dev |
+| CAL-034 | CAL-027 F5 (score 3×4÷1 = 12, Medium): `notification-service/src/routes/emailCompliance.ts:41` upserts suppression with a null org, so one-click unsubscribe without `orgId` fails Prisma validation; switch to `upsertSuppression`. Needs spec | bug | backend-dev |
+| CAL-035 | CAL-027 F6 (score 2×4÷1 = 8, Medium): `notification-service/src/lib/email.ts:64` `isSuppressed(email, null)` passes `organizationId: undefined`, which drops the filter and matches any org's suppression (over-suppression, not a leak). Needs spec | bug | backend-dev |
 | CAL-020 | Password-reset hardening: hash stored tokens, invalidate a user's other tokens on reset, atomic single-use (flip the 2 `it.fails` tests) | security | backend-dev |
 | CAL-017 | Schema/migration drift: add migration for `Contact @@unique([organizationId, ghlContactId])` (DB allows duplicate GHL contacts per org) + index-name drift; then make the CI drift check blocking | bug | db-migration |
 | CAL-007 | Shared LLM provider in `@callora/shared` (Gemini prod / Ollama dev / fake for tests) + labelled qualification eval set | tech-debt | architect → backend-dev |
@@ -55,3 +62,6 @@ _Feature proposals accepted for after launch go here._
 | CAL-018 | Local factory board app (`npm run board`) | tooling | devops | PR #2, merged 2026-11-28 |
 | CAL-003 | auth-service tests: login, revocation, password reset, roles (44 tests) | tech-debt | qa | PR #3, merged 2026-11-28 |
 | CAL-021 | Role changes revoke existing sessions | security | backend-dev | PR #4, merged 2026-11-28 |
+| CAL-019 | Remove hard-coded JWT / OAuth-state / tracking fallback secrets; fail closed; boot checks; fix cold-email unsubscribe signing | security | backend-dev | PR #5, merged 2026-11-28 |
+| CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | qa | PR #6, merged 2026-11-28 |
+| CAL-027 | Resend webhooks: Svix verification, `svix-id` idempotency, global suppression fix. Production delivery blocked until CAL-030 | compliance | backend-dev | PR #7, merged 2026-11-28 |
