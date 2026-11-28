@@ -192,9 +192,17 @@ router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, re
     }
   }
 
+  if (target.role === role) {
+    // No change — don't revoke the user's sessions for nothing.
+    return res.json({ id: target.id, name: target.name, email: target.email, role: target.role });
+  }
+
+  // Role checks across services trust the `role` claim in the JWT (valid for 7 days),
+  // so a role change must revoke the user's existing tokens. Bumping tokenVersion makes
+  // every requireAuth reject them; the user signs in again with the new role. (CAL-021)
   const updated = await prisma.user.update({
     where: { id: req.params.userId },
-    data: { role },
+    data: { role, tokenVersion: { increment: 1 } },
     select: { id: true, name: true, email: true, role: true },
   });
 
