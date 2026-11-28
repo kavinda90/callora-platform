@@ -235,3 +235,4 @@ Partial failure (`coldEmailInbound.test.ts`)
 ## Log
 - 2026-11-28 architect: spec + technical plan written (no product-owner pass; spec drafted by architect at orchestrator request)
 - 2026-11-28 orchestrator: added inbound partial-failure handling (test 23) and the F3-before-F1 ordering note
+- 2026-11-28 backend-dev: Svix verification, svix-id idempotency, null-org suppression fix and retry-safe inbound handling in notification-service; resendWebhook.test.ts has 4 expected failures pending qa rewrite (791219d)
