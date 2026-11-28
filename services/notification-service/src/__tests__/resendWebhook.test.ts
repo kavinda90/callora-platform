@@ -439,16 +439,78 @@ describe("tenant isolation", () => {
 });
 
 describe("cold-send events", () => {
-  beforeEach(() => {
+  const complaint = () => payload("email.complained");
+  const evt = (type: string) => payload(type);
+  const sendRow = () => fakeDb.rows("coldSend").find((r) => r.id === "cs-1")!;
+  const seq = (id = "seq-1") => fakeDb.rows("coldSequence").find((r) => r.id === id)!;
+  const rcpt = (id = "rcpt-1") => fakeDb.rows("coldRecipient").find((r) => r.id === id)!;
+  const dom = (id = "dom-1") => fakeDb.rows("coldEmailDomain").find((r) => r.id === id)!;
+  const processed = (id = "msg_evt_1") => fakeDb.rows("resendWebhookEvent").find((r) => r.id === `email:${id}`)?.processedAt;
+  const NEXT = new Date("2026-12-01T00:00:00Z");
+
+  function seedAll(score = 100): void {
     fakeDb.seed("coldSend", {
       id: "cs-1",
       providerMessageId: "email-abc",
       sequenceId: "seq-1",
       recipientId: "rcpt-1",
-      senderId: null,
+      senderId: "snd-1",
+      status: "SENT",
+      deliveredAt: null,
+      openedAt: null,
+      clickedAt: null,
+      bouncedAt: null,
+      complainedAt: null,
     });
-    fakeDb.seed("coldSequence", { id: "seq-1", totalBounced: 0 });
-    fakeDb.seed("coldRecipient", { id: "rcpt-1", status: "ACTIVE", nextSendAt: new Date() });
+    fakeDb.seed("coldSequence", {
+      id: "seq-1",
+      totalBounced: 0,
+      totalComplained: 0,
+      totalDelivered: 0,
+      totalOpened: 0,
+      totalClicked: 0,
+      totalUnsubscribed: 0,
+    });
+    fakeDb.seed("coldRecipient", { id: "rcpt-1", status: "ACTIVE", nextSendAt: NEXT });
+    fakeDb.seed("coldEmailSender", { id: "snd-1", domainId: "dom-1" });
+    fakeDb.seed("coldEmailDomain", { id: "dom-1", reputationScore: score, status: "ACTIVE", cooldownUntil: null });
+  }
+  beforeEach(() => seedAll());
+
+  function expectCleanBounce(): void {
+    expect(sendRow().bouncedAt).toBeInstanceOf(Date);
+    expect(sendRow().status).toBe("BOUNCED");
+    expect(seq().totalBounced).toBe(1);
+    expect(rcpt()).toMatchObject({ status: "BOUNCED", nextSendAt: null });
+    expect(dom()).toMatchObject({ reputationScore: 98, status: "ACTIVE" });
+    expect(processed()).toBeInstanceOf(Date);
+  }
+  function expectNothingPersisted(): void {
+    expect(sendRow().bouncedAt).toBeNull();
+    expect(sendRow().status).toBe("SENT");
+    expect(seq().totalBounced).toBe(0);
+    expect(rcpt()).toMatchObject({ status: "ACTIVE", nextSendAt: NEXT });
+    expect(dom()).toMatchObject({ reputationScore: 100, status: "ACTIVE", cooldownUntil: null });
+    expect(processed()).toBeUndefined();
+  }
+
+  it("AC1: a bounce applies all four outcomes", async () => {
+    const res = await send(bounce());
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ kind: "cold" });
+    expectCleanBounce();
+  });
+
+  it("AC2: a complaint applies all four outcomes", async () => {
+    const res = await send(complaint());
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ kind: "cold" });
+    expect(sendRow().complainedAt).toBeInstanceOf(Date);
+    expect(sendRow().status).toBe("COMPLAINED");
+    expect(seq().totalComplained).toBe(1);
+    expect(rcpt()).toMatchObject({ status: "UNSUBSCRIBED", nextSendAt: null });
+    expect(dom().reputationScore).toBe(90);
+    expect(processed()).toBeInstanceOf(Date);
   });
 
   it("a bounce stops the recipient and counts once, even if Svix retries", async () => {
@@ -456,20 +518,337 @@ describe("cold-send events", () => {
     await send(bounce());
 
     expect(first.body).toMatchObject({ kind: "cold" });
-    expect(fakeDb.rows("coldRecipient")[0]).toMatchObject({ status: "BOUNCED", nextSendAt: null });
-    expect(fakeDb.rows("coldSequence")[0].totalBounced).toBe(1);
-    expect(fakeDb.rows("resendWebhookEvent")[0].processedAt).toBeInstanceOf(Date);
+    expect(rcpt()).toMatchObject({ status: "BOUNCED", nextSendAt: null });
+    expect(seq().totalBounced).toBe(1);
+    expect(processed()).toBeInstanceOf(Date);
   });
 
-  // BUG (older than CAL-027, reachable now that deliveries verify): the ColdSend is
-  // marked bounced first, so after a later write fails, the retry sees `bouncedAt`
-  // and skips the rest. The recipient stays ACTIVE and the bounce is never counted.
-  // Remove `.fails` once these writes are atomic or individually repeatable.
-  it.fails("a retry after a partial failure still stops the recipient", async () => {
+  describe("cooldown boundary", () => {
+    it("score 52 + bounce -> 50: still ACTIVE, no cooldownUntil", async () => {
+      fakeDb.reset();
+      seedAll(52);
+      await send(bounce());
+      expect(dom()).toMatchObject({ reputationScore: 50, status: "ACTIVE", cooldownUntil: null });
+      expect(fakeDb.tx.coldEmailDomain.update).toHaveBeenCalledTimes(1);
+    });
+
+    it("score 51 + bounce -> 49: COOLDOWN until now + 24h", async () => {
+      fakeDb.reset();
+      seedAll(51);
+      await send(bounce());
+      const d = dom();
+      expect(d).toMatchObject({ reputationScore: 49, status: "COOLDOWN" });
+      expect(Math.abs((d.cooldownUntil as Date).getTime() - (Date.now() + 24 * 3600_000))).toBeLessThan(60_000);
+    });
+
+    it("score 5 + complaint -> clamped to 0, COOLDOWN", async () => {
+      fakeDb.reset();
+      seedAll(5);
+      await send(complaint());
+      expect(dom()).toMatchObject({ reputationScore: 0, status: "COOLDOWN" });
+      expect(dom().cooldownUntil).toBeInstanceOf(Date);
+    });
+  });
+
+  describe("failed then retried (AC 3 + 4)", () => {
+    const cases: Array<[string, Parameters<typeof fakeDb.failOnce>, string?]> = [
+      ["coldSend.updateMany", ["coldSend", "updateMany"]],
+      ["coldRecipient.update", ["coldRecipient", "update"]],
+      ["coldSequence.update", ["coldSequence", "update"]],
+      ["coldEmailSender.findUnique", ["coldEmailSender", "findUnique"]],
+      ["coldEmailDomain.update", ["coldEmailDomain", "update"]],
+    ];
+
+    it.each(cases)("%s fails: 500, nothing persists, retry gives the clean end state", async (_name, [model, method]) => {
+      fakeDb.failOnce(model, method);
+      const first = await send(bounce());
+      expect(first.status).toBe(500);
+      expectNothingPersisted();
+
+      const retry = await send(bounce());
+      expect(retry.status).toBe(200);
+      expect(retry.body).toMatchObject({ kind: "cold" });
+      expectCleanBounce();
+    });
+
+    it("the cooldown (second domain) update failing rolls back the first penalty too", async () => {
+      fakeDb.reset();
+      seedAll(51);
+      // let the decrement through, fail the follow-up cooldown write
+      const real = fakeDb.tx.coldEmailDomain.update.getMockImplementation()!;
+      fakeDb.tx.coldEmailDomain.update
+        .mockImplementationOnce(real)
+        .mockImplementationOnce(() => {
+          throw new Error("database unavailable");
+        });
+      expect((await send(bounce())).status).toBe(500);
+      expect(dom()).toMatchObject({ reputationScore: 51, status: "ACTIVE", cooldownUntil: null });
+      expect(seq().totalBounced).toBe(0);
+      expect(rcpt().status).toBe("ACTIVE");
+
+      expect((await send(bounce())).status).toBe(200);
+      expect(dom()).toMatchObject({ reputationScore: 49, status: "COOLDOWN" });
+      expect(seq().totalBounced).toBe(1);
+      expect(rcpt().status).toBe("BOUNCED");
+    });
+
+    it("complaint: a failure on the domain write leaves nothing and the retry applies once", async () => {
+      fakeDb.failOnce("coldEmailDomain", "update");
+      expect((await send(complaint())).status).toBe(500);
+      expect(sendRow().complainedAt).toBeNull();
+      expect(seq().totalComplained).toBe(0);
+      expect(rcpt().status).toBe("ACTIVE");
+      expect(dom().reputationScore).toBe(100);
+
+      expect((await send(complaint())).status).toBe(200);
+      expect(seq().totalComplained).toBe(1);
+      expect(rcpt().status).toBe("UNSUBSCRIBED");
+      expect(dom().reputationScore).toBe(90);
+    });
+  });
+
+  it("a retry after a partial failure still stops the recipient", async () => {
     fakeDb.failOnce("coldSequence", "update");
     expect((await send(bounce())).status).toBe(500);
     expect((await send(bounce())).status).toBe(200);
 
-    expect(fakeDb.rows("coldRecipient")[0].status).toBe("BOUNCED");
+    expect(rcpt().status).toBe("BOUNCED");
+  });
+
+  it("processedAt failing after the commit: retry is 200 and applies nothing twice", async () => {
+    fakeDb.failOnce("resendWebhookEvent", "update");
+    expect((await send(bounce())).status).toBe(500);
+    expect(seq().totalBounced).toBe(1);
+    expect(processed()).toBeUndefined();
+
+    expect((await send(bounce())).status).toBe(200);
+    expectCleanBounce();
+  });
+
+  it("AC5: same svix-id redelivery after success is idempotent and writes nothing", async () => {
+    await send(bounce());
+    fakeDb.client.$transaction.mockClear();
+    const writesBefore = fakeDb.writes();
+    const callsBefore = fakeDb.tx.coldSend.updateMany.mock.calls.length;
+
+    const again = await send(bounce());
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ received: true, idempotent: true });
+    expect(fakeDb.client.$transaction).not.toHaveBeenCalled();
+    expect(fakeDb.tx.coldSend.updateMany.mock.calls.length).toBe(callsBefore);
+    expect(fakeDb.writes()).toEqual(writesBefore);
+    expectCleanBounce();
+  });
+
+  it("AC5: a second bounce with a different svix-id does not count or penalise again", async () => {
+    await send(bounce(), "msg_a");
+    const again = await send(bounce(), "msg_b");
+    expect(again.status).toBe(200);
+    expect(seq().totalBounced).toBe(1);
+    expect(dom().reputationScore).toBe(98);
+    expect(rcpt()).toMatchObject({ status: "BOUNCED", nextSendAt: null });
+    expect(processed("msg_b")).toBeInstanceOf(Date);
+  });
+
+  it("AC5: a second complaint with a different svix-id does not count or penalise again", async () => {
+    await send(complaint(), "msg_a");
+    await send(complaint(), "msg_b");
+    expect(seq().totalComplained).toBe(1);
+    expect(dom().reputationScore).toBe(90);
+  });
+
+  it("AC6: a stale read (other delivery committed first) is a no-op inside the write", async () => {
+    // State after the other delivery committed.
+    const bouncedAt = new Date("2026-11-28T09:00:00Z");
+    fakeDb.reset();
+    seedAll(98);
+    await fakeDb.client.coldSend.updateMany({ where: { id: "cs-1" }, data: { bouncedAt, status: "BOUNCED" } });
+    await fakeDb.client.coldSequence.update({ where: { id: "seq-1" }, data: { totalBounced: 1 } });
+    await fakeDb.client.coldRecipient.update({ where: { id: "rcpt-1" }, data: { status: "BOUNCED", nextSendAt: null } });
+    const stale = { ...sendRow(), bouncedAt: null, status: "SENT" };
+    fakeDb.client.coldSend.findUnique.mockImplementationOnce(() => Promise.resolve(stale) as never);
+    fakeDb.client.coldRecipient.update.mockClear();
+    fakeDb.tx.coldRecipient.update.mockClear();
+    fakeDb.tx.coldEmailDomain.update.mockClear();
+    fakeDb.tx.coldSequence.update.mockClear();
+
+    const res = await send(bounce());
+    expect(res.status).toBe(200);
+    expect(fakeDb.tx.coldSend.updateMany).toHaveBeenCalledTimes(1);
+    expect(seq().totalBounced).toBe(1);
+    expect(dom().reputationScore).toBe(98);
+    expect(fakeDb.tx.coldSequence.update).not.toHaveBeenCalled();
+    expect(fakeDb.tx.coldRecipient.update).not.toHaveBeenCalled();
+    expect(fakeDb.tx.coldEmailDomain.update).not.toHaveBeenCalled();
+    expect(sendRow().bouncedAt).toEqual(bouncedAt);
+    expect(processed()).toBeInstanceOf(Date);
+  });
+
+  it("AC6: two concurrent bounces apply the outcomes once", async () => {
+    // Barrier: both deliveries read the ColdSend (bouncedAt still null) before either
+    // reaches its transaction, so only the guard inside the write can separate them.
+    const read = fakeDb.client.coldSend.findUnique.getMockImplementation()!;
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    fakeDb.client.coldSend.findUnique.mockImplementation((args) => {
+      const row = read(args);
+      if (++arrived === 2) release();
+      return gate.then(() => row) as never;
+    });
+    const [a, b] = await Promise.all([send(bounce(), "msg_a"), send(bounce(), "msg_b")]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    // Both really reached the guarded write (neither short-circuited on the pre-check)...
+    const results = await Promise.all(fakeDb.tx.coldSend.updateMany.mock.results.map((r) => r.value));
+    expect(results).toHaveLength(2);
+    // ...and exactly one won it.
+    expect(results.filter((r) => (r as { count: number }).count === 1)).toHaveLength(1);
+    expect(seq().totalBounced).toBe(1);
+    expect(dom().reputationScore).toBe(98);
+    expect(rcpt()).toMatchObject({ status: "BOUNCED", nextSendAt: null });
+    expect(processed("msg_a")).toBeInstanceOf(Date);
+    expect(processed("msg_b")).toBeInstanceOf(Date);
+  });
+
+  it("every cold write goes through tx, none through the client", async () => {
+    await send(bounce());
+    const { client, tx } = fakeDb;
+    expect(client.coldSend.updateMany).not.toHaveBeenCalled();
+    expect(client.coldSequence.update).not.toHaveBeenCalled();
+    expect(client.coldRecipient.update).not.toHaveBeenCalled();
+    expect(client.coldEmailDomain.update).not.toHaveBeenCalled();
+    expect(client.coldEmailSender.findUnique).not.toHaveBeenCalled();
+    expect(client.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.coldSend.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.coldSequence.update).toHaveBeenCalledTimes(1);
+    expect(tx.coldRecipient.update).toHaveBeenCalledTimes(1);
+    expect(tx.coldEmailDomain.update).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [bounce, 2],
+    [() => payload("email.complained"), 10],
+  ])("the reputation penalty is an atomic decrement, not a read-modify-write (lost-update guard)", async (body, n) => {
+    await send(body());
+    expect(fakeDb.tx.coldEmailDomain.update).toHaveBeenNthCalledWith(1, {
+      where: { id: "dom-1" },
+      data: { reputationScore: { decrement: n } },
+    });
+    expect(fakeDb.tx.coldEmailDomain.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("the guard is part of the write's WHERE (not only a prior read)", async () => {
+    await send(bounce());
+    expect(fakeDb.tx.coldSend.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "cs-1", bouncedAt: null } }),
+    );
+  });
+
+  describe("other events (AC 7)", () => {
+    it.each([
+      ["email.delivered", "deliveredAt", "totalDelivered", undefined],
+      ["email.opened", "openedAt", "totalOpened", "openCount"],
+      ["email.clicked", "clickedAt", "totalClicked", "clickCount"],
+    ] as const)("%s sent twice with distinct svix-ids counts once", async (type, stamp, counter, count) => {
+      await send(evt(type), "msg_a");
+      await send(evt(type), "msg_b");
+      expect(sendRow()[stamp]).toBeInstanceOf(Date);
+      expect(seq()[counter]).toBe(1);
+      if (count) expect(sendRow()[count]).toBe(1);
+      expect(rcpt().status).toBe("ACTIVE");
+      expect(dom().reputationScore).toBe(100);
+    });
+
+    it.each([
+      ["email.delivered", "deliveredAt", "totalDelivered"],
+      ["email.opened", "openedAt", "totalOpened"],
+      ["email.clicked", "clickedAt", "totalClicked"],
+    ] as const)("%s: sequence write failing persists no timestamp; retry applies both", async (type, stamp, counter) => {
+      fakeDb.failOnce("coldSequence", "update");
+      expect((await send(evt(type))).status).toBe(500);
+      expect(sendRow()[stamp]).toBeNull();
+      expect(sendRow().status).toBe("SENT");
+      expect(seq()[counter]).toBe(0);
+
+      expect((await send(evt(type))).status).toBe(200);
+      expect(sendRow()[stamp]).toBeInstanceOf(Date);
+      expect(seq()[counter]).toBe(1);
+    });
+
+    it.each(["email.unsubscribed", "contact.unsubscribed"])("%s stops the recipient; a second is a no-op", async (type) => {
+      await send(evt(type), "msg_a");
+      expect(rcpt()).toMatchObject({ status: "UNSUBSCRIBED", nextSendAt: null });
+      expect(seq().totalUnsubscribed).toBe(1);
+      expect(sendRow().status).toBe("BOUNCED");
+
+      await send(evt(type), "msg_b");
+      expect(seq().totalUnsubscribed).toBe(1);
+    });
+
+    it("unsubscribe on an already BOUNCED send is a no-op", async () => {
+      await send(bounce(), "msg_a");
+      await send(evt("email.unsubscribed"), "msg_b");
+      expect(seq().totalUnsubscribed).toBe(0);
+      expect(rcpt().status).toBe("BOUNCED");
+    });
+
+    it("unsubscribe: the status guard is enforced inside the write (stale read)", async () => {
+      await send(bounce(), "msg_a");
+      const stale = { ...sendRow(), status: "SENT" };
+      fakeDb.client.coldSend.findUnique.mockImplementationOnce(() => Promise.resolve(stale) as never);
+      expect((await send(evt("email.unsubscribed"), "msg_b")).status).toBe(200);
+      expect(seq().totalUnsubscribed).toBe(0);
+      expect(rcpt().status).toBe("BOUNCED");
+    });
+
+    it("unsubscribe with a failing sequence write rolls the recipient stop back", async () => {
+      fakeDb.failOnce("coldSequence", "update");
+      expect((await send(evt("email.unsubscribed"))).status).toBe(500);
+      expect(rcpt().status).toBe("ACTIVE");
+      expect(sendRow().status).toBe("SENT");
+      expect((await send(evt("email.unsubscribed"))).status).toBe(200);
+      expect(rcpt().status).toBe("UNSUBSCRIBED");
+      expect(seq().totalUnsubscribed).toBe(1);
+    });
+  });
+
+  it("an unrelated event type opens no transaction", async () => {
+    const res = await send(evt("email.sent"));
+    expect(res.status).toBe(200);
+    expect(fakeDb.client.$transaction).not.toHaveBeenCalled();
+    expect(processed()).toBeInstanceOf(Date);
+  });
+
+  it("a send with no sender still applies the other outcomes and skips the domain", async () => {
+    fakeDb.reset();
+    seedAll();
+    await fakeDb.client.coldSend.update({ where: { id: "cs-1" }, data: { senderId: null } });
+    fakeDb.client.coldSend.update.mockClear();
+    expect((await send(bounce())).status).toBe(200);
+    expect(seq().totalBounced).toBe(1);
+    expect(rcpt().status).toBe("BOUNCED");
+    expect(dom().reputationScore).toBe(100);
+  });
+
+  it("cross-tenant: a payload naming org-a's ids does not touch org-a's rows", async () => {
+    fakeDb.seed("coldSend", {
+      id: "cs-a", providerMessageId: "email-a", sequenceId: "seq-a", recipientId: "rcpt-a",
+      senderId: "snd-a", status: "SENT", bouncedAt: null, complainedAt: null,
+    });
+    fakeDb.seed("coldSequence", { id: "seq-a", organizationId: "org-a", totalBounced: 0 });
+    fakeDb.seed("coldRecipient", { id: "rcpt-a", organizationId: "org-a", status: "ACTIVE", nextSendAt: NEXT });
+    fakeDb.seed("coldEmailSender", { id: "snd-a", domainId: "dom-a" });
+    fakeDb.seed("coldEmailDomain", { id: "dom-a", organizationId: "org-a", reputationScore: 100, status: "ACTIVE" });
+
+    const body = payload("email.bounced", {
+      organizationId: "org-a", sequenceId: "seq-a", recipientId: "rcpt-a", senderId: "snd-a", domainId: "dom-a",
+    });
+    expect((await send(body)).status).toBe(200);
+
+    expectCleanBounce();
+    expect(seq("seq-a").totalBounced).toBe(0);
+    expect(rcpt("rcpt-a")).toMatchObject({ status: "ACTIVE", nextSendAt: NEXT });
+    expect(dom("dom-a")).toMatchObject({ reputationScore: 100, status: "ACTIVE" });
+    expect(fakeDb.rows("coldSend").find((r) => r.id === "cs-a")!.bouncedAt).toBeNull();
   });
 });

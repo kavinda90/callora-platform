@@ -4,7 +4,12 @@
  *   - `undefined` in a filter means "no filter"; `null` matches only NULL.
  *   - null is rejected inside a compound-unique `where`.
  *   - duplicate primary keys and updates of missing rows throw.
- *   - queries are lazy, and `$transaction([...])` is all-or-nothing.
+ *   - queries are lazy, and `$transaction([...])` / `$transaction(async (tx) => ...)`
+ *     are all-or-nothing (table snapshot restored on throw).
+ *   - transactions are serialised by a mutex (models Postgres row locks).
+ *   - `fakeDb.tx` is the handle given to interactive callbacks: separate vi.fn
+ *     delegates over the same tables, so tests can tell tx writes from client writes.
+ *   - `failOnce` fires inside execute(), so it works through client and tx alike.
  */
 import { vi } from "vitest";
 
@@ -64,6 +69,10 @@ function matches(row: Row, where: Row = {}): boolean {
       return matches(row, condition);
     }
     if (isObject(condition) && Array.isArray(condition.in)) return condition.in.includes(row[field]);
+    if (isObject(condition) && "not" in condition) {
+      const not = condition.not;
+      return not === null ? (row[field] ?? null) !== null : row[field] !== not;
+    }
     if (condition === null) return (row[field] ?? null) === null;
     return row[field] === condition;
   });
@@ -74,6 +83,8 @@ function apply(row: Row, data: Row = {}): void {
     if (value === undefined) continue;
     if (isObject(value) && typeof value.increment === "number") {
       row[field] = Number(row[field] ?? 0) + value.increment;
+    } else if (isObject(value) && typeof value.decrement === "number") {
+      row[field] = Number(row[field] ?? 0) - value.decrement;
     } else {
       row[field] = value;
     }
@@ -102,7 +113,12 @@ function insert(model: Model, data: Row = {}): Row {
   return { ...row };
 }
 
+/** Pending failures keyed by "model.method"; consumed when a call executes. */
+const failures = new Map<string, string[]>();
+
 function execute(model: Model, method: Method, args: Args): unknown {
+  const pending = failures.get(`${model}.${method}`);
+  if (pending?.length) throw new Error(pending.shift());
   switch (method) {
     case "findUnique":
     case "findFirst": {
@@ -147,38 +163,60 @@ function lazy(run: () => unknown): PromiseLike<unknown> {
 const makeMethod = () => vi.fn<(args: Args) => PromiseLike<unknown>>();
 type Delegate = Record<Method, ReturnType<typeof makeMethod>>;
 
-const delegates = Object.fromEntries(
-  MODELS.map((model) => [model, Object.fromEntries(METHODS.map((m) => [m, makeMethod()])) as Delegate]),
-) as Record<Model, Delegate>;
+function makeDelegates(): Record<Model, Delegate> {
+  return Object.fromEntries(
+    MODELS.map((model) => [model, Object.fromEntries(METHODS.map((m) => [m, makeMethod()])) as Delegate]),
+  ) as Record<Model, Delegate>;
+}
 
-const $transaction = vi.fn<(operations: PromiseLike<unknown>[]) => Promise<unknown[]>>();
+const delegates = makeDelegates();
+const txDelegates = makeDelegates();
+const ALL_DELEGATES = [delegates, txDelegates];
+
+type TxCallback = (tx: Record<Model, Delegate>) => Promise<unknown>;
+const $transaction = vi.fn<(arg: PromiseLike<unknown>[] | TxCallback) => Promise<unknown>>();
+
+/** Promise-chain mutex: one transaction at a time. */
+let lock: Promise<unknown> = Promise.resolve();
 
 export const fakeDb = {
   client: { ...delegates, $transaction },
+  /** The handle passed to interactive `$transaction(async (tx) => ...)` callbacks. */
+  tx: txDelegates,
 
   /** Empty every table and restore the default behaviour of every method. */
   reset(): void {
     tables.clear();
+    failures.clear();
     sequence = 0;
-    for (const model of MODELS) {
-      for (const method of METHODS) {
-        const fn = delegates[model][method];
-        fn.mockReset();
-        fn.mockImplementation((args) => lazy(() => execute(model, method, args)));
+    lock = Promise.resolve();
+    for (const set of ALL_DELEGATES) {
+      for (const model of MODELS) {
+        for (const method of METHODS) {
+          const fn = set[model][method];
+          fn.mockReset();
+          fn.mockImplementation((args) => lazy(() => execute(model, method, args)));
+        }
       }
     }
     $transaction.mockReset();
-    $transaction.mockImplementation(async (operations) => {
-      const snapshot = new Map([...tables].map(([m, rows]) => [m, rows.map((r) => ({ ...r }))]));
-      try {
-        const results: unknown[] = [];
-        for (const operation of operations) results.push(await operation);
-        return results;
-      } catch (err) {
-        tables.clear();
-        snapshot.forEach((rows, m) => tables.set(m, rows));
-        throw err;
-      }
+    $transaction.mockImplementation((arg) => {
+      const run = async (): Promise<unknown> => {
+        const snapshot = new Map([...tables].map(([m, rows]) => [m, rows.map((r) => ({ ...r }))]));
+        try {
+          if (typeof arg === "function") return await arg(txDelegates);
+          const results: unknown[] = [];
+          for (const operation of arg) results.push(await operation);
+          return results;
+        } catch (err) {
+          tables.clear();
+          snapshot.forEach((rows, m) => tables.set(m, rows));
+          throw err;
+        }
+      };
+      const result = lock.then(run, run);
+      lock = result.catch(() => undefined);
+      return result;
     });
   },
 
@@ -190,19 +228,17 @@ export const fakeDb = {
     return table(model).map((r) => ({ ...r }));
   },
 
-  /** Make the next call of one method fail when it executes. */
+  /** Make the next call of one method fail when it executes (client or tx). */
   failOnce(model: Model, method: Method, message = "database unavailable"): void {
-    delegates[model][method].mockImplementationOnce(() =>
-      lazy(() => {
-        throw new Error(message);
-      }),
-    );
+    failures.set(`${model}.${method}`, [...(failures.get(`${model}.${method}`) ?? []), message]);
   },
 
-  /** Every write that was issued, as "model.method". */
+  /** Every write that was issued (through client or tx), as "model.method". */
   writes(): string[] {
     return MODELS.flatMap((model) =>
-      WRITES.filter((m) => delegates[model][m].mock.calls.length > 0).map((m) => `${model}.${m}`),
+      WRITES.filter((m) => ALL_DELEGATES.some((d) => d[model][m].mock.calls.length > 0)).map(
+        (m) => `${model}.${m}`,
+      ),
     );
   },
 };
