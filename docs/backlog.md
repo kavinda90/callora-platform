@@ -1,0 +1,36 @@
+# Callora backlog
+
+Owned by the product-owner agent. Rules: max 5 items in **Ready**; features stay in **Parking lot** until
+launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort (1–5 each).
+
+## Now
+
+| ID | Title | Type | Owner | Notes |
+|---|---|---|---|---|
+| CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | Branch `chore/software-factory-phase1` |
+
+## Ready
+
+| ID | Title | Type | Score | Owner | Needs approval |
+|---|---|---|---|---|---|
+| CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
+| CAL-003 | auth-service tests: login, token revocation, password reset single-use/expiry, roles | tech-debt | 5×5÷2 = 12.5 | qa | no |
+| CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
+| CAL-005 | Make `npm ci` reproducible: resolve uncommitted root `package-lock.json` drift | tech-debt | 4×5÷1 = 20 | devops | yes (lockfile) |
+| CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | 5×4÷3 = 6.7 | qa | no |
+
+## Next
+
+| ID | Title | Type | Owner |
+|---|---|---|---|
+| CAL-007 | Shared LLM provider in `@callora/shared` (Gemini prod / Ollama dev / fake for tests) + labelled qualification eval set | tech-debt | architect → backend-dev |
+| CAL-008 | Frontend ESLint cleanup (~220 errors), then make lint blocking in CI | tech-debt | frontend-dev |
+| CAL-009 | Docs cleanup: remove refs to missing docs (SECRETS.md, COMPACT_DEPLOY.md, INCIDENT_PLAYBOOK.md, MICROSERVICES_PLAN.md, AGENT.md) and old "EzLeadsAI" naming | tech-debt | devops |
+| CAL-010 | Staging environment: Stripe test mode, Vapi test numbers, sandbox email | ops | devops |
+| CAL-011 | Architecture + launch-gap audit against `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md` | audit | architect |
+| CAL-012 | Unit tests for notification, crm, analytics services and `shared` (quota, secrets) | tech-debt | qa |
+| CAL-013 | 2FA for tenant and platform users | security | architect → backend-dev |
+
+## Parking lot
+
+_Feature proposals accepted for after launch go here._
