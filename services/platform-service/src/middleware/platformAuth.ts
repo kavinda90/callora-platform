@@ -2,8 +2,13 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "@callora/shared";
 
-const PLATFORM_SECRET =
-  process.env.PLATFORM_JWT_SECRET || "platform_fallback_secret";
+/**
+ * Read at use time and never defaulted: without the real secret, platform auth
+ * fails closed instead of accepting tokens signed with a public string. (CAL-019)
+ */
+function platformSecret(): string | null {
+  return process.env.PLATFORM_JWT_SECRET || null;
+}
 
 export interface PlatformAuthRequest extends Request {
   platformUser?: {
@@ -27,7 +32,12 @@ export const authenticatePlatform = async (
   const token = authHeader.split(" ")[1];
 
   try {
-    const decoded = jwt.verify(token, PLATFORM_SECRET) as any;
+    const secret = platformSecret();
+    if (!secret) {
+      console.error("[platform-auth] PLATFORM_JWT_SECRET is not set; rejecting request (CAL-019)");
+      return res.status(500).json({ error: "Server misconfigured" });
+    }
+    const decoded = jwt.verify(token, secret) as any;
     const platformUser = await prisma.platformUser.findUnique({
       where: { id: decoded.id },
       select: { id: true, email: true, isSuperAdmin: true },
@@ -55,5 +65,7 @@ export const requireSuperAdmin = (
 };
 
 export function signPlatformToken(payload: { id: string; email: string }) {
-  return jwt.sign(payload, PLATFORM_SECRET, { expiresIn: "12h" });
+  const secret = platformSecret();
+  if (!secret) throw new Error("PLATFORM_JWT_SECRET is not configured");
+  return jwt.sign(payload, secret, { expiresIn: "12h" });
 }

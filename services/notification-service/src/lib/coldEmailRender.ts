@@ -25,21 +25,39 @@ const PUBLIC_BASE =
 const TRACK_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/cold-email/track`;
 const UNSUB_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/email/unsubscribe`;
 
-const HASH_SECRET =
-  process.env.COLD_EMAIL_TRACK_SECRET ||
-  process.env.NEXTAUTH_SECRET ||
-  "fallback_track_secret";
+/** Tracking-URL HMAC key. Never defaulted: a public key would let anyone forge opens/clicks. (CAL-019) */
+function trackSecret(): string {
+  const s = process.env.COLD_EMAIL_TRACK_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!s) throw new Error("COLD_EMAIL_TRACK_SECRET / NEXTAUTH_SECRET is not configured");
+  return s;
+}
+
+/**
+ * Unsubscribe tokens are verified by routes/emailCompliance.ts with NEXTAUTH_SECRET,
+ * so they must be signed with exactly that key. Signing them with the tracking key
+ * broke every cold-email unsubscribe link whenever COLD_EMAIL_TRACK_SECRET was set. (CAL-019)
+ */
+function unsubSecret(): string {
+  const s = process.env.NEXTAUTH_SECRET;
+  if (!s) throw new Error("NEXTAUTH_SECRET is not configured");
+  return s;
+}
 
 export function signTrackingHash(sendId: string): string {
   return crypto
-    .createHmac("sha256", HASH_SECRET)
+    .createHmac("sha256", trackSecret())
     .update(sendId)
     .digest("hex")
     .slice(0, 16);
 }
 
 export function verifyTrackingHash(sendId: string, hash: string): boolean {
-  const expected = signTrackingHash(sendId);
+  let expected: string;
+  try {
+    expected = signTrackingHash(sendId);
+  } catch {
+    return false; // misconfigured: fail closed
+  }
   if (expected.length !== hash.length) return false;
   try {
     return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hash));
@@ -63,7 +81,7 @@ function signUnsubToken(args: {
       // the suppression upsert generically).
       cri: args.recipientId,
     },
-    HASH_SECRET,
+    unsubSecret(),
   );
 }
 

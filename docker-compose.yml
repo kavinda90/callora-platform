@@ -310,6 +310,12 @@ services:
     ports:
       - "4008:4008"
     environment:
+      # CAL-019: tenant JWT secret (verifies tenant tokens, signs unsubscribe links).
+      # The service now refuses to start without it. DB + Redis are needed for
+      # cold email, suppression lists and its BullMQ workers.
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379
       SMTP_HOST: ${SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT}
       SMTP_USER: ${SMTP_USER}

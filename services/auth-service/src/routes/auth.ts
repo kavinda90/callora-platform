@@ -18,7 +18,6 @@ import {
 } from "../middleware/requireAuth.js";
 
 const router = express.Router();
-const SECRET = process.env.NEXTAUTH_SECRET || "fallback_secret";
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN ?? APP_URL;
@@ -408,8 +407,6 @@ router.get("/me", requireAuth, async (req: Request, res: Response) => {
   });
 });
 
-// Suppress unused-warning for SECRET (kept for future direct-sign use)
-void SECRET;
 void jwt;
 
 export default router;
