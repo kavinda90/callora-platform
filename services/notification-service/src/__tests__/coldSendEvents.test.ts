@@ -3,9 +3,12 @@
  */
 import { describe, it, expect, vi } from "vitest";
 
-vi.mock("@callora/shared", () => ({ prisma: {} }));
+const txMock = vi.hoisted(() => ({ coldSend: { updateMany: vi.fn() } }));
+vi.mock("@callora/shared", () => ({
+  prisma: { $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(txMock) },
+}));
 
-import { planColdSendEvent, type ColdSendRow } from "../lib/coldSendEvents.js";
+import { planColdSendEvent, applyColdSendPlan, type ColdSendPlan, type ColdSendRow } from "../lib/coldSendEvents.js";
 
 const NOW = new Date("2026-11-28T12:00:00Z");
 const row = (o: Partial<ColdSendRow> = {}): ColdSendRow => ({
@@ -57,5 +60,26 @@ describe("planColdSendEvent", () => {
       const plan = planColdSendEvent(row(), t, NOW)!;
       if (plan.penalty !== null) expect(plan.stopRecipient).not.toBeNull();
     }
+  });
+});
+
+describe("applyColdSendPlan", () => {
+  const row = {
+    id: "cs-1", sequenceId: "seq-1", recipientId: "r-1", senderId: null, status: "SENT",
+    deliveredAt: null, openedAt: null, clickedAt: null, bouncedAt: null, complainedAt: null,
+  } as ColdSendRow;
+  const plan = (guard: Record<string, unknown>): ColdSendPlan => ({
+    guard, data: { status: "BOUNCED" }, counter: "totalBounced", stopRecipient: null, penalty: null,
+  });
+
+  it("a guard containing id cannot change the target", async () => {
+    txMock.coldSend.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(applyColdSendPlan(row, plan({ id: "other" }), new Date())).resolves.toBe(false);
+    expect(txMock.coldSend.updateMany.mock.calls[0][0].where.id).toBe("cs-1");
+  });
+
+  it("throws when the guarded update matches more than one row", async () => {
+    txMock.coldSend.updateMany.mockResolvedValueOnce({ count: 2 });
+    await expect(applyColdSendPlan(row, plan({ bouncedAt: null }), new Date())).rejects.toThrow(/2 rows/);
   });
 });

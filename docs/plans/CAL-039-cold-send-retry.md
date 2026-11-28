@@ -262,3 +262,4 @@ recipient `{ status: BOUNCED, nextSendAt: null }`, domain score 98, status ACTIV
 - 2026-11-28 architect: technical plan written
 - 2026-11-28 backend-dev: added lib/coldSendEvents.ts (plan + guarded interactive tx, atomic domain decrement) and wired resendWebhook.ts cold branch to it (1b2d21b)
 - 2026-11-28 qa: extended fakePrisma (interactive tx, tx handle, mutex, failOnce in execute, not/decrement); 46 new cold-send route tests + planner tests, flipped it.fails; 9 mutations checked (1c1ae16)
+- 2026-11-28 backend-dev: security N2 — updateMany where puts id last; count>1 throws (rolls back); 2 tests in coldSendEvents.test.ts

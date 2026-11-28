@@ -128,10 +128,15 @@ export async function applyColdSendPlan(
       // `as never`: guard/data are built dynamically per event; Prisma's input
       // unions can't be narrowed from Record<string, unknown> without `any`.
       const claimed = await tx.coldSend.updateMany({
-        where: { id: coldSend.id, ...plan.guard } as never,
+        // id last: a guard key can never override or widen the id filter.
+        where: { ...plan.guard, id: coldSend.id } as never,
         data: plan.data as never,
       });
-      if (claimed.count !== 1) return false;
+      if (claimed.count === 0) return false;
+      if (claimed.count > 1) {
+        // Invariant violation (id is unique): throw to roll back the tx.
+        throw new Error(`cold-send guard matched ${claimed.count} rows`);
+      }
 
       if (plan.stopRecipient) {
         await tx.coldRecipient.update({
