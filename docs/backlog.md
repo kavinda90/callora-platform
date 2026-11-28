@@ -7,18 +7,17 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-018 | Local factory board app (`npm run board`) to visualise backlog + pipeline | tooling | devops | |
+| CAL-019 | Remove hard-coded JWT / OAuth-state / tracking fallback secrets; fail closed; boot checks; fix cold-email unsubscribe signing | security | backend-dev | PR open |
 
 ## Ready
 
 | ID | Title | Type | Score | Owner | Needs approval |
 |---|---|---|---|---|---|
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
-| CAL-003 | auth-service tests: login, token revocation, password reset single-use/expiry, roles | tech-debt | 5×5÷2 = 12.5 | qa | no |
-| CAL-019 | Remove hard-coded JWT / OAuth-state fallback secrets (`"fallback_secret"` in 9 services, `platform_fallback_secret`); use shared `verifyTenantToken` and fail at boot | security | 5×5÷2 = 12.5 | backend-dev | no |
-| CAL-021 | Role changes must revoke sessions: bump `tokenVersion` on role change / removal (demoted admins keep ADMIN for up to 7 days) | security | 4×5÷1 = 20 | backend-dev | no |
 | CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
 | CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | 5×4÷3 = 6.7 | qa | no |
+| CAL-020 | Password-reset hardening: hash stored tokens, invalidate a user's other tokens on reset, atomic single-use (flip the 2 `it.fails` tests) | security | 4×5÷2 = 10 | backend-dev | no |
+| CAL-017 | Schema/migration drift: add migration for `Contact @@unique([organizationId, ghlContactId])` (DB allows duplicate GHL contacts per org) + index-name drift; then make the CI drift check blocking | bug | 4×4÷2 = 8 | db-migration | yes (migration) |
 
 ## Next
 
@@ -34,9 +33,9 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-013 | 2FA for tenant and platform users | security | architect → backend-dev |
 | CAL-015 | Tests for TCPA call-window logic (`campaign-service/src/lib/callWindow.ts`) — currently untested and clock-dependent | compliance | qa |
 | CAL-016 | Port `calling-service/src/compliance/__tests__/compliance.test.ts` (jest globals, `@ts-nocheck`) to vitest — it's excluded from runs today | compliance | qa |
-| CAL-017 | Schema/migration drift: `Contact @@unique([organizationId, ghlContactId])` exists in schema.prisma but no migration creates it (DB allows duplicate GHL contacts per org); plus index-name drift on 6 tables. Add an additive migration, then make the CI drift check blocking | bug | db-migration |
-| CAL-020 | Password-reset hardening: hash stored tokens, invalidate a user's other tokens on reset, atomic single-use | security | backend-dev |
 | CAL-022 | Stop returning internal `error.message` on 500s (auth-service register/login, then other services) | security | backend-dev |
+| CAL-024 | Dev `docker-compose.yml`: notification-service Dockerfile builds from its own folder and can't install `@callora/shared`; switch to the multi-stage shared-builder pattern the other services use | bug | devops |
+| CAL-025 | Pass `COLD_EMAIL_TRACK_SECRET` into the io bundle in production compose (docs tell operators to set it; today it's ignored and tracking uses NEXTAUTH_SECRET) | ops | devops |
 | CAL-014 | Review `.gitignore`: blanket `*md`, `*.env.example`, `*.gitignore` rules hide new docs and env templates (factory paths already exempted) | tech-debt | devops |
 
 ## Parking lot
@@ -49,3 +48,6 @@ _Feature proposals accepted for after launch go here._
 |---|---|---|---|---|
 | CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | PR #1, merged 2026-11-28 |
 | CAL-005 | `npm ci` reproducible: synced root `package-lock.json` | tech-debt | devops | PR #1, merged 2026-11-28 |
+| CAL-018 | Local factory board app (`npm run board`) | tooling | devops | PR #2, merged 2026-11-28 |
+| CAL-003 | auth-service tests: login, revocation, password reset, roles (44 tests) | tech-debt | qa | PR #3, merged 2026-11-28 |
+| CAL-021 | Role changes revoke existing sessions | security | backend-dev | PR #4, merged 2026-11-28 |

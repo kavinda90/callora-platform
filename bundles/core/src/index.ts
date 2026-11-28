@@ -57,6 +57,15 @@ app.use(createLeadApp());
 app.use(createCrmApp());
 app.use(createAnalyticsApp());
 
+// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
+// so a misconfigured container fails at deploy time instead of rejecting every request.
+for (const key of ["NEXTAUTH_SECRET"]) {
+  if (!process.env[key]) {
+    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
+    process.exit(1);
+  }
+}
+
 const server = app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);
 });

@@ -2,7 +2,13 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "@callora/shared";
 
-const SECRET = process.env.NEXTAUTH_SECRET || "fallback_secret";
+/**
+ * Read at request time and never defaulted. A missing secret must fail closed
+ * (500), not fall back to a guessable string anyone could sign tokens with. (CAL-019)
+ */
+function tenantSecret(): string | null {
+  return process.env.NEXTAUTH_SECRET || null;
+}
 
 export interface AuthRequest extends Request {
   user?: {
@@ -27,7 +33,12 @@ export const authenticate = async (
   const token = authHeader.split(" ")[1];
 
   try {
-    const decoded = jwt.verify(token, SECRET) as any;
+    const secret = tenantSecret();
+    if (!secret) {
+      console.error("[auth] NEXTAUTH_SECRET is not set; rejecting request (CAL-019)");
+      return res.status(500).json({ error: "Server misconfigured" });
+    }
+    const decoded = jwt.verify(token, secret) as any;
     (req as AuthRequest).user = decoded;
 
     const org = await prisma.organization.findUnique({

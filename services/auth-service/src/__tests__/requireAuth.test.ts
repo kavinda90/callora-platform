@@ -41,6 +41,21 @@ describe("requireAuth", () => {
     expect(res.status).toBe(401);
   });
 
+  it("fails closed with 500 when NEXTAUTH_SECRET is missing, even for a fallback-signed token (CAL-019)", async () => {
+    const { user } = await seedUser();
+    const saved = process.env.NEXTAUTH_SECRET;
+    delete process.env.NEXTAUTH_SECRET;
+    try {
+      const forged = await call(app, "GET", ME, { token: tokenFor(user, { secret: "fallback_secret" }) });
+      const real = await call(app, "GET", ME, { token: tokenFor(user, { secret: saved }) });
+      expect(forged.status).toBe(500);
+      expect(real.status).toBe(500);
+      expect(forged.body).not.toHaveProperty("id");
+    } finally {
+      process.env.NEXTAUTH_SECRET = saved;
+    }
+  });
+
   it("rejects an expired token", async () => {
     const { user } = await seedUser();
     const res = await call(app, "GET", ME, { token: tokenFor(user, { expiresIn: -10 }) });
