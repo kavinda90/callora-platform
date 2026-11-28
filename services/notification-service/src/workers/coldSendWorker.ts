@@ -34,6 +34,7 @@ import {
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
 import { isSuppressed } from "../lib/email.js";
+import { buildReplyTo } from "../lib/replyToken.js";
 import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
@@ -294,10 +295,11 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
 
   try {
     const fromHeader = `${seq.personaFromName} <${allocated.sender.fromEmail}>`;
-    const replyTo =
-      seq.personaReplyTo ??
-      allocated.sender.replyToEmail ??
-      undefined;
+    const replyTo = buildReplyTo({
+      sendId: send.id,
+      configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+      fromEmail: allocated.sender.fromEmail,
+    });
 
     const out = await sendResendEmail({
       from: fromHeader,

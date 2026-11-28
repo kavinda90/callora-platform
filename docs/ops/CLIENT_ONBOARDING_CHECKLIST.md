@@ -75,7 +75,24 @@ These must be done before the next live customer attempt to sign up.
   COLD_EMAIL_TRACK_SECRET=<openssl rand -hex 32>
   ```
   Configure outbound webhook on Resend → `…/api/email/webhook/resend`.
-  Configure inbound parse → `…/api/cold-email/inbound/resend`.
+
+  **Reply domain (CAL-032, D-006)** — makes replies attributable to the right tenant:
+  1. In Resend, add the reply domain (a neutral, dedicated domain or subdomain, e.g. `replies.<yourdomain>`).
+  2. Verify DKIM (and SPF) for it in Resend.
+  3. Enable receiving for the domain in Resend and add the MX record Resend shows.
+  4. Publish DMARC with `p=reject` for the domain.
+  5. Set in `/srv/callora/.env` (key documented here; not in `.env.production.example`):
+     ```
+     COLD_EMAIL_REPLY_DOMAIN=replies.<yourdomain>
+     ```
+  6. Configure the inbound webhook → `…/api/cold-email/inbound/resend`, and put its `whsec_...` signing secret in `RESEND_INBOUND_SECRET`.
+  7. Restart the io bundle (compact) / notification-service.
+
+  Notes:
+  - Unset `COLD_EMAIL_REPLY_DOMAIN` = today's Reply-To behaviour; inbound replies are then recorded as unmatched (not attributed to a tenant).
+  - The domain is visible to prospects in Reply-To. Use a neutral dedicated domain, not one that exposes internal naming.
+  - Reply tokens are signed with the tracking key (`COLD_EMAIL_TRACK_SECRET`, falling back to `NEXTAUTH_SECRET`). Rotating it orphans in-flight reply tokens, so CAL-025 (key rotation) should land before production.
+  - Production delivery still depends on CAL-030.
 
 - [ ] **Google Calendar OAuth**
   Google Cloud Console → new project → enable Calendar API → OAuth credentials with redirect URI `https://coldcalling.redotglobal.agency/api/calendar-oauth/callback`.

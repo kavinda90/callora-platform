@@ -172,6 +172,8 @@ services:
       # Public URL used in email links and logo asset. Falls back to localhost
       # which makes dashboard buttons unclickable from mailbox apps.
       APP_URL: ${TENANT_APP_ORIGIN}
+      # CAL-032: tenant-scoped reply domain; unset = legacy Reply-To
+      COLD_EMAIL_REPLY_DOMAIN: ${COLD_EMAIL_REPLY_DOMAIN:-}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

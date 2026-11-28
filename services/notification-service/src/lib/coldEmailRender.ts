@@ -26,7 +26,7 @@ const TRACK_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/cold-email/track`;
 const UNSUB_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/email/unsubscribe`;
 
 /** Tracking-URL HMAC key. Never defaulted: a public key would let anyone forge opens/clicks. (CAL-019) */
-function trackSecret(): string {
+export function trackSecret(): string {
   const s = process.env.COLD_EMAIL_TRACK_SECRET || process.env.NEXTAUTH_SECRET;
   if (!s) throw new Error("COLD_EMAIL_TRACK_SECRET / NEXTAUTH_SECRET is not configured");
   return s;

@@ -31,6 +31,7 @@ import {
 } from "../lib/coldEmailRender.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
 import { isSuppressed } from "../lib/email.js";
+import { buildReplyTo } from "../lib/replyToken.js";
 import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
@@ -260,10 +261,11 @@ export async function dispatchAdhocColdSend(
   let errorMessage: string | null = null;
   try {
     const fromHeader = `${fromName} <${allocated.sender.fromEmail}>`;
-    const replyTo =
-      outreachSeq?.personaReplyTo ??
-      allocated.sender.replyToEmail ??
-      undefined;
+    const replyTo = buildReplyTo({
+      sendId: send.id,
+      configured: outreachSeq?.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+      fromEmail: allocated.sender.fromEmail,
+    });
     const out = await sendResendEmail({
       from: fromHeader,
       to: input.recipientEmail,

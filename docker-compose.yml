@@ -322,6 +322,8 @@ services:
       SMTP_PASS: ${SMTP_PASS}
       EMAIL_FROM: ${EMAIL_FROM}
       APP_URL: ${TENANT_APP_ORIGIN}
+      # CAL-032: tenant-scoped reply domain; unset = legacy Reply-To
+      COLD_EMAIL_REPLY_DOMAIN: ${COLD_EMAIL_REPLY_DOMAIN:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4008/health').then(r=>r.json().then(b=>process.exit(b.status==='ok'?0:1))).catch(()=>process.exit(1))"]
       interval: 15s
