@@ -5,7 +5,8 @@ Newest first. One entry per decision: what, why, who. Agents check this before r
 ## D-006 — 2026-11-28 — Attribute inbound cold-email replies by a signed reply token
 Each cold send's Reply-To carries `r-<sendId>-<hmac>@<reply domain>`, and the inbound webhook attributes a reply only through a valid
 token (CAL-032). Resend's inbound webhook has no headers or body and the From address can be forged, so the reply address is the only
-signal a forger can't fake. Where a tenant set their own reply-to, it stays first and the token address is added second. A reply does
+signal a forger can't fake. Where a tenant set their own reply-to, it stays first and the token address is added second. Where none is set, the sender's From mailbox stays first (today's reply destination) and the token
+address is added second, so tenants who read replies in their sending mailbox keep receiving them, opt-outs included. A reply does
 not have to come from the recipient's own address. The reply domain is set at deploy (`COLD_EMAIL_REPLY_DOMAIN`); unset keeps today's
 Reply-To and replies are recorded as unmatched. — Kavinda
 

@@ -365,6 +365,9 @@ Gates: `npm test -w @callora/notification-service`, `npx tsc -p services/notific
 ### Decision (2026-11-28, Kavinda — D-006)
 - Mechanism **(a)**: HMAC reply token in Reply-To on one platform reply domain.
 - Tenant-configured reply-to: **tenant address first, token address second**.
+- No reply-to configured (decided after security review finding 1): **sender `fromEmail` first, token second**. `buildReplyTo`
+  takes `fromEmail` as a separate argument so that with the domain unset Reply-To stays exactly today's value (`configured ?? undefined`).
+  A `fromEmail` that is reserved (on the reply domain or token-shaped) is dropped like a configured one.
 - No requirement that the reply comes from the recipient's own address: the token is enough.
 - Reply domain: **chosen at deploy** via `COLD_EMAIL_REPLY_DOMAIN`. Unset means today's Reply-To and replies fail safe as unmatched.
 
