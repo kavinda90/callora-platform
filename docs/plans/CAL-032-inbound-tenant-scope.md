@@ -389,3 +389,4 @@ Also confirm the reply domain name, and whether a reply must come from the recip
 - 2026-11-28 human: chose option (a), tenant reply-to first + token, no sender check, reply domain at deploy (D-006)
 - 2026-11-28 devops: COLD_EMAIL_REPLY_DOMAIN in both compose files + reply-domain onboarding steps (3496fe1)
 - 2026-11-28 backend-dev: per-send reply token (lib/replyToken.ts), buildReplyTo in both cold-send workers, token-only attribution + unmatched() in coldEmailInbound, From fallback removed; inbound tests need qa update
+- 2026-11-28 qa: inbound tests rewritten to the reply-token mechanism, replyToken + worker Reply-To tests added; 270 notification tests pass, 13 mutations caught, no production bugs (998a13a)
