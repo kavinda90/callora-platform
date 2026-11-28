@@ -7,6 +7,7 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
+| CAL-005 | `npm ci` reproducible: commit synced root `package-lock.json` (was missing @sentry/node + OTel deps) | tech-debt | devops | In PR #1 — merging it is the approval. |
 | CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | Branch `chore/software-factory-phase1`. Repo moved to kavinda90/callora-platform; agents + CI installed. Human merges the PR. |
 
 ## Ready
@@ -16,7 +17,6 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
 | CAL-003 | auth-service tests: login, token revocation, password reset single-use/expiry, roles | tech-debt | 5×5÷2 = 12.5 | qa | no |
 | CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
-| CAL-005 | Make `npm ci` reproducible: resolve uncommitted root `package-lock.json` drift | tech-debt | 4×5÷1 = 20 | devops | yes (lockfile) |
 | CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | 5×4÷3 = 6.7 | qa | no |
 
 ## Next
@@ -30,6 +30,8 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-011 | Architecture + launch-gap audit against `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md` | audit | architect |
 | CAL-012 | Unit tests for notification, crm, analytics services and `shared` (quota, secrets) | tech-debt | qa |
 | CAL-013 | 2FA for tenant and platform users | security | architect → backend-dev |
+| CAL-015 | Tests for TCPA call-window logic (`campaign-service/src/lib/callWindow.ts`) — currently untested and clock-dependent | compliance | qa |
+| CAL-016 | Port `calling-service/src/compliance/__tests__/compliance.test.ts` (jest globals, `@ts-nocheck`) to vitest — it's excluded from runs today | compliance | qa |
 | CAL-014 | Review `.gitignore`: blanket `*md`, `*.env.example`, `*.gitignore` rules hide new docs and env templates (factory paths already exempted) | tech-debt | devops |
 
 ## Parking lot
