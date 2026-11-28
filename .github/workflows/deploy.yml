@@ -5,7 +5,7 @@ name: Deploy
 #
 # Triggers:
 #   - manual (workflow_dispatch) — pick any commit/tag/branch
-#   - push to `main` — auto-rolls prod
+#   - (push to `main` auto-deploy DISABLED 2026-11-28 — see docs/decisions.md D-001)
 #
 # Required repo secrets (Settings → Secrets and variables → Actions):
 #   VPS_HOST            ssh hostname or IP (e.g. 54.254.167.197)
@@ -29,9 +29,10 @@ on:
         description: "Git ref to deploy (commit/tag/branch). Default: current."
         required: false
         default: ""
-  push:
-    branches:
-      - main
+  # Auto-deploy on push to main disabled until launch (docs/decisions.md D-001).
+  # push:
+  #   branches:
+  #     - main
 
 concurrency:
   group: deploy-prod

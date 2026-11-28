@@ -7,7 +7,7 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | Branch `chore/software-factory-phase1` |
+| CAL-001 | Software factory phase 1 (CLAUDE.md, agents, CI, deploy guard) | tech-debt | devops | Branch `chore/software-factory-phase1`. Repo moved to kavinda90/callora-platform; agents + CI installed. Human merges the PR. |
 
 ## Ready
 
@@ -30,6 +30,7 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-011 | Architecture + launch-gap audit against `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md` | audit | architect |
 | CAL-012 | Unit tests for notification, crm, analytics services and `shared` (quota, secrets) | tech-debt | qa |
 | CAL-013 | 2FA for tenant and platform users | security | architect → backend-dev |
+| CAL-014 | Review `.gitignore`: blanket `*md`, `*.env.example`, `*.gitignore` rules hide new docs and env templates (factory paths already exempted) | tech-debt | devops |
 
 ## Parking lot
 
