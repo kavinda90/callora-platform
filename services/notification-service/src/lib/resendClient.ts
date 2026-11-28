@@ -122,7 +122,7 @@ export interface SendEmailInput {
   subject: string;
   html: string;
   text?: string;
-  reply_to?: string;
+  reply_to?: string | string[];
   headers?: Record<string, string>;
   // For step 2+ replies: the original Message-ID (RFC 5322) so Gmail threads.
   in_reply_to?: string;
