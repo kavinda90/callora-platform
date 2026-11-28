@@ -24,6 +24,7 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | ID | Title | Type | Owner |
 |---|---|---|---|
 | CAL-007 | Shared LLM provider in `@callora/shared` (Gemini prod / Ollama dev / fake for tests) + labelled qualification eval set | tech-debt | architect → backend-dev |
+| CAL-023 | Tenant frontend: on 401 from the API (revoked/expired session), sign out and send the user to /login instead of showing an error (`frontend/src/lib/api.ts`); avoid a redirect loop with the logged-in check on /login | bug | frontend-dev |
 | CAL-008 | Frontend ESLint cleanup (~220 errors), then make lint blocking in CI | tech-debt | frontend-dev |
 | CAL-009 | Docs cleanup: remove refs to missing docs (SECRETS.md, COMPACT_DEPLOY.md, INCIDENT_PLAYBOOK.md, MICROSERVICES_PLAN.md, AGENT.md) and old "EzLeadsAI" naming | tech-debt | devops |
 | CAL-010 | Staging environment: Stripe test mode, Vapi test numbers, sandbox email | ops | devops |
@@ -33,7 +34,6 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-015 | Tests for TCPA call-window logic (`campaign-service/src/lib/callWindow.ts`) — currently untested and clock-dependent | compliance | qa |
 | CAL-016 | Port `calling-service/src/compliance/__tests__/compliance.test.ts` (jest globals, `@ts-nocheck`) to vitest — it's excluded from runs today | compliance | qa |
 | CAL-017 | Schema/migration drift: `Contact @@unique([organizationId, ghlContactId])` exists in schema.prisma but no migration creates it (DB allows duplicate GHL contacts per org); plus index-name drift on 6 tables. Add an additive migration, then make the CI drift check blocking | bug | db-migration |
-| CAL-023 | Tenant frontend: on 401 from the API (revoked/expired session), sign out and send the user to /login instead of showing an error (`frontend/src/lib/api.ts`); avoid a redirect loop with the logged-in check on /login | bug | frontend-dev |
 | CAL-014 | Review `.gitignore`: blanket `*md`, `*.env.example`, `*.gitignore` rules hide new docs and env templates (factory paths already exempted) | tech-debt | devops |
 
 ## Parking lot
