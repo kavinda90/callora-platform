@@ -1,0 +1,192 @@
+/**
+ * CAL-006 — Vapi webhook (/api/vapi/webhook): HMAC signature and idempotency.
+ *
+ * The verifier expects a hex HMAC-SHA256 of the raw body in `x-vapi-signature`
+ * (optionally "sha256="-prefixed). Vapi only sends that if the server credential in
+ * the Vapi dashboard is configured that way (HMAC, header x-vapi-signature, hex,
+ * payload = body, no timestamp) — see CAL-029.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import http from "node:http";
+import crypto from "node:crypto";
+import type { AddressInfo } from "node:net";
+import express from "express";
+
+const SECRET = vi.hoisted(() => {
+  const s = "vapi-webhook-test-secret";
+  process.env.VAPI_WEBHOOK_SECRET = s; // read by requireEnv() at import time
+  return s;
+});
+
+const m = vi.hoisted(() => ({
+  callLog: { findUnique: vi.fn(), upsert: vi.fn(async () => ({})) },
+  lead: { findUnique: vi.fn(async () => ({ organizationId: "org-1" })) },
+  queueAdd: vi.fn(async () => ({})),
+}));
+
+vi.mock("@callora/shared", () => ({ prisma: { callLog: m.callLog, lead: m.lead } }));
+vi.mock("../lib/queue.js", () => ({ callQueue: { add: m.queueAdd } }));
+vi.mock("../services/callTools.js", () => ({
+  handleCheckAvailability: vi.fn(),
+  handleBookMeeting: vi.fn(),
+  handleLookupPricing: vi.fn(),
+  handleSendFollowup: vi.fn(),
+  handleEscalate: vi.fn(),
+  handleLogFact: vi.fn(),
+  handleFindSimilarCalls: vi.fn(),
+}));
+vi.mock("../services/promptResolver.js", () => ({ attributePromptOutcome: vi.fn(async () => undefined) }));
+vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(async () => undefined) }));
+vi.mock("../services/callSignals.js", () => ({
+  handleTranscriptTurn: vi.fn(async () => undefined),
+  rollupTalkRatio: vi.fn(async () => undefined),
+}));
+
+import webhookRouter from "../routes/webhook.js";
+
+const app = express();
+app.use("/api/vapi", webhookRouter);
+
+const hmac = (body: string, key = SECRET) => crypto.createHmac("sha256", key).update(body).digest("hex");
+
+async function deliver(body: string, signature?: string) {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const { port } = server.address() as AddressInfo;
+  try {
+    return await new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          method: "POST",
+          path: "/api/vapi/webhook",
+          headers: {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(body),
+            ...(signature !== undefined ? { "x-vapi-signature": signature } : {}),
+          },
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (c) => (raw += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: raw ? JSON.parse(raw) : null }));
+        }
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+const endOfCall = (callId: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    message: {
+      type: "end-of-call-report",
+      call: { id: callId },
+      endedReason: "voicemail",
+      durationSeconds: 42,
+      transcript: "AI: Hello. User: (voicemail)",
+      cost: 0.12,
+      ...extra,
+    },
+  });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.callLog.findUnique.mockResolvedValue({ id: "cl-1", leadId: "lead-1", summary: null, duration: 0 });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+});
+
+describe("POST /api/vapi/webhook — signature", () => {
+  it("accepts a correct hex HMAC of the raw body", async () => {
+    const body = endOfCall("call-1");
+    expect((await deliver(body, hmac(body))).status).toBe(200);
+  });
+
+  it('accepts the "sha256=" prefixed form', async () => {
+    const body = endOfCall("call-1");
+    expect((await deliver(body, `sha256=${hmac(body)}`)).status).toBe(200);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["wrong secret", "WRONG"],
+    ["not hex", "zz-not-a-signature"],
+  ])("rejects a %s signature with 401 and writes nothing", async (_label, sig) => {
+    const body = endOfCall("call-1");
+    const signature = sig === "WRONG" ? hmac(body, "attacker-secret") : (sig as string | undefined);
+    const res = await deliver(body, signature);
+
+    expect(res.status).toBe(401);
+    expect(m.callLog.findUnique).not.toHaveBeenCalled();
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("rejects a tampered body", async () => {
+    const original = endOfCall("call-1");
+    const tampered = original.replace('"call-1"', '"call-of-another-tenant"');
+    expect((await deliver(tampered, hmac(original))).status).toBe(401);
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+  });
+
+  it("also guards mid-call tool calls (no signature → no tool runs)", async () => {
+    const body = JSON.stringify({
+      message: { type: "tool-calls", call: { id: "call-1" }, toolCalls: [{ function: { name: "book_meeting", arguments: "{}" } }] },
+    });
+    const { handleBookMeeting } = await import("../services/callTools.js");
+    expect((await deliver(body)).status).toBe(401);
+    expect(handleBookMeeting).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/vapi/webhook — end-of-call processing and idempotency", () => {
+  it("upserts the call log by vapiCallId and enqueues follow-up with a per-call job id", async () => {
+    const body = endOfCall("call-7");
+    await deliver(body, hmac(body));
+
+    expect(m.callLog.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { vapiCallId: "call-7" },
+        update: expect.objectContaining({ status: "VOICEMAIL", duration: 42, vapiCostCents: 12 }),
+      })
+    );
+    expect(m.queueAdd).toHaveBeenCalledWith(
+      "callCompleted",
+      expect.objectContaining({ vapiCallId: "call-7", callLogId: "cl-1" }),
+      { jobId: "callCompleted:call-7" }
+    );
+  });
+
+  it("a redelivered event updates the same row and reuses the same job id (BullMQ dedupes it)", async () => {
+    const body = endOfCall("call-8");
+    await deliver(body, hmac(body));
+    await deliver(body, hmac(body));
+
+    const wheres = m.callLog.upsert.mock.calls.map((c: any[]) => c[0].where);
+    expect(wheres).toEqual([{ vapiCallId: "call-8" }, { vapiCallId: "call-8" }]);
+    const jobIds = m.queueAdd.mock.calls.map((c: any[]) => c[2].jobId);
+    expect(new Set(jobIds)).toEqual(new Set(["callCompleted:call-8"]));
+  });
+
+  it("ignores events for calls it never placed (no row created)", async () => {
+    m.callLog.findUnique.mockResolvedValue(null);
+    const body = endOfCall("call-unknown");
+    const res = await deliver(body, hmac(body));
+
+    expect(res.status).toBe(200);
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("ignores non-final status updates", async () => {
+    const body = JSON.stringify({ message: { type: "status-update", call: { id: "call-9", status: "in-progress" } } });
+    const res = await deliver(body, hmac(body));
+    expect(res.status).toBe(200);
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+  });
+});
