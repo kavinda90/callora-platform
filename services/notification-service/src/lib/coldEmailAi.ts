@@ -130,6 +130,9 @@ export async function classifyReply(
   bodyText: string,
   organizationId: string,
 ): Promise<ClassifiedReply> {
+  // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
+  if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
+
   const model = await getModel();
   if (!model) {
     return {

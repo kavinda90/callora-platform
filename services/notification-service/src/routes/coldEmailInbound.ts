@@ -75,7 +75,8 @@ async function enqueueAndFinish(eventId: string, replyId: string): Promise<void>
   await coldReplyQueue.add(
     "classify",
     { replyId },
-    { jobId: `classify:${replyId}` },
+    // BullMQ rejects most custom job ids that contain ":", so strip them all.
+    { jobId: `classify-${replyId.replace(/:/g, "-")}` },
   );
   await markProcessed(eventId);
 }
