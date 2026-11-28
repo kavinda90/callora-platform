@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-005 — 2026-11-28 — Resend webhooks suppress only permanent bounces and complaints
+`email.bounced` with `data.bounce.type` "Permanent" and every `email.complained` add a suppression. `email.delivery_delayed`
+and Transient/Temporary/Undetermined bounces do not: they are routine deferrals (e.g. greylisting) and would permanently lose
+good addresses. Implemented by CAL-033, which must land before CAL-030 turns on production delivery. — Kavinda
+
 ## D-004 — 2026-11-28 — Frontend lint is non-blocking in CI for now
 ~220 existing ESLint errors. CI reports them but doesn't fail until CAL-008 cleans them up.
 New code must not add lint errors. — Kavinda
