@@ -238,8 +238,8 @@ Avoid `src/__tests__/helpers/fakePrisma.ts` unless needed: CAL-039 runs in paral
 
 **devops.** May touch only:
 - `docker-compose.yml` (notification-service env) and `docker-compose.compact.yml` (io env): add
-  `COLD_EMAIL_REPLY_DOMAIN: ${COLD_EMAIL_REPLY_DOMAIN:-}`, and the same key (empty) to `.env.production.example` if it lists the other
-  cold-email settings. Passing `COLD_EMAIL_TRACK_SECRET` into io is **not** part of this item: it is CAL-025. Note in the runbook that
+  `COLD_EMAIL_REPLY_DOMAIN: ${COLD_EMAIL_REPLY_DOMAIN:-}`. Do not edit `.env.production.example` (CLAUDE.md §7, production `.env*`):
+  document the key in the runbook instead; adding it to the template needs the human. Passing `COLD_EMAIL_TRACK_SECRET` into io is **not** part of this item: it is CAL-025. Note in the runbook that
   reply tokens are signed with the same key, so CAL-025 should land before production.
 - `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md` (Resend section `:67-78`):
   - Add the reply domain in Resend, verify DKIM, turn receiving on, add the MX record, publish DMARC `p=reject`, and set the env.
