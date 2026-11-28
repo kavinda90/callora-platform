@@ -8,6 +8,7 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
 | CAL-019 | Remove hard-coded JWT / OAuth-state / tracking fallback secrets; fail closed; boot checks; fix cold-email unsubscribe signing | security | backend-dev | PR open |
+| CAL-027 | Resend webhooks: Svix verification, `svix-id` idempotency, global suppression fix. Production delivery still blocked by the compact bundles (follow-ups in the plan) | compliance | backend-dev | PR open |
 
 ## Ready
 
@@ -16,7 +17,6 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
 | CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
 | CAL-006 | Webhook tests: signature + idempotency for Stripe, Vapi, Resend, GHL | tech-debt | 5×4÷3 = 6.7 | qa | no |
-| CAL-027 | Resend webhooks: implement Svix verification (`svix-id/timestamp/signature`, `whsec_` key, 5-min window) in resendWebhook + coldEmailInbound — real deliveries are rejected today, so bounces/complaints are never suppressed | compliance | 5×5÷2 = 12.5 | backend-dev | no |
 | CAL-028 | GHL webhooks: verify `X-GHL-Signature` (Ed25519, GHL public key) instead of a shared-secret HMAC — inbound GHL sync can't work today | bug | 4×5÷2 = 10 | backend-dev | no |
 
 ## Next

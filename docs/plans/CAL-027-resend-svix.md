@@ -253,6 +253,10 @@ Cost guard and job id
 - **F9 (backend-dev + human, High) — Org attribution for outbound suppressions.** Cold-send workers write no `EmailLog`, so
   `resendWebhook.ts` scopes a cold-send bounce globally, or to whichever org last logged that address (possibly another tenant,
   leaving the sender without a suppression). Derive the org from `ColdSend`/`EmailSend` by `providerMessageId`. Decide with F4.
+- **F10 (backend-dev, Medium) — Cold-send branch is not retry-safe.** `resendWebhook.ts` commits `coldSend.bouncedAt` /
+  `complainedAt` before the sequence, recipient and domain writes, so a retry after a failure skips them. Use one transaction.
+
+**Required order** (security review): F3, F9, F10 and an F4 decision before F1; F9 before F8; F7 before F2.
 
 ## Log
 - 2026-11-28 architect: spec + technical plan written (no product-owner pass; spec drafted by architect at orchestrator request)
@@ -260,3 +264,4 @@ Cost guard and job id
 - 2026-11-28 backend-dev: Svix verification, svix-id idempotency, null-org suppression fix and retry-safe inbound handling in notification-service; resendWebhook.test.ts has 4 expected failures pending qa rewrite (791219d)
 - 2026-11-28 backend-dev: applied amendment: colon-free inbound jobId and empty-body early return in classifyReply; same 4 resendWebhook.test.ts failures pending qa (bc72fe1)
 - 2026-11-28 qa: tests for cases 1-25 (resendWebhook rewritten to Svix; svixVerify, coldEmailInbound, coldReplyCost, resendMount added), 175 notification tests and test:all pass, 51/51 mutations caught; it.fails pin F3, F9 and a new cold-send partial-failure retry bug (a9af5a4)
+- 2026-11-28 security-reviewer: PASS WITH NOTES — Svix verification correct, prod unreachable until F1; F3, F9 and the cold-send retry fix must land before F1, F9 before F8, F7 before F2, F4 decision before F1 (docs/reviews/CAL-027-security.md)
