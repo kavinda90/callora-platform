@@ -33,7 +33,8 @@ other unset variables are not part of these checks.
    key into the containers, that the key must be set and deployed **before** `COLD_EMAIL_REPLY_DOMAIN`, and that changing it
    later stops old tracking links and reply tokens from verifying.
 5. The same checklist says to use a freshly generated value (`openssl rand -hex 32`), never a template placeholder.
-6. The diff touches only the three compose files, that checklist and factory docs. No application code.
+6. The diff touches only the three compose files, that checklist, `docs/ops/DEPLOY_PROD.md` (added after the security review, N2)
+   and factory docs. No application code.
 
 An empty value needs no new test: `||` treats it as unset, so the fallback to `NEXTAUTH_SECRET` applies.
 
@@ -74,3 +75,6 @@ Rollback: revert the commit. Links and tokens signed with the dedicated key then
 - 2026-12-24 product-owner: spec
 - 2026-12-24 main session: technical plan (config only, no architect run)
 - 2026-12-24 devops: passed COLD_EMAIL_TRACK_SECRET into io (compact, tiny) and notification-service (dev), corrected the onboarding checklist; criteria 1-3 pass for all three files with Docker Compose v2.33.1 (exit 0; dummy-track when set, empty string and no warning naming it when unset; no other service receives it); no containers started (a9108e6)
+- 2026-12-24 qa: no separate run (no code changed); main session reran criteria 1-3 on all three compose files, all pass
+- 2026-12-24 security-reviewer: PASS WITH NOTES (docs/reviews/CAL-025-security.md)
+- 2026-12-24 main session: N1 and the docs half of N2 fixed (4d93814); N2 startup guard, N3 and N4 to be filed as backlog items
