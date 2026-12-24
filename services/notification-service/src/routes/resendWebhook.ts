@@ -14,6 +14,7 @@ import { prisma } from "@callora/shared";
 import { emitTenantEvent } from "../lib/webhookEmit.js";
 import { planColdSendEvent, applyColdSendPlan } from "../lib/coldSendEvents.js";
 import { upsertSuppression } from "../lib/suppression.js";
+import { findOwningRows, attributeResendEvent } from "../lib/resendAttribution.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 
@@ -74,46 +75,49 @@ router.post(
       const providerMessageId =
         asString(data.email_id) ?? asString(data.id) ?? asString(data.message_id);
 
-      const sentLog = providerMessageId
-        ? await prisma.emailLog.findFirst({ where: { providerMessageId } })
-        : null;
-      const recipient = (sentLog?.recipient || asString(firstTo) || "").toLowerCase();
-
-      let emailLog = sentLog;
-      if (!emailLog && recipient) {
-        emailLog = await prisma.emailLog.findFirst({
-          where: { recipient },
-          orderBy: { createdAt: "desc" },
+      // All ownership lookups finish before any outcome write (CAL-038).
+      const rows = await findOwningRows(providerMessageId, type);
+      const owner = attributeResendEvent(rows, asString(firstTo));
+      if (owner.kind === "conflicting") {
+        // Ids and counts only: no address, payload or message id.
+        console.error("[resend-webhook] conflicting ownership for event:", {
+          eventId,
+          type,
+          coldSend: rows.coldSend ? 1 : 0,
+          emailSend: rows.emailSend ? 1 : 0,
+          emailLog: rows.emailLogs.length,
         });
       }
-      const orgId = emailLog?.organizationId ?? null;
+      // EmailLog status changes only when the matched rows agree on an owner.
+      const logIds =
+        owner.kind === "org" || owner.kind === "platform" ? rows.emailLogs.map((log) => log.id) : [];
+      const setLogStatus = async (status: string): Promise<void> => {
+        if (logIds.length === 0) return;
+        await prisma.emailLog.updateMany({ where: { id: { in: logIds } }, data: { status } });
+      };
 
       if (type === "email.bounced" || type === "email.delivery_delayed") {
-        if (recipient) {
+        if (owner.address) {
           await upsertSuppression({
-            email: recipient,
-            organizationId: orgId,
+            email: owner.address,
+            organizationId: owner.organizationId,
             reason: "BOUNCED",
             source: "RESEND_WEBHOOK",
           });
         }
-        if (emailLog) {
-          await prisma.emailLog.update({ where: { id: emailLog.id }, data: { status: "BOUNCED" } });
-        }
+        await setLogStatus("BOUNCED");
       } else if (type === "email.complained") {
-        if (recipient) {
+        if (owner.address) {
           await upsertSuppression({
-            email: recipient,
+            email: owner.address,
             organizationId: null,
             reason: "COMPLAINED",
             source: "RESEND_WEBHOOK",
           });
         }
-        if (emailLog) {
-          await prisma.emailLog.update({ where: { id: emailLog.id }, data: { status: "COMPLAINED" } });
-        }
-      } else if (type === "email.delivered" && emailLog) {
-        await prisma.emailLog.update({ where: { id: emailLog.id }, data: { status: "DELIVERED" } });
+        await setLogStatus("COMPLAINED");
+      } else if (type === "email.delivered") {
+        await setLogStatus("DELIVERED");
       }
 
       // ---------------------------------------------------------------
@@ -122,9 +126,7 @@ router.post(
       // fall through to legacy EmailSend handling below.
       // ---------------------------------------------------------------
       if (providerMessageId) {
-        const coldSend = await prisma.coldSend.findUnique({
-          where: { providerMessageId },
-        });
+        const { coldSend, emailSend: send } = rows;
         if (coldSend) {
           const now = new Date();
           const plan = planColdSendEvent(coldSend, type, now);
@@ -136,9 +138,6 @@ router.post(
           return res.status(200).json({ received: true, kind: "cold" });
         }
 
-        const send = await prisma.emailSend.findUnique({
-          where: { providerMessageId },
-        });
         if (send) {
           const now = new Date();
           let sendUpdate: any = null;
@@ -177,12 +176,12 @@ router.post(
         }
       }
 
-      if (orgId && (type === "email.opened" || type === "email.clicked")) {
+      if (owner.organizationId && (type === "email.opened" || type === "email.clicked")) {
         await emitTenantEvent(
-          orgId,
+          owner.organizationId,
           type === "email.opened" ? "EMAIL_OPENED" : "EMAIL_CLICKED",
           {
-            recipient,
+            recipient: owner.address,
             providerMessageId: providerMessageId ?? null,
           }
         );
