@@ -129,6 +129,8 @@ services:
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY}
       SECRETS_BACKEND: ${SECRETS_BACKEND:-db}
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
+      # CAL-025: email tracking/reply-token key; empty = falls back to NEXTAUTH_SECRET
+      COLD_EMAIL_TRACK_SECRET: ${COLD_EMAIL_TRACK_SECRET:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
