@@ -2,6 +2,9 @@
  * Small in-memory stand-in for the Prisma client, covering what the Resend
  * webhook paths use. It copies the Prisma behaviours these tests depend on:
  *   - `undefined` in a filter means "no filter"; `null` matches only NULL.
+ *   - an `OR` branch left with no conditions is dropped (it does not match all
+ *     rows), and an `OR` with no branches left matches nothing. Checked against
+ *     Prisma 5 on Postgres.
  *   - null is rejected inside a compound-unique `where`.
  *   - duplicate primary keys and updates of missing rows throw.
  *   - queries are lazy, and `$transaction([...])` / `$transaction(async (tx) => ...)`
@@ -62,6 +65,11 @@ function isObject(value: unknown): value is Row {
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([field, condition]) => {
     if (condition === undefined) return true;
+    if (field === "OR" && Array.isArray(condition)) {
+      return (condition as Row[])
+        .filter((branch) => Object.values(branch).some((value) => value !== undefined))
+        .some((branch) => matches(row, branch));
+    }
     if (field === "email_organizationId" && isObject(condition)) {
       if (typeof condition.organizationId !== "string" || typeof condition.email !== "string") {
         throw new Error("PrismaClientValidationError: compound unique fields must not be null");

@@ -13,6 +13,7 @@ import { deliver, nowSeconds, svixHeaders, toSecret, EMAIL_KEY, INBOUND_KEY } fr
 import { getServiceSecret } from "../config.js";
 import { emitTenantEvent } from "../lib/webhookEmit.js";
 import { upsertSuppression } from "../lib/suppression.js";
+import { isSuppressed } from "../lib/email.js";
 import resendWebhookRouter from "../routes/resendWebhook.js";
 
 vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
@@ -334,10 +335,11 @@ describe("suppression", () => {
     expect(suppressions()).toEqual([expect.objectContaining({ email: "real@example.test", organizationId: "org-1" })]);
   });
 
-  it("lower-cases data.to before looking up an EmailLog by address", async () => {
+  it("never picks a tenant's EmailLog by recipient address: the bounce is unmatched and global", async () => {
     fakeDb.seed("emailLog", orgLog({ providerMessageId: null }));
     await send(bounce());
-    expect(suppressions()).toEqual([expect.objectContaining({ email: "gone@example.test", organizationId: "org-1" })]);
+    expect(suppressions()).toEqual([globalRow("BOUNCED")]);
+    expect(fakeDb.rows("emailLog")[0].status).toBe("SENT");
   });
 
   it.each([
@@ -401,8 +403,7 @@ describe("tenant isolation", () => {
     });
   });
 
-  // Cold-send workers write no EmailLog, so the org is guessed from the newest
-  // EmailLog for the same address, which can belong to another tenant (follow-up F9).
+  // Cold-send workers write no EmailLog, so the org must come from the ColdSend row.
   // Here org-b sent the cold email; org-a merely emailed the same person before.
   describe("cold send from org-b to an address that org-a has also emailed", () => {
     beforeEach(() => {
@@ -410,6 +411,7 @@ describe("tenant isolation", () => {
       fakeDb.seed("coldSend", {
         id: "cs-b",
         organizationId: "org-b",
+        email: "gone@example.test",
         providerMessageId: "email-abc",
         sequenceId: "seq-b",
         recipientId: "rcpt-b",
@@ -419,14 +421,12 @@ describe("tenant isolation", () => {
       fakeDb.seed("coldRecipient", { id: "rcpt-b", organizationId: "org-b", status: "ACTIVE" });
     });
 
-    // BUG (F9): remove `.fails` once the org comes from the ColdSend row.
-    it.fails("does not modify org-a's EmailLog", async () => {
+    it("does not modify org-a's EmailLog", async () => {
       await send(bounce());
       expect(fakeDb.rows("emailLog")[0].status).toBe("SENT");
     });
 
-    // BUG (F9): the sending org gets no suppression of its own.
-    it.fails("suppresses the address for org-b, not org-a", async () => {
+    it("suppresses the address for org-b, not org-a", async () => {
       await send(bounce());
       expect(suppressions().map((s) => s.organizationId)).toEqual(["org-b"]);
     });
@@ -451,6 +451,8 @@ describe("cold-send events", () => {
   function seedAll(score = 100): void {
     fakeDb.seed("coldSend", {
       id: "cs-1",
+      organizationId: "org-1",
+      email: "gone@example.test",
       providerMessageId: "email-abc",
       sequenceId: "seq-1",
       recipientId: "rcpt-1",
@@ -832,7 +834,8 @@ describe("cold-send events", () => {
 
   it("cross-tenant: a payload naming org-a's ids does not touch org-a's rows", async () => {
     fakeDb.seed("coldSend", {
-      id: "cs-a", providerMessageId: "email-a", sequenceId: "seq-a", recipientId: "rcpt-a",
+      id: "cs-a", organizationId: "org-a", email: "gone@example.test",
+      providerMessageId: "email-a", sequenceId: "seq-a", recipientId: "rcpt-a",
       senderId: "snd-a", status: "SENT", bouncedAt: null, complainedAt: null,
     });
     fakeDb.seed("coldSequence", { id: "seq-a", organizationId: "org-a", totalBounced: 0 });
@@ -850,5 +853,504 @@ describe("cold-send events", () => {
     expect(rcpt("rcpt-a")).toMatchObject({ status: "ACTIVE", nextSendAt: NEXT });
     expect(dom("dom-a")).toMatchObject({ reputationScore: 100, status: "ACTIVE" });
     expect(fakeDb.rows("coldSend").find((r) => r.id === "cs-a")!.bouncedAt).toBeNull();
+  });
+});
+
+describe("CAL-038: an event is attributed by message id to the org that sent the message", () => {
+  const ADDRESS = "gone@example.test";
+  const SENDER_TYPES = ["coldSend", "emailSend"] as const;
+  type Table = "coldSend" | "emailSend" | "emailLog";
+
+  const coldRow = (overrides: Record<string, unknown> = {}) => ({
+    id: "cs-b",
+    organizationId: "org-b",
+    email: ADDRESS,
+    providerMessageId: "email-abc",
+    sequenceId: "seq-b",
+    recipientId: "rcpt-b",
+    senderId: "snd-b",
+    status: "SENT",
+    deliveredAt: null,
+    openedAt: null,
+    clickedAt: null,
+    bouncedAt: null,
+    complainedAt: null,
+    ...overrides,
+  });
+  const sendRowB = (overrides: Record<string, unknown> = {}) => ({
+    id: "es-b",
+    campaignId: "camp-b",
+    organizationId: "org-b",
+    email: ADDRESS,
+    providerMessageId: "email-abc",
+    status: "SENT",
+    deliveredAt: null,
+    openedAt: null,
+    clickedAt: null,
+    bouncedAt: null,
+    complainedAt: null,
+    unsubscribedAt: null,
+    ...overrides,
+  });
+
+  function seedCold(overrides: Record<string, unknown> = {}): void {
+    fakeDb.seed("coldSend", coldRow(overrides));
+    fakeDb.seed("coldSequence", {
+      id: "seq-b", organizationId: "org-b",
+      totalBounced: 0, totalComplained: 0, totalDelivered: 0, totalOpened: 0, totalClicked: 0,
+    });
+    fakeDb.seed("coldRecipient", { id: "rcpt-b", organizationId: "org-b", status: "ACTIVE" });
+    fakeDb.seed("coldEmailSender", { id: "snd-b", domainId: "dom-b" });
+    fakeDb.seed("coldEmailDomain", { id: "dom-b", reputationScore: 100, status: "ACTIVE", cooldownUntil: null });
+  }
+  function seedCampaignSend(overrides: Record<string, unknown> = {}): void {
+    fakeDb.seed("emailSend", sendRowB(overrides));
+    fakeDb.seed("emailCampaign", {
+      id: "camp-b", organizationId: "org-b",
+      totalDelivered: 0, totalOpened: 0, totalClicked: 0, totalBounced: 0, totalComplained: 0, totalUnsubscribed: 0,
+    });
+  }
+  const seedSentBy: Record<(typeof SENDER_TYPES)[number], (o?: Record<string, unknown>) => void> = {
+    coldSend: seedCold,
+    emailSend: seedCampaignSend,
+  };
+  /** org-a merely emailed the same person, more recently, under another message id. */
+  const bystander = () =>
+    orgLog({ id: "log-a", organizationId: "org-a", providerMessageId: "email-from-a", createdAt: 900 });
+  const logs = () => fakeDb.rows("emailLog");
+  const logRow = (id: string) => logs().find((r) => r.id === id)!;
+  const event = (id = "msg_evt_1") => fakeDb.rows("resendWebhookEvent").find((r) => r.id === `email:${id}`);
+  const row = (organizationId: string | null, reason: string) => ({
+    email: ADDRESS,
+    organizationId,
+    reason,
+    source: "RESEND_WEBHOOK",
+  });
+
+  // AC 13, checked after every test here: no suppression call ever carries `organizationId: undefined`.
+  afterEach(() => {
+    const s = fakeDb.client.emailSuppression;
+    const scopes: unknown[] = [
+      ...s.upsert.mock.calls.flatMap(([a]) => [a.where?.email_organizationId, a.create]),
+      ...s.findFirst.mock.calls.map(([a]) => a.where).filter((w) => w && !("OR" in w)),
+      ...s.create.mock.calls.map(([a]) => a.data),
+    ];
+    for (const scope of scopes) {
+      expect(scope).toHaveProperty("organizationId");
+      expect((scope as { organizationId?: unknown }).organizationId).not.toBeUndefined();
+    }
+  });
+
+  describe.each(SENDER_TYPES)("org-b sent it (%s), org-a has a newer EmailLog for the same address", (table) => {
+    beforeEach(() => {
+      seedSentBy[table]();
+      fakeDb.seed("emailLog", bystander());
+    });
+
+    it.each(["email.bounced", "email.delivery_delayed"])(
+      "AC1/2: %s writes exactly one suppression, for org-b, and nothing for org-a",
+      async (type) => {
+        expect((await send(payload(type))).status).toBe(200);
+
+        expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
+        expect(logs()).toEqual([bystander()]);
+        expect(fakeDb.client.emailLog.updateMany).not.toHaveBeenCalled();
+        expect(fakeDb.client.emailLog.update).not.toHaveBeenCalled();
+        expect(JSON.stringify(fakeDb.client.emailSuppression.upsert.mock.calls)).not.toContain("org-a");
+      },
+    );
+
+    it.each(["email.bounced", "email.opened"])(
+      "AC12: %s ignores an org named anywhere in the payload",
+      async (type) => {
+        const named = { organizationId: "org-a", orgId: "org-a", tags: { organizationId: "org-a" } };
+        expect((await send(payload(type, named, named))).status).toBe(200);
+
+        expect(suppressions()).toEqual(type === "email.bounced" ? [row("org-b", "BOUNCED")] : []);
+        expect(logs()).toEqual([bystander()]);
+        for (const [org] of vi.mocked(emitTenantEvent).mock.calls) expect(org).toBe("org-b");
+      },
+    );
+  });
+
+  it("AC12: a payload naming an org does not scope an unmatched bounce or emit for an unmatched open", async () => {
+    const named = { organizationId: "org-a", orgId: "org-a", tags: { organizationId: "org-a" } };
+    await send(payload("email.bounced", named, named), "msg_b");
+    await send(payload("email.opened", named, named), "msg_o");
+
+    expect(suppressions()).toEqual([row(null, "BOUNCED")]);
+    expect(emitTenantEvent).not.toHaveBeenCalled();
+  });
+
+  describe("tenant open and click events", () => {
+    const events = [
+      ["email.opened", "EMAIL_OPENED"],
+      ["email.clicked", "EMAIL_CLICKED"],
+    ] as const;
+
+    it.each(events)("AC3: %s on a campaign send goes to org-b once, with no EmailLog at all", async (type, name) => {
+      seedCampaignSend({ email: "Real@Example.test" });
+      await send(payload(type));
+
+      expect(emitTenantEvent).toHaveBeenCalledTimes(1);
+      expect(emitTenantEvent).toHaveBeenCalledWith("org-b", name, {
+        recipient: "real@example.test",
+        providerMessageId: "email-abc",
+      });
+    });
+
+    it.each(events)("AC3: %s on a campaign send goes to org-b once when org-a has a log", async (type, name) => {
+      seedCampaignSend();
+      fakeDb.seed("emailLog", bystander());
+      await send(payload(type));
+
+      expect(emitTenantEvent).toHaveBeenCalledTimes(1);
+      expect(emitTenantEvent).toHaveBeenCalledWith("org-b", name, { recipient: ADDRESS, providerMessageId: "email-abc" });
+      expect(logs()).toEqual([bystander()]);
+    });
+
+    it.each(events)("AC4: %s on a cold send emits for no org", async (type) => {
+      seedCold();
+      // Attributable to org-b, so only the cold branch keeps the event from being sent.
+      fakeDb.seed("emailLog", orgLog({ organizationId: "org-b" }), bystander());
+      await send(payload(type));
+
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("AC5: only an EmailLog matches", () => {
+    beforeEach(() =>
+      fakeDb.seed(
+        "emailLog",
+        orgLog(),
+        orgLog({ id: "log-2", createdAt: 200 }),
+        orgLog({ id: "log-other", providerMessageId: "email-other" }),
+      ),
+    );
+
+    it.each([
+      ["email.bounced", "BOUNCED"],
+      ["email.delivery_delayed", "BOUNCED"],
+      ["email.complained", "COMPLAINED"],
+      ["email.delivered", "DELIVERED"],
+    ])("%s sets every matching row to %s and no other row", async (type, status) => {
+      await send(payload(type));
+
+      expect(logRow("log-1").status).toBe(status);
+      expect(logRow("log-2").status).toBe(status);
+      expect(logRow("log-other").status).toBe("SENT");
+      if (status === "BOUNCED") expect(suppressions()).toEqual([row("org-1", "BOUNCED")]);
+    });
+
+    it.each([
+      ["email.opened", "EMAIL_OPENED"],
+      ["email.clicked", "EMAIL_CLICKED"],
+    ])("%s is sent to org-1", async (type, name) => {
+      await send(payload(type));
+      expect(emitTenantEvent).toHaveBeenCalledTimes(1);
+      expect(emitTenantEvent).toHaveBeenCalledWith("org-1", name, { recipient: ADDRESS, providerMessageId: "email-abc" });
+    });
+  });
+
+  it.each(["id", "message_id"])("finds the sending org through data.%s when there is no email_id", async (field) => {
+    seedCold();
+    await send(payload("email.bounced", { email_id: undefined, [field]: "email-abc" }));
+    expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
+  });
+
+  describe("AC6: which address is suppressed", () => {
+    const seedOne: Record<Table, (address: string) => void> = {
+      coldSend: (email) => seedCold({ email }),
+      emailSend: (email) => seedCampaignSend({ email }),
+      emailLog: (recipient) => fakeDb.seed("emailLog", orgLog({ organizationId: "org-b", recipient })),
+    };
+
+    it.each<Table>(["coldSend", "emailSend", "emailLog"])(
+      "takes it from the matched %s row, lower-cased, not from data.to",
+      async (table) => {
+        seedOne[table]("Real@Example.test");
+        await send(payload("email.bounced", { to: ["alias@example.test"] }));
+        expect(suppressions()).toEqual([{ ...row("org-b", "BOUNCED"), email: "real@example.test" }]);
+      },
+    );
+
+    it("uses data.to when the matching rows conflict", async () => {
+      seedCold({ email: "cold@example.test" });
+      fakeDb.seed("emailLog", orgLog({ organizationId: "org-a", recipient: "log@example.test" }));
+      await send(payload("email.bounced", { to: ["Alias@Example.test"] }));
+      expect(suppressions()).toEqual([{ ...row(null, "BOUNCED"), email: "alias@example.test" }]);
+    });
+
+    it.each(["email.bounced", "email.complained"])(
+      "%s with no address anywhere writes no suppression and returns 200",
+      async (type) => {
+        seedCold();
+        fakeDb.seed("emailLog", orgLog({ organizationId: "org-a" }));
+        const res = await send(payload(type, { to: [] }));
+        expect(res.status).toBe(200);
+        expect(suppressions()).toEqual([]);
+      },
+    );
+  });
+
+  describe("AC7/8: unmatched, while org-a has a log for the address", () => {
+    const unmatched: Array<[string, Record<string, unknown>]> = [
+      ["an unknown message id", { email_id: "email-unknown" }],
+      ["no message id", { email_id: undefined }],
+    ];
+    beforeEach(() => fakeDb.seed("emailLog", bystander()));
+
+    it.each(unmatched)("AC7: a bounce with %s is one global suppression and nothing else", async (_label, data) => {
+      const res = await send(payload("email.bounced", data));
+
+      expect(res.status).toBe(200);
+      expect(suppressions()).toEqual([row(null, "BOUNCED")]);
+      expect(logs()).toEqual([bystander()]);
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+      expect(event()?.processedAt).toBeInstanceOf(Date);
+    });
+
+    it("AC7: with no message id, no ownership lookup is made (an undefined filter matches every row)", async () => {
+      await send(payload("email.bounced", { email_id: undefined }));
+
+      expect(fakeDb.client.coldSend.findUnique).not.toHaveBeenCalled();
+      expect(fakeDb.client.emailSend.findUnique).not.toHaveBeenCalled();
+      expect(fakeDb.client.emailLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each(
+      ["email.delivered", "email.opened", "email.clicked"].flatMap((type) =>
+        unmatched.map(([label, data]) => [type, label, data] as const),
+      ),
+    )("AC8: %s with %s writes only the webhook event row and emits nothing", async (type, _label, data) => {
+      expect((await send(payload(type, data))).status).toBe(200);
+
+      expect(fakeDb.writes()).toEqual(["resendWebhookEvent.update", "resendWebhookEvent.upsert"]);
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("AC9: a complaint is always global", () => {
+    const cases: Array<[string, () => void, string]> = [
+      ["org (EmailLog)", () => fakeDb.seed("emailLog", orgLog()), "COMPLAINED"],
+      ["org (ColdSend)", () => (seedCold(), fakeDb.seed("emailLog", orgLog({ organizationId: "org-b" }))), "COMPLAINED"],
+      ["org (EmailSend)", () => (seedCampaignSend(), fakeDb.seed("emailLog", orgLog({ organizationId: "org-b" }))), "COMPLAINED"],
+      ["platform", () => fakeDb.seed("emailLog", orgLog({ organizationId: null })), "COMPLAINED"],
+      ["unmatched", () => fakeDb.seed("emailLog", orgLog({ providerMessageId: "email-other" })), "SENT"],
+      ["conflicting", () => (seedCold(), fakeDb.seed("emailLog", orgLog({ organizationId: "org-a" }))), "SENT"],
+    ];
+
+    it.each(cases)("%s: one global row, never an org-scoped one", async (_label, arrange, logStatus) => {
+      arrange();
+      expect((await send(payload("email.complained"))).status).toBe(200);
+
+      expect(suppressions()).toEqual([row(null, "COMPLAINED")]);
+      expect(fakeDb.client.emailSuppression.upsert).not.toHaveBeenCalled();
+      expect(logRow("log-1").status).toBe(logStatus);
+    });
+  });
+
+  describe("AC10: platform (EmailLog with a null org)", () => {
+    beforeEach(() => fakeDb.seed("emailLog", orgLog({ organizationId: null })));
+
+    it("a bounce is global and updates the row's status", async () => {
+      await send(payload("email.bounced"));
+      expect(suppressions()).toEqual([row(null, "BOUNCED")]);
+      expect(logRow("log-1").status).toBe("BOUNCED");
+    });
+
+    it.each(["email.opened", "email.clicked"])("%s emits no tenant event", async (type) => {
+      await send(payload(type));
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("AC11: conflicting ownership", () => {
+    const orgALog = () => orgLog({ organizationId: "org-a" });
+    const cases: Array<[string, () => void]> = [
+      ["ColdSend org-b + EmailLog org-a", () => (seedCold(), fakeDb.seed("emailLog", orgALog()))],
+      ["EmailSend org-b + EmailLog org-a", () => (seedCampaignSend(), fakeDb.seed("emailLog", orgALog()))],
+      ["EmailLog org-a + EmailLog null", () => fakeDb.seed("emailLog", orgALog(), orgLog({ id: "log-2", organizationId: null }))],
+      ["more than 20 EmailLog rows", () =>
+        fakeDb.seed("emailLog", ...Array.from({ length: 21 }, (_, i) => orgLog({ id: `log-${i + 1}`, organizationId: "org-a" })))],
+    ];
+
+    it.each(cases)("%s: global suppression, no log change, one error without PII or secrets", async (_label, arrange) => {
+      arrange();
+      expect((await send(payload("email.bounced"))).status).toBe(200);
+
+      expect(suppressions()).toEqual([row(null, "BOUNCED")]);
+      expect(logs().map((l) => l.status)).toEqual(logs().map(() => "SENT"));
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(errorLog.mock.calls).toLowerCase();
+      expect(logged).toContain("conflicting");
+      expect(logged).not.toContain("@");
+      expect(logged).not.toContain("email-abc");
+      for (const secret of Object.values(SECRETS)) expect(logged).not.toContain(secret.toLowerCase());
+    });
+
+    it.each(cases)("%s: an open emits no tenant event", async (_label, arrange) => {
+      arrange();
+      await send(payload("email.opened"));
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+    });
+
+    it("AC15: the ColdSend outcome still applies", async () => {
+      seedCold();
+      fakeDb.seed("emailLog", orgALog());
+      await send(payload("email.bounced"));
+
+      expect(fakeDb.rows("coldSend")[0]).toMatchObject({ status: "BOUNCED", bouncedAt: expect.any(Date) });
+      expect(fakeDb.rows("coldSequence")[0].totalBounced).toBe(1);
+      expect(fakeDb.rows("coldEmailDomain")[0].reputationScore).toBe(98);
+    });
+
+    it("AC15: the campaign stamp and counter still apply", async () => {
+      seedCampaignSend();
+      fakeDb.seed("emailLog", orgALog());
+      await send(payload("email.bounced"));
+
+      expect(fakeDb.rows("emailSend")[0]).toMatchObject({ status: "BOUNCED", bouncedAt: expect.any(Date) });
+      expect(fakeDb.rows("emailCampaign")[0].totalBounced).toBe(1);
+    });
+  });
+
+  describe("AC14: a failing ownership lookup", () => {
+    const lookups = [
+      ["coldSend", "findUnique"],
+      ["emailSend", "findUnique"],
+      ["emailLog", "findMany"],
+    ] as const;
+
+    it.each(lookups)("%s.%s fails: 500 and nothing written; the retry gives the normal result", async (model, method) => {
+      seedCold();
+      fakeDb.seed("emailLog", orgLog({ organizationId: "org-b" }), bystander());
+      fakeDb.failOnce(model, method);
+
+      expect((await send(payload("email.bounced"))).status).toBe(500);
+      expect(fakeDb.writes()).toEqual(["resendWebhookEvent.upsert"]);
+      expect(event()).toBeDefined();
+      expect(event()?.processedAt).toBeUndefined();
+      expect(suppressions()).toEqual([]);
+      expect(logRow("log-1").status).toBe("SENT");
+
+      expect((await send(payload("email.bounced"))).status).toBe(200);
+      expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
+      expect(logRow("log-1").status).toBe("BOUNCED");
+      expect(logRow("log-a").status).toBe("SENT");
+      expect(fakeDb.rows("coldSequence")[0].totalBounced).toBe(1);
+      expect(event()?.processedAt).toBeInstanceOf(Date);
+    });
+
+    it.each(lookups)("%s.%s fails on a campaign open: no stamp, no event; the retry applies once", async (model, method) => {
+      seedCampaignSend();
+      fakeDb.failOnce(model, method);
+
+      expect((await send(payload("email.opened"))).status).toBe(500);
+      expect(fakeDb.rows("emailSend")[0].openedAt).toBeNull();
+      expect(emitTenantEvent).not.toHaveBeenCalled();
+
+      expect((await send(payload("email.opened"))).status).toBe(200);
+      expect(fakeDb.rows("emailCampaign")[0].totalOpened).toBe(1);
+      expect(emitTenantEvent).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("AC15: outcomes on the matched send row", () => {
+    it("the CAL-039 transaction still converges after a partial failure", async () => {
+      seedCold();
+      fakeDb.seed("emailLog", bystander());
+      fakeDb.failOnce("coldSequence", "update");
+
+      expect((await send(payload("email.bounced"))).status).toBe(500);
+      expect(fakeDb.rows("coldSend")[0].bouncedAt).toBeNull();
+      expect((await send(payload("email.bounced"))).status).toBe(200);
+
+      expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
+      expect(fakeDb.rows("coldSequence")[0].totalBounced).toBe(1);
+      expect(fakeDb.rows("coldEmailDomain")[0].reputationScore).toBe(98);
+      expect(logs()).toEqual([bystander()]);
+    });
+
+    it.each([
+      ["email.delivered", "deliveredAt", "totalDelivered", "DELIVERED"],
+      ["email.opened", "openedAt", "totalOpened", "OPENED"],
+      ["email.clicked", "clickedAt", "totalClicked", "CLICKED"],
+      ["email.bounced", "bouncedAt", "totalBounced", "BOUNCED"],
+      ["email.complained", "complainedAt", "totalComplained", "COMPLAINED"],
+      ["email.unsubscribed", "unsubscribedAt", "totalUnsubscribed", "UNSUBSCRIBED"],
+    ])("campaign send: %s stamps the row and counts once", async (type, stamp, counter, status) => {
+      seedCampaignSend();
+      await send(payload(type), "msg_a");
+      await send(payload(type), "msg_b");
+
+      expect(fakeDb.rows("emailSend")[0]).toMatchObject({ status, [stamp]: expect.any(Date) });
+      expect(fakeDb.rows("emailCampaign")[0][counter]).toBe(1);
+    });
+
+    it("when both tables match, only the ColdSend is handled", async () => {
+      seedCold();
+      seedCampaignSend();
+      await send(payload("email.bounced"));
+
+      expect(fakeDb.rows("coldSequence")[0].totalBounced).toBe(1);
+      expect(fakeDb.rows("emailSend")[0].bouncedAt).toBeNull();
+      expect(fakeDb.rows("emailCampaign")[0].totalBounced).toBe(0);
+    });
+  });
+
+  describe("lookup cost", () => {
+    it("reads each send table once per event", async () => {
+      seedCold();
+      await send(payload("email.bounced"));
+
+      expect(fakeDb.client.coldSend.findUnique).toHaveBeenCalledTimes(1);
+      expect(fakeDb.client.emailSend.findUnique).toHaveBeenCalledTimes(1);
+      expect(fakeDb.client.emailLog.findMany).toHaveBeenCalledTimes(1);
+      expect(fakeDb.client.emailLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { providerMessageId: "email-abc" }, take: 21 }),
+      );
+    });
+
+    it.each(["email.sent", "email.unsubscribed", "contact.unsubscribed"])(
+      "%s does not scan EmailLog",
+      async (type) => {
+        await send(payload(type));
+        expect(fakeDb.client.emailLog.findMany).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  // The legal control: what the send paths actually ask before mailing (real isSuppressed).
+  describe("end to end with isSuppressed", () => {
+    const blocked = async (organizationId: string) => (await isSuppressed("Gone@Example.test", organizationId)).suppressed;
+
+    it.each(SENDER_TYPES)("an attributed %s bounce blocks the sending org and not another org", async (table) => {
+      seedSentBy[table]();
+      fakeDb.seed("emailLog", bystander());
+      expect(await blocked("org-b")).toBe(false);
+
+      await send(payload("email.bounced"));
+
+      expect(await blocked("org-b")).toBe(true);
+      expect(await blocked("org-a")).toBe(false);
+    });
+
+    it("an unmatched bounce blocks both orgs", async () => {
+      fakeDb.seed("emailLog", bystander());
+      await send(payload("email.bounced"));
+
+      expect(await blocked("org-b")).toBe(true);
+      expect(await blocked("org-a")).toBe(true);
+    });
+
+    it("a complaint about org-b's message blocks every org", async () => {
+      seedCold();
+      await send(payload("email.complained"));
+
+      expect(await blocked("org-b")).toBe(true);
+      expect(await blocked("org-a")).toBe(true);
+    });
   });
 });
