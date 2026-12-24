@@ -74,6 +74,7 @@ These must be done before the next live customer attempt to sign up.
   COLD_EMAIL_ADMIN_TOKEN=<openssl rand -hex 32>
   COLD_EMAIL_TRACK_SECRET=<openssl rand -hex 32>
   ```
+  For `COLD_EMAIL_TRACK_SECRET`, use a freshly generated value (`openssl rand -hex 32`), never a template placeholder. A placeholder is public in the repo, so anyone could forge tracking links and reply tokens.
   Configure outbound webhook on Resend → `…/api/email/webhook/resend`.
 
   **Reply domain (CAL-032, D-006)** — makes replies attributable to the right tenant:
@@ -91,7 +92,7 @@ These must be done before the next live customer attempt to sign up.
   Notes:
   - Unset `COLD_EMAIL_REPLY_DOMAIN` = today's Reply-To behaviour; inbound replies are then recorded as unmatched (not attributed to a tenant).
   - The domain is visible to prospects in Reply-To. Use a neutral dedicated domain, not one that exposes internal naming.
-  - Reply tokens are signed with the tracking key (`COLD_EMAIL_TRACK_SECRET`, falling back to `NEXTAUTH_SECRET`). Rotating it orphans in-flight reply tokens, so CAL-025 (key rotation) should land before production.
+  - Reply tokens are signed with the tracking key (`COLD_EMAIL_TRACK_SECRET`, falling back to `NEXTAUTH_SECRET`). CAL-025 passes this dedicated key into the containers. Set it and deploy it **before** `COLD_EMAIL_REPLY_DOMAIN`. Changing it later stops old tracking links and reply tokens from verifying.
   - Production delivery still depends on CAL-030.
 
 - [ ] **Google Calendar OAuth**
