@@ -115,12 +115,16 @@ nano /srv/callora/.env       # fill in real values
 - `POSTGRES_PASSWORD`, `DATABASE_URL`
 - `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `SECRETS_ENCRYPTION_KEY`
 
-Generate the 3 secrets with:
+Generate the secrets with:
 ```bash
 openssl rand -hex 48      # for NEXTAUTH_SECRET, PLATFORM_JWT_SECRET
 openssl rand -hex 32      # for SECRETS_ENCRYPTION_KEY
+openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leave it empty until cold email is used)
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
+
+Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
+signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
 
 **Optional now (features short-circuit gracefully without them):** Stripe,
 Vapi, Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
