@@ -345,3 +345,4 @@ CAL-033 next edits only the suppression condition and `coldSendEvents.ts`; CAL-0
 - 2026-12-24 architect: technical plan
 - 2026-12-24 backend-dev: resendAttribution helper and resendWebhook attribution by message id (7c9e546)
 - 2026-12-24 qa: CAL-038 test list (route, helper, end-to-end suppression, cold-send worker checks; F9 it.fails now pass); 41 mutations, none survived (e8bc4f8)
+- 2026-12-24 security-reviewer: PASS WITH NOTES (docs/reviews/CAL-038-security.md); findings to be filed as backlog items
