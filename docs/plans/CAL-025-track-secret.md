@@ -73,3 +73,4 @@ Rollback: revert the commit. Links and tokens signed with the dedicated key then
 ## Log
 - 2026-12-24 product-owner: spec
 - 2026-12-24 main session: technical plan (config only, no architect run)
+- 2026-12-24 devops: passed COLD_EMAIL_TRACK_SECRET into io (compact, tiny) and notification-service (dev), corrected the onboarding checklist; criteria 1-3 pass for all three files with Docker Compose v2.33.1 (exit 0; dummy-track when set, empty string and no warning naming it when unset; no other service receives it); no containers started (a9108e6)
