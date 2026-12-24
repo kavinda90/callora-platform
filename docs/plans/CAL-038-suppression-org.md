@@ -343,3 +343,4 @@ CAL-033 next edits only the suppression condition and `coldSendEvents.ts`; CAL-0
 ## Log
 - 2026-12-24 product-owner: spec
 - 2026-12-24 architect: technical plan
+- 2026-12-24 backend-dev: resendAttribution helper and resendWebhook attribution by message id (7c9e546)
