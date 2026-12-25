@@ -252,7 +252,7 @@ describe("POST /internal/send-email", () => {
 const WINDOW = { sendingDays: [1, 2, 3, 4, 5, 6, 7], sendingStartHour: 0, sendingEndHour: 24, defaultTimezone: "UTC" };
 
 function seedSenderPool() {
-  db.seed("coldEmailDomain", { id: "dom", status: "ACTIVE", organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
+  db.seed("coldEmailDomain", { id: "dom", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true, organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
   db.seed("coldEmailSender", { id: "snd", domainId: "dom", status: "ACTIVE", fromEmail: "hi@pool.test", replyToEmail: null, sentToday: 0, dailyCap: 100 });
 }
 
@@ -360,7 +360,7 @@ describe("outreach email step", () => {
 // Queued marketing batch
 // ---------------------------------------------------------------------------
 function seedCampaign() {
-  db.seed("coldEmailDomain", { id: "dom-a", organizationId: "a", domain: "a.test", status: "ACTIVE" });
+  db.seed("coldEmailDomain", { id: "dom-a", organizationId: "a", domain: "a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", { id: "ec", organizationId: "a", status: "SENDING", fromName: "Ann", fromEmail: "ann@a.test", subject: "News", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: 10 });
 }
 const runBatch = () =>
