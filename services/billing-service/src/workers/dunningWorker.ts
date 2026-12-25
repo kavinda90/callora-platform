@@ -75,8 +75,14 @@ export async function processOneDunningRow(
   }
 ): Promise<void> {
   // The row may have been loaded before the organisation was marked for deletion:
-  // no card retry, email or status change (CAL-070).
-  if (await isOrgClosed(row.organizationId)) return;
+  // no card retry or email (CAL-070). Close the row, or it fills later batches.
+  if (await isOrgClosed(row.organizationId)) {
+    await prisma.dunningState.updateMany({
+      where: { id: row.id, organizationId: row.organizationId },
+      data: { status: "CANCELED" },
+    });
+    return;
+  }
 
   let retry: RetryOutcome = "SKIPPED";
   if (shouldRetryCharge(row)) {

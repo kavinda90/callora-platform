@@ -482,9 +482,9 @@ async function handleStripeEvent(event: any) {
       if (closed) {
         // Only the deletion changes this organisation's status (CAL-070).
         clearMeterItemCacheForOrg(organizationId);
-        releaseNumberOfClosedOrg(organizationId).catch((err) =>
-          console.error("[billing] release trigger failed:", (err as Error)?.name)
-        );
+        // Waited for: if it fails, the webhook answers 500 and Stripe delivers the
+        // event again. Otherwise we would keep paying for the number.
+        await releaseNumberOfClosedOrg(organizationId);
         break;
       }
       await prisma.organization.update({
@@ -608,9 +608,7 @@ async function releaseNumberOfClosedOrg(organizationId: string) {
     body: JSON.stringify({ orgId: organizationId }),
   });
   if (!r.ok) {
-    console.error(
-      `[billing] numbers/release returned ${r.status} for organisation ${organizationId}`
-    );
+    throw new Error(`number release returned ${r.status}`);
   }
 }
 
