@@ -42,13 +42,14 @@ async function sendNotificationEmail(
   data: Record<string, unknown>
 ): Promise<void> {
   try {
-    await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
+    const res = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ template, to, data }),
     });
+    if (!res.ok) console.error(`[email] ${template} not sent: notification-service answered ${res.status}`);
   } catch (err) {
-    console.error(`[email] Failed to call notification-service for ${template}:`, err);
+    console.error(`[email] Failed to call notification-service for ${template}:`, (err as Error)?.name);
   }
 }
 

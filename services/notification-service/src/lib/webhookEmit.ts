@@ -4,6 +4,7 @@
  */
 import { prisma } from "@callora/shared";
 import { tenantWebhookQueue } from "./queue.js";
+import { describeVendorError } from "./vendorError.js";
 
 export type TenantWebhookEvent =
   | "LEAD_QUALIFIED"
@@ -49,7 +50,7 @@ export async function emitTenantEvent(
     }
     return { delivered: webhooks.length };
   } catch (err) {
-    console.error("[notification-service] emitTenantEvent failed:", err);
+    console.error("[notification-service] emitTenantEvent failed:", describeVendorError(err));
     return { delivered: 0 };
   }
 }

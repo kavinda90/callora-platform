@@ -8,6 +8,7 @@ import { passwordResetEmail } from "../emails/passwordReset.js";
 import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const router = Router();
 
@@ -77,6 +78,9 @@ router.get("/templates", (_req, res) => {
  *
  * CAL-070: nothing is sent for an organisation that is being deleted:
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
+ *
+ * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
+ * email for sent.
  */
 router.post("/send-email", async (req, res) => {
   const { template, to, data, organizationId, required } = req.body ?? {};
@@ -132,7 +136,7 @@ router.post("/send-email", async (req, res) => {
             },
           });
         } catch (logErr) {
-          console.error("[notification-service] EmailLog write failed:", logErr);
+          console.error("[notification-service] EmailLog write failed:", describeVendorError(logErr));
         }
         if (required) {
           return res.status(429).json({
@@ -146,18 +150,20 @@ router.post("/send-email", async (req, res) => {
       }
       // Non-quota meter failure: required → 500, passive → continue.
       if (required) {
-        console.error("[notification-service] meter failure:", err);
+        console.error("[notification-service] meter failure:", describeVendorError(err));
         return res.status(500).json({ error: "Failed to meter email" });
       }
-      console.error("[notification-service] meter failure (continuing):", err);
+      console.error("[notification-service] meter failure (continuing):", describeVendorError(err));
     }
   }
 
   try {
-    await sendEmail({ to, subject, html });
+    if (!(await sendEmail({ to, subject, html }))) {
+      return res.status(503).json({ error: "EMAIL_NOT_CONFIGURED" });
+    }
     res.json({ ok: true });
-  } catch (error: any) {
-    console.error('[notification-service] send-email error:', error);
+  } catch (error) {
+    console.error("[notification-service] send-email error:", describeVendorError(error));
     res.status(500).json({ error: 'Failed to send email' });
   }
 });

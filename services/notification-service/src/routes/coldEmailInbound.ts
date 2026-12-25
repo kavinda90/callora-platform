@@ -31,6 +31,7 @@ import { coldReplyQueue } from "../lib/queue.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 
@@ -257,7 +258,7 @@ router.post(
       await enqueueAndFinish(eventId, replyId);
       return res.status(200).json({ received: true, matched: true, replyId });
     } catch (err: unknown) {
-      console.error("[cold-email-inbound] handler error:", err);
+      console.error("[cold-email-inbound] handler error:", describeVendorError(err));
       return res.status(500).json({ error: "internal_error" });
     }
   },
