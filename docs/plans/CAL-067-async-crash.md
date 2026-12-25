@@ -367,3 +367,4 @@ Numbers in brackets are the acceptance criteria.
 - 2026-12-25 main session: org-wide digest fix moved out of this item, because it would switch on emails and unmetered Gemini calls
 - 2026-12-25 architect: technical plan added
 - 2026-12-25 backend-dev: crash guard in shared and gateway, bundles and proxies wired, workers and startup catches report safe fields, followups and requireApiOrJwt fixed; build and test:all pass, bundles smoke-tested without a database (4e822b1, 5254f0c, 3412a85)
+- 2026-12-25 qa: plan tests 1 to 11 added (guard, behaviour, processes, proxies, workers, webhooks); mutation checks pass; one latent gap pinned with it.fails in lead-service requireApiOrJwt (cb131f6)
