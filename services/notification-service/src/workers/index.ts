@@ -10,6 +10,7 @@
  * responds during Redis connect.
  */
 import { Worker, type Job } from "bullmq";
+import { reportError, watchWorker } from "@callora/shared";
 import {
   redisConnection,
   coldSequenceTickQueue,
@@ -45,14 +46,7 @@ export const emailCampaignWorker = new Worker(
 emailCampaignWorker.on("completed", (job) =>
   console.log(`[email-campaign-worker] ${job.id} (${job.name}) ok`)
 );
-emailCampaignWorker.on("failed", (job, err) =>
-  console.error(
-    `[email-campaign-worker] ${job?.id} (${job?.name}) failed: ${err.message}`
-  )
-);
-emailCampaignWorker.on("error", (err) =>
-  console.error("[email-campaign-worker] error:", err)
-);
+watchWorker(emailCampaignWorker, "notification-service");
 
 export const emailAutomationWorker = new Worker(
   "email-automation",
@@ -69,14 +63,7 @@ export const emailAutomationWorker = new Worker(
 emailAutomationWorker.on("completed", (job) =>
   console.log(`[email-automation-worker] ${job.id} (${job.name}) ok`)
 );
-emailAutomationWorker.on("failed", (job, err) =>
-  console.error(
-    `[email-automation-worker] ${job?.id} (${job?.name}) failed: ${err.message}`
-  )
-);
-emailAutomationWorker.on("error", (err) =>
-  console.error("[email-automation-worker] error:", err)
-);
+watchWorker(emailAutomationWorker, "notification-service");
 
 // =====================================================================
 // Cold Email — Wave B
@@ -100,14 +87,7 @@ export const coldSequenceTickWorker = new Worker(
   },
   { connection: redisConnection, concurrency: 1 },
 );
-coldSequenceTickWorker.on("failed", (job, err) =>
-  console.error(
-    `[cold-sequence-tick-worker] ${job?.id} failed: ${err.message}`,
-  ),
-);
-coldSequenceTickWorker.on("error", (err) =>
-  console.error("[cold-sequence-tick-worker] error:", err),
-);
+watchWorker(coldSequenceTickWorker, "notification-service");
 
 export const coldSendWorker = new Worker(
   "cold-send",
@@ -123,12 +103,7 @@ export const coldSendWorker = new Worker(
     limiter: { max: 30, duration: 1000 },
   },
 );
-coldSendWorker.on("failed", (job, err) =>
-  console.error(`[cold-send-worker] ${job?.id} failed: ${err.message}`),
-);
-coldSendWorker.on("error", (err) =>
-  console.error("[cold-send-worker] error:", err),
-);
+watchWorker(coldSendWorker, "notification-service");
 
 export const coldReplyWorker = new Worker(
   "cold-reply",
@@ -142,12 +117,7 @@ export const coldReplyWorker = new Worker(
     concurrency: 4,
   },
 );
-coldReplyWorker.on("failed", (job, err) =>
-  console.error(`[cold-reply-worker] ${job?.id} failed: ${err.message}`),
-);
-coldReplyWorker.on("error", (err) =>
-  console.error("[cold-reply-worker] error:", err),
-);
+watchWorker(coldReplyWorker, "notification-service");
 
 export const coldWarmupWorker = new Worker(
   "cold-warmup",
@@ -157,12 +127,7 @@ export const coldWarmupWorker = new Worker(
   },
   { connection: redisConnection, concurrency: 1 },
 );
-coldWarmupWorker.on("failed", (job, err) =>
-  console.error(`[cold-warmup-worker] ${job?.id} failed: ${err.message}`),
-);
-coldWarmupWorker.on("error", (err) =>
-  console.error("[cold-warmup-worker] error:", err),
-);
+watchWorker(coldWarmupWorker, "notification-service");
 
 export const outreachTickWorker = new Worker(
   "outreach-tick",
@@ -172,12 +137,7 @@ export const outreachTickWorker = new Worker(
   },
   { connection: redisConnection, concurrency: 1 },
 );
-outreachTickWorker.on("failed", (job, err) =>
-  console.error(`[outreach-tick-worker] ${job?.id} failed: ${err.message}`),
-);
-outreachTickWorker.on("error", (err) =>
-  console.error("[outreach-tick-worker] error:", err),
-);
+watchWorker(outreachTickWorker, "notification-service");
 
 // Repeatable schedules — install on boot. BullMQ dedupes by key + cron so
 // re-installing on every service restart is safe.
@@ -211,5 +171,5 @@ async function installRepeatables(): Promise<void> {
   );
 }
 installRepeatables().catch((err) =>
-  console.error("[cold-email] failed to install repeatables:", err),
+  reportError("startup", "notification-service", err),
 );

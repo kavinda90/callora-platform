@@ -20,6 +20,8 @@ import {
   requestIdMiddleware,
   httpMetricsMiddleware,
   PROM_CONTENT_TYPE,
+  guardApp,
+  reportError,
 } from "@callora/shared";
 
 import { createApp as createCampaignApp } from "@callora/campaign-service/dist/app.js";
@@ -30,6 +32,8 @@ import { createApp as createAnalyticsApp } from "@callora/analytics-service/dist
 const app = express();
 const SERVICE = "callora-core";
 const PORT = Number(process.env.PORT) || 4002;
+// CAL-067: before any route; finishGuard() goes after the last one.
+const finishGuard = guardApp(app, SERVICE);
 
 app.use(requestIdMiddleware as unknown as RequestHandler);
 app.use(httpMetricsMiddleware as unknown as RequestHandler);
@@ -57,6 +61,8 @@ app.use(createLeadApp());
 app.use(createCrmApp());
 app.use(createAnalyticsApp());
 
+finishGuard();
+
 // CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
 // so a misconfigured container fails at deploy time instead of rejecting every request.
 for (const key of ["NEXTAUTH_SECRET"]) {
@@ -78,7 +84,7 @@ async function bootWorkers() {
     await import("@callora/campaign-service/dist/workers/index.js");
     logger.info("[core] campaign-service workers booted");
   } catch (err) {
-    logger.error({ err }, "[core] campaign workers failed");
+    reportError("startup", "campaign-service", err);
   }
   try {
     // platform-service anomaly scanner
@@ -90,14 +96,14 @@ async function bootWorkers() {
       logger.info("[core] platform anomaly worker booted");
     }
   } catch (err) {
-    logger.error({ err }, "[core] platform anomaly worker failed");
+    reportError("startup", "platform-service", err);
   }
   try {
     // crm-service tenant outbound webhook delivery worker
     await import("@callora/crm-service/dist/workers/index.js");
     logger.info("[core] crm-service tenant-webhook worker booted");
   } catch (err) {
-    logger.error({ err }, "[core] crm-service tenant-webhook worker failed");
+    reportError("startup", "crm-service", err);
   }
 }
 bootWorkers();

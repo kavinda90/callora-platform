@@ -58,6 +58,14 @@ export const keyAccessLogWriteFailuresCounter = new Counter({
   registers: [registry],
 });
 
+/** CAL-067: failures that would otherwise be seen only in logs. */
+export const errorsCounter = new Counter({
+  name: "callora_errors_total",
+  help: "Errors caught by the crash guard, by kind",
+  labelNames: ["service", "kind", "route", "status"] as const,
+  registers: [registry],
+});
+
 /** Helper: time a vendor call and record the result. */
 export async function timeVendorCall<T>(
   vendor: string,

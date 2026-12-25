@@ -25,10 +25,18 @@ import {
   callsMinuteLimiter,
 } from "./middleware/rateLimitOrg";
 import { spendCap } from "./middleware/spendCap";
+import { guardApp, closeWithUpstream, type ErrorReport } from "./crashGuard";
 
 const app = express();
 const SERVICE = "api-gateway";
 const PORT = Number(process.env.PORT) || 4000;
+// CAL-067: before any route; finishGuard() goes after the last one.
+const finishGuard = guardApp(
+  app,
+  SERVICE,
+  (report: ErrorReport) => console.error(JSON.stringify(report)),
+  sentryErrorHandler
+);
 
 app.set("trust proxy", 1);
 // Wave O1 — request-id FIRST so every downstream log + Sentry capture
@@ -137,6 +145,7 @@ app.get("/api/status", async (_req, res) => {
 const stripeWebhookProxy: Options = {
   target: BILLING_SERVICE_URL,
   changeOrigin: true,
+  on: { proxyRes: closeWithUpstream },
   // Preserve original path (/api/billing/webhook).
 };
 app.post(
@@ -151,6 +160,7 @@ app.post(
 const resendWebhookProxy: Options = {
   target: NOTIFICATION_SERVICE_URL,
   changeOrigin: true,
+  on: { proxyRes: closeWithUpstream },
 };
 app.post(
   "/api/email/webhook/resend",
@@ -167,6 +177,7 @@ app.post(
 const ghlWebhookProxy: Options = {
   target: CRM_SERVICE_URL,
   changeOrigin: true,
+  on: { proxyRes: closeWithUpstream },
 };
 app.post(
   "/api/ghl-webhook",
@@ -186,6 +197,7 @@ app.use(
   createProxyMiddleware({
     target: PLATFORM_SERVICE_URL,
     changeOrigin: true,
+    on: { proxyRes: closeWithUpstream },
   }) as unknown as RequestHandler
 );
 
@@ -198,6 +210,7 @@ const tenantProxy = (target: string): RequestHandler =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
+    on: { proxyRes: closeWithUpstream },
   }) as unknown as RequestHandler;
 
 // Per-IP rate limits on signup + password-reset BEFORE the generic /api/auth proxy.
@@ -379,8 +392,8 @@ app.use(
   tenantProxy(CRM_SERVICE_URL)
 );
 
-// Wave O1 — Sentry error handler MUST be after all routes / proxies.
-app.use(sentryErrorHandler);
+// Sentry error handler, then the final one: MUST be after all routes / proxies.
+finishGuard();
 
 app.listen(PORT, () => {
   // eslint-disable-next-line no-console

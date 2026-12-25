@@ -2,6 +2,12 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-010 — 2026-12-25 — The main Claude session may merge its own PRs, within limits
+It may merge a PR it opened to `main` when CI is green, the security review passes and the PR has no migration. It asks Kavinda first about
+anything that starts new calls, emails or charges, and about product or legal decisions. PRs with a migration are still merged by Kavinda. It
+works through the backlog in order without waiting. This changes "only the human merges" in D-002; deploys, force-pushes, branch deletion
+and the other limits in CLAUDE.md §7 stay with the human. — Kavinda
+
 ## D-009 — 2026-12-25 — GoHighLevel workflow action and embedded page stay closed until rebuilt
 Both public routes skipped authentication, and adding a check is not enough (CAL-068). HighLevel documents no signature for workflow
 calls, and nothing it documents produces the HMAC our embed route checks (its documentation as read on 2026-12-25 by the researcher).
