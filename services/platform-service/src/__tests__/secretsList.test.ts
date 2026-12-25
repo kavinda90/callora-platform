@@ -11,12 +11,17 @@ const PHONE_ID = "phone-number-id-42";
 
 const h = vi.hoisted(() => {
   process.env.PLATFORM_JWT_SECRET = "platform-test-secret-platform-test-secret";
-  return { isSuperAdmin: true, rows: [] as { key: string; valueEncrypted: string }[] };
+  return { isSuperAdmin: true, rows: [] as { key: string; valueEncrypted: string }[], writes: [] as unknown[], audits: [] as unknown[] };
 });
 
 vi.mock("@callora/shared", () => ({
   prisma: {
-    platformSecret: { findMany: async () => h.rows },
+    platformSecret: {
+      findMany: async () => h.rows,
+      upsert: async (a: unknown) => void h.writes.push(a),
+      delete: async (a: unknown) => void h.writes.push(a),
+    },
+    auditLog: { create: async (a: unknown) => void h.audits.push(a) },
     platformUser: { findUnique: async () => ({ id: "p1", email: "p@example.com", isSuperAdmin: h.isSuperAdmin }) },
   },
   encryptSecret: (v: string) => `enc:${v}`,
@@ -33,6 +38,7 @@ let base: string;
 beforeAll(async () => {
   const { default: router } = await import("../routes/secrets.js");
   const app = express();
+  app.use(express.json());
   app.use("/secrets", router);
   await new Promise<void>((ok) => (server = app.listen(0, "127.0.0.1", ok)));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/secrets`;
@@ -41,6 +47,8 @@ afterAll(() => new Promise((ok) => server.close(ok)));
 
 beforeEach(() => {
   h.isSuperAdmin = true;
+  h.writes = [];
+  h.audits = [];
   h.rows = [
     { key: "STRIPE_SECRET_KEY", valueEncrypted: `enc:${KEY}` },
     { key: "VAPI_PHONE_NUMBER_ID", valueEncrypted: `enc:${PHONE_ID}` },
@@ -82,4 +90,38 @@ describe("GET /api/platform/secrets", () => {
   it("marks a missing key as not set", async () => {
     expect((await list()).item("SMTP_PASS")).toMatchObject({ isSet: false, preview: null });
   });
+});
+
+async function change(method: "PUT" | "DELETE") {
+  const token = jwt.sign({ id: "p1", email: "p@example.com" }, process.env.PLATFORM_JWT_SECRET!);
+  const res = await fetch(`${base}/STRIPE_SECRET_KEY`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: method === "PUT" ? JSON.stringify({ value: KEY }) : undefined,
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+describe.each(["PUT", "DELETE"] as const)("%s /api/platform/secrets/:key", (method) => {
+  it("is refused for other platform users, and changes nothing", async () => {
+    h.isSuperAdmin = false;
+    expect((await change(method)).status).toBe(403);
+    expect(h.writes).toEqual([]);
+  });
+
+  it("works for a super-admin and is audited, without the value in the answer or the audit row", async () => {
+    const { status, text } = await change(method);
+    expect(status).toBe(200);
+    expect(h.writes).toHaveLength(1);
+    expect(h.audits).toHaveLength(1);
+    const visible = text + JSON.stringify(h.audits);
+    for (let i = 0; i + 4 <= KEY.length; i++) expect(visible).not.toContain(KEY.slice(i, i + 4));
+  });
+});
+
+it("no credential is marked as clear text", async () => {
+  const { SECRET_CATALOG } = await import("../lib/secretCatalog.js");
+  const shown = SECRET_CATALOG.filter((m) => m.cleartext).map((m) => m.key);
+  expect(shown.filter((k) => /KEY|SECRET|PASS|TOKEN|USER/.test(k))).toEqual([]);
+  expect(shown).toHaveLength(15);
 });
