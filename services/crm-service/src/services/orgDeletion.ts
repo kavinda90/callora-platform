@@ -256,15 +256,16 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   await tx.passwordResetToken.deleteMany({ where: { user: { organizationId } } });
 
   // (phone, organizationId) is unique, so each contact needs its own placeholder.
+  // Random, so that no member can store one first and block the deletion.
   // The column holds UTC, and a Date is bound with a zone, so convert it here
   // or the session's time zone decides what is stored.
   await tx.$executeRaw`
     UPDATE "Contact"
-       SET "businessName" = '[DELETED]', "phone" = 'deleted:' || "id",
+       SET "businessName" = '[DELETED]', "phone" = 'deleted:' || gen_random_uuid(),
            "email" = NULL, "address" = NULL,
            "updatedAt" = ${now}::timestamptz AT TIME ZONE 'UTC'
      WHERE "organizationId" = ${organizationId}
-       AND ("phone" <> 'deleted:' || "id" OR "businessName" <> '[DELETED]'
+       AND ("phone" !~ '^deleted:[0-9a-f-]{36}$' OR "businessName" <> '[DELETED]'
             OR "email" IS NOT NULL OR "address" IS NOT NULL)`;
 
   await tx.lead.updateMany({

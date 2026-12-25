@@ -70,7 +70,7 @@ vi.mock("@callora/shared", async () => ({
 }));
 
 import router from "../routes/privacy.js";
-import { EXPORT_ENTITY_CAP, EXPORT_PAGE_SIZE, exportJson } from "../services/orgExport.js";
+import { EXPORT_CALL_PAGE_SIZE, EXPORT_ENTITY_CAP, EXPORT_PAGE_SIZE, endExport, exportJson, startExport } from "../services/orgExport.js";
 
 let server: Server;
 let url = "";
@@ -130,7 +130,9 @@ describe("GET /export", () => {
       }
       expect(body.organization).toEqual({ id: "org-a", name: "Acme" });
       expect(body.usage).toEqual([{ id: "usage-1" }]);
-      for (const { model, args } of h.queries) expect(args.take, model).toBe(EXPORT_PAGE_SIZE);
+      for (const { model, args } of h.queries) {
+        expect(args.take, model).toBe(model === "callLog" ? EXPORT_CALL_PAGE_SIZE : EXPORT_PAGE_SIZE);
+      }
       expect(h.audit).toHaveBeenCalledTimes(1);
     }
   );
@@ -191,6 +193,34 @@ describe("GET /export", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(h.queries.length).toBe(read);
     expect(read).toBeLessThan(200);
+  });
+
+  it("runs one at a time for an organisation, and three in all", async () => {
+    startExport("org-a");
+    expect((await get()).status).toBe(429);
+    expect(h.queries).toEqual([]);
+    endExport("org-a");
+
+    for (const other of ["org-1", "org-2", "org-3"]) expect(startExport(other)).toBe(true);
+    expect((await get()).status).toBe(429);
+    for (const other of ["org-1", "org-2", "org-3"]) endExport(other);
+    expect((await get()).status).toBe(200);
+  });
+
+  it.each([
+    ["finished", async () => void (await (await get()).text())],
+    ["failed before it started", async () => { h.state.headFails = true; await get(); }],
+    [
+      "failed halfway",
+      async () => {
+        h.state.failOn = { model: "lead", query: 1 };
+        await (await get()).text().catch(() => undefined);
+      },
+    ],
+  ])("an export that %s makes room for the next", async (_name, first) => {
+    await first();
+    Object.assign(h.state, { failOn: null, headFails: false });
+    await vi.waitFor(async () => expect((await get()).status).toBe(200));
   });
 
   it("refuses anyone but an admin", async () => {

@@ -665,12 +665,8 @@ async function cancelLateSubscription(organizationId: string, subscriptionId?: s
  */
 async function releaseNumberOfClosedOrg(organizationId: string) {
   const callingServiceUrl = process.env.CALLING_SERVICE_URL;
-  if (!callingServiceUrl) {
-    console.warn(
-      `[billing] CALLING_SERVICE_URL not set; number of deleted organisation ${organizationId} not released`
-    );
-    return;
-  }
+  // Not a success: Stripe then delivers the event again, until it is set.
+  if (!callingServiceUrl) throw new Error("CALLING_SERVICE_URL not set");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = process.env.INTERNAL_SERVICE_TOKEN;
   if (token) headers["x-internal-token"] = token;

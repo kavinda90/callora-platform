@@ -20,11 +20,14 @@ import { prisma } from "@callora/shared";
 import { authenticatePrivacy, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { ensureStripe } from "../lib/stripe.js";
-import { EXPORTED_ENTITIES, exportJson } from "../services/orgExport.js";
+import { EXPORTED_ENTITIES, endExport, exportJson, startExport } from "../services/orgExport.js";
 import { deleteOrganization, DeletionError, DeletionStep } from "../services/orgDeletion.js";
 
 const router = express.Router();
 router.use(authenticatePrivacy);
+
+// So that a client that stops reading can't keep an export's place.
+const EXPORT_TIMEOUT_MS = 5 * 60_000;
 
 /** Name and code only: a message can carry query values, names or numbers. */
 function errorForLog(err: unknown): { name?: unknown; code?: unknown } {
@@ -63,6 +66,9 @@ router.get(
   async (req: Request, res: Response) => {
     const { organizationId, userId } = (req as AuthRequest).user!;
 
+    if (!startExport(organizationId)) {
+      return res.status(429).json({ error: "An export is already running" });
+    }
     try {
       const [organization, subscription, usage] = await Promise.all([
         prisma.organization.findUnique({ where: { id: organizationId } }),
@@ -122,11 +128,15 @@ router.get(
       );
       // On a failure from here on this closes the connection, so that a partial
       // file is a failed download. It also stops reading if the admin cancels.
-      await pipeline(Readable.from(exportJson(organizationId, head)), res);
+      await pipeline(Readable.from(exportJson(organizationId, head)), res, {
+        signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS),
+      });
     } catch (err) {
       console.error("[crm] GDPR export failed:", errorForLog(err));
       if (res.headersSent || res.destroyed) return;
       res.status(500).json({ error: "GDPR export failed" });
+    } finally {
+      endExport(organizationId);
     }
   }
 );

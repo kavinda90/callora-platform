@@ -112,6 +112,24 @@ export async function retrieveInvoice(id: string): Promise<Stripe.Invoice> {
   );
 }
 
+/**
+ * Every subscription of a customer that isn't cancelled, whatever we have stored:
+ * a second checkout replaces the stored one, and the first goes on charging.
+ */
+export async function listOpenSubscriptionIds(stripeCustomerId: string): Promise<string[]> {
+  const s = await ensureStripe();
+  try {
+    const ids: string[] = [];
+    for await (const sub of s.subscriptions.list({ customer: stripeCustomerId, limit: 100 })) {
+      ids.push(sub.id);
+    }
+    return ids;
+  } catch (err) {
+    if ((err as { code?: unknown })?.code === "resource_missing") return [];
+    throw err;
+  }
+}
+
 export async function createCheckoutSession(params: {
   stripePriceId: string;
   organizationId: string;

@@ -98,7 +98,8 @@ function muteRedisNoise() {
 // =====================================================================
 
 const refusedConnections = [];
-const stripe = { mode: "ok", calls: [], held: [], port: 0 };
+/** `open`: what Stripe lists for a customer. Listings are not recorded in `calls`. */
+const stripe = { mode: "ok", calls: [], held: [], open: [], port: 0 };
 
 function guardNetwork() {
   const connect = net.Socket.prototype.connect;
@@ -142,6 +143,10 @@ function stripeAnswer(res, status, body) {
 function fakeStripe(req, res) {
   req.resume();
   req.on("end", () => {
+    if (req.method === "GET" && req.url.startsWith("/v1/subscriptions?")) {
+      const data = stripe.open.map((id) => ({ id, object: "subscription", status: "active" }));
+      return stripeAnswer(res, 200, { object: "list", data, has_more: false });
+    }
     stripe.calls.push(`${req.method} ${req.url.split("?")[0]}`);
     const id = req.url.split("?")[0].split("/")[3];
     const subscription = (status) => ({ id, object: "subscription", status });
@@ -528,9 +533,9 @@ function eraseRule(table, row) {
             updatedAt: NOW,
           };
     case "Contact":
-      return row.phone === `deleted:${row.id}` && row.businessName === "[DELETED]" && !row.email && !row.address
+      return /^deleted:[0-9a-f-]{36}$/.test(row.phone) && row.businessName === "[DELETED]" && !row.email && !row.address
         ? null
-        : { businessName: "[DELETED]", phone: `deleted:${row.id}`, email: null, address: null, updatedAt: NOW };
+        : { businessName: "[DELETED]", phone: matching(/^deleted:[0-9a-f-]{36}$/), email: null, address: null, updatedAt: NOW };
     case "Lead": {
       const patch = {};
       if (row.businessName !== "[DELETED]" || row.address !== null || row.notes !== null) {
@@ -729,6 +734,8 @@ async function child() {
     });
 
   const occupied = await db.organization.count();
+  const inUse = (await db.plan.count()) + (await db.platformUser.count()) + (await db.platformSecret.count());
+  if (inUse > 0) refuse("the database holds plans, operators or stored keys; this check empties every table");
   if (occupied > 0) refuse("the database holds organisations; this check needs an empty, migrated one");
 
   const passwordHash = bcrypt.hashSync(PASSWORD, 10);
@@ -743,6 +750,7 @@ async function child() {
     await truncate();
     await seed(db, dmmf, passwordHash);
     stripe.mode = "ok";
+    stripe.open = [];
     stripe.calls.length = 0;
     delayed.length = 0;
     process.env.BILLING_SERVICE_URL = servers.billing;
@@ -816,6 +824,15 @@ async function child() {
       assert.equal(exported.body.contacts._count, 3, "export includes soft-deleted contacts");
       stripe.calls.length = 0;
 
+      // A member can store any text as a phone number; it must not block the deletion.
+      const blocker = await call("crm", "POST", "/api/contacts", {
+        token: a[1],
+        body: { businessName: "blocker", phone: `deleted:${(await db.contact.findFirst({ where: { organizationId: ORGS.a } })).id}` },
+      });
+      assert.equal(blocker.status, 201, blocker.text);
+      // Paid for before the one we have stored.
+      stripe.open = ["sub_a", "sub_a_first"];
+
       const before = await snapshot(db);
       const res = await deleteOrg(a[0], { reason: "closing down" });
       assert.equal(res.status, 200, res.text);
@@ -828,7 +845,7 @@ async function child() {
       assert.equal(res.body.anonymisationHash, done.metadata.anonymisationHash);
       assert.equal(res.body.success, true);
       assert.ok(NOW(res.body.gdprDeletedAt.replace("Z", "")), "gdprDeletedAt in the response");
-      assert.deepEqual(stripe.calls, ["DELETE /v1/subscriptions/sub_a"]);
+      assert.deepEqual(stripe.calls, ["DELETE /v1/subscriptions/sub_a", "DELETE /v1/subscriptions/sub_a_first"]);
       assert.equal(delayed.length, 1, "a later erase pass is scheduled");
 
       // The kept records, named: identical for both organisations.
@@ -926,6 +943,12 @@ async function child() {
         id: "evt_cal070", object: "event", type: "customer.subscription.deleted", livemode: false,
         data: { object: { id: "sub_a", object: "subscription", metadata: { organizationId: ORGS.a } } },
       });
+      const released = [];
+      const calling = await listen((req, res) => {
+        released.push(req.url);
+        res.end("{}");
+      });
+      process.env.CALLING_SERVICE_URL = urlOf(calling);
       const hook = await fetch(`${servers.billing}/api/billing/webhook`, {
         method: "POST",
         headers: {
@@ -937,7 +960,10 @@ async function child() {
         },
         body: payload,
       });
+      calling.close();
+      delete process.env.CALLING_SERVICE_URL;
       assert.equal(hook.status, 200, await hook.text());
+      assert.deepEqual(released, ["/internal/numbers/release"]);
 
       stripe.mode = "alreadyCanceled";
       const afterHook = await snapshot(db);
