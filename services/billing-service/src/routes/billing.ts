@@ -27,7 +27,6 @@ const checkoutSchema = z.object({ planTier: z.enum(["STARTER", "PRO", "ENTERPRIS
 // JSON parser for non-webhook endpoints; webhook uses raw body (mounted in index.ts).
 const jsonParser = express.json();
 
-const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
 async function writeAudit(params: {
   actorType: "PLATFORM" | "TENANT" | "SYSTEM";
@@ -59,10 +58,14 @@ async function sendNotification(template: string, to: string, organizationId: st
     console.warn("[billing] NOTIFICATION_SERVICE_URL not set; skipping notification", template);
     return;
   }
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // The io bundle asks for it on every /internal route once it is set.
+  const token = process.env.INTERNAL_SERVICE_TOKEN;
+  if (token) headers["x-internal-token"] = token;
   try {
     const res = await fetch(`${url}/internal/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ template, to, organizationId, data }),
     });
     if (!res.ok) {
@@ -695,6 +698,9 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
     }
   }
 
+  // An invoice of another subscription blocks nothing, and the app can't show it.
+  if (!ofStored) return;
+
   // As it is now, after the requests to Stripe. Only an overdue organisation can
   // pay in the app: a suspended or cancelled one must not be told to (CAL-143).
   const org = await prisma.organization.findUnique({
@@ -706,7 +712,7 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
   if (admin?.email) {
     await sendNotification("paymentFailed", admin.email, organizationId, {
       name: admin.name ?? "",
-      billingUrl: `${APP_URL}/billing`,
+      billingUrl: `${process.env.TENANT_APP_ORIGIN || "http://localhost:3000"}/billing`,
     });
   }
 }

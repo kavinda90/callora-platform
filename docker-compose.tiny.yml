@@ -131,6 +131,7 @@ services:
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY}
       SECRETS_BACKEND: ${SECRETS_BACKEND:-db}
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
+      APP_URL: ${TENANT_APP_ORIGIN}
       # CAL-025: email tracking/reply-token key; empty = falls back to NEXTAUTH_SECRET
       COLD_EMAIL_TRACK_SECRET: ${COLD_EMAIL_TRACK_SECRET:-}
     healthcheck:

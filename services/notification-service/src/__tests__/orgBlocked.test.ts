@@ -570,16 +570,23 @@ describe.each(BLOCKED)("%s, other queued work", (status) => {
 // ---------------------------------------------------------------------------
 // Our own email
 // ---------------------------------------------------------------------------
+const COACHING = {
+  recipientName: "Bo", weekStart: "2026-12-21", headline: null, summary: null, insights: [],
+  stats: { callsTotal: 1, callsConnected: 1, callsQualified: 0, callsBooked: 0, avgDurationSec: 30 },
+  benchmarks: { orgRate: null, topQuartileRate: null },
+};
 describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) => {
   it.each([
     ["welcome", true],
     ["passwordReset", false],
     ["verifyEmail", undefined],
     ["trialExpiry", undefined],
+    ["qualifiedLead", undefined],
+    ["weeklyCoaching", undefined],
   ])("%s (required=%s) goes out and is metered", async (template, required) => {
     seedOrg("a", status);
 
-    const res = await request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId: "a", required, data: {} });
+    const res = await request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId: "a", required, data: template === "weeklyCoaching" ? COACHING : {} });
 
     expect(res).toEqual({ status: 200, body: { ok: true } });
     expect(mailedTo()).toEqual(["owner@customer.test"]);

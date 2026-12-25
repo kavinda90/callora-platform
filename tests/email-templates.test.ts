@@ -31,8 +31,11 @@ it("every template a service asks for exists", () => {
 
 it.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s: every bundle that sends email knows where to", (file) => {
   const text = read(file);
+  expect(text.slice(text.indexOf("\n  io:"))).toContain("      PORT: 4004\n");
   for (const bundle of ["core", "io"]) {
     const block = text.slice(text.indexOf(`\n  ${bundle}:`) + 1).split(/\n {2}\w+:\n/)[0];
-    expect(block, bundle).toContain("NOTIFICATION_SERVICE_URL: http://");
+    // notification-service runs in `io`.
+    const host = bundle === "io" ? "localhost" : "io";
+    expect(block, bundle).toContain(`NOTIFICATION_SERVICE_URL: http://${host}:4004\n`);
   }
 });

@@ -391,6 +391,56 @@ describe("the order of events doesn't matter", () => {
     expect([orgStatus(), subRow().status]).toEqual(["CANCELED", "CANCELED"]);
   });
 
+  it("the email: one admin, the organisation, the link, and the internal token when there is one", async () => {
+    const asked: { headers: Row; body: Row }[] = [];
+    const recorder = globalThis.fetch;
+    vi.stubGlobal("fetch", async (_url: string, init: { headers: Row; body: string }) => {
+      asked.push({ headers: init.headers, body: JSON.parse(init.body) });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubEnv("TENANT_APP_ORIGIN", "https://app.test");
+    vi.stubEnv("INTERNAL_SERVICE_TOKEN", "tok");
+    try {
+      seed();
+      db.seed("user", { id: "m", organizationId: "a", role: "MEMBER", email: "member@a.test" });
+      db.seed("user", { id: "z", organizationId: "b", role: "ADMIN", email: "owner@b.test" });
+      expect(await paymentFailed()).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.stubGlobal("fetch", recorder);
+    }
+    expect(asked).toEqual([
+      {
+        headers: { "Content-Type": "application/json", "x-internal-token": "tok" },
+        body: { template: "paymentFailed", to: "owner@a.test", organizationId: "a", data: { name: "", billingUrl: "https://app.test/billing" } },
+      },
+    ]);
+  });
+
+  it.each([
+    ["fails", async () => Promise.reject(new Error("down"))],
+    ["answers 500", async () => new Response("{}", { status: 500 })],
+  ])("an email service that %s doesn't make Stripe send the event again", async (_n, answer) => {
+    const recorder = globalThis.fetch;
+    vi.stubGlobal("fetch", answer);
+    try {
+      seed();
+      expect(await paymentFailed("evt_mail")).toBe(200);
+    } finally {
+      vi.stubGlobal("fetch", recorder);
+    }
+    expect(claims()).toHaveLength(1);
+    expect(await paymentFailed("evt_mail")).toBe(200);
+    expect(sent).toEqual([]);
+  });
+
+  it("an invoice of another subscription sends nothing to an overdue organisation either", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    stripe.invoices.get("in_1")!.subscription = "sub_other";
+    expect(await paymentFailed()).toBe(200);
+    expect(sent).toEqual([]);
+  });
+
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
