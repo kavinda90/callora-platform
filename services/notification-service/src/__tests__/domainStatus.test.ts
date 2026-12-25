@@ -29,6 +29,7 @@ const h = vi.hoisted(() => {
   process.env.COLD_EMAIL_TRACK_SECRET = "cal126-track-secret-0123456789abcdef";
   process.env.BILLING_SERVICE_URL = "http://billing.test";
   process.env.CALLING_SERVICE_URL = "http://calling.test";
+  process.env.COLD_EMAIL_SENDING_ENABLED = "true";
   return {
     postmaster: vi.fn(async (_domain: string): Promise<unknown> => null),
     snds: vi.fn(async (): Promise<unknown[]> => []),

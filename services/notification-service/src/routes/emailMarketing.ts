@@ -22,6 +22,7 @@ import { validateAutomationSequence, type AutomationStep } from "./emailMarketin
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail } from "../lib/email.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
+import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 
 // Per-org rate limit on the send-campaign endpoint.
@@ -259,7 +260,7 @@ async function snapshotRecipientCount(campaignId: string, organizationId: string
   return result.length;
 }
 
-router.post("/campaigns/:id/send", emailSendLimiter, async (req: Request, res: Response) => {
+router.post("/campaigns/:id/send", campaignsUnavailable, emailSendLimiter, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const campaign = await prisma.emailCampaign.findFirst({
@@ -301,6 +302,7 @@ router.post("/campaigns/:id/send", emailSendLimiter, async (req: Request, res: R
 
 router.post(
   "/campaigns/:id/schedule",
+  campaignsUnavailable,
   validateBody(z.object({ scheduledAt: z.string().datetime() })),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
@@ -360,7 +362,7 @@ router.post("/campaigns/:id/pause", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/campaigns/:id/resume", async (req: Request, res: Response) => {
+router.post("/campaigns/:id/resume", campaignsUnavailable, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const campaign = await prisma.emailCampaign.findFirst({

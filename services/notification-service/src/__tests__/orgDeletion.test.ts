@@ -26,6 +26,7 @@ import { replyAddressFor } from "../lib/replyToken.js";
 import { svixHeaders, toSecret, INBOUND_KEY } from "./helpers/svix.js";
 
 const h = vi.hoisted(() => {
+  process.env.COLD_EMAIL_SENDING_ENABLED = "true";
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.SMTP_HOST = "smtp.test";
   process.env.RESEND_API_KEY = "re_test_dummy";

@@ -20,10 +20,11 @@ export default function OutreachControls({
  const [pending, start] = useTransition();
  const [showAdd, setShowAdd] = useState(false);
 
- const fire = (fn: () => Promise<unknown>) =>
+ const fire = (fn: () => Promise<{ explanation?: string }>) =>
  start(async () => {
  try {
- await fn();
+ const result = await fn();
+ if (result.explanation) alert(result.explanation);
  router.refresh();
  } catch (err) {
  unstable_rethrow(err);

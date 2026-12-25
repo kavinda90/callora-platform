@@ -30,6 +30,7 @@ import { replyAddressFor } from "../lib/replyToken.js";
 import { svixHeaders, EMAIL_KEY, INBOUND_KEY } from "./helpers/svix.js";
 
 const h = vi.hoisted(() => {
+  process.env.COLD_EMAIL_SENDING_ENABLED = "true";
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.SMTP_HOST = "smtp.test";
   process.env.RESEND_API_KEY = "re_test_dummy";
@@ -107,6 +108,10 @@ vi.mock("../middleware/requireAuth.js", () => ({
     req.user = { userId: "u", organizationId: req.headers["x-org"], email: "u@u.test", role: "ADMIN" };
     next();
   },
+}));
+// Campaigns are off (CAL-126); these tests are about the handlers behind that.
+vi.mock("../middleware/campaignsUnavailable.js", () => ({
+  campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: h.queueAdd };

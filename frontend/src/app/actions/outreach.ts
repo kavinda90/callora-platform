@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 
 const BASE = "/outreach/sequences";
 
@@ -82,10 +83,11 @@ export async function addOutreachRecipients(
 }
 
 export async function launchOutreach(sequenceId: string, startAt?: string) {
-  const r = await fetchWithAuth(`${BASE}/${sequenceId}/launch`, {
+  const r = await explained(fetchWithAuth(`${BASE}/${sequenceId}/launch`, {
     method: "POST",
     body: JSON.stringify(startAt ? { startAt } : {}),
-  });
+  }));
+  if (r.explanation) return r;
   revalidatePath(`/outreach/${sequenceId}`);
   return r;
 }
@@ -97,7 +99,8 @@ export async function pauseOutreach(sequenceId: string) {
 }
 
 export async function resumeOutreach(sequenceId: string) {
-  const r = await fetchWithAuth(`${BASE}/${sequenceId}/resume`, { method: "POST" });
+  const r = await explained(fetchWithAuth(`${BASE}/${sequenceId}/resume`, { method: "POST" }));
+  if (r.explanation) return r;
   revalidatePath(`/outreach/${sequenceId}`);
   return r;
 }

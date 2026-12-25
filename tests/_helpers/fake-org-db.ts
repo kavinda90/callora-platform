@@ -25,6 +25,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   contact: { deals: back("deal", "contactId") },
   coldRecipient: { sequence: one("coldSequence", "sequenceId") },
   outreachRecipient: { sequence: one("outreachSequence", "sequenceId") },
+  outreachSequence: { steps: back("outreachStep", "sequenceId") },
   emailAutomationRun: {
     automation: one("emailAutomation", "automationId"),
     organization: one("organization", "organizationId"),

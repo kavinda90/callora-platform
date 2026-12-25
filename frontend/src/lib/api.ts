@@ -107,7 +107,7 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   if (!res.ok) {
     throw new ApiError(
       data?.error || `API Error: ${res.status} ${res.statusText}`,
-      typeof data?.message === "string" ? data.message : undefined
+      [data?.explanation, data?.message].find((text) => typeof text === "string")
     );
   }
   return data;

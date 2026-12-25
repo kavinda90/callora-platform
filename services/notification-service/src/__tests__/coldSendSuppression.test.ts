@@ -51,6 +51,7 @@ import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 
 const EMAIL = "jane@prospect.test";
+process.env.COLD_EMAIL_SENDING_ENABLED = "true";
 
 beforeEach(() => {
   vi.clearAllMocks();
