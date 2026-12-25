@@ -34,7 +34,8 @@ import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
-import { pauseBlockedOrgs } from "../lib/pauseBlockedOrgs.js";
+import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
+import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -88,6 +89,10 @@ export async function outreachTick(_job: Job): Promise<void> {
   // Before the scan: no dial, email or spend-cap reservation for a blocked
   // organisation, and nothing of theirs left to start by itself (CAL-124).
   await pauseBlockedOrgs();
+  // Cold email off: pause every sequence with an email step, so none of its
+  // steps runs. Sequences with only calls and waits carry on (CAL-126).
+  const emailOff = !coldSendingEnabled();
+  if (emailOff) await pauseColdWork();
 
   const now = new Date();
 
@@ -95,7 +100,12 @@ export async function outreachTick(_job: Job): Promise<void> {
     where: {
       status: "ACTIVE",
       nextActionAt: { lte: now },
-      sequence: { status: "RUNNING", deletedAt: null },
+      sequence: {
+        status: "RUNNING",
+        deletedAt: null,
+        // An email step may have been added since the pause above.
+        ...(emailOff ? { steps: { none: { kind: "EMAIL" as const } } } : {}),
+      },
     },
     take: SCAN_BATCH,
     orderBy: { nextActionAt: "asc" },
@@ -131,6 +141,13 @@ export async function outreachTick(_job: Job): Promise<void> {
         data: { status: "COMPLETED", nextActionAt: null },
       });
       completed++;
+      continue;
+    }
+
+    // An email step added since the pause above (CAL-126). Before the window
+    // check and the "no email address" skip, which would move the recipient on.
+    if (step.kind === "EMAIL" && !coldSendingEnabled()) {
+      await pauseOutreachSequence(r.organizationId, seq.id, COLD_EMAIL_OFF_ACTION);
       continue;
     }
 

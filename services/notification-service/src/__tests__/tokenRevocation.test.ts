@@ -122,6 +122,7 @@ async function expectNormalResponse(token = sign()): Promise<void> {
 
 beforeEach(() => {
   process.env.NEXTAUTH_SECRET = SECRET;
+  process.env.COLD_EMAIL_SENDING_ENABLED = "true";
   h.state.user = { id: "user-a", organizationId: "org-a", role: "ADMIN", tokenVersion: 0, emailVerified: true };
   h.state.orgStatus = "ACTIVE";
   h.state.lookupError = null;

@@ -46,6 +46,10 @@ vi.mock("../middleware/requireAuth.js", () => ({
 vi.mock("../middleware/orgRateLimit.js", () => ({
   orgRateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+// Campaigns are off (CAL-126); these tests are about the handlers behind that.
+vi.mock("../middleware/campaignsUnavailable.js", () => ({
+  campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: async (name: string, data: { emails?: string[] }) => void h.queued.push({ name, data }) };
   return { emailCampaignQueue: queue, emailAutomationQueue: queue, coldSendQueue: queue, coldReplyQueue: queue };
@@ -88,7 +92,7 @@ beforeEach(() => {
     db.seed("emailAutomation", { id: `automation-${o}`, organizationId: org, sequence: [], deletedAt: null });
   }
   db.seed("emailCampaign", { id: "campaign-a", organizationId: "org-a", status: "DRAFT", fromName: "A", fromEmail: "news@verified-a.test" });
-  db.seed("coldEmailDomain", { id: "verified-a", organizationId: "org-a", domain: "verified-a.test", status: "ACTIVE" });
+  db.seed("coldEmailDomain", { id: "verified-a", organizationId: "org-a", domain: "verified-a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaignList", { campaignId: "campaign-a", listId: "list-a" });
 });
 

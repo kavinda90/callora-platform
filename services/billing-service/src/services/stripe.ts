@@ -130,6 +130,60 @@ export async function listOpenSubscriptionIds(stripeCustomerId: string): Promise
   }
 }
 
+/** For the blocked screen's read: the frontend gives up after 15 seconds. */
+const OWED_READ = { timeout: 5_000, maxNetworkRetries: 1 };
+
+export interface UnpaidInvoice {
+  id: string;
+  number: string | null;
+  status: string | null;
+  /** In the currency's smallest unit. */
+  amountRemaining: number;
+  currency: string;
+  createdAt: string;
+  dueAt: string | null;
+  /** Opens a payment page without a login: for admins only, and never logged. */
+  payUrl: string | null;
+}
+
+const isoTime = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/**
+ * A customer's open and uncollectible invoices with something left to pay: the
+ * first 100 of each, and `hasMore` if Stripe has more. Any failure throws,
+ * "no such customer" too, so that it never looks like nothing is owed.
+ */
+export async function listUnpaidInvoices(
+  stripeCustomerId: string
+): Promise<{ invoices: UnpaidInvoice[]; hasMore: boolean }> {
+  const s = await ensureStripe();
+  // Stripe filters on one status at a time.
+  const pages = await Promise.all(
+    (["open", "uncollectible"] as const).map((status) =>
+      timeVendorCall("stripe", "invoices.list", () =>
+        s.invoices.list({ customer: stripeCustomerId, status, limit: 100 }, OWED_READ)
+      )
+    )
+  ).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe invoice list failed", err);
+  });
+
+  const invoices = pages
+    .flatMap((page) => page.data)
+    .filter((i) => i.amount_remaining > 0)
+    .map((i) => ({
+      id: i.id,
+      number: i.number ?? null,
+      status: i.status ?? null,
+      amountRemaining: i.amount_remaining,
+      currency: i.currency,
+      createdAt: isoTime(i.created),
+      dueAt: i.due_date ? isoTime(i.due_date) : null,
+      payUrl: i.hosted_invoice_url ?? null,
+    }));
+  return { invoices, hasMore: pages.some((page) => page.has_more) };
+}
+
 export async function createCheckoutSession(params: {
   stripePriceId: string;
   organizationId: string;

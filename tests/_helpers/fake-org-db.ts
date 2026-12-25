@@ -13,6 +13,7 @@ const back = (model: string, foreign: string, many = true): Rel => ({ model, man
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
   organization: { users: back("user", "organizationId"), subscription: back("subscription", "organizationId", false) },
+  user: { organization: one("organization", "organizationId") },
   subscription: { organization: one("organization", "organizationId"), plan: one("plan", "planId") },
   lead: {
     organization: one("organization", "organizationId"),
@@ -24,6 +25,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   contact: { deals: back("deal", "contactId") },
   coldRecipient: { sequence: one("coldSequence", "sequenceId") },
   outreachRecipient: { sequence: one("outreachSequence", "sequenceId") },
+  outreachSequence: { steps: back("outreachStep", "sequenceId") },
   emailAutomationRun: {
     automation: one("emailAutomation", "automationId"),
     organization: one("organization", "organizationId"),

@@ -19,7 +19,7 @@ vi.mock("../middleware/requireAuth.js", () => {
     req.user = { userId: "u1", organizationId: "org-a", role: "ADMIN" };
     next();
   };
-  return { authenticate, requireAuth: authenticate, default: authenticate, requireRole: () => (_q: unknown, _s: unknown, next: () => void) => next() };
+  return { authenticate, authenticateBilling: authenticate, requireAuth: authenticate, default: authenticate, requireRole: () => (_q: unknown, _s: unknown, next: () => void) => next() };
 });
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("stripe", () => ({

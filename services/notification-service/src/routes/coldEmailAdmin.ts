@@ -20,9 +20,10 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import { validateBody } from "../lib/validate.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
+import { changeDomain, isVerified, recordVerifyResult, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -183,26 +184,10 @@ router.post("/domains/:id/verify", async (req: Request, res: Response) => {
   const dkimVerified = passed("dkim") || remote.status === "verified";
   const dmarcVerified = passed("dmarc") || remote.status === "verified";
 
-  const fullyVerified = spfVerified && dkimVerified && dmarcVerified;
-  const nextStatus =
-    fullyVerified && domain.status === "PENDING_DNS"
-      ? "WARMING"
-      : fullyVerified
-        ? domain.status
-        : "VERIFYING";
-
-  const updated = await prisma.coldEmailDomain.update({
-    where: { id: domain.id },
-    data: {
-      status: nextStatus,
-      spfVerified,
-      dkimVerified,
-      dmarcVerified,
-      lastVerifiedAt: new Date(),
-      warmupStartedAt:
-        fullyVerified && !domain.warmupStartedAt ? new Date() : domain.warmupStartedAt,
-    },
-  });
+  await recordVerifyResult(domain, { spfVerified, dkimVerified, dmarcVerified }, "operator");
+  // Read again: the status may have changed while Resend was answering.
+  const updated = await prisma.coldEmailDomain.findUnique({ where: { id: domain.id } });
+  if (!updated) return res.status(404).json({ error: "not_found" });
 
   res.json({
     domain: updated,
@@ -234,27 +219,61 @@ const domainPatchSchema = z.object({
   notes: z.string().max(2000).nullable().optional(),
 });
 
+/** Statuses that only a verified domain may be moved to. */
+const NEEDS_VERIFIED = ["WARMING", "ACTIVE", "COOLDOWN"];
+
 router.patch(
   "/domains/:id",
   validateBody(domainPatchSchema),
   async (req: Request, res: Response) => {
-    const body = req.body as z.infer<typeof domainPatchSchema>;
+    const { status, cooldownUntil, ...fields } = req.body as z.infer<typeof domainPatchSchema>;
+    const until =
+      cooldownUntil === undefined || cooldownUntil === null ? cooldownUntil : new Date(cooldownUntil);
+    const needsVerified = status !== undefined && NEEDS_VERIFIED.includes(status);
     try {
-      const updated = await prisma.coldEmailDomain.update({
-        where: { id: req.params.id },
-        data: {
-          ...body,
-          cooldownUntil:
-            body.cooldownUntil === undefined
-              ? undefined
-              : body.cooldownUntil === null
-                ? null
-                : new Date(body.cooldownUntil),
-        },
+      // The write applies only to the status just read. If it changed in between,
+      // read again, so that the operator's stop wins. A Patch to any other status is
+      // not repeated: it could lift a suspension that this operator never saw.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const row = await prisma.coldEmailDomain.findUnique({ where: { id: req.params.id } });
+        if (!row) return res.status(404).json({ error: "not_found" });
+        if (needsVerified && !isVerified(row)) {
+          return res.status(409).json({
+            error: "domain_not_verified",
+            message: "This domain isn't verified, so it can't be set to a sending or cooldown status.",
+          });
+        }
+
+        const to = status ?? row.status;
+        const now = new Date();
+        let end = until;
+        if (to === "COOLDOWN") {
+          // A cooldown always has an end time, and a new one an end in the future.
+          const stored = row.cooldownUntil;
+          const missing =
+            end === null ||
+            (end === undefined && (!stored || (row.status !== "COOLDOWN" && stored <= now)));
+          if (missing) end = new Date(now.getTime() + COOLDOWN_MS);
+        } else if (end === undefined && (status === "WARMING" || status === "ACTIVE")) {
+          // Otherwise the domain would look active and not send.
+          end = null;
+        }
+
+        const changed = await changeDomain(row, to, { ...fields, cooldownUntil: end }, "operator", {
+          where: needsVerified ? VERIFIED : undefined,
+        });
+        if (changed) {
+          return res.json(await prisma.coldEmailDomain.findUnique({ where: { id: row.id } }));
+        }
+        if (status !== undefined && status !== "SUSPENDED") break;
+      }
+      return res.status(409).json({
+        error: "status_changed",
+        message: "The domain changed while saving. Try again.",
       });
-      res.json(updated);
-    } catch {
-      res.status(404).json({ error: "not_found" });
+    } catch (err) {
+      logger.error({ domainId: req.params.id, err: (err as Error)?.name }, "[cold-admin] patch failed");
+      return res.status(500).json({ error: "internal_error" });
     }
   },
 );

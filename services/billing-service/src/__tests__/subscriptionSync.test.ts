@@ -42,7 +42,11 @@ describe("syncSubscription: the organisation", () => {
   it.each<[string, string, Activation, string]>([
     ["SUSPENDED", "active", "none", "SUSPENDED"],
     ["CANCELED", "active", "none", "CANCELED"],
-    ["SUSPENDED", "active", "active", "ACTIVE"], // as before: CAL-111
+    ["SUSPENDED", "active", "active", "SUSPENDED"],
+    ["SUSPENDED", "active", "checkout", "SUSPENDED"],
+    ["SUSPENDED", "trialing", "checkout", "SUSPENDED"],
+    ["SUSPENDED", "canceled", "none", "SUSPENDED"],
+    ["CANCELED", "active", "active", "ACTIVE"],
     ["PAST_DUE", "active", "none", "ACTIVE"],
     ["ACTIVE", "past_due", "none", "PAST_DUE"],
     ["SUSPENDED", "past_due", "none", "SUSPENDED"],

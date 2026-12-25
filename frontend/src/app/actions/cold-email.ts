@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 
 const DOMAINS = "/cold-email/domains";
 const SENDERS = "/cold-email/senders";
@@ -194,10 +195,11 @@ export async function listColdReplies(sequenceId: string, params: { cursor?: str
 }
 
 export async function launchColdSequence(sequenceId: string, startAt?: string) {
-  const r = await fetchWithAuth(`${SEQS}/${sequenceId}/launch`, {
+  const r = await explained(fetchWithAuth(`${SEQS}/${sequenceId}/launch`, {
     method: "POST",
     body: JSON.stringify(startAt ? { startAt } : {}),
-  });
+  }));
+  if (r.explanation) return r;
   revalidatePath(`/cold-email/sequences/${sequenceId}`);
   return r;
 }
@@ -209,7 +211,8 @@ export async function pauseColdSequence(sequenceId: string) {
 }
 
 export async function resumeColdSequence(sequenceId: string) {
-  const r = await fetchWithAuth(`${SEQS}/${sequenceId}/resume`, { method: "POST" });
+  const r = await explained(fetchWithAuth(`${SEQS}/${sequenceId}/resume`, { method: "POST" }));
+  if (r.explanation) return r;
   revalidatePath(`/cold-email/sequences/${sequenceId}`);
   return r;
 }

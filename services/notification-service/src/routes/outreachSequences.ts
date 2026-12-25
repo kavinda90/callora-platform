@@ -22,6 +22,7 @@ import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { ownsRecipientLinks } from "../lib/ownership.js";
+import { coldSendingEnabled, COLD_EMAIL_OFF } from "../lib/coldSending.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -268,6 +269,9 @@ router.post(
       include: { steps: true },
     });
     if (!seq) return res.status(404).json({ error: "not_found" });
+    if (!coldSendingEnabled() && seq.steps.some((s: { kind: string }) => s.kind === "EMAIL")) {
+      return res.status(409).json(COLD_EMAIL_OFF);
+    }
     if (seq.status === "RUNNING") return res.status(409).json({ error: "already_running" });
     if (!seq.steps.length) return res.status(400).json({ error: "no_steps" });
 
@@ -309,8 +313,12 @@ router.post("/:id/resume", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const seq = await prisma.outreachSequence.findFirst({
     where: { id: req.params.id, organizationId, deletedAt: null },
+    include: { steps: true },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
+  if (!coldSendingEnabled() && seq.steps.some((s: { kind: string }) => s.kind === "EMAIL")) {
+    return res.status(409).json(COLD_EMAIL_OFF);
+  }
   if (seq.status !== "PAUSED")
     return res.status(409).json({ error: "invalid_status", status: seq.status });
   const updated = await prisma.outreachSequence.update({

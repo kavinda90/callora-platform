@@ -39,6 +39,7 @@ import {
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
 import { formatFrom } from "../lib/senderAddress.js";
+import { coldSendingEnabled } from "../lib/coldSending.js";
 
 const SHADOW_NAME = "__outreach_shadow__";
 
@@ -145,6 +146,9 @@ export interface AdhocSendResult {
 export async function dispatchAdhocColdSend(
   input: AdhocSendInput,
 ): Promise<AdhocSendResult> {
+  // First, so nothing is reserved, metered or generated (CAL-126).
+  if (!coldSendingEnabled()) return { ok: false, error: "cold_email_off" };
+
   // Resolve persona from the OutreachSequence (so the "from" matches the
   // tenant's chosen persona without us needing to pass it through).
   const outreachSeq = await prisma.outreachSequence.findUnique({

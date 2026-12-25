@@ -3,18 +3,22 @@
  * running (CAL-124). Nothing here starts again by itself: the user resumes it.
  *
  * Each pause filters by organisation and by current state, and writes an audit
- * row only when it changed something, so two callers at once write one.
+ * row only when it changed something, so two callers at once write one. The
+ * sequence pauses are also used while cold email is off (lib/coldSending.ts).
  */
 import { prisma, findBlockedOrgs, logger } from "@callora/shared";
 
 /** The hidden helper sequences of `coldSendAdhoc`. They have no page to resume them from. */
-const SHADOW_NAME = "__outreach_shadow__";
+export const SHADOW_NAME = "__outreach_shadow__";
+
+type PauseAction = "WORK_PAUSED_ORG_BLOCKED" | "WORK_PAUSED_COLD_EMAIL_OFF";
 
 async function audit(
   organizationId: string,
   entity: string,
   entityId: string | null,
   metadata?: { count: number },
+  action: PauseAction = "WORK_PAUSED_ORG_BLOCKED",
 ): Promise<void> {
   try {
     await prisma.auditLog.create({
@@ -23,7 +27,7 @@ async function audit(
         actorId: "system",
         organizationId,
         targetOrganizationId: organizationId,
-        action: "WORK_PAUSED_ORG_BLOCKED",
+        action,
         entity,
         entityId,
         metadata,
@@ -32,26 +36,34 @@ async function audit(
   } catch (err) {
     // The work is paused already; a failed audit row must not undo or repeat that.
     logger.error(
-      { organizationId, entity, entityId, err: (err as Error)?.name },
-      "[org-blocked] audit write failed",
+      { organizationId, entity, entityId, action, err: (err as Error)?.name },
+      "[pause] audit write failed",
     );
   }
 }
 
-export async function pauseColdSequence(organizationId: string, id: string): Promise<void> {
+export async function pauseColdSequence(
+  organizationId: string,
+  id: string,
+  action?: PauseAction,
+): Promise<void> {
   const { count } = await prisma.coldSequence.updateMany({
     where: { id, organizationId, status: "RUNNING" },
     data: { status: "PAUSED" },
   });
-  if (count) await audit(organizationId, "ColdSequence", id);
+  if (count) await audit(organizationId, "ColdSequence", id, undefined, action);
 }
 
-async function pauseOutreachSequence(organizationId: string, id: string): Promise<void> {
+export async function pauseOutreachSequence(
+  organizationId: string,
+  id: string,
+  action?: PauseAction,
+): Promise<void> {
   const { count } = await prisma.outreachSequence.updateMany({
     where: { id, organizationId, status: "RUNNING" },
     data: { status: "PAUSED" },
   });
-  if (count) await audit(organizationId, "OutreachSequence", id);
+  if (count) await audit(organizationId, "OutreachSequence", id, undefined, action);
 }
 
 export async function pauseEmailCampaign(
