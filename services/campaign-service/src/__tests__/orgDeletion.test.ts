@@ -96,7 +96,7 @@ function seedOrg(id: string, extra: Row = {}) {
 }
 
 function seedCall(org: string, createdAt = new Date()) {
-  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring" });
+  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring", maxRetryAttempts: 3, retryDelayHours: 24 });
   db.seed("lead", { id: `lead-${org}`, organizationId: org, campaignId: `camp-${org}`, assignedToId: null, businessName: "Biz", phone: "+15551230000", status: "CALLED" });
   db.seed("callLog", { id: `call-${org}`, leadId: `lead-${org}`, status: "COMPLETED", transcript: "Customer: yes please", duration: 90, createdAt });
 }

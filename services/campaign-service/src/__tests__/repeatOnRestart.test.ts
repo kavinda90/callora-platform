@@ -239,12 +239,13 @@ const campaignStatus = (org = "a") => db.row("campaign", `camp-${org}`)!.status;
 const leads = () => LEADS.map((l) => db.row("lead", `a-${l}`)!.status);
 const delayedFor = () => moveToDelayed.mock.calls[0][0] - Date.now();
 
-async function api(method: string, path: string, org = "a") {
+async function api(method: string, path: string, org = "a", body?: Row) {
   db.seed("user", { id: `u-${org}`, organizationId: org, role: "ADMIN", tokenVersion: 0, emailVerified: true, organization: { status: "ACTIVE", gdprDeletedAt: null } });
   const token = jwt.sign({ userId: `u-${org}`, organizationId: org, role: "ADMIN", tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
   const res = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/campaigns/${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: body && JSON.stringify(body),
   });
   return { status: res.status, body: (await res.json()) as any };
 }
@@ -1006,9 +1007,30 @@ describe("GET /campaigns/:id", () => {
   });
 });
 
+describe("PATCH /campaigns/:id/followup-settings", () => {
+  const patch = (body: Row, id = "camp-a") => api("PATCH", `${id}/followup-settings`, "a", body);
+  beforeEach(() => seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, followUpDelayDays: 3 }));
+
+  it("stores what is given and leaves the rest", async () => {
+    expect((await patch({ maxRetryAttempts: 0, retryDelayHours: 168 })).status).toBe(200);
+    expect(db.row("campaign", "camp-a")).toMatchObject({ maxRetryAttempts: 0, retryDelayHours: 168, followUpDelayDays: 3 });
+  });
+  it.each([
+    { maxRetryAttempts: 11 }, { maxRetryAttempts: -1 }, { maxRetryAttempts: "9" }, { maxRetryAttempts: null },
+    { retryDelayHours: 0 }, { retryDelayHours: 169 }, { retryDelayHours: 1.5 }, { followUpDelayDays: 91 }, { followUpDelayDays: {} },
+  ])("refuses %j", async (body) => {
+    expect((await patch({ followUpDelayDays: 9, ...body })).status).toBe(400);
+    expect(db.row("campaign", "camp-a")).toMatchObject({ maxRetryAttempts: 3, retryDelayHours: 24, followUpDelayDays: 3 });
+  });
+  it("another organisation's campaign is not found", async () => {
+    seed("b");
+    expect((await patch({ maxRetryAttempts: 1 }, "camp-b")).status).toBe(404);
+  });
+});
+
 describe("callCompleted after a no-answer", () => {
-  async function finished(attempt: number | null, lead: Row = {}) {
-    seed("a", {}, { status: "CALLED", callAttempts: 2, ...lead });
+  async function finished(attempt: number | null, lead: Row = {}, campaign: Row = {}) {
+    seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, ...campaign }, { status: "CALLED", callAttempts: 2, ...lead });
     db.seed("callLog", { id: "log", leadId: "a-l1", status: "NO_ANSWER", vapiCallId: "v1" });
     if (attempt !== null) {
       db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}` });
@@ -1019,6 +1041,22 @@ describe("callCompleted after a no-answer", () => {
 
   it("re-arms the lead for its latest attempt", async () => {
     expect(await finished(2)).toBe("PENDING_RETRY");
+  });
+  it("is due after the campaign's delay, so Start doesn't call again at once", async () => {
+    const before = Date.now();
+    await finished(2, {}, { retryDelayHours: 5 });
+    const due = db.row("lead", "a-l1")!.nextCallAt.getTime() - before;
+    expect(due).toBeGreaterThanOrEqual(5 * 3_600_000);
+    expect(due).toBeLessThan(5 * 3_600_000 + 5_000);
+  });
+  it.each([
+    [0, 1, "CALLED"],
+    [1, 1, "PENDING_RETRY"],
+    [1, 2, "CALLED"],
+    [3, 3, "PENDING_RETRY"],
+    [3, 4, "CALLED"],
+  ])("at most %i retries: after call %i the lead is %s", async (maxRetryAttempts, callAttempts, status) => {
+    expect(await finished(callAttempts, { callAttempts }, { maxRetryAttempts })).toBe(status);
   });
   it.each([1, null])("a replayed job (attempt %s) re-arms nothing", async (attempt) => {
     expect(await finished(attempt)).toBe("CALLED");

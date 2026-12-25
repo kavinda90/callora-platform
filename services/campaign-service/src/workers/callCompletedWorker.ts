@@ -8,7 +8,8 @@ import { publishCampaignProgress } from "../lib/queue.js";
  * enqueues a `callCompleted` job. Responsible for:
  *   - Calling lead-service /internal/qualify on completed calls with a
  *     transcript (Gemini summary + interest score + lead status flip).
- *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL.
+ *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL, due after the
+ *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
  *
  * This used to live inline in campaignWorker but blocked the BullMQ worker for
@@ -146,11 +147,13 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
             select: { stepKey: true },
           })
         : null;
-      if (attempt?.stepKey === `lead:${lead.id}:${lead.callAttempts}`) {
+      // `callAttempts` includes the first call, which is no retry.
+      const { maxRetryAttempts, retryDelayHours } = lead.campaign;
+      if (attempt?.stepKey === `lead:${lead.id}:${lead.callAttempts}` && lead.callAttempts <= maxRetryAttempts) {
         await prisma.lead
           .updateMany({
             where: { ...where, callAttempts: lead.callAttempts, status: "CALLED" },
-            data: { status: "PENDING_RETRY" },
+            data: { status: "PENDING_RETRY", nextCallAt: new Date(Date.now() + retryDelayHours * 60 * 60_000) },
           })
           .catch(() => {});
       }

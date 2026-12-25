@@ -23,47 +23,6 @@ function normalizePhone(raw: string): string {
   return digits;
 }
 
-function addHours(date: Date, hours: number): Date {
-  return new Date(date.getTime() + hours * 60 * 60 * 1000);
-}
-
-function addDays(date: Date, days: number): Date {
-  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
-}
-
-function computeNextLeadState(
-  callStatus: string,
-  isQualified: boolean,
-  attemptNumber: number,
-  campaign: { maxRetryAttempts: number; retryDelayHours: number; followUpDelayDays: number }
-): { status: string; nextCallAt: Date | null; followUpAt: Date | null } {
-  const now = new Date();
-
-  if (callStatus === "COMPLETED") {
-    if (isQualified) {
-      return {
-        status: "PENDING_FOLLOWUP",
-        nextCallAt: null,
-        followUpAt: addDays(now, campaign.followUpDelayDays),
-      };
-    }
-    return { status: "CALLED", nextCallAt: null, followUpAt: null };
-  }
-
-  if (
-    (callStatus === "NO_ANSWER" || callStatus === "VOICEMAIL") &&
-    attemptNumber < campaign.maxRetryAttempts
-  ) {
-    return {
-      status: "PENDING_RETRY",
-      nextCallAt: addHours(now, campaign.retryDelayHours),
-      followUpAt: null,
-    };
-  }
-
-  return { status: "CALLED", nextCallAt: null, followUpAt: null };
-}
-
 router.use(authenticate);
 
 // GET /campaigns
@@ -103,10 +62,25 @@ router.post("/", async (req: Request, res: Response) => {
   }
 });
 
+/** The same limits as the settings form. */
+const FOLLOWUP_LIMITS = {
+  maxRetryAttempts: [0, 10],
+  retryDelayHours: [1, 168],
+  followUpDelayDays: [1, 90],
+} as const;
+
 // PATCH /campaigns/:id/followup-settings
 router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { maxRetryAttempts, retryDelayHours, followUpDelayDays } = req.body;
+  const settings: Partial<Record<keyof typeof FOLLOWUP_LIMITS, number>> = {};
+  for (const [name, [min, max]] of Object.entries(FOLLOWUP_LIMITS)) {
+    const given: unknown = req.body?.[name];
+    if (given === undefined) continue;
+    if (!Number.isInteger(given) || (given as number) < min || (given as number) > max) {
+      return res.status(400).json({ error: `${name} must be a whole number from ${min} to ${max}` });
+    }
+    settings[name as keyof typeof FOLLOWUP_LIMITS] = given as number;
+  }
 
   try {
     const campaign = await prisma.campaign.findUnique({
@@ -116,11 +90,7 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
 
     const updated = await prisma.campaign.update({
       where: { id: req.params.id },
-      data: {
-        ...(maxRetryAttempts !== undefined && { maxRetryAttempts: Number(maxRetryAttempts) }),
-        ...(retryDelayHours !== undefined && { retryDelayHours: Number(retryDelayHours) }),
-        ...(followUpDelayDays !== undefined && { followUpDelayDays: Number(followUpDelayDays) }),
-      },
+      data: settings,
       select: {
         id: true,
         name: true,
