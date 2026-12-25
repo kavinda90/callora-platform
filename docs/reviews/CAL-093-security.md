@@ -72,3 +72,55 @@ The plan's "six deliberate breaks each fail a test" can be true, but it doesn't 
 
 ## Summary
 This commit fixes what it set out to fix for normal US number formats and is safe to merge. Before real calls, the bigger problem is that a spoken "stop" probably never arrives from Vapi, is lost in demo calls, and can fail without a retry; and a demo call can stand in for consent. File findings 1 to 6 as go-live blockers, and correct CAL-095.
+
+## Re-review
+HEAD e255d1f, calling-service changes since d9a6ef0 (e2bfdbf and the tests in the merge). CAL-070 not reviewed. Line numbers in this section are from e255d1f. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict: PASS WITH NOTES.** Findings 2, 4, 8 and 9 are closed. Finding 3 is closed for outreach but not for follow-up calls (R1). The new code opens no new way to call someone who opted out. Fix R2 and R3 here, since this change caused them; R1 and R5 need a fix or a backlog row before go-live.
+
+### Earlier findings
+| Finding | Result (run unless marked) |
+|---|---|
+| 2. Stop during a demo | Closed. List entry saved and lead marked during the call. A second demo to the same number, typed differently, is refused. One small gap: R4 |
+| 3. Demo consent reused | Outreach closed: refused after a demo, and still calls a consented lead from another campaign. Follow-ups open: R1 |
+| 4. Opt-out saved last | Closed. I made the signal, the list, the lead and the end-call request fail one at a time; the next call was refused each time. If the list fails, other organisations can still call. If both saves fail, only two warnings are logged and Vapi still gets 200 |
+| 8. Numbers in logs and traces | Closed. The sandbox log no longer has the number (read, and a test); the trace doesn't either (read) |
+| 9. Missing lead id, wrong number | Closed. Both refused, no call |
+
+Findings 5, 6, 7 and 11 are filed as CAL-097, finding 1 as CAL-096. CAL-096 leaves out the end-call address (`callSignals.ts:80`), so add it. CAL-088 says Vapi's webhook gets 401 in production today, so none of the spoken opt-out code works there until CAL-088 and CAL-096 are done.
+
+### Findings
+**R1. Medium, older: a demo's assumed consent still allows follow-up calls (run).** `services/campaign-service/src/routes/campaigns.ts:469`, `services/calling-service/src/routes/internal.ts:170`.
+With a demo lead due for a retry (I set the date in the database), `POST /api/campaigns/<demo campaign>/followups` dialled it. A tenant can set that date through `schedule-followup`. By reading, cancelling the demo campaign and starting it again also calls its leads that are `NEW` or `PENDING_RETRY`.
+Opt-outs still block these calls; missing consent doesn't. Fix: refuse leads of the `__DEMO__` campaign in `/internal/call`, as outreach now does.
+
+**R2. Medium, added here: the webhook now treats demos as campaign calls.** `demo.ts:123`, `routes/webhook.ts:168`.
+Before, the end-of-call webhook found no record for a demo and stopped. Now it queues `callCompleted` (run). In my run that worker turned an unanswered demo's lead from `CALLED` into `PENDING_RETRY`, which feeds R1.
+By reading: an answered demo is scored by Gemini twice, can email the admin a "qualified lead", and the assistant's tools, such as booking a meeting, now work during a demo. Fix: for a demo lead, store the result and skip the queued job. Decide whether the tools should work.
+
+**R3. Low, added here: the demo's last write can damage the record, and a timeout leaves two (run).**
+- `demo.ts:168-176` overwrites what the webhook saved. When the poll had fewer fields, the summary became "Call did not complete.", the cost became empty and the duration 0. Fix: only write fields the poll returned.
+- `vapi.ts:446` returns no call id after a timeout, so the demo adds a second row. Real calls: one row `FAILED`, the first `IN_PROGRESS` until the webhook arrives. Sandbox demos always time out, so each one leaves two rows, and the trial cap counts both. Fix: return the call id.
+
+**R4. Low: a stop heard before the call record exists is dropped without a log (run).** `callSignals.ts:138`. The gap is one database write after Vapi answers. The same gap exists for campaign and outreach calls. Fix: with no record, save the number from the signed event, and log it.
+
+**R5. High for availability, older, not an opt-out problem: one sandbox demo can block everyone's calls (run, with waits shortened 100 times).** `vapi.ts:429-451`, `vapiClient.ts:18`.
+The demo asks Vapi about a made-up call id. After 5 errors the shared circuit breaker opens, and another organisation's real call was refused with "circuit open". It polls for about 6 minutes, and new organisations start in sandbox mode. It assumes Vapi answers an unknown id with an error. Not in the backlog. Fix: don't ask Vapi about `sandbox_` ids.
+
+### Your other questions
+- **Repeating stub lead (run):** three outreach attempts made one stub. A new one is made only if the old one was deleted.
+- **Demo that ends before the row exists (read):** the webhook answers "unknown" and the demo's own write saves the result. If the first insert fails, the demo still finishes with one correct row (run).
+- **Stuck in progress (run):** after a timeout, or when the organisation is closed during the call, the row stays `IN_PROGRESS` until the end webhook, which then closed it without storing words. If that webhook never comes, it stays.
+- **Trial cap (run, cap 3):** three demos called, the fourth refused, one row each. Only timeouts count twice (R3).
+- **Phone changed between queueing and dialling (run):** the route reads the lead again and dials the new number using the lead's old consent. No route edits a lead's phone today (search). If one is added, it must clear consent. A change after the route has read the lead is refused.
+
+### Tests
+All 247 calling-service tests and the typecheck pass. Of 23 breaks in a copy, 15 were caught and 8 missed. One of the 15, ending the call an extra time before saving, wasn't a fair test of the order, so I also moved that step; that is one of the 8. The wrong lead id, demo record, outreach, lead mark and organisation list are now covered. Missed:
+- the raw query's organisation limit, digit comparison and deleted leads. The new fake answers in place of the SQL, so its passing cases don't test the SQL. CAL-097 covers this;
+- ending the call before the opt-out is saved: the order test compares only with the signal row (`optOutNumbers.test.ts`);
+- the phone number put back in the trace, and the failed lead update not logged;
+- the lead's own mark in `vapi.ts:259`, and one of the two organisation list checks. A second check covers each, so these two are harmless.
+
+### How I checked
+- **Ran:** the scenarios above on a temporary Postgres 17 with a fake Vapi and signed webhooks, the real call-completed worker function and the real follow-up route; the tests; the breaks.
+- **Not checked:** real Vapi, Redis and queues, compact bundles, the frontend, and CAL-070.

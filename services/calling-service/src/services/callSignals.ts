@@ -93,7 +93,7 @@ async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
 // DNC append
 // ---------------------------------------------------------------------
 
-async function appendToDnc(args: { organizationId: string; phone: string; reason: string }): Promise<void> {
+async function appendToDnc(args: { organizationId?: string; phone: string; reason: string }): Promise<void> {
   // The check before a call looks numbers up in this format; a lead's phone is
   // stored as it was typed (CAL-093).
   const phoneE164 = normalizeE164(args.phone);
@@ -157,7 +157,15 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   if (ev.role !== "user") return { ended: false, signals: 0 };
 
   const ctx = await loadContext(ev.vapiCallId);
-  if (!ctx) return { ended: false, signals: 0 };
+  if (!ctx) {
+    // The call isn't saved yet: still act on an opt-out, from the signed event.
+    const stop = HARD_STOP_PATTERNS.find((p) => p.rx.test(ev.text));
+    if (!stop) return { ended: false, signals: 0 };
+    logger.warn({ vapiCallId: ev.vapiCallId }, "[callSignals] opt-out on an unknown call");
+    if (ev.eventPhone) await appendToDnc({ phone: ev.eventPhone, reason: stop.label });
+    await endVapiCall(ev.vapiCallId, `hard_stop:${stop.label}`);
+    return { ended: true, signals: 0 };
+  }
 
   // For an organisation that is being deleted, only a spoken opt-out is acted
   // on and no words are stored (CAL-070). If the lookup fails, treat it so.

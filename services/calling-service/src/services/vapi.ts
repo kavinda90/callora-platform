@@ -352,6 +352,25 @@ export class VapiService {
    * Fetch a single Vapi call by id and translate its status into CallResult.
    */
   async fetchCallStatus(callId: string): Promise<CallResult> {
+    // Vapi doesn't know sandbox calls. Asking for one fails, and enough failures
+    // open the circuit breaker that every organisation's calls share (CAL-093).
+    if (callId.startsWith("sandbox_")) {
+      const row = await prisma.callLog.findUnique({
+        where: { vapiCallId: callId },
+        select: { status: true, duration: true, transcript: true, summary: true },
+      });
+      if (!row || row.status === "IN_PROGRESS") {
+        return { status: "IN_PROGRESS", durationSeconds: 0, vapiCallId: callId };
+      }
+      return {
+        status: "COMPLETED",
+        durationSeconds: row.duration,
+        transcript: row.transcript ?? undefined,
+        summary: row.summary ?? undefined,
+        vapiCallId: callId,
+        cost: 0,
+      };
+    }
     const call = await getCall(callId);
 
     if (call.status !== "ended") {
@@ -447,6 +466,7 @@ export class VapiService {
       status: "FAILED",
       durationSeconds: 300,
       transcript: "Timeout waiting for call to end.",
+      vapiCallId: callId,
     };
   }
 }

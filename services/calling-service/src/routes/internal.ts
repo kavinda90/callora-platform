@@ -169,9 +169,19 @@ router.post("/call", async (req: Request, res: Response) => {
 
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, organizationId },
+      include: { campaign: { select: { name: true } } },
     });
     if (!lead) {
       return res.status(404).json({ error: "Lead not found for organization" });
+    }
+    // A demo call assumes consent for itself only (CAL-093).
+    if (lead.campaign?.name === "__DEMO__") {
+      return res.status(451).json({
+        error: "consent_required",
+        message: "Demo contacts can only be called from the demo page",
+        reason: "NO_CONSENT",
+        leadId: lead.id,
+      });
     }
     if (!lead.phone) {
       return res.status(400).json({ error: "Lead has no phone number" });

@@ -165,13 +165,14 @@ router.post("/call", async (req: Request, res: Response) => {
           cost: callResult.cost ?? null,
           costBreakdown: (callResult.costBreakdown as any) ?? undefined,
         },
+        // Only what the poll returned: the webhook may have saved more already.
         update: {
           leadId: lead.id,
-          duration: callResult.durationSeconds,
           status: callResult.status,
-          transcript: callResult.transcript,
-          summary: analysis.summary,
-          cost: callResult.cost ?? null,
+          duration: callResult.durationSeconds || undefined,
+          transcript: callResult.transcript || undefined,
+          summary: callResult.summary || undefined,
+          cost: callResult.cost ?? undefined,
           costBreakdown: (callResult.costBreakdown as any) ?? undefined,
         },
       });
@@ -191,7 +192,9 @@ router.post("/call", async (req: Request, res: Response) => {
 
     // Run qualification via lead-service if we have a transcript. Best-effort:
     // failure to reach lead-service must not break the demo response.
-    if (callResult.status === "COMPLETED" && callResult.transcript) {
+    // A sandbox call is made-up text and must not cost AI tokens.
+    const isSandbox = callResult.vapiCallId?.startsWith("sandbox_");
+    if (callResult.status === "COMPLETED" && callResult.transcript && !isSandbox) {
       try {
         const resp = await fetch(`${LEAD_SERVICE_URL}/internal/qualify`, {
           method: "POST",

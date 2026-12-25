@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
     $queryRaw: vi.fn(),
   },
   createCall: vi.fn(),
+  endCall: vi.fn(),
   meterAndCharge: vi.fn(),
 }));
 
@@ -45,6 +46,7 @@ vi.mock("../services/vapiClient.js", () => ({
   createCall: m.createCall,
   getCall: vi.fn(),
 }));
+vi.mock("axios", () => ({ default: { post: m.endCall } }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 vi.mock("../services/numberProvisioner.js", () => ({
   pickPoolNumber: async () => ({ vapiPhoneNumberId: "ph_pool", e164: "+14155551111" }),
@@ -157,12 +159,7 @@ describe("a spoken opt-out", () => {
     });
     m.prisma.callSignal.create.mockResolvedValue({});
     m.prisma.lead.update.mockResolvedValue({});
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
-    try {
-      return await handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: "Please stop calling me" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: "Please stop calling me" });
   };
 
   it.each(["(415) 555-0101", "4155550101", "1-415-555-0101", "+14155550101"])(
@@ -190,7 +187,8 @@ describe("a spoken opt-out", () => {
     await sayStop("4155550101");
     const first = (f: { mock: { invocationCallOrder: number[] } }) => f.mock.invocationCallOrder[0];
     expect(first(m.prisma.dncEntry.upsert)).toBeLessThan(first(m.prisma.callSignal.create));
-    expect(first(m.prisma.lead.update)).toBeLessThan(first(m.prisma.callSignal.create));
+    expect(first(m.prisma.lead.update)).toBeLessThan(first(m.endCall));
+    expect(first(m.endCall)).toBeLessThan(first(m.prisma.callSignal.create));
   });
 
   it("still marks the lead when the list can't be written", async () => {

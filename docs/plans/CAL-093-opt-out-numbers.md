@@ -21,3 +21,4 @@ Older badly formatted rows in `DncEntry` are not rewritten. The lead that asked 
 ## Log
 - 2026-12-25 built on top of CAL-070 PR 1. calling-service: 129 tests pass; six deliberate breaks each fail a test. The opt-out query was run on a temporary Postgres 17 with nine number formats.
 - 2026-12-25 security review: PASS WITH NOTES. Findings 2, 3, 4, 8 and 9 fixed here; the rest filed as CAL-096 and CAL-097.
+- 2026-12-25 re-review: PASS WITH NOTES. R1 to R5 fixed here: follow-up calls refuse demo leads; the webhook only records a demo (no job, push, embedding or tools); a demo keeps one complete record; an opt-out on a call that isn't saved yet is obeyed; sandbox calls are read from our database, so they can't open the circuit breaker all organisations share.

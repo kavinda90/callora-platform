@@ -25,6 +25,7 @@ const RELATIONS: Record<string, [string, (row: Row) => Row]> = {
   plan: ["plan", (r) => ({ id: r.planId })],
   lead: ["lead", (r) => ({ id: r.leadId })],
   contact: ["contact", (r) => ({ id: r.contactId })],
+  campaign: ["campaign", (r) => ({ id: r.campaignId })],
 };
 
 function isPlain(v: unknown): boolean {

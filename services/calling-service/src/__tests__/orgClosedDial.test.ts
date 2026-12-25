@@ -256,6 +256,34 @@ describe("POST /api/demo/call", () => {
     expect(db.written()).toContain("lead.update");
     expect(vendor.filter((v) => v.includes("/internal/qualify"))).toHaveLength(1);
   });
+
+  it("a poll with fewer fields doesn't overwrite what the webhook saved", async () => {
+    axiosMock.get.mockImplementation(async () => {
+      Object.assign(db.table("callLog")[0], { summary: "From webhook", cost: 0.12, duration: 61 });
+      return { data: { status: "ended", endedReason: "voicemail" } };
+    });
+    await app.post("/api/demo/call", body, auth());
+    expect(db.table("callLog")).toEqual([
+      expect.objectContaining({ status: "VOICEMAIL", summary: "From webhook", cost: 0.12, duration: 61 }),
+    ]);
+  });
+
+  it("a poll that times out leaves one record", async () => {
+    axiosMock.get.mockImplementation(async () => ({ data: { status: "in-progress" } }));
+    await app.post("/api/demo/call", body, auth());
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "FAILED", vapiCallId: "vapi-call-1" })]);
+  });
+
+  it("in sandbox mode never asks Vapi, and costs no AI tokens", async () => {
+    sandbox(true);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+      real(fn, ms === 30_000 ? 5 : ms === 3000 || ms === 5000 ? 1 : ms)) as typeof setTimeout);
+    const res = await app.post("/api/demo/call", body, auth());
+    expect(res.status).toBe(200);
+    expect(vendor).toEqual([]);
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "COMPLETED" })]);
+  });
 });
 
 it("a sandbox dial logs no prospect phone number", async () => {
@@ -302,6 +330,12 @@ describe("who may be called", () => {
     db.seed("campaign", { id: "camp-demo", organizationId: ORG, name: "__DEMO__" });
     seedLead({ id: "lead-demo", campaignId: "camp-demo", phone: "+14155554000" });
     refused(await outreach("+14155554000"));
+  });
+
+  it("a follow-up call doesn't reuse it either", async () => {
+    db.seed("campaign", { id: "camp-demo", organizationId: ORG, name: "__DEMO__" });
+    seedLead({ id: "lead-demo", campaignId: "camp-demo", phone: "+14155554000" });
+    refused(await call("lead-demo"));
   });
 
   it("control: outreach calls a consented lead from another campaign", async () => {

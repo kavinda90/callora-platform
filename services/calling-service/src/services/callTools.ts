@@ -54,11 +54,14 @@ async function resolveContext(vapiCallId: string): Promise<ToolContext | null> {
           phone: true,
           organizationId: true,
           contact: { select: { email: true } },
+          campaign: { select: { name: true } },
         },
       },
     },
   });
   if (!call?.lead) return null;
+  // A demo must not book, email or transfer for real (CAL-093).
+  if (call.lead.campaign?.name === "__DEMO__") return null;
   // No tool acts for an organisation that is being deleted (CAL-070).
   if (await isOrgClosed(call.lead.organizationId)) return null;
   return {
