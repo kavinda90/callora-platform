@@ -22,6 +22,7 @@ const fake = vi.hoisted(() => {
   const state = {
     user: {} as Record<string, unknown>,
     orgStatus: "ACTIVE" as string | null,
+    gdprDeletedAt: null as Date | null,
     lookupError: null as Error | null,
   };
   const findUnique = vi.fn(async ({ where, select }: any) => {
@@ -30,7 +31,13 @@ const fake = vi.hoisted(() => {
     // Like Prisma, return only what was selected: a check that forgets a column sees undefined.
     const row: Record<string, unknown> = {};
     for (const key of Object.keys(select)) if (key !== "organization") row[key] = state.user[key];
-    if (select.organization) row.organization = state.orgStatus === null ? null : { status: state.orgStatus };
+    if (select.organization) {
+      const org: Record<string, unknown> = { status: state.orgStatus, gdprDeletedAt: state.gdprDeletedAt };
+      row.organization =
+        state.orgStatus === null
+          ? null
+          : Object.fromEntries(Object.keys(select.organization.select).map((key) => [key, org[key]]));
+    }
     return row;
   });
   return { state, findUnique };
@@ -124,6 +131,17 @@ describe("tenant tokens are only accepted through the shared check (source scan)
     expect(listed.filter((p) => !existsSync(join(ROOT, p)))).toEqual([]);
   });
 
+  // CAL-070: it lets a marked organisation through, so a new user of it needs review.
+  it("only auth-service's /api/me router skips the organisation status", () => {
+    const users = productionSources()
+      .filter(({ source }) => source.includes("requireAuthAnyOrgStatus"))
+      .map(({ path }) => path);
+    expect(users.sort()).toEqual([
+      "services/auth-service/src/middleware/requireAuth.ts",
+      "services/auth-service/src/routes/me.ts",
+    ]);
+  });
+
   it.each([
     ['import jwt from "jsonwebtoken";\njwt.verify(t, s);'],
     ['const jwt = require("jsonwebtoken");'],
@@ -146,6 +164,9 @@ describe("tenant tokens are only accepted through the shared check (source scan)
 // ---------------------------------------------------------------------------
 // 2. Behaviour of every service's real middleware
 // ---------------------------------------------------------------------------
+
+/** Middlewares with no organisation-status rule at all, so a marked organisation passes them too. */
+const ANY_ORG_STATUS = new Set(["auth-service:requireAuthAnyOrgStatus"]);
 
 type Middleware = (req: any, res: any, next: () => void) => Promise<unknown>;
 
@@ -187,6 +208,7 @@ beforeEach(() => {
   process.env.NEXTAUTH_SECRET = SECRET;
   fake.state.user = { ...USER };
   fake.state.orgStatus = "ACTIVE";
+  fake.state.gdprDeletedAt = null;
   fake.state.lookupError = null;
   fake.findUnique.mockClear();
   logged = [];
@@ -299,6 +321,18 @@ describe.each(guarded.filter((s) => existsSync(middlewareFile(s))))("%s requireA
       await expectRefused(middleware, name, sign());
       fake.state.orgStatus = "ACTIVE";
     }));
+
+  // CAL-070: an organisation that is being deleted is closed, whatever its status.
+  it.each(["ACTIVE", "TRIAL"])("answers 402 to a marked %s organisation", (status) =>
+    each(async (middleware, name) => {
+      if (ANY_ORG_STATUS.has(`${service}:${name}`)) return;
+      fake.state.orgStatus = status;
+      fake.state.gdprDeletedAt = null;
+      await expectAccepted(middleware, name);
+      fake.state.gdprDeletedAt = new Date("2026-12-25T00:00:00.000Z");
+      await expectRefused(middleware, name, sign(), 402);
+    })
+  );
 
   it("answers 503 when the lookup fails, leaking the error to neither the body nor the logs", () =>
     each(async (middleware, name) => {

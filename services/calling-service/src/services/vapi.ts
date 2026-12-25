@@ -1,6 +1,8 @@
 import {
+  isOrgClosed,
   meterAndCharge,
   prisma,
+  QuotaExceededError,
   ConsentRequiredError,
   DNCBlockedError,
   logger,
@@ -268,6 +270,11 @@ export class VapiService {
     if (!organizationId) {
       throw new Error(scrubBrandStrings("organizationId is required to place a call"));
     }
+    // Refused as meterAndCharge would refuse it, but here so that sandbox
+    // calls are refused too (CAL-070).
+    if (await isOrgClosed(organizationId)) {
+      throw new QuotaExceededError("VAPI_CALL", 0, 0, 1);
+    }
     const systemPrompt = buildSystemPrompt(orgConfig);
     const formattedPhone = await preflight(businessPhone, organizationId);
 
@@ -282,7 +289,7 @@ export class VapiService {
     });
     if (org?.sandboxMode) {
       const fakeId = `sandbox_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      logger.info({ orgId: organizationId, leadPhone: formattedPhone, fakeId }, "[vapi] sandbox dial");
+      logger.info({ orgId: organizationId, fakeId }, "[vapi] sandbox dial");
       // Schedule a fake "end-of-call" tick ~30s later so the caller's
       // observed flow looks real (callCompletedWorker fires, scorecard
       // / RAG / coaching pipelines all run on synthetic data).
@@ -444,6 +451,14 @@ async function simulateSandboxEndOfCall(fakeId: string, organizationId: string):
   // Write directly to CallLog rather than POSTing the webhook to avoid
   // signature handling. Mimics the same fields the webhook upserts.
   try {
+    // Marked since the dial: close the call, store nothing that was said (CAL-070).
+    if (await isOrgClosed(organizationId)) {
+      await prisma.callLog.update({
+        where: { vapiCallId: fakeId },
+        data: { status: "COMPLETED", duration, cost: 0, vapiCostCents: 0 },
+      });
+      return;
+    }
     await prisma.callLog.update({
       where: { vapiCallId: fakeId },
       data: {

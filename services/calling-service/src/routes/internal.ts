@@ -360,9 +360,16 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         aiCallerCompany: true,
         aiCallerPhone: true,
         aiSystemPrompt: true,
+        gdprDeletedAt: true,
       },
     });
     if (!org) return res.status(404).json({ error: "organization_not_found" });
+    // Before the stub campaign and lead below are created (CAL-070).
+    if (org.gdprDeletedAt) {
+      return res
+        .status(429)
+        .json({ error: "quota_exceeded", message: "Organization is closed" });
+    }
 
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
     // existing Lead if the (phone, org) tuple already has one — avoids

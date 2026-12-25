@@ -1,5 +1,18 @@
 import prisma from "../prisma/index.js";
 
+/**
+ * True once an admin has confirmed deletion of the organisation (`gdprDeletedAt`
+ * is set), or if there is no such organisation. Nothing may then call, email,
+ * buy or charge for it. Throws if the lookup fails, so callers stop. (CAL-070)
+ */
+export async function isOrgClosed(organizationId: string): Promise<boolean> {
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { gdprDeletedAt: true },
+  });
+  return !org || org.gdprDeletedAt !== null;
+}
+
 // =====================================================================
 // Legacy quota helpers (kept for back-compat with the monolith routes
 // that already call assertWithinQuota / recordUsage). New code should
@@ -34,9 +47,10 @@ export async function assertWithinQuota(
 ) {
   const sub = await prisma.subscription.findUnique({
     where: { organizationId },
-    include: { plan: true },
+    include: { plan: true, organization: { select: { gdprDeletedAt: true } } },
   });
   if (!sub) throw new QuotaError("No subscription", 402);
+  if (sub.organization?.gdprDeletedAt) throw new QuotaError("Organization is closed", 402);
 
   const usage = await getOrCreateUsage(organizationId);
 
@@ -234,11 +248,12 @@ export async function meterAndCharge(
 
   const sub = await prisma.subscription.findUnique({
     where: { organizationId },
-    include: { plan: true },
+    include: { plan: true, organization: { select: { gdprDeletedAt: true } } },
   });
-  if (!sub) {
+  if (!sub || sub.organization?.gdprDeletedAt) {
     // No subscription = no plan to meter against. Treat as quota error so the
-    // caller surfaces a 4xx rather than silently allowing usage.
+    // caller surfaces a 4xx rather than silently allowing usage. The same for an
+    // organisation being deleted, which also stops jobs already queued (CAL-070).
     throw new QuotaExceededError(kind, 0, 0, units);
   }
 

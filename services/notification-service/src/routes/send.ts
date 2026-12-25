@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { sendEmail } from "../lib/email.js";
-import { meterAndCharge, QuotaExceededError, prisma } from "@callora/shared";
+import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed } from "@callora/shared";
 import { welcomeEmail } from "../emails/welcome.js";
 import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
 import { trialExpiryEmail } from "../emails/trialExpiry.js";
@@ -72,6 +72,9 @@ router.get("/templates", (_req, res) => {
  *   - `required: false` (default for tenant-bound) → quota failure → log
  *     a QUOTA_EXCEEDED EmailLog row and return 200 ok:true,skipped:true.
  *   - No `organizationId` → platform-level email, skip the meter.
+ *
+ * CAL-070: nothing is sent for an organisation that is being deleted:
+ * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
  */
 router.post("/send-email", async (req, res) => {
   const { template, to, data, organizationId, required } = req.body ?? {};
@@ -85,6 +88,22 @@ router.post("/send-email", async (req, res) => {
 
   const orgId: string | null = typeof organizationId === "string" ? organizationId : null;
   const { subject, html } = fn(data ?? {});
+
+  // Checked here as well as in the meter: a meter failure below lets a passive
+  // email through, and its quota branch would store the address (CAL-070).
+  if (orgId) {
+    let closed: boolean;
+    try {
+      closed = await isOrgClosed(orgId);
+    } catch (err) {
+      console.error("[notification-service] organisation lookup failed:", (err as Error)?.name);
+      return res.status(500).json({ error: "Failed to send email" });
+    }
+    if (closed) {
+      if (required) return res.status(409).json({ error: "ORG_CLOSED" });
+      return res.json({ ok: true, skipped: true, reason: "ORG_CLOSED" });
+    }
+  }
 
   // Quota gate (only for tenant-bound).
   if (orgId) {

@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
 }));
 
 vi.mock("@callora/shared", () => ({
+  isOrgClosed: vi.fn(async () => false),
   prisma: db,
   timeVendorCall: (_v: string, _op: string, fn: () => unknown) => fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

@@ -18,7 +18,7 @@
  * runs the answer-rate path so the defense works out-of-the-box.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const ANSWER_RATE_QUARANTINE = Number(process.env.NUMBER_ANSWER_RATE_QUARANTINE || 0.1);
@@ -127,6 +127,8 @@ export async function runReputationCheck(): Promise<{ checked: number; quarantin
   let quarantined = 0;
   for (const n of numbers) {
     try {
+      // No vendor lookups for an organisation that is being deleted (CAL-070).
+      if (await isOrgClosed(n.organizationId)) continue;
       // External providers (best-of, take the worst).
       const results: ProviderResult[] = [];
       const a = await fetchHiya(n.e164);

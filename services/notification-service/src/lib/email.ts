@@ -1,5 +1,5 @@
 import nodemailer, { type Transporter } from "nodemailer";
-import { prisma, meterAndCharge, QuotaExceededError } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgClosed, QuotaExceededError } from "@callora/shared";
 
 const FROM =
   process.env.EMAIL_FROM ??
@@ -78,6 +78,8 @@ interface SendTenantEmailOptions {
 /**
  * Tenant-scoped send used by automation/campaign workers. Mirrors the
  * legacy backend `sendEmail(to, subject, html, options)` signature:
+ *  - Organisation being deleted: send and store nothing (CAL-070). If that
+ *    lookup fails, throw.
  *  - Pre-send suppression check; on hit, write EmailLog + return.
  *  - Pre-send EMAIL quota check; on miss, write EmailLog + return (or
  *    throw if `required`).
@@ -90,6 +92,11 @@ export async function sendTenantEmail(
   options: SendTenantEmailOptions = {}
 ): Promise<void> {
   const { organizationId, template, required = false } = options;
+
+  if (organizationId && (await isOrgClosed(organizationId))) {
+    if (required) throw new QuotaExceededError("EMAIL", 0, 0, 1);
+    return;
+  }
 
   // Suppression gate.
   try {

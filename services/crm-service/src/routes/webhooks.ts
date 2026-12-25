@@ -106,8 +106,9 @@ router.post("/zapier/subscribe", async (req: Request, res: Response) => {
   if (!token || !url || !event) {
     return res.status(400).json({ error: "missing token/url/event" });
   }
+  // The token of an organisation being deleted is refused (CAL-070).
   const org = await prisma.organization.findFirst({
-    where: { zapierTriggerToken: token },
+    where: { zapierTriggerToken: token, gdprDeletedAt: null },
     select: { id: true },
   });
   if (!org) return res.status(401).json({ error: "invalid_token" });
@@ -139,8 +140,9 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
   const token = String(req.query.token ?? "");
   const webhookId = String(req.query.webhookId ?? req.body?.webhookId ?? "");
   if (!token || !webhookId) return res.status(400).json({ error: "missing token/webhookId" });
+  // The token of an organisation being deleted is refused (CAL-070).
   const org = await prisma.organization.findFirst({
-    where: { zapierTriggerToken: token },
+    where: { zapierTriggerToken: token, gdprDeletedAt: null },
     select: { id: true },
   });
   if (!org) return res.status(401).json({ error: "invalid_token" });

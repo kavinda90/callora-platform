@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, isOrgClosed } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import {
   createCheckoutSession,
@@ -11,6 +11,7 @@ import {
   publicStripeMessage,
   stripeErrorForLog,
   clearMeterItemCacheForOrg,
+  cancelSubscription,
 } from "../services/stripe.js";
 
 const router = express.Router();
@@ -358,6 +359,11 @@ async function handleStripeEvent(event: any) {
       const stripeCustomerId = session.customer as string;
       const stripeSubscriptionId = session.subscription as string;
 
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, stripeSubscriptionId);
+        break;
+      }
+
       await prisma.subscription.update({
         where: { organizationId },
         data: {
@@ -425,6 +431,10 @@ async function handleStripeEvent(event: any) {
       const sub = event.data.object;
       const organizationId = sub.metadata?.organizationId;
       if (!organizationId) return;
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, sub.id);
+        break;
+      }
       const status = mapStripeStatus(sub.status);
       await prisma.subscription.update({
         where: { organizationId },
@@ -464,10 +474,19 @@ async function handleStripeEvent(event: any) {
       const sub = event.data.object;
       const organizationId = sub.metadata?.organizationId;
       if (!organizationId) return;
+      const closed = await isOrgClosed(organizationId);
       await prisma.subscription.update({
         where: { organizationId },
         data: { status: "CANCELED" },
       });
+      if (closed) {
+        // Only the deletion changes this organisation's status (CAL-070).
+        clearMeterItemCacheForOrg(organizationId);
+        releaseNumberOfClosedOrg(organizationId).catch((err) =>
+          console.error("[billing] release trigger failed:", (err as Error)?.name)
+        );
+        break;
+      }
       await prisma.organization.update({
         where: { id: organizationId },
         data: { status: "CANCELED" },
@@ -475,7 +494,7 @@ async function handleStripeEvent(event: any) {
       clearMeterItemCacheForOrg(organizationId);
       // Release the dedicated Vapi number — fire and forget.
       triggerReleaseNumber(organizationId).catch((err) =>
-        console.error("[billing] release trigger failed:", err)
+        console.error("[billing] release trigger failed:", (err as Error)?.name)
       );
       break;
     }
@@ -489,6 +508,7 @@ async function handleStripeEvent(event: any) {
         },
       });
       if (!sub) return;
+      if (await isOrgClosed(sub.organizationId)) return;
       await prisma.subscription.update({
         where: { id: sub.id },
         data: { status: "PAST_DUE" },
@@ -511,6 +531,86 @@ async function handleStripeEvent(event: any) {
       // no-op beyond the subscription.updated handler
       break;
     }
+  }
+}
+
+// Stored by Stripe on a subscription we cancel here, so that a redelivery can
+// still write the audit row if the first attempt failed after cancelling.
+const LATE_CANCEL_COMMENT = "callora:organization-deleted";
+
+/**
+ * A payment or subscription event for an organisation that is being deleted:
+ * cancel that subscription and record it, so an operator can decide on a refund
+ * (D-011). Throws on any failure, so the webhook answers 500 and Stripe delivers
+ * the event again. Nothing records the event id, so a redelivery is processed in
+ * full.
+ */
+async function cancelLateSubscription(organizationId: string, subscriptionId?: string | null) {
+  // `isOrgClosed` is also true for an unknown organisation. Never cancel for one:
+  // the event may belong to another environment on the same Stripe account.
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { id: true },
+  });
+  if (!org) throw new Error(`unknown organization ${organizationId}`);
+  if (!subscriptionId) return;
+
+  let result;
+  try {
+    result = await cancelSubscription(subscriptionId, LATE_CANCEL_COMMENT);
+  } catch (err) {
+    console.error("[billing] late subscription cancel failed:", {
+      organizationId,
+      subscriptionId,
+      ...stripeErrorForLog(err),
+    });
+    // A plain error: the handler logs what it catches.
+    throw new Error("late subscription cancel failed");
+  }
+  if (!result.cancelledNow && result.comment !== LATE_CANCEL_COMMENT) return;
+
+  const action = "GDPR_LATE_SUBSCRIPTION_CANCELLED";
+  const recorded = await prisma.auditLog.findFirst({
+    where: { organizationId, action, target: subscriptionId },
+    select: { id: true },
+  });
+  if (recorded) return;
+  // Not writeAudit: that swallows errors, and this row must not be lost.
+  await prisma.auditLog.create({
+    data: {
+      actorType: "SYSTEM",
+      actorId: "stripe",
+      organizationId,
+      action,
+      target: subscriptionId,
+    },
+  });
+}
+
+/**
+ * Release a deleted organisation's number (D-011). Other cancelled customers go
+ * through `triggerReleaseNumber` below, which releases nothing today.
+ */
+async function releaseNumberOfClosedOrg(organizationId: string) {
+  const callingServiceUrl = process.env.CALLING_SERVICE_URL;
+  if (!callingServiceUrl) {
+    console.warn(
+      `[billing] CALLING_SERVICE_URL not set; number of deleted organisation ${organizationId} not released`
+    );
+    return;
+  }
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = process.env.INTERNAL_SERVICE_TOKEN;
+  if (token) headers["x-internal-token"] = token;
+  const r = await fetch(`${callingServiceUrl}/internal/numbers/release`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ orgId: organizationId }),
+  });
+  if (!r.ok) {
+    console.error(
+      `[billing] numbers/release returned ${r.status} for organisation ${organizationId}`
+    );
   }
 }
 

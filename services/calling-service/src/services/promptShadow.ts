@@ -10,7 +10,7 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
@@ -144,6 +144,8 @@ export async function runShadow(shadowRunId: string): Promise<{ status: "COMPLET
 
   let booked = 0, qualified = 0, rejected = 0, nochange = 0;
   for (const src of sources) {
+    // A run outlives the request that started it; stop sending transcripts (CAL-070).
+    if (await isOrgClosed(run.organizationId)) break;
     const ev = await evalOne({ variantBody: variant.body, transcript: src.transcript, actualOutcome: src.actualOutcome });
     if (!ev) continue;
     try {
