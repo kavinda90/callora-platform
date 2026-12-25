@@ -567,9 +567,14 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
           notes: analysis.summary,
         },
       });
+      processed++;
     }
-  } catch (err: any) {
-    console.error("[campaign-service] worker error:", err);
+
+    res.json({ success: true, processed });
+  } catch (err) {
+    // The crash guard answers 500 and reports the error's safe fields.
+    console.error("[campaign-service] follow-up run failed");
+    throw err;
   }
 });
 

@@ -37,7 +37,14 @@ export async function initSentry(opts: InitOpts): Promise<void> {
       tracesSampleRate: opts.tracesSampleRate ?? Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05),
       // Don't auto-capture pino/prisma noise; we'll send explicit
       // captures from error handlers.
-      integrations: (defaults: unknown[]) => defaults,
+      // CAL-067: Sentry's default rejection listener prints the whole error,
+      // message included. "none" still reports it to Sentry and prints nothing.
+      integrations: (defaults: { name: string }[]) =>
+        defaults.map((i) =>
+          i.name === "OnUnhandledRejection"
+            ? _sentry.onUnhandledRejectionIntegration({ mode: "none" })
+            : i
+        ),
     });
   } catch (err) {
     // eslint-disable-next-line no-console

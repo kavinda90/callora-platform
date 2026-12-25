@@ -1,4 +1,5 @@
 import { Worker, Job } from "bullmq";
+import { reportError, watchWorker } from "@callora/shared";
 import { billingQueue, redisConnection } from "../lib/queue.js";
 import { usageReporterWorker } from "./usageReporterWorker.js";
 import { dunningWorker } from "./dunningWorker.js";
@@ -24,13 +25,7 @@ billingJobsWorker.on("completed", (job) => {
   console.log(`[billing-worker] job ${job.id} (${job.name}) completed`);
 });
 
-billingJobsWorker.on("failed", (job, err) => {
-  console.error(`[billing-worker] job ${job?.id} (${job?.name}) failed:`, err.message);
-});
-
-billingJobsWorker.on("error", (err) => {
-  console.error("[billing-worker] worker error:", err);
-});
+watchWorker(billingJobsWorker, "billing-service");
 
 // Schedule the hourly usage reporter (top of every hour, UTC).
 billingQueue
@@ -43,7 +38,7 @@ billingQueue
     }
   )
   .catch((err) => {
-    console.error("[billing-worker] failed to schedule usage reporter:", err);
+    reportError("startup", "billing-service", err);
   });
 
 // Schedule the hourly dunning tick (15 minutes past the hour to avoid
@@ -58,5 +53,5 @@ billingQueue
     }
   )
   .catch((err) => {
-    console.error("[billing-worker] failed to schedule dunning tick:", err);
+    reportError("startup", "billing-service", err);
   });
