@@ -35,6 +35,9 @@ export function isVerified(row: Flags): boolean {
   return row.spfVerified === true && row.dkimVerified === true && row.dmarcVerified === true;
 }
 
+/** A sending domain whose score falls below this stops for 24 hours. */
+export const MIN_REPUTATION = 50;
+
 export const COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 /** The end of a 24-hour cooldown from `now`. A longer stop already stored stays. */

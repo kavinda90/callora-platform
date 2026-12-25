@@ -18,6 +18,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
@@ -61,8 +62,15 @@ const domainCreateSchema = z.object({
   dailyCapTarget: z.number().int().min(20).max(2000).optional(),
 });
 
+// Every customer shares our Resend request limit (CAL-126 review).
+const TOO_MANY = "You've done this several times in a row. Please try again in a minute.";
+const createLimiter = orgRateLimit({ name: "cold-domain-create", points: 5, duration: 60, message: TOO_MANY });
+const verifyLimiter = orgRateLimit({ name: "cold-domain-verify", points: 5, duration: 60, message: TOO_MANY });
+const detailLimiter = orgRateLimit({ name: "cold-domain-detail", points: 30, duration: 60, message: TOO_MANY });
+
 router.post(
   "/",
+  createLimiter,
   validateBody(domainCreateSchema),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
@@ -127,7 +135,7 @@ router.get("/", async (req: Request, res: Response) => {
   res.json({ items: items.map(forCustomer) });
 });
 
-router.get("/:id", async (req: Request, res: Response) => {
+router.get("/:id", detailLimiter, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const domain = await prisma.coldEmailDomain.findFirst({
     where: { id: req.params.id, organizationId },
@@ -147,7 +155,7 @@ router.get("/:id", async (req: Request, res: Response) => {
   res.json({ domain: forCustomer(domain), dnsRecords });
 });
 
-router.post("/:id/verify", async (req: Request, res: Response) => {
+router.post("/:id/verify", verifyLimiter, async (req: Request, res: Response) => {
   const { organizationId, userId } = (req as AuthRequest).user!;
   try {
     const domain = await prisma.coldEmailDomain.findFirst({
@@ -174,7 +182,7 @@ router.post("/:id/verify", async (req: Request, res: Response) => {
 
     res.json({
       domain: forCustomer(updated),
-      outcome: verifyOutcome(updated),
+      outcome: verifyOutcome(updated, checked.gone),
       dnsRecords: checked.dnsRecords,
     });
   } catch (err) {

@@ -21,7 +21,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, reportError } from "@callora/shared";
 import {
   fetchYesterdayStats,
   summarizeIpReputation,
@@ -33,6 +33,9 @@ import { describeVendorError } from "../lib/vendorError.js";
 
 /** Between two domain reads, to stay under Resend's request limit. */
 const CHECK_PAUSE_MS = 1_000;
+
+/** A domain that couldn't be read for this long counts as unverified. */
+const MAX_READ_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SPAM_RATE_AUTO_COOLDOWN = Number(
   process.env.COLD_EMAIL_SPAM_RATE_PAUSE_THRESHOLD || 0.003,
@@ -116,9 +119,27 @@ function halveCap(d: DomainRead & { dailyCapCurrent: number }): Promise<boolean>
   );
 }
 
+/** Take the verification from a domain whose last successful read is too old. */
+async function expireOldRead(d: DomainRead & { lastVerifiedAt: Date | null }, now: Date): Promise<void> {
+  if (d.lastVerifiedAt && now.getTime() - d.lastVerifiedAt.getTime() < MAX_READ_AGE_MS) return;
+  try {
+    await changeDomain(
+      d,
+      d.status === "COOLDOWN" ? "COOLDOWN" : "VERIFYING",
+      { spfVerified: false, dkimVerified: false, dmarcVerified: false },
+      "job",
+      // Someone may have pressed verify since the list was loaded.
+      { where: { lastVerifiedAt: d.lastVerifiedAt } },
+    );
+  } catch (err) {
+    logger.error({ domainId: d.id, err: (err as Error)?.name }, "[cold-warmup] old check not cleared");
+  }
+}
+
 /**
  * Read each domain that can send, is waiting for DNS, or is about to leave its
- * cooldown. One that can't be read is left as it is.
+ * cooldown. One that can't be read is left as it is for a week, then it stops
+ * sending until a read says it is verified.
  */
 async function checkDomains(now: Date): Promise<void> {
   const domains = await prisma.coldEmailDomain.findMany({
@@ -130,16 +151,23 @@ async function checkDomains(now: Date): Promise<void> {
       ],
     },
   });
+  let failed = 0;
   for (const [i, d] of domains.entries()) {
     if (i > 0) await sleep(CHECK_PAUSE_MS);
     try {
-      await applyDomainRead(d, await readDomain(d.resendDomainId!), "job");
+      const readAt = new Date();
+      await applyDomainRead(d, await readDomain(d.resendDomainId!), readAt, "job");
     } catch (err) {
+      failed++;
       logger.warn(
         { domainId: d.id, err: describeVendorError(err) },
         "[cold-warmup] domain check failed",
       );
+      await expireOldRead(d, now);
     }
+  }
+  if (failed * 2 > domains.length) {
+    reportError("job", "notification-service", new Error("Most sender domain checks failed"), "cold-warmup/domain-check");
   }
 }
 

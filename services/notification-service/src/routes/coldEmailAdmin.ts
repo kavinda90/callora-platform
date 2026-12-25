@@ -173,7 +173,7 @@ router.post("/domains/:id/verify", async (req: Request, res: Response) => {
 
     res.json({
       domain: updated,
-      outcome: verifyOutcome(updated),
+      outcome: verifyOutcome(updated, checked.gone),
       dnsRecords: checked.dnsRecords,
     });
   } catch (err) {

@@ -8,7 +8,14 @@
  */
 import { z } from "zod";
 import { logger } from "@callora/shared";
-import { changeDomain, isVerified, type DomainRead, type DomainStatus } from "./domainStatus.js";
+import {
+  changeDomain,
+  cooldownEnd,
+  isVerified,
+  MIN_REPUTATION,
+  type DomainRead,
+  type DomainStatus,
+} from "./domainStatus.js";
 import { getResendDomain, verifyResendDomain, ResendError } from "./resendClient.js";
 import { describeVendorError } from "./vendorError.js";
 
@@ -20,9 +27,9 @@ const domainSchema = z.object({
 /** "gone": Resend has no domain with this ID. */
 export type RemoteDomain = z.infer<typeof domainSchema> | "gone";
 
-export type CheckedDomain = DomainRead & { warmupStartedAt: Date | null };
+export type CheckedDomain = DomainRead & { warmupStartedAt: Date | null; reputationScore: number };
 
-export type VerifyOutcome = "verified" | "waiting" | "cooldown" | "suspended";
+export type VerifyOutcome = "verified" | "waiting" | "gone" | "cooldown" | "suspended";
 
 /** Only a 404 means gone. Every other failure throws. */
 export async function readDomain(resendDomainId: string): Promise<RemoteDomain> {
@@ -52,27 +59,42 @@ function flagsOf(remote: RemoteDomain) {
 }
 
 /**
- * Store what a read found, if the domain still has the status in `row`. A domain
- * that is cooling down or suspended gets the flags and the check time only.
+ * Store what a read found, if the domain still has the status in `row` and no
+ * read started after `readAt` was stored. A domain that is cooling down or
+ * suspended gets the flags and the check time only.
+ *
+ * Complaints don't stop a domain that isn't verified. If they took its score too
+ * low, it starts with the cooldown it would have had.
  */
 export async function applyDomainRead(
   row: CheckedDomain,
   remote: RemoteDomain,
+  readAt: Date,
   by: "customer" | "operator" | "job",
   userId?: string,
 ): Promise<void> {
   const flags = flagsOf(remote);
-  const data: Record<string, unknown> = { ...flags, lastVerifiedAt: new Date() };
+  const data: Record<string, unknown> = { ...flags, lastVerifiedAt: readAt };
+  const where: Record<string, unknown> = {
+    OR: [{ lastVerifiedAt: null }, { lastVerifiedAt: { lte: readAt } }],
+  };
   let to: DomainStatus = row.status;
   if (row.status !== "COOLDOWN" && row.status !== "SUSPENDED") {
     if (!isVerified(flags)) {
       to = "VERIFYING";
     } else if (row.status === "PENDING_DNS" || row.status === "VERIFYING") {
-      to = "WARMING";
+      if (row.reputationScore < MIN_REPUTATION) {
+        to = "COOLDOWN";
+        data.cooldownUntil = cooldownEnd(null, new Date());
+      } else {
+        to = "WARMING";
+        // A penalty saved since the row was read: the next check decides.
+        where.reputationScore = { gte: MIN_REPUTATION };
+      }
       if (!row.warmupStartedAt) data.warmupStartedAt = new Date();
     }
   }
-  await changeDomain(row, to, data, by, { userId });
+  await changeDomain(row, to, data, by, { userId, where });
 }
 
 /**
@@ -84,12 +106,14 @@ export async function verifyNow(
   row: CheckedDomain & { resendDomainId: string },
   by: "customer" | "operator",
   userId?: string,
-): Promise<{ dnsRecords: unknown[] } | null> {
+): Promise<{ gone: boolean; dnsRecords: unknown[] } | null> {
   let remote: RemoteDomain;
+  let readAt = new Date();
   try {
     remote = await readDomain(row.resendDomainId);
     if (remote !== "gone" && remote.status !== "verified") {
       await verifyResendDomain(row.resendDomainId);
+      readAt = new Date();
       remote = await readDomain(row.resendDomainId);
     }
   } catch (err) {
@@ -99,14 +123,20 @@ export async function verifyNow(
     );
     return null;
   }
-  await applyDomainRead(row, remote, by, userId);
-  return { dnsRecords: remote === "gone" ? [] : remote.records };
+  await applyDomainRead(row, remote, readAt, by, userId);
+  return remote === "gone"
+    ? { gone: true, dnsRecords: [] }
+    : { gone: false, dnsRecords: remote.records };
 }
 
 /** What to tell the person who pressed verify, from the row as it is now. */
-export function verifyOutcome(row: CheckedDomain & Parameters<typeof isVerified>[0]): VerifyOutcome {
+export function verifyOutcome(
+  row: DomainRead & Parameters<typeof isVerified>[0],
+  gone: boolean,
+): VerifyOutcome {
   if (row.status === "SUSPENDED") return "suspended";
   if (row.status === "COOLDOWN") return "cooldown";
   const sends = row.status === "WARMING" || row.status === "ACTIVE";
-  return sends && isVerified(row) ? "verified" : "waiting";
+  if (sends && isVerified(row)) return "verified";
+  return gone ? "gone" : "waiting";
 }

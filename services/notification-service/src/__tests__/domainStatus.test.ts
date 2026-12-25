@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import domainsRouter from "../routes/coldEmailDomains.js";
 import adminRouter from "../routes/coldEmailAdmin.js";
 import resendRouter from "../routes/resendWebhook.js";
@@ -36,6 +36,9 @@ const h = vi.hoisted(() => {
     postmaster: vi.fn(async (_domain: string): Promise<unknown> => null),
     snds: vi.fn(async (): Promise<unknown[]> => []),
     sleep: vi.fn(async (_ms: number): Promise<void> => undefined),
+    reportError: vi.fn(),
+    /** Only the tests about the rate limits switch them on. */
+    limits: false,
   };
 });
 
@@ -81,6 +84,7 @@ vi.mock("@callora/shared", async () => {
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: client,
+    reportError: h.reportError,
     isOrgClosed: quota.isOrgClosed,
     isOrgBlocked: quota.isOrgBlocked,
     findBlockedOrgs: quota.findBlockedOrgs,
@@ -106,6 +110,15 @@ vi.mock("../lib/postmaster.js", async (original) => ({
   ...(await original<object>()),
   fetchYesterdayStats: h.postmaster,
 }));
+vi.mock("../middleware/orgRateLimit.js", async (original) => {
+  const real = await original<typeof import("../middleware/orgRateLimit.js")>();
+  return {
+    orgRateLimit: (opts: Parameters<typeof real.orgRateLimit>[0]) => {
+      const limiter = real.orgRateLimit(opts);
+      return (req: any, res: any, next: () => void) => (h.limits ? limiter(req, res, next) : next());
+    },
+  };
+});
 vi.mock("node:timers/promises", () => ({ setTimeout: h.sleep }));
 vi.mock("../lib/snds.js", async (original) => ({ ...(await original<object>()), fetchSnds: h.snds }));
 vi.mock("../lib/webhookEmit.js", () => ({ emitTenantEvent: async () => undefined }));
@@ -199,6 +212,8 @@ beforeEach(() => {
   h.postmaster.mockReset().mockResolvedValue(null);
   h.snds.mockReset().mockResolvedValue([]);
   h.sleep.mockClear();
+  h.reportError.mockClear();
+  h.limits = false;
 });
 
 // ---------------------------------------------------------------------------
@@ -219,7 +234,7 @@ function seedDomain(id: string, over: Row = {}) {
     id, domain: `${id}.test`, organizationId: "a", resendDomainId: `rd-${id}`, status: "ACTIVE",
     ...YES, cooldownUntil: null, warmupStartedAt: null, reputationScore: 100, consecutiveBadDays: 0,
     dailyCapCurrent: 100, dailyCapTarget: 200, warmupRampPerDay: 20, sentToday: 0, rotationWeight: 1,
-    notes: null, ...over,
+    notes: null, lastVerifiedAt: ago(HOUR), ...over,
   });
 }
 function seedSender(id: string, domainId: string) {
@@ -270,7 +285,7 @@ async function penalty(type: "email.bounced" | "email.complained", domainId = "d
 
 /**
  * The daily job. Unless a test says otherwise, Resend can't be read, so these
- * cases are about the job's own writes; the check is in domainCheck.test.ts.
+ * cases are about the job's own writes; the check is under "the daily check".
  */
 const tick = () => {
   resendDomains ??= (call) => (call.startsWith("GET ") ? json({}, 500) : undefined);
@@ -527,7 +542,8 @@ describe.each(["customer", "operator"] as const)("%s verify", (who) => {
   });
 
   it("a suspension saved during the Resend call stays, with no audit row", async () => {
-    seedDomain("d", { status: "PENDING_DNS" });
+    const checked = ago(HOUR);
+    seedDomain("d", { status: "PENDING_DNS", lastVerifiedAt: checked });
     resendDomains = () => {
       suspend()();
       return undefined;
@@ -537,7 +553,7 @@ describe.each(["customer", "operator"] as const)("%s verify", (who) => {
 
     expect(res.body.domain.status).toBe("SUSPENDED");
     expect(domain()).toMatchObject({ status: "SUSPENDED", ...YES });
-    expect(domain().lastVerifiedAt).toBeUndefined();
+    expect(domain().lastVerifiedAt).toEqual(checked);
     expect(changes()).toEqual([]);
   });
 
@@ -991,7 +1007,7 @@ describe.each(["customer", "operator"] as const)("%s verify reads the domain", (
 
     const res = await VERIFY[who]();
 
-    expect(res.body).toMatchObject({ outcome: "waiting", dnsRecords: [] });
+    expect(res.body).toMatchObject({ outcome: "gone", dnsRecords: [] });
     expect(resendCalls).toEqual(calls);
     expect(domain()).toMatchObject({ status: "VERIFYING", ...NO });
   });
@@ -1099,11 +1115,139 @@ describe.each(["customer", "operator"] as const)("%s verify reads the domain", (
   });
 });
 
+/** Everything the logger was given, as text. */
+function spyLogs() {
+  const spies = (["info", "warn", "error"] as const).map((m) => vi.spyOn(logger, m).mockImplementation(() => undefined as never));
+  return {
+    text: () => JSON.stringify(spies.flatMap((s) => s.mock.calls), (_k, v) => (v instanceof Error ? { ...v, message: v.message } : v)),
+    restore: () => spies.forEach((s) => s.mockRestore()),
+  };
+}
+
+it.each([
+  ["customer verify", () => VERIFY.customer()],
+  ["operator verify", () => VERIFY.operator()],
+  ["the daily check", () => tick()],
+])("%s logs a failure without Resend's text", async (_name, run) => {
+  seedDomain("d");
+  resendDomains = () => json({ message: CANARY, name: CANARY }, 401);
+  const logs = spyLogs();
+  try {
+    await run();
+    expect(logs.text()).toContain("access refused");
+    expect(logs.text()).not.toContain(CANARY);
+  } finally {
+    logs.restore();
+  }
+});
+
+describe.each(["customer", "operator"] as const)("%s verify, a domain with too low a score", (who) => {
+  it.each(["PENDING_DNS", "VERIFYING"] as const)("%s at 49 cools down for 24 hours, then warms up at half the limit", async (status) => {
+    seedDomain("d", { status, ...NO, reputationScore: 49 });
+    reads(is("verified"));
+
+    expect((await VERIFY[who]()).body.outcome).toBe("cooldown");
+
+    expect(domain()).toMatchObject({ status: "COOLDOWN", ...YES });
+    expect(Math.abs(domain().cooldownUntil.getTime() - ahead(24 * HOUR).getTime())).toBeLessThan(60_000);
+    expect(changes()).toEqual([change(status, "COOLDOWN", who)]);
+
+    set("d", { cooldownUntil: ago(1000) });
+    await tick();
+    expect(domain()).toMatchObject({ status: "WARMING", dailyCapCurrent: 50 });
+  });
+
+  it("50 is enough", async () => {
+    seedDomain("d", { status: "VERIFYING", reputationScore: 50 });
+    reads(is("verified"));
+    expect((await VERIFY[who]()).body.outcome).toBe("verified");
+  });
+
+  it("a penalty saved during the read stops the change", async () => {
+    seedDomain("d", { status: "VERIFYING", ...NO });
+    resendDomains = () => {
+      set("d", { reputationScore: 40 });
+      return remote("verified");
+    };
+    expect((await VERIFY[who]()).body.outcome).toBe("waiting");
+    expect(domain()).toMatchObject({ status: "VERIFYING", ...NO });
+  });
+
+  it("a sending domain with a low score isn't stopped by the check", async () => {
+    seedDomain("d", { status: "WARMING", reputationScore: 40 });
+    reads(is("verified"));
+    expect((await VERIFY[who]()).body.outcome).toBe("verified");
+    expect(domain()).toMatchObject({ status: "WARMING", cooldownUntil: null });
+  });
+});
+
+describe("two reads at once: the one that started last wins", () => {
+  it.each(["VERIFYING", "COOLDOWN"] as const)("%s", async (status) => {
+    seedDomain("d", { status, ...NO, cooldownUntil: status === "COOLDOWN" ? ago(1000) : null });
+    let answerFirst!: (r: Response) => void;
+    let started!: () => void;
+    const asked = new Promise<void>((r) => (started = r));
+    resendDomains = () => {
+      started();
+      return new Promise<Response>((r) => (answerFirst = r));
+    };
+    const slow = VERIFY.customer();
+    await asked;
+    await new Promise((r) => setTimeout(r, 5));
+    reads(is("pending"));
+    await VERIFY.operator();
+    const after = domain();
+
+    answerFirst(remote("verified"));
+    await slow;
+
+    expect(domain()).toEqual(after);
+    expect(after).toMatchObject({ status, ...NO });
+  });
+});
+
+describe("limits for one organisation", () => {
+  it.each([
+    ["verify", "POST", "/domains/d/verify", undefined, 5],
+    ["registering", "POST", "/domains", { domain: "x" }, 5],
+    ["the detail page", "GET", "/domains/d", undefined, 30],
+  ] as const)("%s", async (name, method, path, body, limit) => {
+    h.limits = true;
+    const org = `limits-${name}`;
+    seedDomain("d", { organizationId: org });
+    const send = (o: string) => request(method, path, body, as(o));
+
+    for (let i = 0; i < limit; i++) expect((await send(org)).status).not.toBe(429);
+    const before = resendCalls.length;
+    const refused = await send(org);
+
+    expect(refused).toMatchObject({ status: 429, body: { message: expect.stringMatching(/try again in a minute/) } });
+    expect(resendCalls).toHaveLength(before);
+    expect((await send(`other-${name}`)).status).not.toBe(429);
+  });
+});
+
+it.each([
+  ["GET", "/admin/domains"],
+  ["POST", "/admin/domains"],
+  ["PATCH", "/admin/domains/d"],
+  ["POST", "/admin/domains/d/verify"],
+])("%s %s needs the operator's token", async (method, path) => {
+  seedDomain("d");
+  const before = domain();
+  for (const headers of [{}, { authorization: "Bearer wrong" }] as Record<string, string>[]) {
+    expect([401, 403]).toContain((await request(method, path, method === "GET" ? undefined : {}, headers)).status);
+  }
+  expect(domain()).toEqual(before);
+  expect(resendCalls).toEqual([]);
+});
+
 it.each(STATUSES)("the answer for %s says verified only with all flags on a sending status", (status) => {
-  const row = { id: "d", domain: "d.test", organizationId: "a", warmupStartedAt: null, status };
+  const row = { id: "d", domain: "d.test", organizationId: "a", status };
   const other = status === "SUSPENDED" ? "suspended" : status === "COOLDOWN" ? "cooldown" : "waiting";
-  expect(verifyOutcome({ ...row, ...YES })).toBe(SENDS.includes(status) ? "verified" : other);
-  expect(verifyOutcome({ ...row, ...YES, dkimVerified: false })).toBe(other);
+  expect(verifyOutcome({ ...row, ...YES }, false)).toBe(SENDS.includes(status) ? "verified" : other);
+  expect(verifyOutcome({ ...row, ...YES, dkimVerified: false }, false)).toBe(other);
+  expect(verifyOutcome({ ...row, ...NO }, true)).toBe(other === "waiting" ? "gone" : other);
 });
 
 describe("Resend requests for a domain", () => {
@@ -1216,6 +1360,59 @@ describe("the daily check", () => {
     expect(resendCalls).toEqual([GET, "GET /domains/rd-e", "GET /domains/rd-f"]);
     expect(["d", "e", "f"].map((id) => domain(id).status)).toEqual(["VERIFYING", "ACTIVE", "VERIFYING"]);
     expect(h.sleep.mock.calls).toEqual([[1000], [1000]]);
+  });
+
+  describe("a domain that can't be read", () => {
+    const DAY = 24 * HOUR;
+    it.each([
+      ["six days ago", () => ago(6 * DAY), false],
+      ["over seven days ago", () => ago(7 * DAY + HOUR), true],
+      ["never", () => null, true],
+    ])("last read %s", async (_name, at, stops) => {
+      for (const [id, status] of [["d", "ACTIVE"], ["e", "WARMING"], ["f", "COOLDOWN"]] as const) {
+        seedDomain(id, { status, lastVerifiedAt: at(), cooldownUntil: status === "COOLDOWN" ? ago(1000) : null });
+      }
+      await tick();
+      const [a, w, c] = ["d", "e", "f"].map((id) => domain(id));
+      expect([a.status, w.status, c.status]).toEqual(stops ? ["VERIFYING", "VERIFYING", "VERIFYING"] : ["ACTIVE", "WARMING", "WARMING"]);
+      for (const d of [a, w, c]) expect(d).toMatchObject(stops ? NO : YES);
+
+      reads(is("verified"));
+      await tick();
+      expect(domain("d").status).toBe(stops ? "WARMING" : "ACTIVE");
+    });
+
+    it("keeps what a press on Verify stored meanwhile", async () => {
+      seedDomain("d", { lastVerifiedAt: ago(8 * DAY) });
+      resendDomains = () => {
+        set("d", { lastVerifiedAt: new Date() });
+        return json({}, 500);
+      };
+      await tick();
+      expect(domain()).toMatchObject({ status: "ACTIVE", ...YES });
+    });
+
+    it("doesn't stop the job when that can't be saved", async () => {
+      for (const id of ["d", "e"]) seedDomain(id, { lastVerifiedAt: null });
+      db.failOnce("coldEmailDomain", "updateMany");
+      await tick();
+      expect(["d", "e"].map((id) => domain(id).status)).toEqual(["ACTIVE", "VERIFYING"]);
+    });
+  });
+
+  it.each([
+    [1, 3, 0],
+    [1, 2, 0],
+    [2, 3, 1],
+    [1, 1, 1],
+    [0, 0, 0],
+  ])("%i of %i reads failed: %i error reported", async (failed, total, reports) => {
+    for (let i = 0; i < total; i++) seedDomain(`d${i}`);
+    let n = 0;
+    resendDomains = () => (n++ < failed ? json({ message: CANARY }, 500) : remote("verified"));
+    await tick();
+    expect(h.reportError).toHaveBeenCalledTimes(reports);
+    expect(String(h.reportError.mock.calls)).not.toContain(CANARY);
   });
 
   it("a cooldown that ends while the checks run waits, and isn't restored unread", async () => {
