@@ -2,6 +2,10 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-013 — 2026-12-25 — Overdue customers can pay their invoices on Stripe's page
+An admin of an overdue organisation sees the unpaid invoices and pays them on Stripe's page. Paying also keeps the subscription
+renewing. Approves PRs #39 and #40 (CAL-071, question Q5 of its plan). The plan's other questions are still open. — Kavinda
+
 ## D-012 — 2026-12-25 — Uncertain calls, postponed calls and email campaigns
 For CAL-081 and CAL-037, as recommended by the main session:
 - If the app stops and we can't tell whether a call or email went out, the person is not contacted again. They are marked for the customer to check.

@@ -141,27 +141,29 @@ const paymentFailed = (id?: string, extra: Row = {}) =>
 const ORGS = ["TRIAL", "ACTIVE", "PAST_DUE", "SUSPENDED", "CANCELED", "PAUSED_NO_CREDIT"];
 const all = (status: string) => ORGS.map(() => status);
 const onlyOver = (from: string[], to: string) => ORGS.map((o) => (from.includes(o) ? to : o));
+/** Every status but SUSPENDED, which no event changes (CAL-071). */
+const unsuspended = (to: string) => ORGS.map((o) => (o === "SUSPENDED" ? o : to));
 
 /** event, what Stripe has, then the organisation's status for each of ORGS. */
 const MATRIX: [string, string, () => Promise<number>, string[]][] = [
-  ["checkout", "active", checkout, all("ACTIVE")],
-  ["checkout", "trialing", checkout, all("ACTIVE")],
+  ["checkout", "active", checkout, unsuspended("ACTIVE")],
+  ["checkout", "trialing", checkout, unsuspended("ACTIVE")],
   ["checkout", "past_due", checkout, onlyOver(["ACTIVE", "TRIAL"], "PAST_DUE")],
   ["checkout", "incomplete", checkout, ORGS],
-  ["checkout", "canceled", checkout, all("CANCELED")],
-  ["created active", "active", () => subEvent("created"), all("ACTIVE")],
-  ["updated active", "active", () => subEvent("updated"), all("ACTIVE")],
+  ["checkout", "canceled", checkout, unsuspended("CANCELED")],
+  ["created active", "active", () => subEvent("created"), unsuspended("ACTIVE")],
+  ["updated active", "active", () => subEvent("updated"), unsuspended("ACTIVE")],
   ["updated past_due", "past_due", () => subEvent("updated", "past_due"), onlyOver(["ACTIVE", "TRIAL"], "PAST_DUE")],
   ["updated unpaid", "unpaid", () => subEvent("updated", "unpaid"), onlyOver(["ACTIVE", "TRIAL"], "PAST_DUE")],
   ["updated trialing", "trialing", () => subEvent("updated", "trialing"), ORGS],
   ["updated incomplete", "incomplete", () => subEvent("updated", "incomplete"), ORGS],
   ["updated paused", "paused", () => subEvent("updated", "paused"), ORGS],
-  ["updated canceled", "canceled", () => subEvent("updated", "canceled"), all("CANCELED")],
-  ["deleted", "canceled", () => subEvent("deleted", "canceled"), all("CANCELED")],
+  ["updated canceled", "canceled", () => subEvent("updated", "canceled"), unsuspended("CANCELED")],
+  ["deleted", "canceled", () => subEvent("deleted", "canceled"), unsuspended("CANCELED")],
   // Late events: what Stripe has decides, and only TRIAL and PAST_DUE are lifted.
   ["late updated past_due", "active", () => subEvent("updated", "past_due"), onlyOver(["TRIAL", "PAST_DUE"], "ACTIVE")],
   ["late updated canceled", "active", () => subEvent("updated", "canceled"), onlyOver(["TRIAL", "PAST_DUE"], "ACTIVE")],
-  ["late updated active", "canceled", () => subEvent("updated"), all("CANCELED")],
+  ["late updated active", "canceled", () => subEvent("updated"), unsuspended("CANCELED")],
 ];
 
 describe.each(MATRIX)("%s, Stripe says %s", (event, stripeStatus, send, expected) => {
@@ -174,7 +176,8 @@ describe.each(MATRIX)("%s, Stripe says %s", (event, stripeStatus, send, expected
     const pays = stripeStatus === "active" || stripeStatus === "trialing";
     // A number is bought only by a checkout that is paid for, or an event that says active.
     const buys =
-      (event === "checkout" && pays) || (["created active", "updated active"].includes(event) && stripeStatus === "active");
+      org !== "SUSPENDED" &&
+      ((event === "checkout" && pays) || (["created active", "updated active"].includes(event) && stripeStatus === "active"));
     expect(provisions).toHaveLength(buys ? 1 : 0);
     expect(sent.filter((s) => s === "release-number")).toHaveLength(event === "deleted" ? 1 : 0);
     expect(sent).not.toContain("paymentFailed");
@@ -185,11 +188,52 @@ describe.each(MATRIX)("%s, Stripe says %s", (event, stripeStatus, send, expected
 });
 
 describe("invoice.payment_failed on each organisation", () => {
-  it.each(ORGS)("open invoice, %s: PAST_DUE and one email, as before this change", async (org) => {
+  const KEPT = ["SUSPENDED", "CANCELED"];
+  it.each(ORGS.filter((o) => !KEPT.includes(o)))("open invoice, %s: PAST_DUE and one email", async (org) => {
     seed({ org });
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe("PAST_DUE");
     expect(sent).toEqual(["paymentFailed"]);
+  });
+
+  it.each(KEPT)("open invoice, %s: stays, the row follows, and one email", async (org) => {
+    seed({ org });
+    expect(await paymentFailed()).toBe(200);
+    expect(orgStatus()).toBe(org);
+    expect(subRow().status).toBe("PAST_DUE");
+    expect(sent).toEqual(["paymentFailed"]);
+  });
+
+  it("open invoice, marked for deletion between the two writes: the organisation isn't touched", async () => {
+    seed();
+    db.after("subscription", "updateMany", () =>
+      void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }));
+    expect(await paymentFailed()).toBe(200);
+    expect(orgStatus()).toBe("ACTIVE");
+    expect(sent).toEqual([]);
+  });
+
+  // The trial expiry worker counts its 14 days from `updatedAt`, so a retry must
+  // still match a PAST_DUE organisation.
+  it("open invoice on a PAST_DUE organisation: the row is written again", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    const client = prisma as any;
+    const real = client.organization;
+    const counts: number[] = [];
+    client.organization = {
+      findUnique: real.findUnique,
+      updateMany: async (args: Row) => {
+        const result = await real.updateMany(args);
+        counts.push(result.count);
+        return result;
+      },
+    };
+    try {
+      expect(await paymentFailed()).toBe(200);
+    } finally {
+      delete client.organization;
+    }
+    expect(counts).toEqual([1]);
   });
 
   it.each(ORGS)("paid invoice, %s: nothing changes and no email", async (org) => {
@@ -210,12 +254,12 @@ describe("invoice.payment_failed on each organisation", () => {
     expect(subRow().status).toBe("ACTIVE");
   });
 
-  // KNOWN GAP, as before CAL-026: a failed invoice moves a suspended or cancelled
-  // organisation to PAST_DUE, which a subscription sync never does.
-  it.fails.each(["SUSPENDED", "CANCELED"])("KNOWN GAP: a failed invoice leaves a %s organisation", async (org) => {
-    seed({ org });
-    await paymentFailed();
-    expect(orgStatus()).toBe(org);
+  // Suspended or cancelled while the event is handled: the condition is part of the write.
+  it.each(KEPT)("%s saved during the first look at the invoice: stays", async (status) => {
+    seed();
+    stripe.onRead = () => void (prisma as any).organization.update({ where: { id: "a" }, data: { status } });
+    expect(await paymentFailed()).toBe(200);
+    expect(orgStatus()).toBe(status);
   });
 });
 
