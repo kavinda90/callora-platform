@@ -173,5 +173,188 @@ No code was run and Resend was not called. Unknown:
 
 Check these with a real test domain before cold sending is switched on.
 
+## Technical plan
+Read against `origin/main` (ff74f66). Paths are under `services/notification-service/src/` unless they start with another folder. Nothing was run.
+
+**Decided by the main session for this plan:** Q1 yes (a switch, off unless set). Q4 yes, in PR (a), as criterion 23. Q2 is CAL-140 and Q5 is
+CAL-130, both out of scope. (a) and (b) can be merged; (c) is built and waits for Kavinda.
+
+**Criterion 23 (new, PR a).** While a customer has a `SUSPENDED` domain, none of their cold or outreach email leaves from a pool domain, not even for a
+recipient who had a pool sender before. It waits at the same step, with nothing stored or charged. Their other usable domains still send. Other customers aren't affected.
+
+### 1. What the code says differently from the spec
+
+| Spec | Code | Plan |
+|---|---|---|
+| Outreach calls after an email step are "not reached" today | A recipient **without an email address** skips the email step and is called (`workers/outreachOrchestratorWorker.ts:177-185`, `:256`) | With the switch off the whole sequence is paused, so these calls stop too |
+| 19: a running sequence "with a due email" is paused | One whose next email is due tomorrow would then start by itself once the switch is on, against 20 | Pause **every** running cold sequence and every running outreach sequence that has an email step, due or not. CAL-124 chose the same |
+| 5 and 6: no daily read of a `COOLDOWN` domain | 8 would then decide on DNS flags as old as the cooldown | Also read a `COOLDOWN` domain whose time is up, just before it is restored. Flags only |
+| 7: "`COOLDOWN` is extended" | Writing now + 24 hours would shorten a longer stop set by the operator | Keep the later of the two |
+| 21: a message for campaigns | The CAL-037 spec has the same criterion (its 10) with the code `email_campaigns_unavailable` | Build it here with that code; CAL-037 drops its own |
+| `temporary_failure` is a possible answer | The installed SDK lists `partially_verified` and `partially_failed` instead; our own type has `temporary_failure` | Only `verified` counts, so all are handled |
+
+**After (a), no cold email can leave at all until (c).** The DNS flags are `false` wherever the verify call returned only an ID, and (a) requires them. That
+includes domains an operator forced to `ACTIVE`; Patch to a sending status answers 409. This is the narrowing we want.
+
+### 2. PR (a): stops and audit
+
+**New `lib/domainStatus.ts`**, the only place that changes a domain's status after it is created:
+```ts
+export const VERIFIED = { spfVerified: true, dkimVerified: true, dmarcVerified: true } as const; // a filter; `isVerified(row)` is the same test
+export async function changeDomain(
+  read: { id; domain; organizationId; status },   // the row the decision was made from
+  to: ColdEmailDomainStatus, data, by: "customer" | "operator" | "job" | "event", opts?: { userId?; where? }
+): Promise<boolean>
+```
+One `updateMany` with `where: { ...opts.where, id, organizationId: read.organizationId, status: read.status }` (`null` for a pool domain). Count 0: return `false`, write nothing.
+Count 1 and a new status: one audit row `COLD_DOMAIN_STATUS_CHANGE`, metadata `{ domain, from, to, cause }`, never `notes`. The audit write is caught and logged, as in `pauseBlockedOrgs.ts`.
+Actor: customer `TENANT_USER` with the user id; operator `PLATFORM_USER` with `cold-email-admin` (the shared token names nobody); job and event `SYSTEM`.
+
+| Writer | Change | Extra filter besides the status |
+|---|---|---|
+| Penalty, `lib/coldSendEvents.ts:158-175` | See below | row is locked by the decrement |
+| Ramp, `workers/coldWarmupWorker.ts:98-116` | cap, and `WARMING` to `ACTIVE` | `VERIFIED`, and the cap it was computed from |
+| Restore, `:120-135` | verified: `WARMING`, else `VERIFYING`; cap halved as today | `cooldownUntil: { lte: now }`, so an extension saved meanwhile stays; `VERIFIED` for `WARMING` |
+| Postmaster and SNDS, `:144-175`, `:189-204` | `COOLDOWN`, or halved cap | the cap, for a halving |
+| Verify, both routes | from `PENDING_DNS`, `VERIFYING`, `WARMING`, `ACTIVE` only; `COOLDOWN` and `SUSPENDED` get flags and check time | none |
+| Patch, `routes/coldEmailAdmin.ts:237-260` | See below | `VERIFIED` for `WARMING`, `ACTIVE`, `COOLDOWN` |
+
+- **Penalty.** Keep the first `update` (decrement): it locks the row and returns the current status, inside the transaction. Then one `tx.coldEmailDomain.updateMany` on `{ id, status: after.status }`, only if
+  needed: score clamped at 0 for every status; under 50 and `WARMING`, `ACTIVE` or `COOLDOWN`: `COOLDOWN` until the later of the stored time and now + 24 hours. Write the audit row after the commit, so
+  that a failed audit can't undo a stop.
+- **Scores in the daily job (CAL-046).** `increment` or a negative `increment`, never a value read earlier, then a second `updateMany` that clamps to 0 or 100, both in one `$transaction([...])`.
+- **Patch.** Read, check, `changeDomain`; if the status changed in between, read again and repeat, at most three times, then 409 `status_changed`. So a suspension wins against a job. 409 `domain_not_verified` as in 12. If the result is `COOLDOWN` without an end
+  time, set now + 24 hours. Going to `WARMING` or `ACTIVE` clears `cooldownUntil` unless the body sets it, or the domain would look active and not send. Only a missing row is 404; today every error is.
+- **Senders.** `domainSendable` (`lib/senderPool.ts:64`) and `ownsSenderAddress` with `verified` (`lib/senderAddress.ts:23`) also need all three flags.
+- **Criterion 23**, in `allocateSender`: the stored sender is used only if its domain belongs to this customer, or is a pool domain and the pool is allowed. The pool is allowed if the customer has no `SUSPENDED` domain: one `findFirst`, made only when a pool sender would be used. It covers cold and outreach, which
+  both call this function. If the lookup fails, nothing is sent. The callers already put the recipient off by 30 or 5 minutes, before any charge.
+- **Customer responses** (`routes/coldEmailDomains.ts`): a `forCustomer(row)` that leaves out `notes`, on create, list, detail and verify. Errors from Resend become a fixed code and message without `body`; the reason goes to the log through `describeVendorError`. Catch network errors too: Express 4 doesn't.
+
+### 3. PR (b): the switch
+**`COLD_EMAIL_SENDING_ENABLED`** on notification-service. Only the exact value `true` means on. Not a secret, so `process.env`, read at each use by `coldSendingEnabled()` in a new `lib/coldSending.ts`. No compose file passes it to the container, so production is off;
+devops adds it when we switch on.
+
+| Read in | When off |
+|---|---|
+| `coldSequenceTick` and `outreachTick`, right after `pauseBlockedOrgs()` | `pauseColdWork()` (below). The cold tick then ends |
+| `outreachTick`, first line of the `EMAIL` branch, **before** the window check and the "no email address" skip | Pause this sequence and go to the next recipient. For a step added between the pause and the scan |
+| `coldSendDispatch`, next to `isOrgBlocked` | Pause the sequence and end the job. For jobs queued before |
+| `dispatchAdhocColdSend`, first line | `{ ok: false, error: "cold_email_off" }`, before sender, spend cap, meter and opener |
+| Cold launch and resume; outreach launch and resume if the sequence has an `EMAIL` step | After the 404 check, before anything else: 409 `cold_email_off` |
+
+These two senders are the only callers of `sendResendEmail`. A source test requires every caller of it to call `coldSendingEnabled(`, so a new one can't forget it.
+
+**`pauseColdWork()`**: `RUNNING` cold sequences except the hidden `__outreach_shadow__` ones, and `RUNNING` outreach sequences with `steps: { some: { kind: "EMAIL" } }`. It reuses `pauseColdSequence` and `pauseOutreachSequence` from
+`lib/pauseBlockedOrgs.ts` (export the second), with the audit action as a parameter: `WORK_PAUSED_COLD_EMAIL_OFF`. If it throws, the tick ends without sending or dialling.
+
+- **Waiting work isn't lost or repeated.** Recipients keep their status, step and time. No `ColdSend` row, no `SKIPPED` or `FAILED`. The tick reads only `RUNNING` sequences, so nothing is queued again each minute, and a job that ends frees its id (`removeOnComplete: true`, CAL-124). After switch-on and Resume, each
+  waiting step goes out once, within the usual window and caps.
+- **Calls.** In a sequence with an email step, no step runs while email is off, calls before the email included. Launch refuses the same sequences, so the rule is one sentence for the customer. **Sequences with only calls, or calls and waits, start and run as today.**
+- **What the customer sees.** The sequence shows as paused. Launch or Resume says: "Cold email isn't available yet. Sequences with an email step can't start." Don't suggest deleting the email step: see follow-up 1.
+- **Campaigns (21).** New `middleware/campaignsUnavailable.ts`: 409 `email_campaigns_unavailable`, "Email campaigns aren't available yet". First on send, schedule and resume in `routes/emailMarketing.ts`, before the rate limit. A constant in code, not a setting, so nobody can switch campaigns on before CAL-127. The handlers behind it
+  stay unchanged for CAL-037, and their tests replace the middleware with a mock.
+- **Frontend.** Next.js hides thrown messages in production, so move `explained` from `actions/email-marketing.ts:21` to `lib/explained.ts` and use it for cold and outreach launch and resume, and campaign resume. The buttons show `explanation` when it is returned.
+
+### 4. PR (c): verification and daily check
+**`lib/resendClient.ts`**: `verifyResendDomain` returns only `{ id }`; status type as in the SDK; the two domain reads and the verify call get a 4 second timeout, since the frontend gives up after 15. No timeout on `/emails`, where it would make a sent email look unsent (CAL-081).
+
+**`lib/domainCheck.ts`** (new), used by both verify routes and the job:
+- `applyDomainRead(row, remote | "gone", by)`: `verified` sets all three flags. Otherwise `spfVerified` and `dkimVerified` are true if every record of that kind is verified, and `dmarcVerified` is false, so the three together mean exactly "Resend said verified". Status by the table below, through `changeDomain`. Always sets `lastVerifiedAt`.
+- `verifyNow(row, by)`: read; if not verified, ask Resend to verify, then read again. If any of these fails: 502 with a fixed message, nothing written.
+
+| Status when read | `verified` | Anything else, or gone (404) |
+|---|---|---|
+| `PENDING_DNS`, `VERIFYING` | `WARMING`, `warmupStartedAt` if empty | `VERIFYING` |
+| `WARMING`, `ACTIVE` | same; cap and `warmupStartedAt` unchanged | `VERIFYING` |
+| `COOLDOWN`, `SUSPENDED` | same, flags only | same, flags only |
+
+- **Routes** answer `{ domain, outcome, dnsRecords }`, with `outcome` one of `verified`, `waiting`, `cooldown`, `suspended`, taken from the row read again after the write. If the status changed during the Resend call, nothing was written and the answer shows the new status.
+- **Daily job**: load the `WARMING` list for the ramp first, then check `WARMING`, `ACTIVE`, `VERIFYING` and expired `COOLDOWN` domains one at a time with a one second pause, each in its own `try`. Then ramp, restore, Postmaster, SNDS as today. So the ramp and restore use fresh flags, and a domain verified today isn't ramped today.
+  Only a 404 means gone; any other failure changes nothing.
+- **Frontend** (17, 18): message per `outcome`; the end of a cooldown; for a suspended domain "Only Callora can lift this. Your cold email waits until then." Drop "DMARC" from the status line, since we never check it.
+
+### 5. Changes by owner
+
+| # | PR | Owner | Files |
+|---|---|---|---|
+| 1 | a | backend-dev, notification | `lib/domainStatus.ts` (new), `lib/{coldSendEvents,senderPool,senderAddress}.ts`, `workers/coldWarmupWorker.ts`, `routes/{coldEmailDomains,coldEmailAdmin}.ts` |
+| 2 | b | backend-dev, notification | `lib/coldSending.ts`, `middleware/campaignsUnavailable.ts` (new), `lib/pauseBlockedOrgs.ts`, `workers/{coldSequenceTickWorker,coldSendWorker,coldSendAdhoc,outreachOrchestratorWorker}.ts`, `routes/{coldEmailSequences,outreachSequences,emailMarketing}.ts` |
+| 3 | b | frontend-dev | `lib/explained.ts` (new), `app/actions/{email-marketing,cold-email,outreach}.ts`, `cold-email/sequences/[id]/SequenceControls.tsx`, `outreach/[id]/OutreachControls.tsx`, `email-marketing/campaigns/[id]/client.tsx` |
+| 4 | c | backend-dev, notification | `lib/domainCheck.ts` (new), `lib/resendClient.ts`, `workers/coldWarmupWorker.ts`, the two domain routes |
+| 5 | c | frontend-dev | `cold-email/domains/[id]/{DomainActions,page}.tsx` |
+| 6 | each | qa | tests below, `tests/_helpers/fake-org-db.ts` (relation `outreachSequence.steps`), `__tests__/helpers/fakePrisma.ts` (`auditLog`) |
+| 7 | each | security-reviewer | `docs/reviews/CAL-126-security.md`, one section per PR |
+
+**Order.** 1 and 2 with 3 share no source file (qa's changes to `orgBlocked.test.ts` do overlap), so (a) and (b) run in parallel and merge in either order. 4 and 5 start from `main` after (a); (c) is merged after both and Kavinda's yes. qa works beside each task.
+
+**CAL-081** changes `coldSendWorker`, `coldSendAdhoc` and the orchestrator. We add one short block to the first two and two to the third, and leave `workers/index.ts`, `queue.ts`, the charge, the send and the step advance alone. Whichever merges second keeps the switch check before the claim. CAL-131 (built) shares only test files.
+
+**Schema:** none. **Shared package:** untouched.
+
+### 6. Cross-cutting checks
+- **Tenant scoping:** routes look rows up with the organisation from the login; every write repeats it. The pool lookup in 23 uses the id from our own sequence row.
+- **`getSecret()`:** unchanged. The switch isn't a secret.
+- **Quota and spend cap:** same order; the switch and the sender choice come before both.
+- **Suppression, calling checks:** none removed. Replies, opt-outs, bounces and complaints are processed while email is off.
+- **Webhook signatures:** unchanged. **Audit:** every status change and every pause.
+
+### 7. Tests required (qa)
+Real routes and workers on `fake-org-db`, as in `orgBlocked.test.ts`. Its `after(model, op)` hook makes the races.
+
+| Criteria | Cases |
+|---|---|
+| 7 | Bounce and complaint for all six statuses, scores 51 and 5. A longer operator cooldown stays. `cooldownUntil` of the three others unchanged |
+| 8, 11 | Restore with and without flags. A suspension saved after the read in each step of the job, and during the Resend call of both verify routes: stays, no audit row. A cooldown extended between read and restore: stays |
+| 9, 10 | Customer verify, pool verify, bounce and the job on `SUSPENDED`: unchanged. Customer verify on `COOLDOWN`: status and end time unchanged |
+| 12 | Patch, every target status, verified and not. `COOLDOWN` without a time gets one; `cooldownUntil: null` on a `COOLDOWN` too. A status change during a Patch to `SUSPENDED`: suspended |
+| 13 | Each flag false in turn: no sender, no sticky sender, campaign check refuses |
+| 14 | B on A's domain and on a pool domain, for read, verify and add sender: 404, no Resend request, no write. A penalty or check on A's domain leaves B's row unchanged |
+| 15 | Canary text in `notes` and in Resend's error, for every customer route, with a network error too |
+| 16 | One row per change with the right cause; none without a change; a failed audit write doesn't undo the stop |
+| CAL-046 | A penalty saved during the job isn't overwritten; score stays within 0 and 100 |
+| 23 | Suspended domain with a usable pool: no send, no `ColdSend`, no charge, for cold, outreach and a recipient with a pool sender. Their second, verified domain sends. After the lift it goes out once. **Customer B still uses the pool** |
+| 19 | Switch unset, empty, `false`, `1`, `TRUE`: all off. Both ticks, a queued job, the adhoc sender and the four routes: no Resend, Gemini, billing or calling request, recipients unchanged, one audit row after two ticks, nothing queued. An outreach recipient without an email address isn't called. Next step tomorrow: paused too. **Call-only outreach launches and dials.** Another customer's sequence on launch or resume: still 404 |
+| 20 | Then on: two ticks send and dial nothing; after Resume, each person once |
+| 21 | Three routes: 409, row unchanged, nothing queued |
+| 1 to 4 | Stand-in whose verify call returns only an ID. `PENDING_DNS` and `VERIFYING` to `WARMING`; pending first, verified on the next press; verified: no verify request; 401, 429, 500, timeout and network error at each of the three calls: 502, row unchanged |
+| 5, 6 | Each status with verified, pending, `partially_verified`, 404 and 500; the second of three fails, the third is still checked; `PENDING_DNS` and `SUSPENDED` not read |
+| 22 | Source tests: callers of `sendResendEmail`; no `coldEmailDomain` write that sets `status` outside `domainStatus.ts`, `coldSendEvents.ts` and create |
+
+**Existing tests to change:** `orgBlocked`, `orgDeletion`, `coldSendReplyTo` and `coldSendSuppression` set the switch to `true`; seeded sending domains in `orgBlocked`, `orgDeletion` and `senderAddress` need the three flags; `orgBlocked` and `senderAddress` mock the campaign middleware for resume; `resendWebhook.test.ts:591` fails the second domain write, now an `updateMany`.
+17, 18 and the button messages are manual: the frontend has no test setup.
+
+### 8. Risks and rollback
+- **Switching on.** Deploy with the switch off first and let one tick run, so that every old sequence is paused. If the first start is with the switch on, sequences still `RUNNING` send at once. Belongs in the go-live runbook with Q1's list.
+- **Lifting a suspension starts waiting mail by itself** (23), when the switch is on. The lift is a deliberate act by the operator. Before it, press Verify, because a suspended domain isn't checked daily and its flags may be old.
+- **A customer with one retired domain never gets the pool.** The schema also uses `SUSPENDED` for "permanently retired", and nothing deletes a domain until CAL-130. The operator can only lift it.
+- **Many waiting recipients of one customer take places in the tick** (250 a minute, each due again after 30 minutes). True today for anyone without a sender.
+- **An email already past its checks goes out** if the suspension is saved in the seconds before the request.
+- **A wrong Resend key** answers 401 or 403, we expect, so nothing changes. A key of another Resend account may answer 404 for every domain, which moves them all to `VERIFYING`. That stops mail and never starts it.
+- **Rollback:** revert the PR; no data changes shape. Reverting (a) brings back the undone suspensions. Reverting (b) after (c) lets cold email start, so revert (c) first. Paused sequences stay paused.
+
+### 9. Needs a real test domain at Resend
+Before the switch is set. Nothing before that depends on them, because the tests use a stand-in.
+1. Verify returns only an ID, and what the read right after it shows (we expect `pending`, so a second press or the daily check finishes it).
+2. After a DNS record is removed: which status, and how soon. If Resend keeps saying `verified`, criterion 5 doesn't detect a lost domain.
+3. Whether asking to verify resets a verified domain, and whether a short DNS fault reads as something other than `verified`, which would stop a good domain until the next check.
+4. A deleted domain reads as 404, and a key without domain access as 401 or 403, not 404.
+5. Record names (`SPF`, `DKIM`) and their status values, and whether tracking or receiving records can keep a domain from `verified`.
+6. The request limit, against one check a second plus presses. Whether our key may read and verify domains.
+7. Whether Resend refuses mail from an unverified domain. It would be a second line of defence only.
+
+### Open questions for Kavinda
+
+| # | Question | Recommendation | Until answered |
+|---|---|---|---|
+| P1 | Merge (c)? It lets domains become verified; with the switch off no mail or call follows | Yes, after (a), (b) and the security review. The test domain is needed before the switch, not before the merge | (c) stays an open PR |
+| P2 | While email is off, a sequence that mixes calls and email stops completely, its calls too. Agreed? | Yes. Running half a sequence would call people who never got the email the call refers to | As recommended |
+
+### Follow-ups to file (not in this item)
+1. **Deleting a step finishes waiting recipients without contact.** The step is looked up by its exact number (`outreachOrchestratorWorker.ts:124-135`, `coldSequenceTickWorker.ts:66-78`), and a deleted one leaves a gap. By reading. Medium, before go-live.
+2. **An outreach recipient who opted out is tried again every 5 minutes for ever** (`coldSendAdhoc.ts:158`, orchestrator `:232-240`). No email goes out, but it takes a place in each tick. By reading. Low.
+3. **Other operator changes to pool domains and senders write no audit row** (create, caps, senders in `coldEmailAdmin.ts`), and the shared token names no person. CLAUDE.md rule 7.
+
 ## Log
 - 2026-12-25 product-owner: spec written from a read of the code; no technical plan yet
+- 2026-12-25 architect: technical plan; criterion 23 added for Q4
+- 2026-12-25 architect: technical plan added; main session: plan accepted, (a) and (b) start
