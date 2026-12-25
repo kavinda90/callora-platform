@@ -21,16 +21,9 @@ const breaker = new CircuitBreaker({
   cooldownMs: 30_000,
 });
 
-let cachedKey: string | null = null;
-async function getKey(): Promise<string> {
-  if (cachedKey) return cachedKey;
-  cachedKey = await getServiceSecret("VAPI_PRIVATE_KEY");
-  return cachedKey;
-}
-
-/** For testing only. */
-export function _resetVapiClientForTesting(): void {
-  cachedKey = null;
+// Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
+function getKey(): Promise<string> {
+  return getServiceSecret("VAPI_PRIVATE_KEY");
 }
 
 function authHeaders(key: string): Record<string, string> {
@@ -47,6 +40,21 @@ function redactErr(err: any): Record<string, unknown> {
     code: err?.code,
     message: err?.message,
   };
+}
+
+/**
+ * What callers get instead of the axios error, which carries the request and so
+ * the `Authorization` header with the platform key (CAL-073).
+ */
+export class VapiError extends Error {
+  readonly httpStatus: number | undefined;
+  readonly code: string | undefined;
+  constructor(err: any) {
+    super(typeof err?.message === "string" ? err.message : "Vapi request failed");
+    this.name = "VapiError";
+    this.httpStatus = err?.response?.status;
+    this.code = err?.code;
+  }
 }
 
 export interface PurchasedNumber {
@@ -84,7 +92,7 @@ export async function purchaseNumber(opts: PurchaseOptions): Promise<PurchasedNu
       return { id, number };
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.purchaseNumber] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }
@@ -103,7 +111,7 @@ export async function releaseNumber(phoneNumberId: string): Promise<void> {
     } catch (err: any) {
       if (err?.response?.status === 404) return;
       logger.error({ err: redactErr(err) }, "[vapi.releaseNumber] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }
@@ -149,7 +157,7 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
       return { id: res.data.id };
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
-      throw err;
+      throw new VapiError(err);
     }
     }
   )));
@@ -166,7 +174,7 @@ export async function getCall(callId: string): Promise<any> {
       return res.data;
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.getCall] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }
