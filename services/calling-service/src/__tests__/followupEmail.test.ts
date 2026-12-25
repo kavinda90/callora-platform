@@ -19,7 +19,7 @@ vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 const queueAdd = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: queueAdd }, redisConnection: {} }));
 
-import { db, vendor, resetWorld, mark, serve } from "./helpers/closedOrg";
+import { db, vendor, ORG, resetWorld, mark, failOrgLookup, serve } from "./helpers/closedOrg";
 import webhookRouter from "../routes/webhook.js";
 import { VAPI_TOOLS } from "../services/callTools.js";
 
@@ -49,6 +49,21 @@ describe("send_followup_email", () => {
     expect(res.body.result).toEqual({ ok: false, message: expect.stringMatching(/^No email was sent/) });
     expect(vendor).toEqual([]);
     expect(db.written()).toEqual(["callToolEvent.create"]);
+  });
+
+  it.each(["TRIAL", "PAST_DUE", "SUSPENDED", "CANCELED"])("%s: the same", async (status) => {
+    db.row("organization", ORG).status = status;
+    db.row("contact", "contact-1").email = null;
+    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).body.result.ok).toBe(false);
+    expect(vendor).toEqual([]);
+    expect(db.written()).toEqual(["callToolEvent.create"]);
+  });
+
+  it("contacts nobody and writes nothing when the organisation can't be read", async () => {
+    failOrgLookup();
+    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).status).toBe(500);
+    expect(vendor).toEqual([]);
+    expect(db.writes).toEqual([]);
   });
 
   it("writes nothing for an organisation that is being deleted", async () => {

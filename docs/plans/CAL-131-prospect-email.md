@@ -54,7 +54,7 @@ Read in this worktree (main at ff74f66). Nothing was run.
 | `auth-service/src/routes/auth.ts:317` | password reset | customer | no | no | no | no | no | by erasure, see below | yes |
 | `auth.ts:129`, `:248`, `:280` | verify email | customer | no | no | no | no | no | by erasure | yes |
 | `auth.ts:141` | welcome | customer (new) | no | no | no | no | no | new account | no |
-| `billing-service/src/routes/billing.ts:602` | payment failed | customer | no | no | no | no | no | yes, caller (`billing.ts:599`) | yes |
+| `billing-service/src/routes/billing.ts:602` | payment failed (**never sent today**: the template `paymentFailed` doesn't exist, CAL-143) | customer | no | no | no | no | no | yes, caller (`billing.ts:599`) | yes |
 | `billing-service/src/workers/dunningWorker.ts:190` | payment reminders | customer | yes | no | no (**today yes**) | no | no | yes, caller and route | yes |
 | `campaign-service/src/workers/trialExpiryWorker.ts:59` | trial ending | customer | no | no | no | no | no | yes, caller (`:38`) | yes |
 | `campaign-service/src/workers/coachingDigestWorker.ts:70` | weekly digest | customer | no | no | no | no | yes, caller (`:147`, `:168`) | yes, caller | no |
@@ -85,7 +85,7 @@ A prospect also needs an unsubscribe link and the sender's postal address. Neith
 4. The route accepts only its own template names. `constructor`, `toString`, `__proto__` and `hasOwnProperty` get 400 and nothing is sent, also with `data.subject` and `data.html`.
 5. A payment reminder and an operator send with an `organizationId` are sent when the allowance is used up, when there is no subscription, and for each blocked status.
 6. They leave `emailsSent` unchanged and write no `QUOTA_EXCEEDED` row. The route calls no meter, so a meter failure can't stop them.
-7. Password, verification, welcome, payment-failed and trial email, which name no organisation, go out as today.
+7. Password, verification, welcome and trial email, which name no organisation, go out as today.
 8. For a deleted organisation the route sends nothing: 409 `ORG_CLOSED` when `required`, otherwise 200 `skipped`. If the lookup fails, or SMTP fails, it answers 500. All as today.
 9. A test lists the files that call `/internal/send-email` and fails on a new one. `calling-service` is not on the list.
 
