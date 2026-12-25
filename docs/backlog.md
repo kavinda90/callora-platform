@@ -135,7 +135,7 @@ _Feature proposals accepted for after launch go here._
 | CAL-086 | Requests without a login could fill `edge`'s memory through metric labels | security | backend-dev | PR #27, merged 2026-12-25 |
 | CAL-072 | All customers shared one request limit; now per user | bug | backend-dev | PR #27, merged 2026-12-25 |
 | CAL-023 | Users with a dead session are sent to the login page | bug | backend-dev | PR #29, merged 2026-12-25 |
-| CAL-098 | Broken campaign, detail and filtered pages, and the billing portal link | bug | backend-dev | PR #31, merged 2026-12-25 |
-| CAL-099 | Spend cap and phone number lookups take the organisation only from the session | security | backend-dev | PR #31, merged 2026-12-25 |
+| CAL-098 | Broken campaign, detail and filtered pages, and the billing portal link | bug | frontend-dev | PR #31, merged 2026-12-25 |
+| CAL-099 | Spend cap and phone number lookups take the organisation only from the session | security | frontend-dev | PR #31, merged 2026-12-25 |
 | CAL-093 | Spoken opt-outs hold however the number was typed, demo calls included | compliance | backend-dev | PR #30, merged 2026-12-25 |
 | CAL-089 | Consent is read from the lead being called | compliance | backend-dev | PR #30, merged 2026-12-25 |
