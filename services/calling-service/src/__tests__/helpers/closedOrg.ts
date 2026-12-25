@@ -28,10 +28,13 @@ export async function sharedMock() {
   const quota = await vi.importActual<any>("../../../../../shared/src/quota/index");
   const auth = await vi.importActual<any>("../../../../../shared/src/auth/index");
   const errors = await vi.importActual<any>("../../../../../shared/src/errors");
+  const claims = await vi.importActual<any>("../../../../../shared/src/claims/index");
   const log = (...args: unknown[]) => void logs.push(args);
   const logger = { info: log, warn: log, error: log, debug: log, child: () => logger };
   return {
     ...quota,
+    ...claims,
+    giveUp: new AbortController().signal,
     checkTenantSession: auth.checkTenantSession,
     ...errors,
     prisma: db.prisma,
@@ -118,7 +121,11 @@ export function resetWorld() {
   });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("contact", { id: "contact-1", organizationId: ORG, email: "p@prospect.test" });
+  db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1" });
   db.seed("lead", {
+    status: "NEW",
+    callAttempts: 0,
+    deletedAt: null,
     id: "lead-1",
     organizationId: ORG,
     campaignId: "camp-1",

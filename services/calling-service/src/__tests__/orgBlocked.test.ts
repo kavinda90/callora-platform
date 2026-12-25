@@ -27,10 +27,13 @@ vi.mock("../../../../shared/src/prisma/index", async () => ({
 vi.mock("@callora/shared", async () => {
   const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
   const errors = await vi.importActual<any>("../../../../shared/src/errors");
+  const claims = await vi.importActual<any>("../../../../shared/src/claims/index");
   const { fakeOrgDb } = await vi.importActual<any>("../../../../tests/_helpers/fake-org-db");
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: () => logger };
   return {
     ...quota,
+    ...claims,
+    giveUp: new AbortController().signal,
     ...errors,
     prisma: fakeOrgDb(),
     logger,
@@ -92,6 +95,7 @@ interface FakeDb {
   rows(model: string): Row[];
   row(model: string, id: string): Row | undefined;
   failOnce(model: string, op: string): void;
+  onRaw(fn: (sql: string) => unknown): void;
   after(model: string, op: string, fn: () => void): void;
   organization: { update(args: Row): Promise<unknown> };
   plan: { update(args: Row): Promise<unknown> };
@@ -164,7 +168,11 @@ beforeEach(() => {
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("contact", { id: "contact-1", organizationId: ORG, email: "p@prospect.test" });
   db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Plumbers" });
+  // The claim's campaign row lock is raw SQL.
+  db.onRaw((sql) => (sql.includes('FROM "Campaign"') ? db.rows("campaign").filter((c) => c.id === "camp-1") : []));
   db.seed("lead", {
+    status: "NEW",
+    callAttempts: 0,
     id: "lead-1",
     organizationId: ORG,
     campaignId: "camp-1",
@@ -192,7 +200,7 @@ afterEach(() => {
 
 const ROUTES: [string, Record<string, unknown>][] = [
   ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful." }],
-  ["/internal/outreach-call", { organizationId: ORG, phone: PHONE, source: { kind: "outreach", recipientId: "r1" } }],
+  ["/internal/outreach-call", { organizationId: ORG, phone: PHONE, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } }],
 ];
 
 describe.each(ROUTES)("POST %s", (path, body) => {
@@ -257,7 +265,7 @@ describe.each(ROUTES)("POST %s", (path, body) => {
 });
 
 describe("/internal/outreach-call stub records", () => {
-  const body = { organizationId: ORG, phone: "+14155553000" };
+  const body = { organizationId: ORG, phone: "+14155553000", source: { kind: "outreach", sequenceId: "seq-1", step: 0 } };
 
   it.each(BLOCKED)("%s: no stub campaign and no stub lead", async (status) => {
     setStatus(status);

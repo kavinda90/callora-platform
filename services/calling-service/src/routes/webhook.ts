@@ -15,6 +15,7 @@ import {
 import { attributePromptOutcome } from "../services/promptResolver.js";
 import { indexCallTranscript } from "../services/transcriptRag.js";
 import { handleTranscriptTurn, rollupTalkRatio } from "../services/callSignals.js";
+import { adoptVendorCall } from "../services/callClaim.js";
 
 const router = express.Router();
 
@@ -62,6 +63,22 @@ router.post(
       event = parsed?.message ?? parsed;
     } catch {
       return res.status(400).json({ error: "Invalid JSON" });
+    }
+
+    // CAL-081 — a call whose answer we lost: its `name` is our attempt id. Before
+    // everything else, so that its transcript (an opt-out included) and tool
+    // calls find a call log.
+    const namedCallId: unknown = event?.call?.id || event?.callId;
+    const attemptName: unknown = event?.call?.name;
+    if (typeof namedCallId === "string" && typeof attemptName === "string") {
+      try {
+        await adoptVendorCall(attemptName, namedCallId);
+      } catch (err) {
+        console.error("[Vapi webhook] attempt not matched:", (err as { code?: unknown }).code);
+        // The end of a call is worth a redelivery; a live turn must not wait.
+        const live = /^(transcript|transcript-update|function-call|tool-calls)$/.test(String(event?.type));
+        if (!live) return res.status(500).json({ error: "webhook processing failed" });
+      }
     }
 
     // ---------------------------------------------------------------
