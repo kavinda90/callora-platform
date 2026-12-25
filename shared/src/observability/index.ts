@@ -33,5 +33,14 @@ export {
   sentryRequestHandler,
   sentryErrorHandler,
 } from "./sentry";
-export { wireObservabilityFront } from "./wire";
+export {
+  wireObservabilityFront,
+  guardApp,
+  installProcessHandlers,
+  reportError,
+  watchWorker,
+  closeWithUpstream,
+  type WorkerLike,
+} from "./wire";
+export { describeError, type ErrorKind, type ErrorReport } from "./crashGuard";
 export { withSpan, makePrismaSlowQueryMiddleware } from "./trace";

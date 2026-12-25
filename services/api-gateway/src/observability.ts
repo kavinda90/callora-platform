@@ -78,6 +78,14 @@ export async function initSentry(serviceName: string): Promise<void> {
       environment: process.env.NODE_ENV ?? "development",
       serverName: serviceName,
       tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05),
+      // CAL-067: the default rejection listener prints the whole error,
+      // message included. "none" still reports it and prints nothing.
+      integrations: (defaults: { name: string }[]) =>
+        defaults.map((i) =>
+          i.name === "OnUnhandledRejection"
+            ? _sentry.onUnhandledRejectionIntegration({ mode: "none" })
+            : i
+        ),
     });
     // eslint-disable-next-line no-console
     console.log(`[sentry] enabled for ${serviceName}`);

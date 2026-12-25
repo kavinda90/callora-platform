@@ -27,6 +27,8 @@ import {
   requestIdMiddleware,
   httpMetricsMiddleware,
   PROM_CONTENT_TYPE,
+  guardApp,
+  closeWithUpstream,
 } from "@callora/shared";
 
 // In-process service apps (no HTTP hop).
@@ -43,6 +45,8 @@ import tenantAuth from "@callora/api-gateway/dist/middleware/tenantAuth.js";
 const app = express();
 const SERVICE = "callora-edge";
 const PORT = Number(process.env.PORT) || 4000;
+// CAL-067: before any route; finishGuard() goes after the last one.
+const finishGuard = guardApp(app, SERVICE);
 
 app.set("trust proxy", 1);
 app.use(requestIdMiddleware as unknown as RequestHandler);
@@ -199,6 +203,7 @@ app.get("/api/status", async (_req, res) => {
 const stripeWebhookProxy: Options = {
   target: IO_URL,
   changeOrigin: true,
+  on: { proxyRes: closeWithUpstream },
 };
 app.post(
   "/api/billing/webhook",
@@ -265,6 +270,7 @@ const tenantProxy = (target: string): RequestHandler =>
         if (originalUrl) proxyReq.path = originalUrl;
         fixRequestBody(proxyReq, req);
       },
+      proxyRes: closeWithUpstream,
     },
   }) as unknown as RequestHandler;
 
@@ -330,6 +336,8 @@ app.use("/api/outreach", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 
 // Tenant outbound webhook management lives in crm-service (core bundle).
 app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
+
+finishGuard();
 
 // CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
 // so a misconfigured container fails at deploy time instead of rejecting every request.

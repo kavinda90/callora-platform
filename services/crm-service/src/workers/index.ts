@@ -6,6 +6,7 @@
  * (one job per row) with HMAC signing and BullMQ retry.
  */
 import { Worker, type Job } from "bullmq";
+import { watchWorker } from "@callora/shared";
 import { redisConnection } from "../lib/queue.js";
 import {
   webhookDeliveryWorker,
@@ -24,11 +25,4 @@ export const tenantWebhookDeliveryWorker = new Worker<WebhookDeliveryJobData>(
 tenantWebhookDeliveryWorker.on("completed", (job) =>
   console.log(`[tenant-webhook-worker] ${job.id} delivered`)
 );
-tenantWebhookDeliveryWorker.on("failed", (job, err) =>
-  console.error(
-    `[tenant-webhook-worker] ${job?.id} failed: ${err.message}`
-  )
-);
-tenantWebhookDeliveryWorker.on("error", (err) =>
-  console.error("[tenant-webhook-worker] error:", err)
-);
+watchWorker(tenantWebhookDeliveryWorker, "crm-service");

@@ -22,6 +22,8 @@ import {
   requestIdMiddleware,
   httpMetricsMiddleware,
   PROM_CONTENT_TYPE,
+  guardApp,
+  reportError,
 } from "@callora/shared";
 
 import {
@@ -37,6 +39,8 @@ import { createApp as createNotificationApp } from "@callora/notification-servic
 const app = express();
 const SERVICE = "callora-io";
 const PORT = Number(process.env.PORT) || 4004;
+// CAL-067: before any route; finishGuard() goes after the last one.
+const finishGuard = guardApp(app, SERVICE);
 
 app.use(requestIdMiddleware as unknown as RequestHandler);
 app.use(httpMetricsMiddleware as unknown as RequestHandler);
@@ -68,6 +72,8 @@ mountCallingRoutes(app); // /api/vapi/sync, /internal/...
 mountBillingRoutes(app); // /api/billing/*, /internal/...
 app.use(createNotificationApp()); // exposes /internal/send-email
 
+finishGuard();
+
 // CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
 // so a misconfigured container fails at deploy time instead of rejecting every request.
 for (const key of ["NEXTAUTH_SECRET"]) {
@@ -89,23 +95,23 @@ async function bootWorkers() {
     );
     startNumbersWorker();
     scheduleWeeklyPoolRotation().catch((err) =>
-      logger.error({ err: err?.message }, "[io] scheduleWeeklyPoolRotation failed")
+      reportError("startup", "calling-service", err)
     );
     logger.info("[io] calling numbersWorker booted");
   } catch (err) {
-    logger.error({ err }, "[io] calling worker failed");
+    reportError("startup", "calling-service", err);
   }
   try {
     await import("@callora/billing-service/dist/workers/index.js");
     logger.info("[io] billing usage reporter + dunning booted");
   } catch (err) {
-    logger.error({ err }, "[io] billing worker failed");
+    reportError("startup", "billing-service", err);
   }
   try {
     await import("@callora/notification-service/dist/workers/index.js");
     logger.info("[io] notification email-campaign + automation workers booted");
   } catch (err) {
-    logger.error({ err }, "[io] notification workers failed");
+    reportError("startup", "notification-service", err);
   }
 }
 bootWorkers();

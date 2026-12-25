@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { startOtel } from "@callora/shared";
+import { startOtel, reportError } from "@callora/shared";
 if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "billing-service" });
 
 import { createApp } from "./app.js";
@@ -10,7 +10,7 @@ const SERVICE = "billing-service";
 
 if (process.env.NODE_ENV !== "test") {
   import("./workers/index.js").catch((err) =>
-    console.error("[billing] failed to start workers:", err)
+    reportError("startup", "billing-service", err)
   );
 }
 

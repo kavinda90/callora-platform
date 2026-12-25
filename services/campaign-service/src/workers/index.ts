@@ -1,4 +1,5 @@
 import { Worker, Job } from "bullmq";
+import { reportError, watchWorker } from "@callora/shared";
 import { callQueue, redisConnection } from "../lib/queue.js";
 import { campaignWorker, CampaignCallJobData } from "./campaignWorker.js";
 import { trialExpiryWorker } from "./trialExpiryWorker.js";
@@ -73,13 +74,7 @@ campaignCallsWorker.on("completed", (job) => {
   console.log(`[worker] Job ${job.id} (${job.name}) completed`);
 });
 
-campaignCallsWorker.on("failed", (job, err) => {
-  console.error(`[worker] Job ${job?.id} (${job?.name}) failed:`, err.message);
-});
-
-campaignCallsWorker.on("error", (err) => {
-  console.error("[worker] Worker error:", err);
-});
+watchWorker(campaignCallsWorker, "campaign-service");
 
 // Schedule daily trial expiry check at 9am UTC
 callQueue
@@ -92,7 +87,7 @@ callQueue
     }
   )
   .catch((err) => {
-    console.error("[worker] Failed to schedule trial expiry check:", err);
+    reportError("startup", "campaign-service", err);
   });
 
 // Wave F3 — auto-promote prompt-A/B winners hourly.
@@ -106,7 +101,7 @@ callQueue
     }
   )
   .catch((err) => {
-    console.error("[worker] Failed to schedule prompt promotion:", err);
+    reportError("startup", "campaign-service", err);
   });
 
 // Wave F5 — weekly coaching digest. Mondays 13:00 UTC (after the prior
@@ -121,31 +116,31 @@ callQueue
     }
   )
   .catch((err) => {
-    console.error("[worker] Failed to schedule coaching digest:", err);
+    reportError("startup", "campaign-service", err);
   });
 
 // Wave F7 — daily cost rollup, 02:00 UTC (after yesterday wraps everywhere).
 callQueue
   .add("costRollup", {}, { repeat: { pattern: "0 2 * * *" }, jobId: "cost-rollup-daily" })
-  .catch((err) => console.error("[worker] Failed to schedule cost rollup:", err));
+  .catch((err) => reportError("startup", "campaign-service", err));
 
 // Wave F8 — daily scorecard scan, 03:30 UTC.
 callQueue
   .add("scorecard", {}, { repeat: { pattern: "30 3 * * *" }, jobId: "scorecard-daily" })
-  .catch((err) => console.error("[worker] Failed to schedule scorecard:", err));
+  .catch((err) => reportError("startup", "campaign-service", err));
 
 // Wave F8 — weekly cohort funnel snapshot, Mondays 14:00 UTC (after F5 digest).
 callQueue
   .add("cohortFunnel", {}, { repeat: { pattern: "0 14 * * 1" }, jobId: "cohort-funnel-weekly" })
-  .catch((err) => console.error("[worker] Failed to schedule cohort funnel:", err));
+  .catch((err) => reportError("startup", "campaign-service", err));
 
 // Wave O3 — noisy-neighbor breaker tick (every 60s).
 callQueue
   .add("noisyNeighbor", {}, { repeat: { pattern: "* * * * *" }, jobId: "noisy-neighbor-tick" })
-  .catch((err) => console.error("[worker] Failed to schedule noisy-neighbor tick:", err));
+  .catch((err) => reportError("startup", "campaign-service", err));
 
 // Wave O3 — daily per-tenant gross-margin snapshot, 02:30 UTC
 // (just after the F7 cost rollup so vapiCostCents are populated).
 callQueue
   .add("tenantMargin", {}, { repeat: { pattern: "30 2 * * *" }, jobId: "tenant-margin-daily" })
-  .catch((err) => console.error("[worker] Failed to schedule tenant margin:", err));
+  .catch((err) => reportError("startup", "campaign-service", err));
