@@ -21,12 +21,19 @@ import { prisma, logger } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs } from "../lib/pauseBlockedOrgs.js";
+import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
 
 const SCAN_BATCH = 250;
 
 export async function coldSequenceTick(_job: Job): Promise<void> {
   // Before the scan, so nothing is queued for a blocked organisation (CAL-124).
   await pauseBlockedOrgs();
+
+  // Cold email off: pause what is running and queue nothing (CAL-126).
+  if (!coldSendingEnabled()) {
+    await pauseColdWork();
+    return;
+  }
 
   const now = new Date();
 

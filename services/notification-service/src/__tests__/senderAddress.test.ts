@@ -47,6 +47,10 @@ vi.mock("../middleware/requireAuth.js", () => ({
 vi.mock("../middleware/orgRateLimit.js", () => ({
   orgRateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+// Campaigns are off (CAL-126); these tests are about the handlers behind that.
+vi.mock("../middleware/campaignsUnavailable.js", () => ({
+  campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: async (name: string) => void h.queued.push(name) };
   return { emailCampaignQueue: queue, emailAutomationQueue: queue };
@@ -80,20 +84,22 @@ const db = Object.assign(fake, {
     (fake.prisma as Record<string, Model>)[model].update({ where: { id }, data: values }),
 });
 
+const VERIFIED = { spfVerified: true, dkimVerified: true, dmarcVerified: true };
+
 beforeEach(() => {
   db.reset();
   h.queued.length = 0;
   h.sent.length = 0;
   h.metered = 0;
   db.seed("coldEmailDomain",
-    { id: "d-a", organizationId: "org-a", domain: "a.test", status: "ACTIVE" },
-    { id: "d-warm", organizationId: "org-a", domain: "warming.test", status: "WARMING" },
+    { id: "d-a", organizationId: "org-a", domain: "a.test", status: "ACTIVE", ...VERIFIED },
+    { id: "d-warm", organizationId: "org-a", domain: "warming.test", status: "WARMING", ...VERIFIED },
     { id: "d-pending", organizationId: "org-a", domain: "pending.test", status: "PENDING_DNS" },
     { id: "d-verifying", organizationId: "org-a", domain: "verifying.test", status: "VERIFYING" },
-    { id: "d-cooldown", organizationId: "org-a", domain: "cooldown.test", status: "COOLDOWN" },
+    { id: "d-cooldown", organizationId: "org-a", domain: "cooldown.test", status: "COOLDOWN", ...VERIFIED },
     { id: "d-suspended", organizationId: "org-a", domain: "suspended.test", status: "SUSPENDED" },
-    { id: "d-b", organizationId: "org-b", domain: "b.test", status: "ACTIVE" },
-    { id: "d-shared", organizationId: null, domain: "shared.test", status: "ACTIVE" });
+    { id: "d-b", organizationId: "org-b", domain: "b.test", status: "ACTIVE", ...VERIFIED },
+    { id: "d-shared", organizationId: null, domain: "shared.test", status: "ACTIVE", ...VERIFIED });
   db.seed("emailRecipientList", { id: "list", organizationId: "org-a" });
   db.seed("emailRecipientListMember", { id: "member", listId: "list", email: "to@c.test", unsubscribedAt: null });
 });

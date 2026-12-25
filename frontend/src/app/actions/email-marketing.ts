@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { endSessionIfDead } from "@/lib/deadSession";
-import { ApiError, fetchWithAuth } from "@/lib/api";
+import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -13,19 +14,6 @@ const BASE = "/email-marketing";
 // =====================================================================
 // Campaigns
 // =====================================================================
-
-/**
- * Next.js hides the message of a thrown error from the browser in production,
- * so a refusal that the API explains is returned as `{ explanation }`.
- */
-async function explained(request: ReturnType<typeof fetchWithAuth>) {
-  try {
-    return await request;
-  } catch (err) {
-    if (err instanceof ApiError && err.explanation) return { explanation: err.explanation };
-    throw err;
-  }
-}
 
 export async function listCampaigns(params: { status?: string; cursor?: string; limit?: number } = {}) {
   const qs = new URLSearchParams();
@@ -116,7 +104,8 @@ export async function pauseCampaign(id: string) {
 }
 
 export async function resumeCampaign(id: string) {
-  const result = await fetchWithAuth(`${BASE}/campaigns/${id}/resume`, { method: "POST" });
+  const result = await explained(fetchWithAuth(`${BASE}/campaigns/${id}/resume`, { method: "POST" }));
+  if (result.explanation) return result;
   revalidatePath(`/email-marketing/campaigns/${id}`);
   return result;
 }

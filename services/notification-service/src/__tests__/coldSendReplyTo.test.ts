@@ -76,6 +76,7 @@ const sentFrom = () => h.sendResendEmail.mock.calls[0][0].from;
 beforeEach(() => {
   personaName = "Sam";
   vi.clearAllMocks();
+  vi.stubEnv("COLD_EMAIL_SENDING_ENABLED", "true");
   vi.stubEnv("COLD_EMAIL_TRACK_SECRET", KEY);
   vi.stubEnv("NEXTAUTH_SECRET", "nextauth-test-secret-0123456789");
   vi.stubEnv("COLD_EMAIL_REPLY_DOMAIN", DOMAIN);
