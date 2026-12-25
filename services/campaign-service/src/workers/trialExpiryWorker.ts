@@ -72,13 +72,13 @@ export async function trialExpiryWorker(_job: Job) {
       });
       if (!resp.ok) {
         console.error(
-          `[trial-expiry] notification-service returned HTTP ${resp.status} for ${admin.email}`
+          `[trial-expiry] notification-service returned HTTP ${resp.status} for org ${sub.organizationId}`
         );
         continue;
       }
       sent++;
     } catch (err) {
-      console.error(`[trial-expiry] email send failed for ${admin.email}:`, err);
+      console.error(`[trial-expiry] email send failed for org ${sub.organizationId}:`, (err as Error)?.name);
     }
   }
 

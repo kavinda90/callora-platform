@@ -43,13 +43,14 @@ async function sendNotificationEmail(
   data: Record<string, unknown>
 ): Promise<void> {
   try {
-    await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
+    const res = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ template, to, data }),
     });
+    if (!res.ok) console.error(`[email] ${template} not sent: notification-service answered ${res.status}`);
   } catch (err) {
-    console.error(`[email] Failed to call notification-service for ${template}:`, err);
+    console.error(`[email] Failed to call notification-service for ${template}:`, (err as Error)?.name);
   }
 }
 
@@ -279,7 +280,7 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
       }
     }
   } catch (err) {
-    console.error("resend-verification error:", err);
+    console.error("resend-verification error:", (err as Error)?.name, (err as { code?: string })?.code);
   }
   res.json({ ok: true });
 });
@@ -355,8 +356,8 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     });
 
     res.json({ success: true });
-  } catch (error: any) {
-    console.error("forgot-password error:", error);
+  } catch (error) {
+    console.error("forgot-password error:", (error as Error)?.name, (error as { code?: string })?.code);
     res.json({ success: true });
   }
 });

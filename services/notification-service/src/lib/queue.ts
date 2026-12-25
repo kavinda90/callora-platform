@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
+import { describeVendorError } from "./vendorError.js";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 
@@ -8,7 +9,7 @@ export const redisConnection = new Redis(REDIS_URL, {
 });
 
 redisConnection.on("error", (err: Error) => {
-  console.error("[notification-service] Redis connection error:", err);
+  console.error("[notification-service] Redis connection error:", describeVendorError(err));
 });
 
 // Email marketing dispatch queue. Mirrors backend/src/lib/queue.ts so the
