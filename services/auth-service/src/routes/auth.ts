@@ -15,6 +15,7 @@ import {
   requireAuthAllowUnverified,
   AuthRequest,
 } from "../middleware/requireAuth.js";
+import { findAccount, normalizeEmail } from "../lib/account.js";
 import { takeEmailBudget } from "../lib/emailBudget.js";
 
 const router = express.Router();
@@ -93,11 +94,13 @@ router.post("/register", async (req: Request, res: Response) => {
       message: "Enter a valid email address, and names of up to 80 characters without links.",
     });
   }
-  const { email, password, name, orgName } = parsed.data;
+  const { password, name, orgName } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
   if (rejectWeakPassword(res, password)) return;
 
   try {
-    const existing = await prisma.user.findUnique({ where: { email } });
+    // As typed: an older account may be stored with capitals.
+    const existing = await findAccount(parsed.data.email);
     if (existing) return res.status(400).json({ error: "User exists" });
 
     const freePlan = await prisma.plan.findUnique({ where: { tier: "FREE" } });
@@ -169,7 +172,7 @@ router.post("/login", async (req: Request, res: Response) => {
   const { email, password } = req.body;
 
   try {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await findAccount(email);
     if (!user) return res.status(401).json({ error: "Invalid credentials" });
 
     const isValid = await bcrypt.compare(password, user.password);
@@ -225,8 +228,10 @@ async function sendWelcomeEmail(user: { email: string; name: string | null; orga
   }
 }
 
-// VERIFY EMAIL — POST (preferred) and GET (legacy)
-async function handleVerify(rawToken: string, res: Response) {
+// VERIFY EMAIL. The link alone proves only that someone opened it: the password
+// shows that the account is theirs, not that of a stranger who signed up with
+// their address (CAL-161). No GET, which mail scanners and previews follow.
+async function handleVerify(rawToken: string, password: string, res: Response) {
   if (!rawToken) return res.status(400).json({ error: "missing token" });
   const hashed = sha256(rawToken);
 
@@ -243,6 +248,12 @@ async function handleVerify(rawToken: string, res: Response) {
   if (!user.verifyTokenExp || user.verifyTokenExp < new Date()) {
     return res.status(400).json({ error: "Verification link expired" });
   }
+  if (!(await bcrypt.compare(password, user.password))) {
+    return res.status(401).json({
+      error: "WRONG_PASSWORD",
+      message: "That isn't the password of this account. If you didn't choose one, reset it first and then open this link again.",
+    });
+  }
   const { count } = await prisma.user.updateMany({
     where: { id: user.id, emailVerified: false },
     data: { emailVerified: true, verifyToken: null, verifyTokenExp: null },
@@ -252,13 +263,8 @@ async function handleVerify(rawToken: string, res: Response) {
   res.json({ success: true, redirect: "/onboarding" });
 }
 
-router.get("/verify-email", async (req: Request, res: Response) => {
-  return handleVerify(String(req.query.token ?? ""), res);
-});
-
 router.post("/verify-email", async (req: Request, res: Response) => {
-  const token = String(req.body?.token ?? "");
-  return handleVerify(token, res);
+  return handleVerify(String(req.body?.token ?? ""), String(req.body?.password ?? ""), res);
 });
 
 // RESEND VERIFICATION (public; doesn't reveal whether email exists)
@@ -266,7 +272,7 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
   const email = String(req.body?.email ?? "");
   try {
     if (email) {
-      const user = await prisma.user.findUnique({ where: { email } });
+      const user = await findAccount(email);
       if (user && !user.emailVerified && takeEmailBudget(user.email)) {
         const v = newVerifyToken();
         await prisma.user.update({
@@ -334,7 +340,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   const { email } = parsed.data;
 
   try {
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await findAccount(email);
     // The same answer as for an unknown address.
     if (!user || !takeEmailBudget(user.email, user.emailVerified ? user.id : undefined)) {
       return res.json({ success: true });

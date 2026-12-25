@@ -23,7 +23,11 @@ router.post("/login", async (req: Request, res: Response) => {
   }
   const { email, password } = parsed.data;
 
-  const user = await prisma.platformUser.findUnique({ where: { email } });
+  // However it is typed; as typed first, for one stored with capitals (CAL-160).
+  const lower = email.toLowerCase();
+  const user =
+    (await prisma.platformUser.findUnique({ where: { email } })) ??
+    (lower === email ? null : await prisma.platformUser.findUnique({ where: { email: lower } }));
   if (!user) return res.status(401).json({ error: "Invalid credentials" });
 
   const ok = await bcrypt.compare(password, user.passwordHash);

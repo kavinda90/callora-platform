@@ -18,7 +18,7 @@ export function verifyEmail(data: { verifyUrl: string }): { subject: string; htm
   const content = section(`
     ${eyebrow("Welcome to Callora")}
     ${h1(`Verify your <span style="color:${E.red};">email</span>.`)}
-    ${bodyText("One quick click and your workspace is yours. Your first sandbox calls are free — enough to feel the product before you commit.")}
+    ${bodyText("Open the link, enter your password, and your workspace is yours. Your first sandbox calls are free — enough to feel the product before you commit.")}
     <div style="margin-top:22px;">${ctaButton("Verify email →", verifyUrl)}</div>
     ${bodyText(
       `Or paste this link into your browser: <span style="font-family:${E.mono}; color:${E.ink700}; word-break:break-all;">${escapeHtml(verifyUrl)}</span>`,

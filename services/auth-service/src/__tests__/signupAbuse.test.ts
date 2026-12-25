@@ -40,12 +40,40 @@ describe("verifying the address", () => {
   it("sends the welcome email once, also after a double click", async () => {
     await signUp();
     const token = tokenOf();
-    const answers = await Promise.all([post("verify-email", { token }), post("verify-email", { token })]);
+    const answers = await Promise.all([post("verify-email", { token, password: STRONG_PASSWORD }), post("verify-email", { token, password: STRONG_PASSWORD })]);
     await settled();
     expect(answers.some((a) => a.status === 200)).toBe(true);
     expect(sentEmails.filter((e) => e.template === "welcome")).toEqual([
       { template: "welcome", to: VICTIM, data: { name: "CANARY-NAME", orgName: "CANARY-ORG", trialEndDate: expect.any(String) } },
     ]);
+  });
+
+  it.each([undefined, "", "Wrong-Horse-9", { $ne: "" }])("the link without the account's password (%j) verifies nothing", async (password) => {
+    await signUp();
+    const res = await post("verify-email", { token: tokenOf(), password });
+    expect(res).toMatchObject({ status: 401, body: { error: "WRONG_PASSWORD" } });
+    expect(db.tables.user.rows[0].emailVerified).toBe(false);
+    // The link still works afterwards.
+    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(200);
+  });
+
+  it("opening the address with GET, as a mail scanner does, verifies nothing", async () => {
+    await signUp();
+    const res = await call(app, "GET", `/api/auth/verify-email?token=${tokenOf()}`, {} as never);
+    expect(res.status).toBe(404);
+    expect(db.tables.user.rows[0].emailVerified).toBe(false);
+  });
+
+  it("the owner of the address takes over an account a stranger made with it", async () => {
+    await signUp();
+    await post("forgot-password", { email: VICTIM });
+    const reset = new URL(sentEmails.at(-1)!.data.resetUrl).searchParams.get("token");
+    expect((await post("reset-password", { token: reset, newPassword: "Owners-Own-Pass-7" })).status).toBe(200);
+
+    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(401);
+    expect((await post("verify-email", { token: tokenOf(), password: "Owners-Own-Pass-7" })).status).toBe(200);
+    expect((await post("login", { email: VICTIM, password: STRONG_PASSWORD })).status).toBe(401);
+    expect((await post("login", { email: VICTIM, password: "Owners-Own-Pass-7" })).status).toBe(200);
   });
 
   it("sends none when another request verified it meanwhile", async () => {
@@ -56,7 +84,7 @@ describe("verifying the address", () => {
       db.tables.user.rows[0].emailVerified = true;
       return updateMany.call(db.prisma.user, args);
     });
-    expect((await post("verify-email", { token })).status).toBe(200);
+    expect((await post("verify-email", { token, password: STRONG_PASSWORD })).status).toBe(200);
     await settled();
     expect(templates()).toEqual(["verifyEmail"]);
   });
@@ -71,8 +99,8 @@ describe("verifying the address", () => {
   it("sends none for an expired or wrong link", async () => {
     await signUp();
     db.tables.user.rows[0].verifyTokenExp = new Date(0);
-    expect((await post("verify-email", { token: tokenOf() })).status).toBe(400);
-    expect((await post("verify-email", { token: "wrong" })).status).toBe(400);
+    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(400);
+    expect((await post("verify-email", { token: "wrong", password: STRONG_PASSWORD })).status).toBe(400);
     await settled();
     expect(templates()).toEqual(["verifyEmail"]);
   });
@@ -80,7 +108,7 @@ describe("verifying the address", () => {
   it("succeeds when the welcome email can't be prepared", async () => {
     await signUp();
     vi.spyOn(db.prisma.subscription, "findUnique").mockRejectedValueOnce(new Error("down"));
-    expect((await post("verify-email", { token: tokenOf() })).status).toBe(200);
+    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(200);
     await settled();
     expect(db.tables.user.rows[0].emailVerified).toBe(true);
     expect(templates()).toEqual(["verifyEmail"]);
@@ -113,7 +141,7 @@ describe("names", () => {
 describe("five emails an hour to one mailbox", () => {
   it("counts the sign-up email, and every spelling of the address", async () => {
     await signUp();
-    const spellings = ["Victim@elsewhere.test", "VICTIM@Elsewhere.test", "victim+1@elsewhere.test"];
+    const spellings = ["Victim+a@elsewhere.test", "VICTIM+b@Elsewhere.test", "victim+1@elsewhere.test"];
     for (const email of spellings) expect((await signUp({ email })).status).toBe(201);
     await post("forgot-password", { email: VICTIM });
     expect(sentEmails).toHaveLength(5);
@@ -140,7 +168,7 @@ describe("five emails an hour to one mailbox", () => {
     expect(answers[7].body).toEqual(answers[1].body);
     expect(sentEmails).toHaveLength(5);
     // The last link that was sent still works: a refused request changes nothing.
-    expect((await post("verify-email", { token: tokenOf() })).status).toBe(200);
+    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(200);
 
     await post("resend-verification", { email: other.user.email });
     expect(sentEmails.filter((e) => e.to === other.user.email && e.template === "verifyEmail")).toHaveLength(1);
