@@ -363,7 +363,11 @@ export const webhookHandler = async (req: Request, res: Response) => {
     await completeClaim(event.id, claim.receivedAt);
     res.json({ received: true });
   } catch (err) {
-    console.error("stripe webhook handler failed:", stripeErrorForLog(err));
+    console.error("stripe webhook handler failed:", {
+      eventId: event.id,
+      eventType: event.type,
+      ...stripeErrorForLog(err),
+    });
     try {
       await releaseClaim(event.id, claim.receivedAt);
     } catch (releaseErr) {
@@ -405,6 +409,12 @@ async function handleStripeEvent(event: Stripe.Event) {
         "checkout",
         stripeCustomerId
       );
+      // Marked for deletion while we waited for Stripe: the deletion may have looked
+      // for a subscription before this one was stored.
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, stripeSubscriptionId);
+        break;
+      }
       if (!kept) break;
       await writeAudit({
         actorType: "SYSTEM",
@@ -468,6 +478,11 @@ async function handleStripeEvent(event: Stripe.Event) {
         sub.id,
         saysActive ? "active" : "none"
       );
+      // As for a checkout: marked for deletion while we waited for Stripe.
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, sub.id);
+        break;
+      }
       if (!kept) break;
 
       // Make sure all 3 metered items are attached, and refresh the in-memory
@@ -580,6 +595,8 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
     }
   }
 
+  // The address was read before the requests to Stripe.
+  if (await isOrgClosed(organizationId)) return;
   const admin = sub.organization.users[0];
   if (admin?.email) {
     await sendNotification("paymentFailed", admin.email, {

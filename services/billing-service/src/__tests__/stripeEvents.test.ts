@@ -239,6 +239,21 @@ describe("an organisation marked for deletion (CAL-070)", () => {
     stripe.onRead = () => void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
     expect(await (kind === "checkout" ? checkout() : subEvent("updated"))).toBe(200);
     expect(db.row("organization", "a")).toMatchObject({ status: "PAST_DUE", onboardingStep: "choose_plan" });
+    // The deletion may have found no subscription to cancel, so the event does it.
+    expect(stripe.calls.filter((c) => c.startsWith("cancel"))).toEqual(["cancel sub_1"]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual(["GDPR_LATE_SUBSCRIPTION_CANCELLED"]);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([1, 2])("marked during read %i of a failed invoice: nobody is emailed", async (nth) => {
+    seed();
+    let reads = 0;
+    stripe.onRead = () => {
+      if (++reads === nth) (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+    };
+    expect(await paymentFailed()).toBe(200);
+    expect(reads).toBe(2);
+    expect(sent).toEqual([]);
   });
 });
 
