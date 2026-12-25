@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
 
@@ -33,6 +34,9 @@ router.post("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { title, description, dueDate, assignedToId, leadId, contactId } = req.body;
   try {
+    if (!(await ownsReferences(organizationId, { assignedToId, leadId, contactId }))) {
+      return res.status(404).json({ error: "Not found" });
+    }
     const task = await prisma.task.create({
       data: {
         title,
@@ -67,7 +71,10 @@ router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { title, description, dueDate, assignedToId } = req.body;
   try {
-    await prisma.task.updateMany({
+    if (!(await ownsReferences(organizationId, { assignedToId }))) {
+      return res.status(404).json({ error: "Not found" });
+    }
+    const { count } = await prisma.task.updateMany({
       where: { id: req.params.id, organizationId },
       data: {
         title,
@@ -76,6 +83,7 @@ router.patch("/:id", async (req: Request, res: Response) => {
         assignedToId,
       },
     });
+    if (!count) return res.status(404).json({ error: "Not found" });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
