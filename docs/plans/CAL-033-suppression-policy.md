@@ -289,3 +289,4 @@ Numbers in brackets are the acceptance criteria.
 - 2026-12-25 main session: checked Resend docs; removed the unsubscribe-event suppression (events do not exist), confirmed bounce types
 - 2026-12-25 architect: technical plan
 - 2026-12-25 backend-dev: bounce classification, reason precedence and P2003 fallback in notification-service (fdaa936)
+- 2026-12-25 qa: updated old-policy tests and added bounce, precedence, race and P2003 coverage; 686 notification tests pass, 41 mutations all killed, no production bug found (b3b507e)
