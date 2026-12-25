@@ -35,7 +35,13 @@ router.get("/:id", async (req: Request, res: Response) => {
   try {
     const contact = await prisma.contact.findFirst({
       where: { id: req.params.id, organizationId },
-      include: { leads: true, deals: true, tasks: true, notes: { orderBy: { createdAt: "desc" } } },
+      // Linked rows are limited too: one stored for another organisation stays hidden (CAL-103).
+      include: {
+        leads: { where: { organizationId } },
+        deals: { where: { organizationId } },
+        tasks: { where: { organizationId } },
+        notes: { where: { organizationId }, orderBy: { createdAt: "desc" } },
+      },
     });
     if (!contact) return res.status(404).json({ error: "Not found" });
     res.json(contact);

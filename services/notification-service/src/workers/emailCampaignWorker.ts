@@ -42,14 +42,16 @@ async function gatherRecipients(
   campaignId: string,
   organizationId: string
 ): Promise<string[]> {
+  // Only the organisation's own lists, whatever links are stored (CAL-103).
   const lists = await prisma.emailCampaignList.findMany({
-    where: { campaignId },
+    where: { campaignId, list: { organizationId } },
     select: { listId: true },
   });
   if (!lists.length) return [];
   const members = await prisma.emailRecipientListMember.findMany({
     where: {
       listId: { in: lists.map((l: { listId: string }) => l.listId) },
+      list: { organizationId },
       unsubscribedAt: null,
     },
     select: { email: true },

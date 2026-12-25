@@ -45,9 +45,10 @@ router.post("/", async (req: Request, res: Response) => {
 router.delete("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    const entry = await prisma.blacklist.findUnique({ where: { id: req.params.id } });
-    if (!entry || entry.organizationId !== organizationId)
-      return res.status(404).json({ error: "Not found" });
+    const entry = await prisma.blacklist.findUnique({
+      where: { id: req.params.id, organizationId },
+    });
+    if (!entry) return res.status(404).json({ error: "Not found" });
 
     await prisma.blacklist.delete({ where: { id: req.params.id } });
     res.json({ success: true });
