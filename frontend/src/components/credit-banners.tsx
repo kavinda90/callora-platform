@@ -6,7 +6,7 @@ import Link from "next/link";
  * Both link to /billing where the customer can top up.
  *
  * The banners are server components (no client interactivity) and read from
- * the same `/api/me/status` payload that powers BillingStatusBanner. Status
+ * the same `/api/me/status` payload that the dashboard layout reads. Status
  * is fetched once per request in (dashboard)/layout.tsx.
  */
 interface Props {
