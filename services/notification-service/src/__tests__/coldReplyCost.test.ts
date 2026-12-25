@@ -22,6 +22,7 @@ vi.mock("@google/generative-ai", () => ({
 vi.mock("@callora/shared", async () => ({
   prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
   meterAndCharge: vi.fn(async () => undefined),
+  isOrgClosed: vi.fn(async () => false),
   logger: { warn: vi.fn() },
 }));
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn(async () => "gemini-test-key") }));

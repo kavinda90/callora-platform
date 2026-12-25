@@ -21,7 +21,7 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { classifyReply } from "../lib/coldEmailAi.js";
 
 interface ReplyJob {
@@ -63,6 +63,11 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
   const reply = await prisma.coldReply.findUnique({ where: { id: replyId } });
   if (!reply) return;
   if (reply.handled) return;
+  // Organisation being deleted: no Gemini call, contact, task or deal (CAL-070).
+  if (await isOrgClosed(reply.organizationId)) {
+    await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
+    return;
+  }
 
   const recipient = await prisma.coldRecipient.findUnique({
     where: { id: reply.recipientId },
