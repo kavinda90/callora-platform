@@ -454,9 +454,6 @@ const SECOND_UNKNOWN = ["CALLED", "CALL_UNKNOWN", "CALLED", "CALLED"];
 const ONCE = [1, 1, 1, 1];
 
 /** After the restart: finished, then a second start and a follow-up run dial nobody. */
-/** `calling-service` has no route for a follow-up run's result: see the known failure below. */
-const STUB_RESULT = { REPEAT_STUB_CALL_RESULT: "1" };
-
 async function finishAndClickAgain(ctx, t, expected) {
   await ctx.hasStatus(t, "COMPLETED");
   await ctx.check(t, expected);
@@ -551,7 +548,7 @@ test("SIGKILL io after the claim, before the vendor request (a missed call, neve
 test("SIGKILL io while the vendor holds the request, then re-arm", async (ctx) => {
   const t = await ctx.seed();
   ctx.vendor.holdIf = (_e, n) => n === 2;
-  const { io } = await ctx.both(STUB_RESULT);
+  const { io } = await ctx.both();
   await ctx.startCampaign(t);
   await waitFor("the held request", () => ctx.vendor.held.length === 1);
   await io.kill();
@@ -657,7 +654,7 @@ const DUE_FOLLOWUP = { status: "PENDING_FOLLOWUP", followUpAt: new Date(Date.now
 
 test("two follow-up requests at once", async (ctx) => {
   const t = await ctx.seed({ leads: 3, campaign: { status: "COMPLETED" }, lead: DUE_FOLLOWUP });
-  await ctx.both(STUB_RESULT);
+  await ctx.both();
   const path = `/api/campaigns/${t.campaignId}/followups`;
   const answers = await Promise.all([ctx.api(t, "POST", path), ctx.api(t, "POST", path)]);
   assert.deepEqual(answers.map((a) => a.status), [200, 200]);
@@ -668,7 +665,7 @@ test("two follow-up requests at once", async (ctx) => {
 test("a follow-up run killed part-way, then clicked again", async (ctx) => {
   const t = await ctx.seed({ leads: 3, campaign: { status: "COMPLETED" }, lead: DUE_FOLLOWUP });
   ctx.vendor.holdIf = (_e, n) => n === 2;
-  const { core } = await ctx.both(STUB_RESULT);
+  const { core } = await ctx.both();
   const path = `/api/campaigns/${t.campaignId}/followups`;
   const lost = ctx.api(t, "POST", path).then(() => "answered", () => "lost");
   await waitFor("the held request", () => ctx.vendor.held.length === 1);
@@ -676,7 +673,7 @@ test("a follow-up run killed part-way, then clicked again", async (ctx) => {
   assert.equal(due[1], "CALLING", "a claimed lead has left the due list");
   await core.kill();
   assert.equal(await lost, "lost");
-  await ctx.start("core", STUB_RESULT);
+  await ctx.start("core");
   const again = await ctx.api(t, "POST", path);
   assert.equal(again.status, 200);
   ctx.vendor.release();
@@ -733,14 +730,13 @@ test("a trial organisation gets twenty calls, however many are asked for at once
   assert.equal(await ctx.used(t), 20);
 });
 
-// KNOWN FAILURE (in origin/main too): the follow-up run polls
-// GET /internal/call-result/:id, which calling-service does not have. Each lead
-// is polled for 5 minutes, then written down as a failed call with no answer.
-test.knownFailure("a follow-up run gets each call's result", async (ctx) => {
-  const t = await ctx.seed({ leads: 2, campaign: { status: "COMPLETED" }, lead: DUE_FOLLOWUP });
+test("a follow-up run starts the calls and doesn't wait for or invent results", async (ctx) => {
+  const t = await ctx.seed({ leads: 3, campaign: { status: "COMPLETED" }, lead: DUE_FOLLOWUP });
   await ctx.both();
   const res = await ctx.api(t, "POST", `/api/campaigns/${t.campaignId}/followups`, undefined, 10_000);
-  assert.equal(res.body.processed, 2);
+  assert.equal(res.body.processed, 3);
+  assert.equal(res.body.running, false);
+  await ctx.check(t, { requests: [1, 1, 1], statuses: ["CALLED", "CALLED", "CALLED"] });
 });
 
 // =====================================================================

@@ -69,6 +69,7 @@ type Organization = {
 };
 
 type Outcome =
+  | "called" // done with, and a call was made
   | "handled" // done with for this run
   | "leftover" // left as it is, to be tried again
   | "run_stopped"
@@ -232,6 +233,22 @@ async function dialLead(
     return "handled";
   }
 
+  return placeCall(lead, phone, attempt, runId, org);
+}
+
+/**
+ * Asks calling-service for the call and acts on its answer. The caller has
+ * checked the calling window. `runId` is absent for a follow-up run.
+ */
+export async function placeCall(
+  lead: Lead,
+  phone: string,
+  attempt: number,
+  runId: string | undefined,
+  org: Organization,
+): Promise<Outcome> {
+  const { organizationId } = lead;
+
   // Wave F1 — pull a compact context blurb from enrichment to seed
   // Vapi's system prompt with lead-specific facts (industry, review
   // count, recent news). Prepended to whatever org-level prompt is
@@ -296,7 +313,7 @@ async function dialLead(
       where: { id: organizationId, obFirstCallAt: null },
       data: { obFirstCallAt: new Date() },
     });
-    return "handled";
+    return "called";
   }
 
   const body = (await resp.json().catch(() => null)) as
@@ -421,7 +438,7 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
         return { status: "PAUSED_QUOTA", processed: index };
       }
       if (outcome === "unavailable") return await retryRound(job, token, handled);
-      if (outcome === "handled") handled++;
+      if (outcome === "handled" || outcome === "called") handled++;
       else leftovers++;
 
       const progress = { completed: index + 1, total: leadIds.length };

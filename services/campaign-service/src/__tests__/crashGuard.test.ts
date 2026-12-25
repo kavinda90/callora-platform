@@ -50,6 +50,7 @@ vi.mock("@callora/shared", async () => {
           organization: { status: "ACTIVE" },
         }),
       },
+      organization: { updateMany: anything },
       callWindowConfig: { findUnique: anything, create: anything },
       callLog: { findMany: async () => Array.from({ length: 10 }, () => call) },
       coachingDigest: { upsert: h.upsertDigest, update: anything },
@@ -67,7 +68,12 @@ vi.mock("@google/generative-ai", () => ({
     }
   },
 }));
-vi.mock("bullmq", () => ({ Queue: class {}, Worker: class {} }));
+vi.mock("bullmq", () => ({ Queue: class {}, Worker: class {}, DelayedError: class extends Error {} }));
+// Open, whatever the time is when this runs.
+vi.mock("../lib/callWindow.js", async (original) => ({
+  ...(await original<object>()),
+  isWithinAllowedWindow: () => true,
+}));
 vi.mock("ioredis", () => {
   class Redis {
     on() {
@@ -102,10 +108,6 @@ beforeAll(async () => {
     }
     return { ok: true, status: 200, json: async () => ({ status: "NO_ANSWER" }) };
   });
-  // The follow-up run waits 5 seconds between polls.
-  const later = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-    later(fn, ms === 5000 ? 0 : ms)) as unknown as typeof setTimeout);
 });
 afterAll(() => {
   close();
@@ -129,8 +131,8 @@ beforeEach(() => {
   h.findCampaign.mockReset().mockImplementation(async ({ where }: { where: { id: string; organizationId: string } }) =>
     where.id === "camp-a" && where.organizationId === "org-a" ? { id: "camp-a", organization: {} } : null
   );
-  h.findLeads.mockReset().mockImplementation(async ({ where }: { where: { status: string } }) =>
-    where.status === "PENDING_RETRY" ? [{ id: "lead-1", callAttempts: 1 }, { id: "lead-2", callAttempts: 1 }] : []
+  h.findLeads.mockReset().mockResolvedValue(
+    ["lead-1", "lead-2"].map((id) => ({ id, organizationId: "org-a", phone: "+15550100", status: "PENDING_RETRY", callAttempts: 1 }))
   );
   h.updateLead.mockReset().mockResolvedValue({});
 });
@@ -171,23 +173,23 @@ describe("POST /api/coaching/generate", () => {
 });
 
 describe("POST /api/campaigns/:id/followups", () => {
-  it("answers with the number of leads processed", async () => {
+  it("answers with the number of calls started, and writes no result", async () => {
     const res = await post("/api/campaigns/camp-a/followups", {});
-    expect(res).toEqual({ status: 200, body: '{"success":true,"processed":2}' });
-    expect(h.updateLead).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ status: 200, body: '{"success":true,"processed":2,"outsideHours":0,"stopped":null,"running":false}' });
+    expect(h.updateLead).not.toHaveBeenCalled();
   });
 
   it("does not count a lead whose call could not be started", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
-    startStatus = [503, 200];
+    startStatus = [500, 200];
     const res = await post("/api/campaigns/camp-a/followups", {});
-    expect(res).toEqual({ status: 200, body: '{"success":true,"processed":1}' });
+    expect(res).toEqual({ status: 200, body: '{"success":true,"processed":1,"outsideHours":0,"stopped":null,"running":false}' });
   });
 
   it("answers 500 when the run fails, instead of hanging, and logs no error text", async () => {
     const lines: unknown[][] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args));
-    h.updateLead.mockRejectedValue(new Error("MARKER phone +15550100"));
+    h.findLeads.mockRejectedValueOnce(new Error("MARKER phone +15550100"));
 
     expect(await post("/api/campaigns/camp-a/followups", {})).toEqual({ status: 500, body: FAILED });
 

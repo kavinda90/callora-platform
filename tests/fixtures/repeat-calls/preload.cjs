@@ -66,11 +66,6 @@ https.request = function (options, ...rest) {
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async function (input, init) {
-  // Stands in for a route calling-service lacks, so that the rest of a
-  // follow-up run can be tested.
-  if (process.env.REPEAT_STUB_CALL_RESULT === "1" && String(input).includes("/internal/call-result/")) {
-    return Response.json({ status: "NO_ANSWER", duration: 0 });
-  }
   if (!String(input).endsWith("/internal/call")) return realFetch(input, init);
   await hold("before-call");
   const response = await realFetch(input, init);

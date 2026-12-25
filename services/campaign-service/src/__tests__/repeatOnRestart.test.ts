@@ -865,13 +865,7 @@ describe("concurrency slots", () => {
 });
 
 describe("follow-up run", () => {
-  let timers: { mockRestore(): void };
-  afterEach(() => timers.mockRestore());
   beforeEach(() => {
-    // The route waits 5 seconds between polls.
-    const later = globalThis.setTimeout;
-    timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      later(fn, ms === 5000 ? 0 : ms)) as unknown as typeof setTimeout);
     seed("a", { status: "COMPLETED" }, { status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST(), interestScore: 0 });
     // Another organisation's lead that names this campaign is not this caller's.
     db.seed("lead", { id: "intruder", organizationId: "b", campaignId: "camp-a", status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST() });
@@ -883,16 +877,81 @@ describe("follow-up run", () => {
     return ok();
   };
 
-  it("names the attempt and writes the result of its own call only", async () => {
-    answer = (body) =>
-      // l2 was re-armed during the call, l3 has a newer attempt.
-      dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : body.leadId === "a-l3" ? { callAttempts: 3 } : {});
+  const run = async () => (await api("POST", "camp-a/followups")).body;
+  const done = { success: true, processed: 3, outsideHours: 0, stopped: null, running: false };
 
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 3 });
-
+  it("names the attempt, and writes no result: the lead stays as calling-service left it", async () => {
+    answer = (body) => dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : {});
+    expect(await run()).toEqual(done);
     expect(requests.map((r) => [r.leadId, r.attempt, r.runId])).toEqual(LEADS.map((l) => [`a-${l}`, 1, undefined]));
-    expect(leads()).toEqual(["DISQUALIFIED", "PENDING_FOLLOWUP", "CALLED"]);
+    expect(leads()).toEqual(["CALLED", "PENDING_FOLLOWUP", "CALLED"]);
     expect(db.row("lead", "intruder")!.status).toBe("PENDING_RETRY");
+  });
+
+  it("calls only leads that are due, of both kinds", async () => {
+    const later = new Date(Date.now() + 60_000);
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { nextCallAt: later } });
+    await prisma.lead.update({ where: { id: "a-l2" }, data: { status: "PENDING_FOLLOWUP", followUpAt: PAST() } });
+    await prisma.lead.update({ where: { id: "a-l3" }, data: { status: "PENDING_FOLLOWUP", followUpAt: later } });
+    answer = (body) => dialled(body);
+    expect(await run()).toEqual({ ...done, processed: 1 });
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l2"]);
+  });
+
+  it("calls nobody outside the calling hours, and leaves them due", async () => {
+    h.window.open = false;
+    try {
+      expect(await run()).toEqual({ ...done, processed: 0, outsideHours: 3 });
+    } finally {
+      h.window.open = true;
+    }
+    expect(requests).toEqual([]);
+    expect(leads()).toEqual(["PENDING_RETRY", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it.each([
+    [429, { error: "quota_exceeded", blocked: true }, "blocked"],
+    [429, { error: "quota_exceeded" }, "quota"],
+    [429, { error: "trial_call_cap_exceeded" }, "quota"],
+    [503, { error: "vendor_unavailable" }, "unavailable"],
+    [503, { error: "vendor_key_unavailable" }, "unavailable"],
+  ])("%s %j: stops there, and the rest stays due", async (status, body, stopped) => {
+    answer = () => Response.json(body, { status });
+    expect(await run()).toEqual({ ...done, processed: 0, stopped });
+    expect(requests).toHaveLength(1);
+    expect(leads()).toEqual(["PENDING_RETRY", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it.each([
+    [409, { error: "already_handled" }, "PENDING_RETRY"],
+    [422, { error: "call_rejected" }, "PENDING_RETRY"],
+    [500, {}, "PENDING_RETRY"],
+    [451, { error: "dnc_blocked" }, "SKIPPED_DNC"],
+    [451, { error: "consent_required" }, "SKIPPED_NO_CONSENT"],
+  ])("%s %j: not counted as a call, and the others are tried", async (status, body, lead) => {
+    answer = () => Response.json(body, { status });
+    expect(await run()).toEqual({ ...done, processed: 0 });
+    expect(requests).toHaveLength(3);
+    expect(leads()).toEqual([lead, lead, lead]);
+  });
+
+  it("answers after 20 seconds, and the run goes on", async () => {
+    const later = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+      later(fn, ms === 20_000 ? 50 : ms)) as unknown as typeof setTimeout);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    answer = async (body) => {
+      if (body.leadId === "a-l2") await held;
+      return dialled(body);
+    };
+    try {
+      expect(await run()).toEqual({ ...done, processed: 1, running: true });
+    } finally {
+      timers.mockRestore();
+      release();
+    }
+    await vi.waitFor(() => expect(leads()).toEqual(["CALLED", "CALLED", "CALLED"]));
   });
 
   it("starts no call after a cancel during the run", async () => {
@@ -900,26 +959,30 @@ describe("follow-up run", () => {
       await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
       return dialled(body);
     };
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 1 });
+    expect(await run()).toEqual({ ...done, processed: 1, stopped: "cancelled" });
     expect(requests).toHaveLength(1);
   });
 
   it("follow-ups of a campaign that was cancelled before still run", async () => {
     await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
     answer = (body) => dialled(body);
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 3 });
+    expect(await run()).toEqual(done);
   });
 
-  it("starts no call once shutting down, and writes no made-up result", async () => {
+  it("starts no call once shutting down", async () => {
     answer = (body) => {
       h.stop.abort();
       return dialled(body);
     };
-
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 0 });
-
+    expect(await run()).toEqual({ ...done, processed: 1, stopped: "shutdown" });
     expect(requests).toHaveLength(1);
     expect(leads()).toEqual(["CALLED", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it("another organisation's campaign is not found", async () => {
+    await prisma.campaign.update({ where: { id: "camp-a" }, data: { organizationId: "b" } });
+    expect((await api("POST", "camp-a/followups")).status).toBe(404);
+    expect(requests).toEqual([]);
   });
 });
 
