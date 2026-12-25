@@ -19,6 +19,7 @@ export const prisma: any = new Proxy(
 );
 
 export const meterAndCharge = async (..._args: any[]) => undefined;
+export const isOrgClosed = async (..._args: any[]) => false;
 export const recordUsage = async (..._args: any[]) => undefined;
 export const assertWithinQuota = async (..._args: any[]) => undefined;
 export const getSecret = async (name: string) => process.env[name] ?? "";
