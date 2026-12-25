@@ -374,7 +374,8 @@ describe("edge: requests that make us email someone", () => {
       request(port(), path, { method: "POST", body: NEW, headers: { "x-forwarded-for": ip, "content-type": "application/json" }, ...opts });
     let created = 0;
     let slow = 0;
-    const before = { ...answers };
+    let before: typeof answers;
+    beforeAll(() => void (before = { ...answers }));
     beforeEach(() => {
       created = slow = 0;
       answers["user.findUnique"] = () => null;
@@ -427,6 +428,27 @@ describe("edge: requests that make us email someone", () => {
       const res = await signUp(ip, REGISTER, { body: fresh() });
       expect(res.status).toBe(201);
       expect(policy(res)).toBe("10;w=3600");
+      expect(remaining(res)).toBe(9);
+    });
+
+    it("refusals by the limiter give their place back too", async () => {
+      const ip = newIp();
+      const weak = NEW.replace("Correct-Horse-9", "weak");
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      const plain = answers["$transaction"];
+      answers["$transaction"] = async () => {
+        await gate;
+        throw new Error("refused");
+      };
+      const pending = Array.from({ length: 10 }, () => signUp(ip, REGISTER, { body: fresh() }));
+      await vi.waitFor(async () => expect((await signUp(ip, REGISTER, { body: weak })).status).toBe(429));
+      for (let i = 0; i < 5; i++) expect((await signUp(ip, REGISTER, { body: weak })).status).toBe(429);
+      open();
+      expect(statuses(await Promise.all(pending), 500)).toBe(10);
+      answers["$transaction"] = plain;
+      const res = await signUp(ip, REGISTER, { body: fresh() });
+      expect(res.status).toBe(201);
       expect(remaining(res)).toBe(9);
     });
 

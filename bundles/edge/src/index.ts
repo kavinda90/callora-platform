@@ -248,7 +248,8 @@ app.post(
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);
 // A router, so that a path is matched as the auth app matches it: `//register` too.
 const accountLimits = express.Router();
-accountLimits.post("/register", signupLimiter, giveBackRefusedSignup);
+// First, so that it also sees what the limiter itself refuses.
+accountLimits.post("/register", giveBackRefusedSignup, signupLimiter);
 accountLimits.post("/forgot-password", accountEmailLimiter);
 accountLimits.post("/resend-verification", accountEmailLimiter);
 app.use("/api/auth", accountLimits);

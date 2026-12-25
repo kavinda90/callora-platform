@@ -174,3 +174,8 @@ Not run: the new 429 messages in a browser, Caddy, Docker, Postgres.
 
 ### Summary for the human
 The ways around the sign-up limit are closed, and the trial reminders no longer go to unconfirmed addresses. One of the fixes opened a new hole: anyone who knows a customer's address can keep them from resetting their password, without the customer seeing why. The fix is about two lines plus a test, and I tried it. With finding A fixed and tested, I would pass this. Finding B is swapping two words and fits in the same commit.
+
+### After the re-review (main session, 2026-12-25)
+- **A: fixed.** A verified account has its own allowance for resets. Test: "a stranger's sign-ups can't stop a verified customer's password reset".
+- **B: fixed.** `giveBackRefusedSignup` runs before the limiter, with a test.
+- **C:** an email service that answers 500 is now logged (merged in with CAL-158). Dots in Gmail addresses and broken-off uploads are accepted. The slip with `before` is fixed.

@@ -146,6 +146,16 @@ describe("five emails an hour to one mailbox", () => {
     expect(sentEmails.filter((e) => e.to === other.user.email && e.template === "verifyEmail")).toHaveLength(1);
   });
 
+  it("a stranger's sign-ups can't stop a verified customer's password reset", async () => {
+    const { user } = await seedUser({ email: "owner@customer.test" });
+    await signUp({ email: "owner+z@customer.test" });
+    for (let i = 0; i < 5; i++) await post("resend-verification", { email: "owner+z@customer.test" });
+    expect(sentEmails).toHaveLength(5);
+
+    for (let i = 0; i < 6; i++) await post("forgot-password", { email: user.email });
+    expect(sentEmails.filter((m) => m.template === "passwordReset").map((m) => m.to)).toEqual(Array(5).fill(user.email));
+  });
+
   it("starts again after an hour", async () => {
     const { user } = await seedUser();
     const send = () => post("forgot-password", { email: user.email });

@@ -336,7 +336,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { email } });
     // The same answer as for an unknown address.
-    if (!user || !takeEmailBudget(user.email)) {
+    if (!user || !takeEmailBudget(user.email, user.emailVerified ? user.id : undefined)) {
       return res.json({ success: true });
     }
 

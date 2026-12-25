@@ -17,9 +17,15 @@ function mailbox(email: string): string {
   return local === undefined ? email.toLowerCase() : `${local}@${domain}`;
 }
 
-/** Takes one email from this address's allowance. False: send nothing. */
-export function takeEmailBudget(email: string): boolean {
-  const key = mailbox(email);
+/**
+ * Takes one email from this address's allowance. False: send nothing.
+ *
+ * `verifiedUserId`: a confirmed account has its own allowance. Otherwise a
+ * stranger could use up the mailbox's with sign-ups as `victim+1@`, and the
+ * victim would get no password reset.
+ */
+export function takeEmailBudget(email: string, verifiedUserId?: string): boolean {
+  const key = verifiedUserId ? `user:${verifiedUserId}` : mailbox(email);
   const now = Date.now();
   const entry = sent.get(key);
   if (entry && entry.resetAt > now) {
