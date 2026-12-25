@@ -112,3 +112,11 @@ My Postgres has no `vector` extension, so I built the tables from the schema, wi
 
 ## Summary
 Don't merge yet. Answer the page before its own 15-second limit, and treat an unknown state cautiously instead of as New York; both are small. While there, I'd also apply the Blacklist page, since the privacy policy promises it. Before go-live, take a concurrency slot for these runs, find out what Vapi answers above its call limit, and check the spend cap in production. The core of the change is sound: nobody was called twice, without consent, over a limit or for a blocked account, and campaign runs behave as before.
+
+## After the review (main session, 2026-12-25)
+- **1: fixed.** The answer comes after 10 seconds.
+- **2: fixed for all campaigns.** Without a known state, calls go out only between 8:00 Pacific and 20:00 Eastern. States in two time zones (Texas, Florida and eleven more) must be inside calling hours in both. No state is guessed for numbers outside North America; they use the unknown-state hours, which are wrong for them: CAL-173.
+- **3: fixed**, for the run and for the count on the page.
+- **4 and 5:** on CAL-090. **6, 7, 8: fixed.**
+- **9: accepted.** Such a run stops at most when its leads are done.
+- **10: tests added**; the 100 ms limit in the older test is now 2 s.

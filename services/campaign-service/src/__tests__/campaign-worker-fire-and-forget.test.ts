@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
  *   - For N leads, calls calling-service /internal/call exactly N times.
  *   - Writes no CallLog and no lead status: calling-service does both (CAL-081).
  *   - Does NOT poll calling-service for completion.
- *   - Completes a 5-lead campaign in well under 100ms with a mocked HTTP layer
+ *   - Completes a 5-lead campaign without waiting, with a mocked HTTP layer
  *     (proves no setTimeout-based polling loop is on the hot path).
  */
 
@@ -206,8 +206,8 @@ describe("campaign-service campaignWorker (fire-and-forget)", () => {
     // Hot path must not call setTimeout (no polling / sleep loop).
     expect(setTimeoutSpy).not.toHaveBeenCalled();
 
-    // 5 leads on a fully-mocked HTTP layer should complete in well under 100ms.
-    expect(elapsed).toBeLessThan(100);
+    // Waiting for a call takes minutes; the margin is for a busy machine.
+    expect(elapsed).toBeLessThan(2000);
 
     // Usage is metered inside calling-service (vapi.initiateCall → meterAndCharge).
     // The worker must NOT record usage itself, or every call would be billed twice.

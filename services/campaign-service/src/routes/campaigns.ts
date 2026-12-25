@@ -5,7 +5,7 @@ import {
   startable,
   startCampaignRun,
 } from "../lib/campaignRun.js";
-import { runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
+import { dueFollowUps, runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
 import { callQueue } from "../lib/queue.js";
 
 const router = express.Router();
@@ -457,16 +457,12 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
 router.get("/:id/followups/pending", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const campaignId = req.params.id;
-  const now = new Date();
 
   try {
+    const due = await dueFollowUps(campaignId, organizationId);
     const [retryCount, followUpCount] = await Promise.all([
-      prisma.lead.count({
-        where: { campaignId, organizationId, status: "PENDING_RETRY", nextCallAt: { lte: now } },
-      }),
-      prisma.lead.count({
-        where: { campaignId, organizationId, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
-      }),
+      prisma.lead.count({ where: due.retries }),
+      prisma.lead.count({ where: due.followUps }),
     ]);
 
     res.json({ retryCount, followUpCount, total: retryCount + followUpCount });
@@ -475,8 +471,8 @@ router.get("/:id/followups/pending", async (req: Request, res: Response) => {
   }
 });
 
-/** A long run goes on after this; the browser and the proxies would give up on it. */
-const FOLLOWUP_ANSWER_MS = 20_000;
+/** A long run goes on after this. The frontend gives up after 15 s (lib/api.ts). */
+const FOLLOWUP_ANSWER_MS = 10_000;
 
 // POST /campaigns/:id/followups — start the calls that are due (lib/followUpRun.ts)
 router.post("/:id/followups", async (req: Request, res: Response) => {
@@ -487,7 +483,7 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
   });
   if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
-  const progress: FollowUpProgress = { processed: 0, outsideHours: 0, stopped: null };
+  const progress: FollowUpProgress = { processed: 0, outsideHours: 0, notCalled: 0, stopped: null };
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<true>((resolve) => {
     timer = setTimeout(() => resolve(true), FOLLOWUP_ANSWER_MS);
@@ -496,7 +492,12 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
   try {
     const running = await Promise.race([run, late]);
     // Nobody waits for the rest of a late run, so report its failure here.
-    if (running) run.catch((err) => reportError("job", "campaign-service", err));
+    if (running) {
+      run.then(
+        () => console.log(`[followUpRun] campaign ${campaign.id} ended late:`, JSON.stringify(progress)),
+        (err) => reportError("job", "campaign-service", err),
+      );
+    }
     res.json({ success: true, ...progress, running });
   } catch (err) {
     // The crash guard answers 500 and reports the error's safe fields.

@@ -67,7 +67,7 @@ const h = vi.hoisted(() => {
     sets,
     redis,
     stop: new AbortController(),
-    window: { open: true },
+    window: { open: true, states: [] as (string | null)[] },
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
     getJob: vi.fn(async (_id: string): Promise<unknown> => undefined),
     expireClaims: vi.fn(async (_ms: number) => 0),
@@ -140,9 +140,12 @@ vi.mock("../lib/queue.js", () => ({
 }));
 vi.mock("../lib/tcpaSeed.js", () => ({ ensureCallWindowDefaults: async () => ({ seeded: 0 }) }));
 vi.mock("../lib/callWindow.js", () => ({
-  isWithinAllowedWindow: () => h.window.open,
+  isWithinAllowedWindow: (state: string | null) => {
+    h.window.states.push(state);
+    return h.window.open;
+  },
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
-  inferStateFromAreaCode: () => null,
+  inferStateFromAreaCode: (phone: string) => `area of ${phone}`,
 }));
 
 type Row = Record<string, any>;
@@ -879,7 +882,7 @@ describe("follow-up run", () => {
   };
 
   const run = async () => (await api("POST", "camp-a/followups")).body;
-  const done = { success: true, processed: 3, outsideHours: 0, stopped: null, running: false };
+  const done = { success: true, processed: 3, outsideHours: 0, notCalled: 0, stopped: null, running: false };
 
   it("names the attempt, and writes no result: the lead stays as calling-service left it", async () => {
     answer = (body) => dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : {});
@@ -931,15 +934,15 @@ describe("follow-up run", () => {
     [451, { error: "consent_required" }, "SKIPPED_NO_CONSENT"],
   ])("%s %j: not counted as a call, and the others are tried", async (status, body, lead) => {
     answer = () => Response.json(body, { status });
-    expect(await run()).toEqual({ ...done, processed: 0 });
+    expect(await run()).toEqual({ ...done, processed: 0, notCalled: 3 });
     expect(requests).toHaveLength(3);
     expect(leads()).toEqual([lead, lead, lead]);
   });
 
-  it("answers after 20 seconds, and the run goes on", async () => {
+  it("answers after 10 seconds, before the frontend gives up, and the run goes on", async () => {
     const later = globalThis.setTimeout;
     const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      later(fn, ms === 20_000 ? 50 : ms)) as unknown as typeof setTimeout);
+      later(fn, ms === 10_000 ? 50 : ms)) as unknown as typeof setTimeout);
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     answer = async (body) => {
@@ -953,6 +956,25 @@ describe("follow-up run", () => {
       release();
     }
     await vi.waitFor(() => expect(leads()).toEqual(["CALLED", "CALLED", "CALLED"]));
+  });
+
+  it("leaves out other campaigns, deleted leads and the customer's own blacklist, also from the count", async () => {
+    db.seed("lead", { id: "other", organizationId: "a", campaignId: "camp-2", phone: "+15550001111", status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST() });
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { deletedAt: PAST() } });
+    db.seed("blacklist", { id: "x", organizationId: "a", phoneNumber: db.row("lead", "a-l3")!.phone });
+    db.seed("blacklist", { id: "y", organizationId: "b", phoneNumber: db.row("lead", "a-l2")!.phone });
+    expect((await api("GET", "camp-a/followups/pending")).body).toEqual({ retryCount: 1, followUpCount: 0, total: 1 });
+    answer = (body) => dialled(body);
+    expect(await run()).toEqual({ ...done, processed: 1 });
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l2"]);
+  });
+
+  it("checks the hours of the lead's state, or else of its area code", async () => {
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { state: "TX" } });
+    h.window.states.length = 0;
+    answer = (body) => dialled(body);
+    await run();
+    expect(h.window.states).toEqual(["TX", ...["a-l2", "a-l3"].map((id) => `area of ${db.row("lead", id)!.phone}`)]);
   });
 
   it("starts no call after a cancel during the run", async () => {

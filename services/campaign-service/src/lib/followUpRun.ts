@@ -11,22 +11,30 @@ export interface FollowUpProgress {
   processed: number;
   /** Due, but not now: outside the calling hours where the lead is. Still due later. */
   outsideHours: number;
+  /** Tried, but not called: refused, already being called, or it failed. */
+  notCalled: number;
   /** Why the rest was not tried; it is still due. */
   stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | null;
 }
 
-/** The same leads as `GET /:id/followups/pending` counts. */
-const dueFollowUps = (campaignId: string, organizationId: string) => {
+/**
+ * The leads that are due, for the count on the page and for the run. Not those on
+ * the customer's own blacklist, which Start and the sweep leave out too.
+ */
+export async function dueFollowUps(campaignId: string, organizationId: string) {
+  const blacklist = await prisma.blacklist.findMany({ where: { organizationId }, select: { phoneNumber: true } });
   const now = new Date();
-  return {
+  const base = {
     campaignId,
     organizationId,
-    OR: [
-      { status: "PENDING_RETRY", nextCallAt: { lte: now } },
-      { status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
-    ],
+    deletedAt: null,
+    phone: { not: null, notIn: ["", ...blacklist.map((b: { phoneNumber: string }) => b.phoneNumber)] },
   };
-};
+  return {
+    retries: { ...base, status: "PENDING_RETRY", nextCallAt: { lte: now } },
+    followUps: { ...base, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
+  };
+}
 
 /** `progress` is kept up to date, for an answer before the run ends. */
 export async function runFollowUps(
@@ -34,7 +42,11 @@ export async function runFollowUps(
   progress: FollowUpProgress,
 ): Promise<void> {
   const { id: campaignId, organizationId } = campaign;
-  const leads = await prisma.lead.findMany({ where: dueFollowUps(campaignId, organizationId) });
+  const due = await dueFollowUps(campaignId, organizationId);
+  const leads = [
+    ...(await prisma.lead.findMany({ where: due.retries })),
+    ...(await prisma.lead.findMany({ where: due.followUps })),
+  ];
 
   for (const lead of leads) {
     // A shutdown starts no new call (CAL-081).
@@ -66,6 +78,7 @@ export async function runFollowUps(
     } catch (err) {
       // A lost answer. If the call was made, the claim has taken the lead off the due list.
       console.error(`[followUpRun] lead ${lead.id} left as it is: ${(err as Error)?.name}`);
+      progress.notCalled++;
       continue;
     }
     if (outcome === "called") progress.processed++;
@@ -77,5 +90,6 @@ export async function runFollowUps(
       progress.stopped = "unavailable";
       return;
     }
+    if (outcome !== "called") progress.notCalled++;
   }
 }

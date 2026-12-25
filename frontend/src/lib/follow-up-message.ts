@@ -1,6 +1,7 @@
 export interface FollowUpRun {
   processed?: number;
   outsideHours?: number;
+  notCalled?: number;
   running?: boolean;
   stopped?: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | null;
 }
@@ -19,6 +20,10 @@ const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
 export function followUpMessage(run: FollowUpRun): { ok: boolean; text: string } {
   const parts = [`Started ${calls(run.processed ?? 0)}${run.running ? "; the rest are being started" : ""}.`];
   if (run.outsideHours) parts.push(`${calls(run.outsideHours)} must wait for calling hours. Run them again then.`);
+  if (run.notCalled) {
+    const n = run.notCalled;
+    parts.push(`${n} lead${n === 1 ? " was" : "s were"} not called. Open the campaign to see why.`);
+  }
   if (run.stopped) parts.push(STOPPED[run.stopped]);
-  return { ok: !run.stopped, text: parts.join(" ") };
+  return { ok: !run.stopped && !(run.notCalled && !run.processed), text: parts.join(" ") };
 }

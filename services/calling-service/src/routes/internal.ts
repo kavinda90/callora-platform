@@ -247,14 +247,16 @@ router.post("/call", async (req: Request, res: Response) => {
       persona: (persona as string | undefined) ?? null,
       fallbackPrompt: aiSystemPrompt ?? null,
     });
-    const finalPrompt =
-      (typeof promptPrefix === "string" ? promptPrefix : "") + (resolved.body ?? "");
+    // The context alone is no prompt: without one the call is refused below.
+    const finalPrompt = resolved.body?.trim()
+      ? (typeof promptPrefix === "string" ? promptPrefix : "") + resolved.body
+      : null;
 
     const orgConfig: VapiOrgConfig = {
       aiCallerName: aiCallerName || "Alex",
       aiCallerCompany: aiCallerCompany || "Callora",
       aiCallerPhone: aiCallerPhone || "",
-      aiSystemPrompt: finalPrompt || null,
+      aiSystemPrompt: finalPrompt,
     };
 
     const vapi = new VapiService();
