@@ -111,29 +111,3 @@ export async function changeDomain(
   if (to !== read.status) await auditStatusChange(read, to, by, opts.userId);
   return true;
 }
-
-/**
- * Store what a verify press found. A domain that is cooling down or suspended
- * gets the DNS flags and the check time only.
- */
-export async function recordVerifyResult(
-  read: DomainRead & { warmupStartedAt: Date | null },
-  flags: Flags,
-  by: "customer" | "operator",
-  userId?: string,
-): Promise<void> {
-  const checked = { ...flags, lastVerifiedAt: new Date() };
-  if (read.status === "COOLDOWN" || read.status === "SUSPENDED") {
-    await changeDomain(read, read.status, checked, by, { userId });
-    return;
-  }
-  const verified = isVerified(flags);
-  const to = !verified ? "VERIFYING" : read.status === "PENDING_DNS" ? "WARMING" : read.status;
-  await changeDomain(
-    read,
-    to,
-    { ...checked, warmupStartedAt: verified && !read.warmupStartedAt ? new Date() : read.warmupStartedAt },
-    by,
-    { userId },
-  );
-}

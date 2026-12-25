@@ -5,6 +5,9 @@
  * domain's `dailyCapCurrent` by `warmupRampPerDay` toward `dailyCapTarget`.
  * When current >= target the domain auto-promotes to ACTIVE.
  *
+ * Before that, every WARMING, ACTIVE and VERIFYING domain is read from Resend,
+ * and every COOLDOWN domain whose time is up (CAL-126).
+ *
  * COOLDOWN domains are not ramped. When the cooldown ends, a verified domain
  * goes back to WARMING and any other to VERIFYING.
  *
@@ -16,6 +19,7 @@
  * counters here and auto-cool domains that exceeded thresholds yesterday.
  */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
 import {
@@ -24,6 +28,11 @@ import {
 } from "../lib/postmaster.js";
 import { changeDomain, cooldownEnd, isVerified, VERIFIED, type DomainRead } from "../lib/domainStatus.js";
 import { fetchSnds, summarizeSnds } from "../lib/snds.js";
+import { applyDomainRead, readDomain } from "../lib/domainCheck.js";
+import { describeVendorError } from "../lib/vendorError.js";
+
+/** Between two domain reads, to stay under Resend's request limit. */
+const CHECK_PAUSE_MS = 1_000;
 
 const SPAM_RATE_AUTO_COOLDOWN = Number(
   process.env.COLD_EMAIL_SPAM_RATE_PAUSE_THRESHOLD || 0.003,
@@ -107,10 +116,42 @@ function halveCap(d: DomainRead & { dailyCapCurrent: number }): Promise<boolean>
   );
 }
 
+/**
+ * Read each domain that can send, is waiting for DNS, or is about to leave its
+ * cooldown. One that can't be read is left as it is.
+ */
+async function checkDomains(now: Date): Promise<void> {
+  const domains = await prisma.coldEmailDomain.findMany({
+    where: {
+      resendDomainId: { not: null },
+      OR: [
+        { status: { in: ["WARMING", "ACTIVE", "VERIFYING"] } },
+        { status: "COOLDOWN", cooldownUntil: { lte: now } },
+      ],
+    },
+  });
+  for (const [i, d] of domains.entries()) {
+    if (i > 0) await sleep(CHECK_PAUSE_MS);
+    try {
+      await applyDomainRead(d, await readDomain(d.resendDomainId!), "job");
+    } catch (err) {
+      logger.warn(
+        { domainId: d.id, err: describeVendorError(err) },
+        "[cold-warmup] domain check failed",
+      );
+    }
+  }
+}
+
 export async function coldWarmupTick(_job: Job): Promise<void> {
   const warming = await prisma.coldEmailDomain.findMany({
     where: { status: "WARMING" },
   });
+
+  // Checked after the list above is loaded, so a domain verified today isn't
+  // ramped today. The writes below filter on the flags as they are now.
+  const now = new Date();
+  await checkDomains(now);
 
   let ramped = 0;
   let promoted = 0;
@@ -134,8 +175,8 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
   }
 
   // Restore COOLDOWN domains whose cooldown window has expired. A verified one
-  // moves back to WARMING (ramp resumes from current cap, NOT from 0).
-  const now = new Date();
+  // moves back to WARMING (ramp resumes from current cap, NOT from 0). `now` is
+  // the time of the check: a cooldown that ended since waits for the next one.
   const expired = await prisma.coldEmailDomain.findMany({
     where: { status: "COOLDOWN", cooldownUntil: { lte: now } },
   });

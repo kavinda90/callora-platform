@@ -358,3 +358,4 @@ Before the switch is set. Nothing before that depends on them, because the tests
 - 2026-12-25 product-owner: spec written from a read of the code; no technical plan yet
 - 2026-12-25 architect: technical plan; criterion 23 added for Q4
 - 2026-12-25 architect: technical plan added; main session: plan accepted, (a) and (b) start
+- 2026-12-25 main session: PRs (a) #42 and (b) #44 passed review. Part (c) built, backend and page; merged only after Kavinda approves it

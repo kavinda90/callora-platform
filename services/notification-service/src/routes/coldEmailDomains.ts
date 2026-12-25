@@ -20,12 +20,11 @@ import { prisma, logger } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { recordVerifyResult } from "../lib/domainStatus.js";
+import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import {
   createResendDomain,
   getResendDomain,
-  verifyResendDomain,
 } from "../lib/resendClient.js";
 
 const router = express.Router();
@@ -149,50 +148,39 @@ router.get("/:id", async (req: Request, res: Response) => {
 });
 
 router.post("/:id/verify", async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
-  const domain = await prisma.coldEmailDomain.findFirst({
-    where: { id: req.params.id, organizationId },
-  });
-  if (!domain) return res.status(404).json({ error: "not_found" });
-  if (!domain.resendDomainId) {
-    return res.status(409).json({ error: "missing_resend_domain_id" });
-  }
-
-  let remote;
+  const { organizationId, userId } = (req as AuthRequest).user!;
   try {
-    remote = await verifyResendDomain(domain.resendDomainId);
-  } catch (err) {
-    logResendFailure("verify", err, domain.domain);
-    return res.status(502).json({
-      error: "resend_verify_failed",
-      message: "We couldn't check this domain. Please try again in a few minutes.",
+    const domain = await prisma.coldEmailDomain.findFirst({
+      where: { id: req.params.id, organizationId },
     });
+    if (!domain) return res.status(404).json({ error: "not_found" });
+    const { resendDomainId } = domain;
+    if (!resendDomainId) {
+      return res.status(409).json({ error: "missing_resend_domain_id" });
+    }
+
+    const checked = await verifyNow({ ...domain, resendDomainId }, "customer", userId);
+    if (!checked) {
+      return res.status(502).json({
+        error: "resend_verify_failed",
+        message: "We couldn't check this domain. Please try again in a few minutes.",
+      });
+    }
+    // Read again: the status may have changed while Resend was answering.
+    const updated = await prisma.coldEmailDomain.findFirst({
+      where: { id: domain.id, organizationId },
+    });
+    if (!updated) return res.status(404).json({ error: "not_found" });
+
+    res.json({
+      domain: forCustomer(updated),
+      outcome: verifyOutcome(updated),
+      dnsRecords: checked.dnsRecords,
+    });
+  } catch (err) {
+    logger.error({ domainId: req.params.id, err: (err as Error)?.name }, "[cold-domains] verify failed");
+    res.status(500).json({ error: "internal_error" });
   }
-
-  const records = remote.records ?? [];
-  const passed = (kind: string) =>
-    records.some(
-      (r) =>
-        r.record?.toLowerCase().includes(kind) &&
-        (r.status === "verified" || remote.status === "verified"),
-    );
-
-  const spfVerified = passed("spf") || remote.status === "verified";
-  const dkimVerified = passed("dkim") || remote.status === "verified";
-  const dmarcVerified = passed("dmarc") || remote.status === "verified";
-  await recordVerifyResult(
-    domain,
-    { spfVerified, dkimVerified, dmarcVerified },
-    "customer",
-    (req as AuthRequest).user!.userId,
-  );
-  // Read again: the status may have changed while Resend was answering.
-  const updated = await prisma.coldEmailDomain.findFirst({
-    where: { id: domain.id, organizationId },
-  });
-  if (!updated) return res.status(404).json({ error: "not_found" });
-
-  res.json({ domain: forCustomer(updated), resendStatus: remote.status, dnsRecords: records });
 });
 
 // ---------------------------------------------------------------------
