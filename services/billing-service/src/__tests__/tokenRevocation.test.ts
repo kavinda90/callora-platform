@@ -76,15 +76,19 @@ app.use("/api/billing", router);
 
 const realFetch = globalThis.fetch;
 
-async function send(token: string): Promise<{ status: number; body: unknown }> {
+async function send(
+  token: string,
+  method = METHOD,
+  path = PATH
+): Promise<{ status: number; body: unknown }> {
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
   const { port } = server.address() as AddressInfo;
   try {
-    const res = await realFetch(`http://127.0.0.1:${port}${PATH}`, {
-      method: METHOD,
+    const res = await realFetch(`http://127.0.0.1:${port}${path}`, {
+      method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: BODY === undefined ? undefined : JSON.stringify(BODY),
+      body: method === "GET" || BODY === undefined ? undefined : JSON.stringify(BODY),
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
@@ -204,7 +208,6 @@ describe("billing-service: POST /api/billing/portal", () => {
   it.each([
     ["SUSPENDED", "Organization access blocked"],
     ["CANCELED", "Organization access blocked"],
-    ["PAST_DUE", "Payment required"],
   ])("keeps the 402 for a %s organisation", async (status, error) => {
     await expectNormalResponse();
     clear();
@@ -213,6 +216,19 @@ describe("billing-service: POST /api/billing/portal", () => {
     const res = await send(sign());
 
     expect(res).toEqual({ status: 402, body: { error, status } });
+    expect(ops()).toEqual(["user.findUnique"]);
+    expectNoEffects();
+  });
+
+  // The portal admits an overdue ADMIN (CAL-071), so this one is shown on /credits.
+  it("keeps the 402 for a PAST_DUE organisation on a route that is not for paying", async () => {
+    await expectNormalResponse();
+    clear();
+    h.state.orgStatus = "PAST_DUE";
+
+    const res = await send(sign(), "GET", "/api/billing/credits");
+
+    expect(res).toEqual({ status: 402, body: { error: "Payment required", status: "PAST_DUE" } });
     expect(ops()).toEqual(["user.findUnique"]);
     expectNoEffects();
   });
