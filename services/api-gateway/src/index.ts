@@ -99,7 +99,8 @@ app.use(
       if (!origin || allowedOrigins.has(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS: origin ${origin} not allowed`));
+      // A client error, so it is answered but not logged: it runs before any rate limit (CAL-086).
+      return callback(Object.assign(new Error("origin not allowed"), { status: 403, expose: true }));
     },
     credentials: true,
   })
