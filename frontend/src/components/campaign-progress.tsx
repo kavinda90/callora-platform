@@ -25,3 +25,11 @@ export function CampaignProgress({ completed, total }: CampaignProgressProps) {
  </div>
  );
 }
+
+export function UnknownResultsNotice({ count }: { count: number }) {
+ return (
+ <div className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-700">
+ {count} {count === 1 ? "lead" : "leads"}: result unknown, may have been contacted.
+ </div>
+ );
+}

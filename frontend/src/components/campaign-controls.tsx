@@ -11,6 +11,7 @@ interface CampaignControlsProps {
  campaignId: string;
  status: string;
  leadsCount: number;
+ waitingCount: number;
  campaignType?: string;
  pendingFollowUps?: number;
 }
@@ -19,6 +20,7 @@ export function CampaignControls({
  campaignId,
  status,
  leadsCount,
+ waitingCount,
  campaignType = "AI",
  pendingFollowUps = 0,
 }: CampaignControlsProps) {
@@ -127,7 +129,9 @@ export function CampaignControls({
  status === "READY" ||
  status === "FAILED" ||
  status === "COMPLETED" ||
- status === "PAUSED_QUOTA";
+ status === "PAUSED_QUOTA" ||
+ status === "STOPPED" ||
+ status === "CANCELLED";
 
  return (
  <>
@@ -136,7 +140,11 @@ export function CampaignControls({
  onClose={() => setIsConfirmOpen(false)}
  onConfirm={executeStartCalls}
  title="Start Calls"
- message={`This will initiate calls to ${leadsCount} lead${leadsCount !== 1 ? "s" : ""}. Proceed?`}
+ message={
+ waitingCount === 0
+ ? "No leads are waiting for a call."
+ : `This will call ${waitingCount} ${waitingCount === 1 ? "lead that is" : "leads that are"} waiting for a call. Proceed?`
+ }
  confirmText="Start Calls"
  isLoading={loading}
  />

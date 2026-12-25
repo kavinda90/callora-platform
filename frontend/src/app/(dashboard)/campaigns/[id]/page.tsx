@@ -1,10 +1,10 @@
 import { fetchWithAuth } from "@/lib/api";
 import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
-import { LeadCallDetails } from "@/components/lead-call-details";
+import { LeadCallDetails, LeadStatusBadge } from "@/components/lead-call-details";
 import { CsvImport } from "@/components/csv-import";
 import { CampaignRefresher } from "@/components/campaign-refresh";
-import { CampaignProgress } from "@/components/campaign-progress";
+import { CampaignProgress, UnknownResultsNotice } from "@/components/campaign-progress";
 import { format } from "date-fns";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
@@ -18,15 +18,7 @@ const STATUS_STYLES: Record<string, string> = {
  DRAFT: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
  READY: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
  PAUSED_QUOTA: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
-};
-
-const LEAD_STATUS_STYLES: Record<string, string> = {
- QUALIFIED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
- CALLED: "bg-red-50 text-red-500 ring-1 ring-red-200 ",
- DISQUALIFIED: "bg-red-50 text-red-700 ring-1 ring-red-200 ",
- NEW: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
- PENDING_RETRY: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
- PENDING_FOLLOWUP: "bg-violet-50 text-violet-700 ring-1 ring-violet-200 ",
+ STOPPED: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
 };
 
 export default async function CampaignDetailPage({
@@ -66,6 +58,11 @@ export default async function CampaignDetailPage({
  }
 
  const isCSV = campaign.type === "CSV";
+ // The leads that Start Calls picks up.
+ const waitingCount =
+ campaign.leads?.filter((lead: { status: string }) => lead.status === "NEW" || lead.status === "PENDING_RETRY").length ?? 0;
+ const unknownCount =
+ campaign.leads?.filter((lead: { status: string }) => lead.status === "CALL_UNKNOWN").length ?? 0;
 
  return (
  <div className="space-y-6">
@@ -102,6 +99,7 @@ export default async function CampaignDetailPage({
  campaignId={campaign.id}
  status={campaign.status}
  leadsCount={campaign.leads?.length || 0}
+ waitingCount={waitingCount}
  campaignType={campaign.type || "AI"}
  pendingFollowUps={pendingFollowUps.total}
  />
@@ -111,7 +109,12 @@ export default async function CampaignDetailPage({
  <p className="text-sm text-ink-400 mt-1">
  Created {campaign.createdAt ? format(new Date(campaign.createdAt), "PPP") : "-"}
  </p>
+ {campaign.status === "STOPPED" && (
+ <p className="text-sm text-amber-700 mt-1">Stopped before finishing. Press Start to continue.</p>
+ )}
  </div>
+
+ {unknownCount > 0 && <UnknownResultsNotice count={unknownCount} />}
 
  {/* Progress while calling; CampaignRefresher reloads it */}
  {isCalling && <CampaignProgress completed={progress.completed} total={progress.total} />}
@@ -178,11 +181,7 @@ export default async function CampaignDetailPage({
  <div className="text-xs text-ink-400 mt-0.5">{lead.phone}</div>
  </td>
  <td className="px-6 py-4">
- <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
- LEAD_STATUS_STYLES[lead.status] || LEAD_STATUS_STYLES.NEW
- }`}>
- {lead.status}
- </span>
+ <LeadStatusBadge status={lead.status} unknownSince={lead.unknownSince} />
  </td>
  <td className="px-6 py-4 text-sm text-ink-700 font-medium">
  {lead.interestScore > 0 ? `${lead.interestScore}/10` : <span className="text-ink-300 ">—</span>}

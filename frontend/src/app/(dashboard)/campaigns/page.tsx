@@ -14,6 +14,7 @@ const STATUS_STYLES: Record<string, string> = {
  DRAFT: "bg-ink-100 text-ink-700 ring-1 ring-ink-200",
  READY: "bg-ink-100 text-ink-700 ring-1 ring-ink-200",
  PAUSED_QUOTA: "bg-amber-50 text-amber-700 ring-1 ring-amber-200",
+ STOPPED: "bg-amber-50 text-amber-700 ring-1 ring-amber-200",
 };
 
 export default async function CampaignsPage() {
@@ -96,6 +97,9 @@ export default async function CampaignsPage() {
  }`}>
  {campaign.status === "PAUSED_QUOTA" ? "PAUSED" : campaign.status}
  </span>
+ {campaign.status === "STOPPED" && (
+ <p className="mt-1 text-xs text-ink-500">Stopped before finishing. Press Start to continue.</p>
+ )}
  </td>
  <td className="px-6 py-4 text-sm text-ink-700">
  {campaign._count?.leads || 0}
