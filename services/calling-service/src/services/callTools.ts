@@ -23,7 +23,7 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
@@ -59,6 +59,8 @@ async function resolveContext(vapiCallId: string): Promise<ToolContext | null> {
     },
   });
   if (!call?.lead) return null;
+  // No tool acts for an organisation that is being deleted (CAL-070).
+  if (await isOrgClosed(call.lead.organizationId)) return null;
   return {
     vapiCallId,
     organizationId: call.lead.organizationId,

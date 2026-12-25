@@ -27,6 +27,7 @@ vi.mock("../config.js", () => ({
 }));
 
 vi.mock("@callora/shared", () => ({
+  isOrgClosed: vi.fn(async () => false),
   prisma: {
     subscription: { findUnique: mocks.subscriptionFindUnique },
   },

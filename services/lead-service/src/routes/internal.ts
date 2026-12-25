@@ -5,6 +5,7 @@ import {
   recordUsage,
   QuotaError,
   QuotaExceededError,
+  isOrgClosed,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
@@ -50,6 +51,10 @@ router.post("/qualify", async (req: Request, res: Response) => {
 
     if (!lead) {
       return res.status(404).json({ error: "Lead not found" });
+    }
+    // Organisation being deleted: no Gemini call and no write (CAL-070).
+    if (await isOrgClosed(organizationId)) {
+      return res.status(409).json({ error: "organization_closed" });
     }
 
     const transcript =

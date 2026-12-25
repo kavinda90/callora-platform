@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { getServiceSecret } from "../config.js";
-import { timeVendorCall, logger } from "@callora/shared";
+import { timeVendorCall, logger, isOrgClosed } from "@callora/shared";
 
 let current: { key: string; client: Stripe } | null = null;
 
@@ -46,6 +46,40 @@ export function publicStripeMessage(err: unknown): string {
   const e = err as { type?: unknown; message?: unknown } | null;
   if (e?.type === "StripeCardError" && typeof e.message === "string") return e.message;
   return "The payment provider could not process this request. Please try again.";
+}
+
+/**
+ * Cancel a subscription of an organisation that is being deleted (CAL-070).
+ * Safe to repeat: if Stripe rejects the request, the subscription is looked up,
+ * and one that is already over or that Stripe doesn't have counts as done.
+ * Anything else throws. `comment` is stored on the subscription by Stripe.
+ */
+export async function cancelSubscription(
+  stripeSubscriptionId: string,
+  comment?: string
+): Promise<{ cancelledNow: boolean; comment: string | null }> {
+  const s = await ensureStripe();
+  try {
+    await timeVendorCall("stripe", "subscriptions.cancel", () =>
+      s.subscriptions.cancel(
+        stripeSubscriptionId,
+        comment ? { cancellation_details: { comment } } : {}
+      )
+    );
+    return { cancelledNow: true, comment: comment ?? null };
+  } catch (err) {
+    let sub: Stripe.Subscription;
+    try {
+      sub = await s.subscriptions.retrieve(stripeSubscriptionId);
+    } catch (lookupErr) {
+      if ((lookupErr as { code?: unknown })?.code === "resource_missing") {
+        return { cancelledNow: false, comment: null };
+      }
+      throw lookupErr;
+    }
+    if (sub.status !== "canceled" && sub.status !== "incomplete_expired") throw err;
+    return { cancelledNow: false, comment: sub.cancellation_details?.comment ?? null };
+  }
 }
 
 export async function createCheckoutSession(params: {
@@ -275,6 +309,8 @@ export async function reportUsage(
   hourBucket: string
 ): Promise<{ ok: true; usageRecordId: string } | { ok: false; reason: string }> {
   if (quantity <= 0) return { ok: false, reason: "non-positive quantity" };
+  // No usage, including number rental, is billed to a deleted organisation (CAL-070).
+  if (await isOrgClosed(orgId)) return { ok: false, reason: "organization closed" };
 
   const { prisma } = await import("@callora/shared");
   const sub = await prisma.subscription.findUnique({

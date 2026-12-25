@@ -15,7 +15,7 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
@@ -49,6 +49,10 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
   if (!decoded) return res.status(400).send("Invalid or expired state");
 
   try {
+    // Before the code is exchanged: no connection for an organisation that is being deleted (CAL-070).
+    if (await isOrgClosed(decoded.organizationId)) {
+      return res.status(403).send("This organization can no longer connect a calendar.");
+    }
     const tokens = await exchangeCodeForTokens(decoded.provider, code);
     await prisma.calendarConnection.upsert({
       where: {

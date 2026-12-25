@@ -34,6 +34,8 @@ export async function trialExpiryWorker(_job: Job) {
     where: {
       status: "TRIALING",
       trialEndsAt: { gte: now, lte: windowEnd },
+      // Organisations being deleted get no email or status change (CAL-070).
+      organization: { gdprDeletedAt: null },
     },
     include: {
       organization: { include: { users: { where: { role: "ADMIN" } } } },
@@ -84,7 +86,7 @@ export async function trialExpiryWorker(_job: Job) {
     where: {
       status: { notIn: ["ACTIVE"] },
       trialEndsAt: { lt: now },
-      organization: { status: "TRIAL" },
+      organization: { status: "TRIAL", gdprDeletedAt: null },
     },
     include: { organization: true },
   });
@@ -106,7 +108,7 @@ export async function trialExpiryWorker(_job: Job) {
   // ---- PAST_DUE > 14 days -> CANCELED ----
   const cutoff = new Date(now.getTime() - PAST_DUE_GRACE_DAYS * 86400000);
   const stalePastDue = await prisma.organization.findMany({
-    where: { status: "PAST_DUE", updatedAt: { lt: cutoff } },
+    where: { status: "PAST_DUE", updatedAt: { lt: cutoff }, gdprDeletedAt: null },
     include: { subscription: true },
   });
 

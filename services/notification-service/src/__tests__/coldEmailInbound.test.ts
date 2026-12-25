@@ -19,7 +19,10 @@ import { signTrackingHash } from "../lib/coldEmailRender.js";
 import { replyAddressFor } from "../lib/replyToken.js";
 import inboundRouter from "../routes/coldEmailInbound.js";
 
-vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
+vi.mock("@callora/shared", async () => ({
+  prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
+  isOrgClosed: async () => false,
+}));
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn() }));
 vi.mock("../lib/queue.js", () => ({ coldReplyQueue: { add: vi.fn() } }));
 

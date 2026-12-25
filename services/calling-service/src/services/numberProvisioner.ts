@@ -134,9 +134,10 @@ export async function provisionDedicated(
 
   const org = await prisma.organization.findUnique({
     where: { id: orgId },
-    select: { name: true },
+    select: { name: true, gdprDeletedAt: true },
   });
   if (!org) throw new Error(`org ${orgId} not found`);
+  if (org.gdprDeletedAt) throw new Error(`org ${orgId} is closed`); // CAL-070
 
   const mode = getProvisioningMode();
   if (mode === "byo") {
