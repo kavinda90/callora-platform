@@ -80,20 +80,23 @@ const db = Object.assign(fake, {
     (fake.prisma as Record<string, Model>)[model].update({ where: { id }, data: values }),
 });
 
+// Every domain has its DNS flags, so that the status alone decides here.
+const FLAGS = { spfVerified: true, dkimVerified: true, dmarcVerified: true };
+
 beforeEach(() => {
   db.reset();
   h.queued.length = 0;
   h.sent.length = 0;
   h.metered = 0;
   db.seed("coldEmailDomain",
-    { id: "d-a", organizationId: "org-a", domain: "a.test", status: "ACTIVE" },
-    { id: "d-warm", organizationId: "org-a", domain: "warming.test", status: "WARMING" },
-    { id: "d-pending", organizationId: "org-a", domain: "pending.test", status: "PENDING_DNS" },
-    { id: "d-verifying", organizationId: "org-a", domain: "verifying.test", status: "VERIFYING" },
-    { id: "d-cooldown", organizationId: "org-a", domain: "cooldown.test", status: "COOLDOWN" },
-    { id: "d-suspended", organizationId: "org-a", domain: "suspended.test", status: "SUSPENDED" },
-    { id: "d-b", organizationId: "org-b", domain: "b.test", status: "ACTIVE" },
-    { id: "d-shared", organizationId: null, domain: "shared.test", status: "ACTIVE" });
+    { id: "d-a", organizationId: "org-a", domain: "a.test", status: "ACTIVE", ...FLAGS },
+    { id: "d-warm", organizationId: "org-a", domain: "warming.test", status: "WARMING", ...FLAGS },
+    { id: "d-pending", organizationId: "org-a", domain: "pending.test", status: "PENDING_DNS", ...FLAGS },
+    { id: "d-verifying", organizationId: "org-a", domain: "verifying.test", status: "VERIFYING", ...FLAGS },
+    { id: "d-cooldown", organizationId: "org-a", domain: "cooldown.test", status: "COOLDOWN", ...FLAGS },
+    { id: "d-suspended", organizationId: "org-a", domain: "suspended.test", status: "SUSPENDED", ...FLAGS },
+    { id: "d-b", organizationId: "org-b", domain: "b.test", status: "ACTIVE", ...FLAGS },
+    { id: "d-shared", organizationId: null, domain: "shared.test", status: "ACTIVE", ...FLAGS });
   db.seed("emailRecipientList", { id: "list", organizationId: "org-a" });
   db.seed("emailRecipientListMember", { id: "member", listId: "list", email: "to@c.test", unsubscribedAt: null });
 });

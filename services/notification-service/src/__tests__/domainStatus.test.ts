@@ -1,0 +1,817 @@
+/**
+ * CAL-126 / CAL-042 — a stopped sender domain stays stopped, no domain sends
+ * without verification, and every status change is audited (criteria 7 to 16
+ * and 23). CAL-046 — the daily job doesn't overwrite a score saved meanwhile.
+ *
+ * Real routes and workers on a fake database. Resend, billing, calling, Gemini,
+ * Postmaster, SNDS and the queues are stand-ins. The Resend stand-in's verify
+ * call returns only an ID, as the SDK's types say.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import express from "express";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { prisma } from "@callora/shared";
+import domainsRouter from "../routes/coldEmailDomains.js";
+import adminRouter from "../routes/coldEmailAdmin.js";
+import resendRouter from "../routes/resendWebhook.js";
+import { coldWarmupTick } from "../workers/coldWarmupWorker.js";
+import { coldSendDispatch } from "../workers/coldSendWorker.js";
+import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
+import { allocateSender } from "../lib/senderPool.js";
+import { ownsSenderAddress } from "../lib/senderAddress.js";
+import { svixHeaders, EMAIL_KEY } from "./helpers/svix.js";
+
+const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
+  process.env.COLD_EMAIL_TRACK_SECRET = "cal126-track-secret-0123456789abcdef";
+  process.env.BILLING_SERVICE_URL = "http://billing.test";
+  process.env.CALLING_SERVICE_URL = "http://calling.test";
+  return {
+    postmaster: vi.fn(async (_domain: string): Promise<unknown> => null),
+    snds: vi.fn(async (): Promise<unknown[]> => []),
+  };
+});
+
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => {
+  const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
+  const fake = (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb();
+
+  // The fake has no `decrement`, no `_count` and no domain-to-senders relation.
+  const plain = (data: any) =>
+    Object.fromEntries(
+      Object.entries(data).map(([k, v]: [string, any]) => [
+        k,
+        v && typeof v === "object" && "decrement" in v ? { increment: -v.decrement } : v,
+      ]),
+    );
+  const withSenders = (include: any, row: any) =>
+    row && {
+      ...row,
+      ...(include?.senders ? { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id) } : {}),
+      ...(include?._count ? { _count: { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id).length } } : {}),
+    };
+  const domains = {
+    findFirst: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findFirst(args)),
+    findUnique: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findUnique(args)),
+    findMany: async ({ include, ...args }: any = {}) =>
+      (await fake.coldEmailDomain.findMany(args)).map((r: any) => withSenders(include, r)),
+    create: (args: any) => fake.coldEmailDomain.create(args),
+    update: ({ data, ...args }: any) => fake.coldEmailDomain.update({ ...args, data: plain(data) }),
+    updateMany: (args: any) => fake.coldEmailDomain.updateMany(args),
+  };
+  const client: any = new Proxy(fake, {
+    get: (target, prop: string) => {
+      if (prop === "coldEmailDomain") return domains;
+      if (prop === "$transaction") {
+        return async (arg: any) => (typeof arg === "function" ? arg(client) : Promise.all(arg));
+      }
+      return target[prop];
+    },
+  });
+  return {
+    ...(await vi.importActual<object>("@callora/shared")),
+    prisma: client,
+    isOrgClosed: quota.isOrgClosed,
+    isOrgBlocked: quota.isOrgBlocked,
+    findBlockedOrgs: quota.findBlockedOrgs,
+    meterAndCharge: quota.meterAndCharge,
+    QuotaExceededError: quota.QuotaExceededError,
+  };
+});
+vi.mock("@google/generative-ai", () => ({
+  GoogleGenerativeAI: class {
+    getGenerativeModel() {
+      return { generateContent: async () => ({ response: { text: () => "Nice shop.", usageMetadata: {} } }) };
+    }
+  },
+}));
+vi.mock("../config.js", () => ({
+  getServiceSecret: async (name: string) => {
+    if (name === "RESEND_WEBHOOK_SECRET") return `whsec_${Buffer.from("email-route-signing-key-0123456789").toString("base64")}`;
+    if (name === "COLD_EMAIL_ADMIN_TOKEN") return "admin-token";
+    return "dummy";
+  },
+}));
+vi.mock("../lib/postmaster.js", async (original) => ({
+  ...(await original<object>()),
+  fetchYesterdayStats: h.postmaster,
+}));
+vi.mock("../lib/snds.js", async (original) => ({ ...(await original<object>()), fetchSnds: h.snds }));
+vi.mock("../lib/webhookEmit.js", () => ({ emitTenantEvent: async () => undefined }));
+vi.mock("../middleware/requireAuth.js", () => ({
+  authenticate: (req: any, _res: unknown, next: () => void) => {
+    req.user = { userId: `user-${req.headers["x-org"]}`, organizationId: req.headers["x-org"], role: "ADMIN" };
+    next();
+  },
+}));
+vi.mock("../lib/queue.js", () => {
+  const queue = { add: async () => undefined };
+  return { redisConnection: {}, coldReplyQueue: queue, coldSendQueue: queue, outreachTickQueue: queue };
+});
+
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+interface FakeDb {
+  writes: string[];
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+  snapshot(): Record<string, Row[]>;
+  failOnce(model: string, op: string): void;
+  after(model: string, op: string, fn: () => void): void;
+}
+const db = prisma as unknown as FakeDb;
+
+// ---------------------------------------------------------------------------
+// The outside world
+// ---------------------------------------------------------------------------
+const CANARY = "CANARY-9f3a-internal";
+const realFetch = globalThis.fetch;
+const resendCalls: string[] = [];
+const mails: Row[] = [];
+const billing: string[] = [];
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+/** Set by a test to change what Resend does for a domain call. */
+let resendDomains: ((call: string) => Response | Promise<Response> | undefined) | undefined;
+
+vi.stubGlobal("fetch", async (input: any, init?: any) => {
+  const url = String(input);
+  if (url.startsWith("https://api.resend.com")) {
+    const call = `${init.method} ${url.slice("https://api.resend.com".length)}`;
+    resendCalls.push(call);
+    if (call === "POST /emails") {
+      mails.push(JSON.parse(init.body));
+      return json({ id: `re-${mails.length}` });
+    }
+    const special = await resendDomains?.(call);
+    if (special) return special;
+    if (call.endsWith("/verify")) return json({ object: "domain", id: "rd" });
+    return json({ id: "rd", name: "x.test", status: "pending", records: [] });
+  }
+  if (url.startsWith("http://billing.test")) {
+    billing.push(url.slice("http://billing.test".length));
+    return json({});
+  }
+  return realFetch(input, init);
+});
+
+let server: Server;
+let base = "";
+
+beforeAll(async () => {
+  const app = express();
+  app.use("/api/email", resendRouter);
+  app.use(express.json());
+  app.use("/domains", domainsRouter);
+  app.use("/admin", adminRouter);
+  server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (const m of ["log", "warn", "error", "info"] as const) {
+    vi.spyOn(console, m).mockImplementation(() => undefined);
+  }
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  db.reset();
+  resendCalls.length = 0;
+  mails.length = 0;
+  billing.length = 0;
+  resendDomains = undefined;
+  h.postmaster.mockReset().mockResolvedValue(null);
+  h.snds.mockReset().mockResolvedValue([]);
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const STATUSES = ["PENDING_DNS", "VERIFYING", "WARMING", "ACTIVE", "COOLDOWN", "SUSPENDED"] as const;
+type Status = (typeof STATUSES)[number];
+const SENDS: Status[] = ["WARMING", "ACTIVE"];
+
+const HOUR = 3600_000;
+const ago = (ms: number) => new Date(Date.now() - ms);
+const ahead = (ms: number) => new Date(Date.now() + ms);
+const YES = { spfVerified: true, dkimVerified: true, dmarcVerified: true };
+const NO = { spfVerified: false, dkimVerified: false, dmarcVerified: false };
+
+function seedDomain(id: string, over: Row = {}) {
+  db.seed("coldEmailDomain", {
+    id, domain: `${id}.test`, organizationId: "a", resendDomainId: `rd-${id}`, status: "ACTIVE",
+    ...YES, cooldownUntil: null, warmupStartedAt: null, reputationScore: 100, consecutiveBadDays: 0,
+    dailyCapCurrent: 100, dailyCapTarget: 200, warmupRampPerDay: 20, sentToday: 0, rotationWeight: 1,
+    notes: null, ...over,
+  });
+}
+function seedSender(id: string, domainId: string) {
+  db.seed("coldEmailSender", { id, domainId, status: "ACTIVE", fromEmail: `hi@${domainId}.test`, replyToEmail: null, sentToday: 0, dailyCap: 100 });
+}
+const domain = (id = "d") => db.row("coldEmailDomain", id)!;
+const set = (id: string, data: Row) =>
+  void prisma.coldEmailDomain.update({ where: { id }, data: data as never });
+const suspend = (id = "d") => () => set(id, { status: "SUSPENDED" });
+/** Run `fn` after the nth next read of this kind. */
+const afterNth = (n: number, op: string, fn: () => void): void =>
+  db.after("coldEmailDomain", op, n === 1 ? fn : () => afterNth(n - 1, op, fn));
+
+const audits = () =>
+  db.rows("auditLog").filter((r) => r.action === "COLD_DOMAIN_STATUS_CHANGE");
+const changes = () => audits().map((r) => r.metadata);
+const change = (from: Status, to: Status, cause: string, id = "d") => ({ domain: `${id}.test`, from, to, cause });
+
+async function request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await realFetch(`${base}${path}`, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, text, body: text ? (JSON.parse(text) as Row) : ({} as Row) };
+}
+const as = (org: string) => ({ "x-org": org });
+const operator = { authorization: "Bearer admin-token" };
+const patch = (body: Row, id = "d") => request("PATCH", `/admin/domains/${id}`, body, operator);
+const VERIFY = {
+  customer: (id = "d") => request("POST", `/domains/${id}/verify`, undefined, as("a")),
+  operator: (id = "d") => request("POST", `/admin/domains/${id}/verify`, undefined, operator),
+};
+
+let events = 0;
+/** A bounce or complaint for a send from domain `d`. */
+async function penalty(type: "email.bounced" | "email.complained", domainId = "d") {
+  const n = ++events;
+  seedSender(`snd-${n}`, domainId);
+  db.seed("coldSequence", { id: `seq-${n}`, organizationId: "a", totalBounced: 0, totalComplained: 0 });
+  db.seed("coldRecipient", { id: `rcpt-${n}`, sequenceId: `seq-${n}`, organizationId: "a", status: "ACTIVE" });
+  db.seed("coldSend", { id: `cs-${n}`, sequenceId: `seq-${n}`, recipientId: `rcpt-${n}`, senderId: `snd-${n}`, organizationId: "a", email: "p@p.test", status: "SENT", providerMessageId: `m-${n}`, deliveredAt: null, openedAt: null, clickedAt: null, bouncedAt: null, complainedAt: null });
+  const body = JSON.stringify({ type, data: { email_id: `m-${n}`, to: ["p@p.test"], ...(type === "email.bounced" ? { bounce: { type: "Permanent" } } : {}) } });
+  const res = await request("POST", "/api/email/webhook/resend", body, svixHeaders(body, { key: EMAIL_KEY, id: `msg_${n}` }));
+  expect(res.status).toBe(200);
+}
+
+const tick = () => coldWarmupTick({} as never);
+
+// ---------------------------------------------------------------------------
+// 7: the penalty
+// ---------------------------------------------------------------------------
+describe.each([
+  ["email.bounced", 2],
+  ["email.complained", 10],
+] as const)("penalty, %s", (type, points) => {
+  it.each(STATUSES.flatMap((s) => [[s, 51], [s, 5]] as const))("%s at score %i", async (status, score) => {
+    const until = status === "COOLDOWN" ? ahead(HOUR) : status === "SUSPENDED" ? ahead(2 * HOUR) : null;
+    seedDomain("d", { status, reputationScore: score, cooldownUntil: until });
+
+    await penalty(type);
+
+    expect(domain().reputationScore).toBe(Math.max(0, score - points));
+    if (status === "WARMING" || status === "ACTIVE" || status === "COOLDOWN") {
+      expect(domain().status).toBe("COOLDOWN");
+      expect(Math.abs(domain().cooldownUntil.getTime() - ahead(24 * HOUR).getTime())).toBeLessThan(60_000);
+      expect(changes()).toEqual(status === "COOLDOWN" ? [] : [change(status, "COOLDOWN", "event")]);
+    } else {
+      expect(domain()).toMatchObject({ status, cooldownUntil: until });
+      expect(changes()).toEqual([]);
+    }
+  });
+
+  it("a longer cooldown set by the operator stays", async () => {
+    const until = ahead(72 * HOUR);
+    seedDomain("d", { status: "COOLDOWN", reputationScore: 10, cooldownUntil: until });
+    await penalty(type);
+    expect(domain().cooldownUntil).toEqual(until);
+  });
+});
+
+it("a failed audit row doesn't undo the stop of a penalty", async () => {
+  seedDomain("d", { reputationScore: 51 });
+  db.failOnce("auditLog", "create");
+  await penalty("email.complained");
+  expect(domain().status).toBe("COOLDOWN");
+});
+
+// ---------------------------------------------------------------------------
+// 8 and 11: the daily job
+// ---------------------------------------------------------------------------
+describe("an expired cooldown", () => {
+  const expired = { status: "COOLDOWN", cooldownUntil: ago(1000), dailyCapCurrent: 100 };
+
+  it("becomes WARMING when verified, at half the limit", async () => {
+    seedDomain("d", expired);
+    await tick();
+    expect(domain()).toMatchObject({ status: "WARMING", cooldownUntil: null, dailyCapCurrent: 50 });
+    expect(changes()).toEqual([change("COOLDOWN", "WARMING", "job")]);
+  });
+
+  it.each(Object.keys(YES))("becomes VERIFYING when %s is false", async (flag) => {
+    seedDomain("d", { ...expired, [flag]: false });
+    await tick();
+    expect(domain()).toMatchObject({ status: "VERIFYING", cooldownUntil: null, dailyCapCurrent: 50 });
+    expect(changes()).toEqual([change("COOLDOWN", "VERIFYING", "job")]);
+  });
+
+  it("stays when the cooldown is extended between the read and the write", async () => {
+    seedDomain("d", expired);
+    const until = ahead(48 * HOUR);
+    afterNth(2, "findMany", () => set("d", { cooldownUntil: until }));
+    await tick();
+    expect(domain()).toMatchObject({ status: "COOLDOWN", cooldownUntil: until, dailyCapCurrent: 100 });
+    expect(changes()).toEqual([]);
+  });
+});
+
+describe("a suspension saved while the job runs stays", () => {
+  const unchanged = () => {
+    expect(domain()).toMatchObject({ status: "SUSPENDED", dailyCapCurrent: 100, reputationScore: 80 });
+    expect(changes()).toEqual([]);
+  };
+  const seed = (over: Row = {}) => seedDomain("d", { reputationScore: 80, ...over });
+
+  it.each([
+    ["ramp", 20],
+    ["promotion", 100],
+  ])("%s", async (_name, rampPerDay) => {
+    seed({ status: "WARMING", warmupRampPerDay: rampPerDay });
+    afterNth(1, "findMany", suspend());
+    await tick();
+    unchanged();
+  });
+
+  it("restore", async () => {
+    seed({ status: "COOLDOWN", cooldownUntil: ago(1000) });
+    afterNth(2, "findMany", suspend());
+    await tick();
+    unchanged();
+  });
+
+  it.each([
+    ["cooldown", { domainReputation: "BAD" }],
+    ["halve", { dkimSuccessRatio: 0.5 }],
+    ["ok", {}],
+  ])("Postmaster %s", async (_name, stats) => {
+    seed();
+    h.postmaster.mockImplementation(async () => {
+      suspend()();
+      return { date: "2026-12-24", ipReputations: [], ...stats };
+    });
+    await tick();
+    unchanged();
+  });
+
+  it("SNDS", async () => {
+    seed();
+    h.snds.mockImplementation(async () => {
+      afterNth(1, "findMany", suspend());
+      return [{ filterResult: "RED", trapMessageHits: 1 }];
+    });
+    await tick();
+    expect(h.snds).toHaveBeenCalled();
+    unchanged();
+  });
+
+  it("and the job leaves an already suspended domain alone", async () => {
+    seed({ status: "SUSPENDED", cooldownUntil: ago(1000) });
+    h.snds.mockResolvedValue([{ filterResult: "RED", trapMessageHits: 1 }]);
+    h.postmaster.mockResolvedValue({ date: "2026-12-24", ipReputations: [], domainReputation: "BAD" });
+    await tick();
+    unchanged();
+  });
+});
+
+it("the job doesn't ramp a domain that isn't verified", async () => {
+  seedDomain("d", { status: "WARMING", ...NO });
+  await tick();
+  expect(domain()).toMatchObject({ status: "WARMING", dailyCapCurrent: 100 });
+});
+
+describe("CAL-046: the job doesn't overwrite a score saved while it runs", () => {
+  const during = (stats: Row) =>
+    h.postmaster.mockImplementation(async () => {
+      await penalty("email.complained");
+      return { date: "2026-12-24", ipReputations: [], ...stats };
+    });
+
+  it.each([
+    ["ok", {}, 71],
+    ["halve", { dkimSuccessRatio: 0.5 }, 65],
+    ["cooldown", { domainReputation: "BAD" }, 45],
+  ])("Postmaster %s", async (_name, stats, score) => {
+    seedDomain("d", { reputationScore: 80 });
+    during(stats);
+    await tick();
+    expect(domain().reputationScore).toBe(score);
+  });
+
+  it("SNDS", async () => {
+    seedDomain("d", { reputationScore: 80 });
+    h.snds.mockImplementation(async () => {
+      // After the job has read the caps it will halve.
+      afterNth(1, "findMany", () => set("d", { reputationScore: 70 }));
+      return [{ filterResult: "RED", trapMessageHits: 1 }];
+    });
+    await tick();
+    expect(domain().reputationScore).toBe(65);
+  });
+
+  it.each([
+    ["never above 100", {}, 100, 100],
+    ["never below 0", { domainReputation: "BAD" }, 10, 0],
+  ])("%s", async (_name, stats, from, to) => {
+    seedDomain("d", { reputationScore: from });
+    h.postmaster.mockResolvedValue({ date: "2026-12-24", ipReputations: [], ...stats });
+    await tick();
+    expect(domain().reputationScore).toBe(to);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 9, 10 and 11: the verify routes
+// ---------------------------------------------------------------------------
+describe.each(["customer", "operator"] as const)("%s verify", (who) => {
+  it.each(["COOLDOWN", "SUSPENDED"] as const)("leaves %s and its end time, and records the check", async (status) => {
+    const until = ahead(HOUR);
+    seedDomain("d", { status, cooldownUntil: until });
+
+    expect((await VERIFY[who]()).status).toBe(200);
+
+    expect(domain()).toMatchObject({ status, cooldownUntil: until, warmupStartedAt: null, ...NO });
+    expect(domain().lastVerifiedAt).toBeInstanceOf(Date);
+    expect(changes()).toEqual([]);
+  });
+
+  it.each(["PENDING_DNS", "VERIFYING", "WARMING", "ACTIVE"] as const)("moves %s on an ID-only reply to VERIFYING", async (status) => {
+    seedDomain("d", { status });
+    await VERIFY[who]();
+    expect(domain().status).toBe("VERIFYING");
+    expect(changes()).toEqual(status === "VERIFYING" ? [] : [change(status, "VERIFYING", who)]);
+  });
+
+  it("a suspension saved during the Resend call stays, with no audit row", async () => {
+    seedDomain("d", { status: "PENDING_DNS" });
+    resendDomains = () => {
+      suspend()();
+      return undefined;
+    };
+
+    const res = await VERIFY[who]();
+
+    expect(res.body.domain.status).toBe("SUSPENDED");
+    expect(domain()).toMatchObject({ status: "SUSPENDED", ...YES });
+    expect(domain().lastVerifiedAt).toBeUndefined();
+    expect(changes()).toEqual([]);
+  });
+
+  it("names who made the change", async () => {
+    seedDomain("d", { status: "PENDING_DNS" });
+    await VERIFY[who]();
+    expect(audits()).toMatchObject([
+      {
+        actorType: who === "customer" ? "TENANT_USER" : "PLATFORM_USER",
+        actorId: who === "customer" ? "user-a" : "cold-email-admin",
+        organizationId: "a",
+        targetOrganizationId: "a",
+        entity: "ColdEmailDomain",
+        entityId: "d",
+      },
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 12: the operator's Patch
+// ---------------------------------------------------------------------------
+describe("operator Patch", () => {
+  const NEEDS = ["WARMING", "ACTIVE", "COOLDOWN"];
+
+  it.each(STATUSES)("to %s on a verified domain", async (to) => {
+    seedDomain("d", { status: "VERIFYING" });
+    expect((await patch({ status: to })).status).toBe(200);
+    expect(domain().status).toBe(to);
+    if (to === "COOLDOWN") expect(domain().cooldownUntil.getTime()).toBeGreaterThan(Date.now() + 23 * HOUR);
+    expect(changes()).toEqual(to === "VERIFYING" ? [] : [change("VERIFYING", to, "operator")]);
+  });
+
+  it.each(STATUSES)("to %s on a domain that isn't verified", async (to) => {
+    seedDomain("d", { status: "VERIFYING", ...NO });
+    const before = domain();
+
+    const res = await patch({ status: to, notes: "n" });
+
+    if (NEEDS.includes(to)) {
+      expect(res).toMatchObject({ status: 409, body: { error: "domain_not_verified" } });
+      expect(domain()).toEqual(before);
+      expect(changes()).toEqual([]);
+    } else {
+      expect(res.status).toBe(200);
+      expect(domain()).toMatchObject({ status: to, notes: "n" });
+    }
+  });
+
+  it.each([
+    ["no time", {}, null],
+    ["a null time", { cooldownUntil: null }, null],
+    ["an old time left on the row", {}, ago(HOUR)],
+  ])("a new COOLDOWN with %s gets 24 hours", async (_name, body, stored) => {
+    seedDomain("d", { cooldownUntil: stored });
+    await patch({ status: "COOLDOWN", ...body });
+    expect(domain().cooldownUntil.getTime()).toBeGreaterThan(Date.now() + 23 * HOUR);
+  });
+
+  it("cooldownUntil: null on a COOLDOWN gets 24 hours, a given time is kept", async () => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ahead(HOUR) });
+    await patch({ cooldownUntil: null });
+    expect(domain().cooldownUntil.getTime()).toBeGreaterThan(Date.now() + 23 * HOUR);
+
+    const until = ahead(5 * HOUR);
+    await patch({ cooldownUntil: until.toISOString() });
+    expect(domain().cooldownUntil).toEqual(until);
+  });
+
+  it.each(SENDS)("to %s ends the cooldown", async (to) => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ahead(HOUR) });
+    await patch({ status: to });
+    expect(domain()).toMatchObject({ status: to, cooldownUntil: null });
+  });
+
+  it("a suspension wins against a change made while it was saving", async () => {
+    seedDomain("d");
+    afterNth(1, "findUnique", () => set("d", { status: "COOLDOWN" }));
+
+    expect((await patch({ status: "SUSPENDED" })).status).toBe(200);
+
+    expect(domain().status).toBe("SUSPENDED");
+    expect(changes()).toEqual([change("COOLDOWN", "SUSPENDED", "operator")]);
+  });
+
+  it("gives up with 409 when the status changes every time", async () => {
+    seedDomain("d");
+    let n = 0;
+    const flip = () => {
+      set("d", { status: ++n % 2 ? "COOLDOWN" : "WARMING" });
+      db.after("coldEmailDomain", "findUnique", flip);
+    };
+    db.after("coldEmailDomain", "findUnique", flip);
+
+    expect(await patch({ status: "SUSPENDED" })).toMatchObject({ status: 409, body: { error: "status_changed" } });
+    expect(n).toBe(3);
+    expect(changes()).toEqual([]);
+  });
+
+  it("a missing domain is 404, another error is not", async () => {
+    expect((await patch({ status: "SUSPENDED" }, "nope")).status).toBe(404);
+    seedDomain("d");
+    db.failOnce("coldEmailDomain", "updateMany");
+    expect(await patch({ status: "SUSPENDED" })).toMatchObject({ status: 500, body: { error: "internal_error" } });
+  });
+
+  it("a failed audit row doesn't undo the stop, and a repeat writes none", async () => {
+    seedDomain("d");
+    db.failOnce("auditLog", "create");
+    expect((await patch({ status: "SUSPENDED" })).status).toBe(200);
+    await patch({ status: "SUSPENDED" });
+    expect(domain().status).toBe("SUSPENDED");
+    expect(changes()).toEqual([]);
+  });
+
+  it("a pool domain's audit row names no organisation", async () => {
+    seedDomain("d", { organizationId: null });
+    await patch({ status: "SUSPENDED" });
+    expect(audits()).toMatchObject([{ organizationId: null, targetOrganizationId: null }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 13: only a verified domain sends
+// ---------------------------------------------------------------------------
+describe.each(Object.keys(YES))("with %s false", (flag) => {
+  it.each(SENDS)("a %s domain gives no sender, not even a sticky one", async (status) => {
+    seedDomain("d", { status, [flag]: false });
+    seedDomain("pool", { organizationId: null, status, [flag]: false });
+    seedSender("own", "d");
+    seedSender("shared", "pool");
+
+    for (const preferred of [null, "own", "shared"]) {
+      expect(await allocateSender(preferred, "a")).toBeNull();
+    }
+    expect(await ownsSenderAddress("a", "hi@d.test", { verified: true })).toBe(false);
+    expect(await ownsSenderAddress("a", "hi@d.test", { verified: false })).toBe(true);
+  });
+});
+
+it("a stored sender of another organisation's domain is never used", async () => {
+  seedDomain("theirs", { organizationId: "b" });
+  seedSender("other", "theirs");
+  expect(await allocateSender("other", "a")).toBeNull();
+});
+
+// ---------------------------------------------------------------------------
+// 14 and 15: isolation and what a customer sees
+// ---------------------------------------------------------------------------
+describe("customer B", () => {
+  const sender = (id: string) => ({ fromEmail: `x@${id}.test`, fromName: "X" });
+
+  it.each(["d", "pool"])("gets 404 on %s, with no Resend request and no write", async (id) => {
+    seedDomain("d");
+    seedDomain("pool", { organizationId: null });
+    const before = db.snapshot();
+
+    expect((await request("GET", `/domains/${id}`, undefined, as("b"))).status).toBe(404);
+    expect((await request("POST", `/domains/${id}/verify`, undefined, as("b"))).status).toBe(404);
+    expect((await request("POST", `/domains/${id}/senders`, sender(id), as("b"))).status).toBe(404);
+
+    expect(resendCalls).toEqual([]);
+    expect(db.snapshot()).toEqual(before);
+  });
+
+  it("lists only its own, and A's checks and penalties leave its row alone", async () => {
+    seedDomain("d", { reputationScore: 51 });
+    seedDomain("mine", { organizationId: "b", reputationScore: 51 });
+    seedDomain("pool", { organizationId: null });
+    const before = domain("mine");
+
+    expect((await request("GET", "/domains", undefined, as("b"))).body.items.map((r: Row) => r.id)).toEqual(["mine"]);
+    await penalty("email.complained");
+    await VERIFY.customer();
+
+    expect(domain("mine")).toEqual(before);
+  });
+});
+
+describe("a customer's responses hold no operator notes and no Resend error text", () => {
+  const FAILURES: Array<[string, () => Response]> = [
+    ["401", () => json({ message: CANARY, name: CANARY }, 401)],
+    ["500", () => json({ message: CANARY }, 500)],
+    ["a network error", () => {
+      throw new Error(CANARY);
+    }],
+  ];
+  const routes = () => [
+    request("GET", "/domains", undefined, as("a")),
+    request("GET", "/domains/d", undefined, as("a")),
+    request("POST", "/domains/d/verify", undefined, as("a")),
+    request("POST", "/domains", { domain: "new-one.test" }, as("a")),
+    request("POST", "/domains/d/senders", { fromEmail: "x@d.test", fromName: "X" }, as("a")),
+  ];
+  const clean = (responses: Array<{ text: string }>) => {
+    for (const r of responses) {
+      expect(r.text).not.toContain(CANARY);
+      expect(r.text).not.toContain('"notes"');
+    }
+  };
+
+  it("when all is well", async () => {
+    seedDomain("d", { notes: CANARY });
+    const responses = await Promise.all(routes());
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200, 201, 201]);
+    clean(responses);
+  });
+
+  it.each(FAILURES)("on %s", async (_name, fail) => {
+    seedDomain("d", { notes: CANARY });
+    resendDomains = fail;
+    const before = domain();
+
+    const responses = await Promise.all(routes());
+
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 502, 502, 201]);
+    expect(responses[2].body.error).toBe("resend_verify_failed");
+    expect(responses[3].body.error).toBe("resend_create_failed");
+    clean(responses);
+    expect(domain()).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 23: a suspended domain closes the pool to its organisation
+// ---------------------------------------------------------------------------
+describe("a customer with a suspended domain", () => {
+  const WINDOW = { sendingDays: [1, 2, 3, 4, 5, 6, 7], sendingStartHour: 0, sendingEndHour: 24, defaultTimezone: "UTC" };
+  const BODY = "<p>Hello there, a short note about your business.</p>";
+
+  function seedOrg(org: string) {
+    db.seed("plan", { id: `plan-${org}`, maxEmailsPerMonth: null, maxGeminiTokensPerMonth: null });
+    db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null });
+    db.seed("subscription", { id: `sub-${org}`, organizationId: org, planId: `plan-${org}` });
+  }
+  function seedCold(org: string, over: Row = {}) {
+    db.seed("coldSequence", { id: `cold-${org}`, organizationId: org, name: "Cold", status: "RUNNING", deletedAt: null, personaFromName: "Ann", totalSent: 0, ...WINDOW });
+    db.seed("coldSequenceStep", { id: `step-${org}`, sequenceId: `cold-${org}`, order: 0, waitDays: 0, subjectTemplate: "Quick question", bodyTemplate: BODY, textBodyTemplate: null, useAiOpener: false });
+    db.seed("coldRecipient", { id: `rcpt-${org}`, sequenceId: `cold-${org}`, organizationId: org, email: `cold@${org}.prospect.test`, status: "ACTIVE", currentStep: 0, nextSendAt: ago(1000), vars: {}, ...over });
+  }
+  function seedOutreach(org: string) {
+    db.seed("outreachSequence", { id: `out-${org}`, organizationId: org, status: "RUNNING", deletedAt: null, personaFromName: "Ann", totalSent: 0, ...WINDOW });
+    db.seed("outreachStep", { id: `ostep-${org}`, sequenceId: `out-${org}`, order: 0, waitDays: 0, kind: "EMAIL", subjectTemplate: "Quick question", bodyTemplate: BODY, textBodyTemplate: null, useAiOpener: false });
+    db.seed("outreachRecipient", { id: `orcpt-${org}`, sequenceId: `out-${org}`, organizationId: org, email: `outreach@${org}.prospect.test`, phone: null, status: "ACTIVE", currentStep: 0, nextActionAt: ago(1000), vars: {} });
+  }
+  const coldJob = (org: string) =>
+    coldSendDispatch({ data: { recipientId: `rcpt-${org}`, sequenceId: `cold-${org}`, organizationId: org, stepId: `step-${org}` } } as never);
+  const outreach = () => outreachTick({} as never);
+  const sentTo = () => mails.map((m) => m.to).flat();
+  const nothing = () => {
+    expect(sentTo()).toEqual([]);
+    expect(billing).toEqual([]);
+    for (const m of ["coldSend", "usageRecord"]) expect(db.rows(m)).toEqual([]);
+  };
+
+  beforeEach(() => {
+    seedOrg("a");
+    seedOrg("b");
+    seedDomain("stopped", { status: "SUSPENDED" });
+    seedDomain("pool", { organizationId: null });
+    seedSender("shared", "pool");
+  });
+
+  it.each([
+    ["a new recipient", {}],
+    ["a recipient who had a pool sender", { assignedSenderId: "shared" }],
+  ])("cold email waits at the same step: %s", async (_name, over) => {
+    seedCold("a", over);
+
+    await coldJob("a");
+
+    nothing();
+    const recipient = db.row("coldRecipient", "rcpt-a")!;
+    expect(recipient).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(recipient.nextSendAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("outreach email waits at the same step", async () => {
+    seedOutreach("a");
+
+    await outreach();
+
+    nothing();
+    const recipient = db.row("outreachRecipient", "orcpt-a")!;
+    expect(recipient).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(recipient.nextActionAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("customer B still uses the pool", async () => {
+    seedCold("b", { assignedSenderId: "shared" });
+    seedOutreach("b");
+
+    await coldJob("b");
+    await outreach();
+
+    expect(sentTo().sort()).toEqual(["cold@b.prospect.test", "outreach@b.prospect.test"]);
+  });
+
+  it("their other verified domain still sends", async () => {
+    seedDomain("second");
+    seedSender("own", "second");
+    seedCold("a", { assignedSenderId: "shared" });
+    seedOutreach("a");
+
+    await coldJob("a");
+    await outreach();
+
+    expect(mails.map((m) => m.from)).toEqual(["Ann <hi@second.test>", "Ann <hi@second.test>"]);
+  });
+
+  it("after the operator lifts it, the waiting email goes out once", async () => {
+    seedCold("a");
+    await coldJob("a");
+    await patch({ status: "VERIFYING" }, "stopped");
+
+    await coldJob("a");
+    await coldJob("a");
+
+    expect(sentTo()).toEqual(["cold@a.prospect.test"]);
+  });
+
+  it("nothing is sent when the lookup fails", async () => {
+    seedCold("a");
+    db.failOnce("coldEmailDomain", "findFirst");
+    await expect(coldJob("a")).rejects.toThrow("database unavailable");
+    nothing();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// One place writes the status
+// ---------------------------------------------------------------------------
+it("no other source file sets a domain's status after it is created", () => {
+  const src = join(__dirname, "..");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".ts") && !f.startsWith("__tests__"));
+  const writers = files.filter((f) => {
+    const text = readFileSync(join(src, f), "utf8");
+    // Each write with its arguments, up to the end of the statement.
+    const writes = text.match(/coldEmailDomain\s*\.\s*(update|updateMany|upsert)\(\{[\s\S]*?\}\);/g) ?? [];
+    return writes.some((w) => /\bstatus\b|\.\.\.body\b/.test(w.slice(Math.max(0, w.indexOf("data:")))));
+  });
+  expect(writers.map((f) => relative(src, join(src, f))).sort()).toEqual(["lib/coldSendEvents.ts", "lib/domainStatus.ts"]);
+});

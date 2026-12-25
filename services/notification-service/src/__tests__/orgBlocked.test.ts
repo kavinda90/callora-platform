@@ -212,7 +212,7 @@ const blockAfterCheck = (org: string, status: string) =>
   db.after("organization", "findMany", () => setStatus(org, status));
 
 function seedPool() {
-  db.seed("coldEmailDomain", { id: "pool", status: "ACTIVE", organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
+  db.seed("coldEmailDomain", { id: "pool", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true, organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
   db.seed("coldEmailSender", { id: "snd", domainId: "pool", status: "ACTIVE", fromEmail: "hi@pool.test", replyToEmail: null, sentToday: 0, dailyCap: 100 });
 }
 
@@ -231,7 +231,7 @@ function seedOutreach(org: string, kind: "EMAIL" | "CALL" = "EMAIL", nextActionA
 }
 
 function seedCampaign(org: string, status = "SENDING") {
-  db.seed("coldEmailDomain", { id: `dom-${org}`, organizationId: org, domain: `${org}.sender.test`, status: "ACTIVE" });
+  db.seed("coldEmailDomain", { id: `dom-${org}`, organizationId: org, domain: `${org}.sender.test`, status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", { id: `ec-${org}`, organizationId: org, status, fromName: "Ann", fromEmail: `ann@${org}.sender.test`, subject: "News", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: 2 });
   db.seed("emailRecipientList", { id: `list-${org}`, organizationId: org });
   db.seed("emailCampaignList", { id: `cl-${org}`, campaignId: `ec-${org}`, listId: `list-${org}` });

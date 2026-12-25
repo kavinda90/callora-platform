@@ -5,7 +5,12 @@
  * domain's `dailyCapCurrent` by `warmupRampPerDay` toward `dailyCapTarget`.
  * When current >= target the domain auto-promotes to ACTIVE.
  *
- * COOLDOWN domains are NOT ramped — they stay frozen until manual unsuspend.
+ * COOLDOWN domains are not ramped. When the cooldown ends, a verified domain
+ * goes back to WARMING and any other to VERIFYING.
+ *
+ * Every write applies only if the domain still has the status it was read with
+ * (`changeDomain`), and scores move by increments, never from a value read
+ * earlier (CAL-046).
  *
  * Future (Wave D): pull Google Postmaster spam-rate + bounce/complaint
  * counters here and auto-cool domains that exceeded thresholds yesterday.
@@ -17,12 +22,12 @@ import {
   fetchYesterdayStats,
   summarizeIpReputation,
 } from "../lib/postmaster.js";
+import { changeDomain, cooldownEnd, isVerified, VERIFIED, type DomainRead } from "../lib/domainStatus.js";
 import { fetchSnds, summarizeSnds } from "../lib/snds.js";
 
 const SPAM_RATE_AUTO_COOLDOWN = Number(
   process.env.COLD_EMAIL_SPAM_RATE_PAUSE_THRESHOLD || 0.003,
 ); // Google's "bad" line is 0.3%
-const COOLDOWN_HOURS = 24;
 
 /**
  * Pull yesterday's Postmaster traffic stats for a domain, write a
@@ -87,6 +92,21 @@ async function refreshDomainReputation(
   return "ok";
 }
 
+/** Halve the cap, unless the status or the cap changed since the read. */
+function halveCap(d: DomainRead & { dailyCapCurrent: number }): Promise<boolean> {
+  return changeDomain(
+    d,
+    d.status,
+    {
+      dailyCapCurrent: Math.max(20, Math.floor(d.dailyCapCurrent / 2)),
+      consecutiveBadDays: { increment: 1 },
+      reputationScore: { increment: -5 },
+    },
+    "job",
+    { where: { dailyCapCurrent: d.dailyCapCurrent } },
+  );
+}
+
 export async function coldWarmupTick(_job: Job): Promise<void> {
   const warming = await prisma.coldEmailDomain.findMany({
     where: { status: "WARMING" },
@@ -100,38 +120,41 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
       d.dailyCapTarget,
       d.dailyCapCurrent + d.warmupRampPerDay,
     );
-    if (next >= d.dailyCapTarget) {
-      await prisma.coldEmailDomain.update({
-        where: { id: d.id },
-        data: { dailyCapCurrent: next, status: "ACTIVE" },
-      });
-      promoted++;
-    } else {
-      await prisma.coldEmailDomain.update({
-        where: { id: d.id },
-        data: { dailyCapCurrent: next },
-      });
-      ramped++;
-    }
+    const promote = next >= d.dailyCapTarget;
+    const changed = await changeDomain(
+      d,
+      promote ? "ACTIVE" : "WARMING",
+      { dailyCapCurrent: next },
+      "job",
+      { where: { ...VERIFIED, dailyCapCurrent: d.dailyCapCurrent } },
+    );
+    if (!changed) continue;
+    if (promote) promoted++;
+    else ramped++;
   }
 
-  // Auto-restore COOLDOWN domains whose cooldown window has expired. Status
+  // Restore COOLDOWN domains whose cooldown window has expired. A verified one
   // moves back to WARMING (ramp resumes from current cap, NOT from 0).
+  const now = new Date();
   const expired = await prisma.coldEmailDomain.findMany({
-    where: { status: "COOLDOWN", cooldownUntil: { lte: new Date() } },
+    where: { status: "COOLDOWN", cooldownUntil: { lte: now } },
   });
   let restored = 0;
   for (const d of expired) {
-    await prisma.coldEmailDomain.update({
-      where: { id: d.id },
-      data: {
-        status: "WARMING",
+    const to = isVerified(d) ? "WARMING" : "VERIFYING";
+    const changed = await changeDomain(
+      d,
+      to,
+      {
         cooldownUntil: null,
         // Halve the cap on restore to be conservative.
         dailyCapCurrent: Math.max(20, Math.floor(d.dailyCapCurrent / 2)),
       },
-    });
-    restored++;
+      "job",
+      // A cooldown extended since the read stays.
+      { where: { cooldownUntil: { lte: now }, ...(to === "WARMING" ? VERIFIED : {}) } },
+    );
+    if (changed) restored++;
   }
 
   // Wave D — daily Postmaster reputation pull. Runs across ALL pool
@@ -144,34 +167,26 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
   for (const d of allDomains) {
     const action = await refreshDomainReputation(d.id, d.domain);
     if (action === "cooldown" && d.status !== "COOLDOWN") {
-      await prisma.coldEmailDomain.update({
-        where: { id: d.id },
-        data: {
-          status: "COOLDOWN",
-          cooldownUntil: new Date(Date.now() + COOLDOWN_HOURS * 60 * 60 * 1000),
+      const changed = await changeDomain(
+        d,
+        "COOLDOWN",
+        {
+          cooldownUntil: cooldownEnd(d.cooldownUntil, new Date()),
           consecutiveBadDays: { increment: 1 },
-          reputationScore: Math.max(0, d.reputationScore - 25),
+          reputationScore: { increment: -25 },
         },
-      });
-      cooledFromPostmaster++;
+        "job",
+      );
+      if (changed) cooledFromPostmaster++;
     } else if (action === "halve" && d.dailyCapCurrent > 20) {
-      await prisma.coldEmailDomain.update({
-        where: { id: d.id },
-        data: {
-          dailyCapCurrent: Math.max(20, Math.floor(d.dailyCapCurrent / 2)),
-          consecutiveBadDays: { increment: 1 },
-          reputationScore: Math.max(0, d.reputationScore - 5),
-        },
-      });
-      halvedFromPostmaster++;
+      if (await halveCap(d)) halvedFromPostmaster++;
     } else if (action === "ok") {
-      await prisma.coldEmailDomain.update({
-        where: { id: d.id },
-        data: {
-          consecutiveBadDays: 0,
-          reputationScore: Math.min(100, d.reputationScore + 1),
-        },
-      });
+      await changeDomain(
+        d,
+        d.status,
+        { consecutiveBadDays: 0, reputationScore: { increment: 1 } },
+        "job",
+      );
     }
   }
 
@@ -191,16 +206,7 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
         where: { status: { in: ["WARMING", "ACTIVE"] } },
       });
       for (const d of downgrade) {
-        if (d.dailyCapCurrent > 20) {
-          await prisma.coldEmailDomain.update({
-            where: { id: d.id },
-            data: {
-              dailyCapCurrent: Math.max(20, Math.floor(d.dailyCapCurrent / 2)),
-              consecutiveBadDays: { increment: 1 },
-              reputationScore: Math.max(0, d.reputationScore - 5),
-            },
-          });
-        }
+        if (d.dailyCapCurrent > 20) await halveCap(d);
       }
     } else if (summary.worstFilterResult === "GREEN") {
       // Reward — small bump.
