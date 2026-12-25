@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
     coldSend: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
     outreachSequence: { findUnique: vi.fn() },
   },
-  isOrgClosed: async () => false,
   meterAndCharge: vi.fn(),
   isSuppressed: vi.fn(),
   sendResendEmail: vi.fn(),
@@ -24,6 +23,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@callora/shared", () => ({
   prisma: h.db,
   meterAndCharge: h.meterAndCharge,
+  isOrgClosed: async () => false,
   QuotaExceededError: class QuotaExceededError extends Error {},
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

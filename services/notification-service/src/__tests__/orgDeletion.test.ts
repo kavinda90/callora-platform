@@ -217,7 +217,6 @@ describe("POST /internal/send-email", () => {
     expect(loggedText()).not.toContain(PROSPECT);
   });
 
-  // CAL-070: the new lookup-failure branch in send.ts logs the raw error object. Low severity.
   it("a failed organisation lookup logs no error object", async () => {
     seedOrg("a", false);
     db.failOnce("organization", "findUnique");
@@ -289,7 +288,7 @@ describe("queued cold send", () => {
   });
 
   it("a meter lookup failure sends nothing", async () => {
-    seedOrg("a", true);
+    seedOrg("a", false);
     seedColdSend();
     db.failOnce("subscription", "findUnique");
 
@@ -339,7 +338,7 @@ describe("outreach email step", () => {
   });
 
   it("a meter lookup failure sends nothing", async () => {
-    seedOrg("a", true);
+    seedOrg("a", false);
     seedOutreach();
     db.failOnce("subscription", "findUnique");
 
@@ -379,7 +378,7 @@ describe("queued marketing batch", () => {
   });
 
   it("a meter lookup failure sends nothing", async () => {
-    seedOrg("a", true);
+    seedOrg("a", false);
     seedCampaign();
     db.failOnce("subscription", "findUnique");
 
@@ -387,7 +386,6 @@ describe("queued marketing batch", () => {
     nothingSent();
   });
 
-  // CAL-070: the quota branch writes a FAILED EmailSend row per address.
   it("a refused batch for a marked organisation stores no address", async () => {
     seedOrg("a", true);
     seedCampaign();
@@ -427,8 +425,6 @@ describe("queued automation tick", () => {
     expect(h.smtp).toHaveBeenCalledWith(expect.objectContaining({ to: PROSPECT }));
   });
 
-  // CAL-070: sendTenantEmail carries on after a meter failure that is not a quota
-  // refusal (lib/email.ts). The only check of the mark is inside the meter.
   it("sends nothing for a marked organisation when the meter's lookup fails", async () => {
     seedOrg("a", true);
     seedAutomation();
