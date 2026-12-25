@@ -142,8 +142,6 @@ function keptIn(source: string): string[] {
 /** Reviewed, and allowed to stay. One entry per name, so a second one in the same file is still found. */
 const ALLOWED: Record<string, string> = {
   "services/billing-service/src/services/stripe.ts: current": "rebuilt as soon as the key changes (CAL-073)",
-  // Still reads process.env; CAL-074 moves it to getSecret.
-  "services/crm-service/src/lib/stripe.ts: _stripe": "CAL-074",
   "services/api-gateway/src/lib/redis.ts: client": "a Redis connection, not a vendor client",
 };
 
@@ -159,8 +157,9 @@ const STILL_KEPT: string[] = [
   "services/calling-service/src/services/vapiProvisioning.ts: privateKey",
   // CAL-074.
   "services/campaign-service/src/workers/campaignWorker.ts: VAPI_KEY",
+  "services/crm-service/src/lib/stripe.ts: _stripe",
   "services/notification-service/src/lib/email.ts: _transporter",
-  // A Google access token kept until it expires. Nothing imports the module today.
+  // A Google access token kept until it expires. The daily warm-up job uses it.
   "services/notification-service/src/lib/postmaster.ts: cachedToken",
   // CAL-074.
   "services/notification-service/src/workers/emailCampaignWorker.ts: _resend",
