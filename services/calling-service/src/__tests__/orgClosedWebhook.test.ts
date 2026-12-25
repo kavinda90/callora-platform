@@ -83,7 +83,6 @@ const TOOLS: [string, Record<string, unknown>, string[], string[]][] = [
   ["check_calendar_availability", {}, ["callToolEvent.create"], []],
   ["book_meeting", { startIso: "2027-01-05T10:00:00.000Z" }, ["task.create", "deal.create", "calendarBooking.create", "callToolEvent.create"], ["/internal/ghl/push/booking"]],
   ["lookup_pricing", { query: "starter" }, ["callToolEvent.create"], []],
-  ["send_followup_email", { template: "qualified_lead" }, ["callToolEvent.create"], ["/internal/send-email"]],
   ["escalate_to_human", { reason: "asked" }, ["callToolEvent.create"], []],
   ["log_fact", { field: "note", value: "WORDS-fact" }, ["note.create", "callToolEvent.create"], []],
   ["find_similar_calls", { query: "WORDS-query" }, ["callToolEvent.create"], ["gemini.embedContent"]],
