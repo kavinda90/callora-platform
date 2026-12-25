@@ -21,3 +21,11 @@ it.each(["request>uri", "request>headers>Referer", "resp_headers>Location"])("%s
     expect(log).toContain(`${field} regexp [?].* ?...`);
   }
 });
+
+it.each(["X-Api-Key", "X-Cold-Email-Admin-Token", "X-Internal-Token"])("the credential in %s is not logged", (header) => {
+  for (const log of logs) expect(log).toContain(`request>headers>${header} delete`);
+});
+
+it("Caddy keeps hiding cookies and Authorization, which it does by itself", () => {
+  expect(file).not.toContain("log_credentials");
+});

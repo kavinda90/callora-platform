@@ -24,6 +24,9 @@
 				request>uri regexp [?].* ?...
 				request>headers>Referer regexp [?].* ?...
 				resp_headers>Location regexp [?].* ?...
+				request>headers>X-Api-Key delete
+				request>headers>X-Cold-Email-Admin-Token delete
+				request>headers>X-Internal-Token delete
 			}
 		}
 	}
@@ -103,6 +106,9 @@
 				request>uri regexp [?].* ?...
 				request>headers>Referer regexp [?].* ?...
 				resp_headers>Location regexp [?].* ?...
+				request>headers>X-Api-Key delete
+				request>headers>X-Cold-Email-Admin-Token delete
+				request>headers>X-Internal-Token delete
 			}
 		}
 		level INFO
