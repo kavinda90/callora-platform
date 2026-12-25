@@ -218,7 +218,7 @@ describe("POST /internal/send-email", () => {
   });
 
   // CAL-070: the new lookup-failure branch in send.ts logs the raw error object. Low severity.
-  it.fails("BUG: a failed organisation lookup logs the raw error object", async () => {
+  it("a failed organisation lookup logs no error object", async () => {
     seedOrg("a", false);
     db.failOnce("organization", "findUnique");
     await sendEmailRequest({ organizationId: "a" });
@@ -297,8 +297,7 @@ describe("queued cold send", () => {
     nothingSent();
   });
 
-  // CAL-070: the quota branch stores a SKIPPED ColdSend row with the address.
-  it.fails("BUG: a refused cold send for a marked organisation stores a row with the address", async () => {
+  it("a refused cold send for a marked organisation stores no address", async () => {
     seedOrg("a", true);
     seedColdSend();
     await runColdSend();
@@ -389,7 +388,7 @@ describe("queued marketing batch", () => {
   });
 
   // CAL-070: the quota branch writes a FAILED EmailSend row per address.
-  it.fails("BUG: a refused batch for a marked organisation stores a row per address", async () => {
+  it("a refused batch for a marked organisation stores no address", async () => {
     seedOrg("a", true);
     seedCampaign();
     await runBatch();
@@ -430,7 +429,7 @@ describe("queued automation tick", () => {
 
   // CAL-070: sendTenantEmail carries on after a meter failure that is not a quota
   // refusal (lib/email.ts). The only check of the mark is inside the meter.
-  it.fails("BUG: sends for a marked organisation when the meter's lookup fails", async () => {
+  it("sends nothing for a marked organisation when the meter's lookup fails", async () => {
     seedOrg("a", true);
     seedAutomation();
     db.failOnce("subscription", "findUnique");
@@ -438,16 +437,14 @@ describe("queued automation tick", () => {
     nothingSent();
   });
 
-  // CAL-070: the refusal is written to EmailLog with the address and subject.
-  it.fails("BUG: a refused automation email is stored in EmailLog with the address", async () => {
+  it("a refused automation email is not stored", async () => {
     seedOrg("a", true);
     seedAutomation();
     await runTick();
     expect(db.rows("emailLog")).toEqual([]);
   });
 
-  // CAL-070: the suppression branch runs before the meter and stores the address too.
-  it.fails("BUG: a suppressed address is stored in EmailLog for a marked organisation", async () => {
+  it("a suppressed address is not stored for a marked organisation", async () => {
     seedOrg("a", true);
     seedAutomation();
     db.seed("emailSuppression", { id: "s", email: PROSPECT, organizationId: "a", reason: "UNSUBSCRIBED" });

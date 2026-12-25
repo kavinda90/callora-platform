@@ -655,7 +655,7 @@ describe.each([
 describe("logs of the deleted organisation's number release", () => {
   // CAL-070: releaseNumberOfClosedOrg's catch passes the raw error object to
   // console.error (billing.ts, "release trigger failed"). Low severity.
-  it.fails("BUG: logs the raw error object when calling-service cannot be reached", async () => {
+  it("logs no error object when calling-service cannot be reached", async () => {
     seedOrg("a", true);
     const stubbed = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: any, init?: any) => {

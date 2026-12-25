@@ -12,7 +12,7 @@
  */
 import type { Job } from "bullmq";
 import { Resend } from "resend";
-import { prisma, meterAndCharge, QuotaExceededError, logger } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgClosed, QuotaExceededError, logger } from "@callora/shared";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { isSuppressed } from "../lib/email.js";
@@ -124,6 +124,8 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   });
   if (!campaign) return;
   if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
+  // Organisation being deleted: store no addresses either (CAL-070).
+  if (await isOrgClosed(organizationId)) return;
 
   try {
     await meterAndCharge(organizationId, "EMAIL", emails.length);

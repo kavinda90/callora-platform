@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
     coldSend: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
     outreachSequence: { findUnique: vi.fn() },
   },
+  isOrgClosed: async () => false,
   meterAndCharge: vi.fn(),
   isSuppressed: vi.fn(),
   sendResendEmail: vi.fn(),

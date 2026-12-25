@@ -23,6 +23,7 @@ import type { Job } from "bullmq";
 import {
   prisma,
   meterAndCharge,
+  isOrgClosed,
   QuotaExceededError,
   logger,
 } from "@callora/shared";
@@ -76,6 +77,9 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     );
     return;
   }
+
+  // Organisation being deleted: store no address either (CAL-070).
+  if (await isOrgClosed(organizationId)) return;
 
   const seq = recipient.sequence;
   if (!seq || seq.deletedAt) return;
