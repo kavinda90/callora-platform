@@ -146,6 +146,7 @@ services:
       context: .
       dockerfile: services/campaign-service/Dockerfile
     container_name: callora-campaign-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -200,6 +201,7 @@ services:
       context: .
       dockerfile: services/calling-service/Dockerfile
     container_name: callora-calling-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -226,6 +228,7 @@ services:
       context: .
       dockerfile: services/crm-service/Dockerfile
     container_name: callora-crm-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -249,6 +252,7 @@ services:
       context: .
       dockerfile: services/billing-service/Dockerfile
     container_name: callora-billing-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -305,6 +309,7 @@ services:
       context: ./services/notification-service
       dockerfile: Dockerfile
     container_name: callora-notification-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
