@@ -10,15 +10,16 @@ import RecipientsAdder from "./RecipientsAdder";
 
 export const dynamic = "force-dynamic";
 
-export default async function SequenceDetail({ params }: { params: { id: string } }) {
+export default async function SequenceDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let seq: any = null;
  let recipients: any[] = [];
  let replies: any[] = [];
  try {
  const [s, r, rep] = await Promise.all([
- getColdSequence(params.id),
- listColdRecipients(params.id, { limit: 100 }),
- listColdReplies(params.id, { limit: 50 }),
+ getColdSequence(id),
+ listColdRecipients(id, { limit: 100 }),
+ listColdReplies(id, { limit: 50 }),
  ]);
  seq = s;
  recipients = r.items ?? [];

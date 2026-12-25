@@ -3,9 +3,10 @@ import StatusControls from "./StatusControls";
 import AdminTools from "./AdminTools";
 import BillingModeControl from "./BillingModeControl";
 
-export default async function TenantDetail({ params }: { params: { id: string } }) {
+export default async function TenantDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const [org, plans] = await Promise.all([
-    platformFetch(`/organizations/${params.id}`),
+    platformFetch(`/organizations/${id}`),
     platformFetch(`/plans`),
   ]);
   return (

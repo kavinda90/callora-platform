@@ -5,25 +5,35 @@ import { isDeadSessionResponse, SESSION_EXPIRED_PATH } from "@/lib/deadSession";
 
 const API = process.env.API_URL || "http://localhost:4000/api";
 
-export async function POST(req: Request) {
+// 303 so the browser follows this POST with a GET. Relative, because behind the
+// proxy `req.url` carries the server's own host name.
+function seeOther(location: string) {
+  return new NextResponse(null, { status: 303, headers: { Location: location } });
+}
+
+export async function POST() {
   const session: any = await getServerSession(authOptions);
-  if (!session?.user?.accessToken) {
-    return NextResponse.redirect(new URL("/login", req.url));
+  if (!session?.user?.accessToken) return seeOther("/login");
+
+  let res: Response;
+  try {
+    res = await fetch(`${API}/billing/portal`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.user.accessToken}`,
+      },
+    });
+  } catch (err) {
+    console.error("Billing portal:", err);
+    return seeOther("/billing?portal=unavailable");
   }
-  const res = await fetch(`${API}/billing/portal`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${session.user.accessToken}`,
-    },
-  });
-  if (await isDeadSessionResponse(res)) {
-    // 303 so the browser follows this POST with a GET.
-    return new NextResponse(null, { status: 303, headers: { Location: SESSION_EXPIRED_PATH } });
-  }
-  const data = await res.json();
-  if (!res.ok || !data.url) {
-    return NextResponse.json(data, { status: res.status });
+  if (await isDeadSessionResponse(res)) return seeOther(SESSION_EXPIRED_PATH);
+
+  const data: { url?: string } | null = await res.json().catch(() => null);
+  if (!res.ok || !data?.url) {
+    console.error("Billing portal: refused with status", res.status);
+    return seeOther("/billing?portal=unavailable");
   }
   return NextResponse.redirect(data.url, 303);
 }
