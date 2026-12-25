@@ -19,6 +19,7 @@
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, getSecret, logger } from "@callora/shared";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const MIN_CALLS_FOR_DIGEST = Number(process.env.COACHING_MIN_CALLS || 10);
 const TRANSCRIPT_SAMPLE_SIZE = 8;
@@ -193,7 +194,7 @@ Rules: 3-5 insights total. Always include at least one ACTION_ITEM. Reference re
     if (!parsed?.insights?.length) return null;
     return parsed;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[coachingAnalyzer] Gemini parse failed");
+    logger.warn({ err: describeVendorError(err) }, "[coachingAnalyzer] Gemini parse failed");
     return null;
   }
 }
