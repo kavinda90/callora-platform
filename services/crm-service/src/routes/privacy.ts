@@ -8,42 +8,23 @@
  * Lives in crm-service because every entity touched is tenant-owned data and
  * crm-service already holds the tenant CRUD ownership boundary. Deletion is in
  * `services/orgDeletion.ts`; billing-service cancels the subscription. The
- * export still reads invoices from Stripe through `lib/stripe.ts`.
+ * export is in `services/orgExport.ts`, and still reads invoices from Stripe through `lib/stripe.ts`.
  *
  * These routes stay open to an ADMIN while a deletion is unfinished.
  */
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express, { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
 import { authenticatePrivacy, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { ensureStripe } from "../lib/stripe.js";
+import { EXPORTED_ENTITIES, exportJson } from "../services/orgExport.js";
 import { deleteOrganization, DeletionError, DeletionStep } from "../services/orgDeletion.js";
 
 const router = express.Router();
 router.use(authenticatePrivacy);
-
-// Cap any one entity in the export to avoid runaway memory/payload size for
-// very large orgs. If hit, the entity file's metadata records `_truncated:true`.
-const EXPORT_ENTITY_CAP = 100_000;
-const TRANSCRIPT_CAP = 5_000;
-
-function clip<T extends { id: string }>(rows: T[]): { rows: T[]; truncated: boolean } {
-  if (rows.length > EXPORT_ENTITY_CAP) {
-    return { rows: rows.slice(0, EXPORT_ENTITY_CAP), truncated: true };
-  }
-  return { rows, truncated: false };
-}
-
-function entity<T extends { id: string }>(name: string, rows: T[]) {
-  const { rows: capped, truncated } = clip(rows);
-  return {
-    _entity: name,
-    _count: capped.length,
-    _truncated: truncated,
-    items: capped,
-  };
-}
 
 /** Name and code only: a message can carry query values, names or numbers. */
 function errorForLog(err: unknown): { name?: unknown; code?: unknown } {
@@ -83,95 +64,11 @@ router.get(
     const { organizationId, userId } = (req as AuthRequest).user!;
 
     try {
-      // `_includeDeleted: true` so soft-deleted rows are still exported — the
-      // user has a right to data we kept around.
-      const includeAll = { _includeDeleted: true } as any;
-
-      const [
-        organization,
-        users,
-        contacts,
-        leads,
-        deals,
-        tasks,
-        notes,
-        campaigns,
-        callLogs,
-        subscription,
-        usage,
-        emailLogs,
-        blacklist,
-      ] = await Promise.all([
+      const [organization, subscription, usage] = await Promise.all([
         prisma.organization.findUnique({ where: { id: organizationId } }),
-        prisma.user.findMany({
-          where: { organizationId },
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            role: true,
-            emailVerified: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-          take: EXPORT_ENTITY_CAP + 1,
-        }),
-        prisma.contact.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.lead.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.deal.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.task.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.note.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.campaign.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.callLog.findMany({
-          where: { lead: { organizationId } },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
         prisma.subscription.findUnique({ where: { organizationId } }),
         prisma.usageRecord.findMany({ where: { organizationId } }),
-        prisma.emailLog.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-        }),
-        prisma.blacklist.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
       ]);
-
-      // Redact CallLog transcripts to TRANSCRIPT_CAP characters.
-      const redactedCallLogs = callLogs.map((c: any) => ({
-        ...c,
-        transcript:
-          typeof c.transcript === "string" && c.transcript.length > TRANSCRIPT_CAP
-            ? c.transcript.slice(0, TRANSCRIPT_CAP) + "…[truncated]"
-            : c.transcript,
-      }));
 
       // Best-effort Stripe invoice fetch. Failures shouldn't kill the export.
       let billingHistory: any[] = [];
@@ -199,7 +96,7 @@ router.get(
         }
       }
 
-      const bundle = {
+      const head = {
         exportedAt: new Date().toISOString(),
         exportedBy: userId,
         organization,
@@ -210,21 +107,11 @@ router.get(
           _error: billingHistoryError,
           items: billingHistory,
         },
-        users: entity("users", users),
-        contacts: entity("contacts", contacts),
-        leads: entity("leads", leads),
-        deals: entity("deals", deals),
-        tasks: entity("tasks", tasks),
-        notes: entity("notes", notes),
-        campaigns: entity("campaigns", campaigns),
-        callLogs: entity("callLogs", redactedCallLogs),
-        emailLogs: entity("emailLogs", emailLogs),
-        blacklist: entity("blacklist", blacklist),
         usage,
       };
 
       await writeAuditLog(req, "GDPR_EXPORT", "Organization", organizationId, {
-        exportedEntities: Object.keys(bundle),
+        exportedEntities: [...Object.keys(head), ...EXPORTED_ENTITIES],
       });
 
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -233,9 +120,12 @@ router.get(
         "Content-Disposition",
         `attachment; filename="callora-export-${organizationId}-${stamp}.json"`
       );
-      res.json(bundle);
+      // On a failure from here on this closes the connection, so that a partial
+      // file is a failed download. It also stops reading if the admin cancels.
+      await pipeline(Readable.from(exportJson(organizationId, head)), res);
     } catch (err) {
       console.error("[crm] GDPR export failed:", errorForLog(err));
+      if (res.headersSent || res.destroyed) return;
       res.status(500).json({ error: "GDPR export failed" });
     }
   }

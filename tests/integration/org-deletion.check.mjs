@@ -15,9 +15,6 @@
 // The name does not match tests/**/*.test.ts, so `npm run test:all` skips it.
 // It never skips: without a local DATABASE_URL it exits 1. It empties every
 // table, so it refuses a database that already holds an organisation.
-//
-// "Known bug" cases assert the right behaviour and are expected to fail. When
-// one starts passing the run fails, so that the marker gets removed.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -798,17 +795,6 @@ async function child() {
       console.error(`${PREFIX}: FAIL  ${name}\n${err.stack ?? err}`);
     }
   };
-  const knownBug = async (description, assertion) => {
-    try {
-      await assertion();
-    } catch (err) {
-      if (!(err instanceof assert.AssertionError)) throw err;
-      console.log(`${PREFIX}: known bug, still present: ${description}`);
-      return;
-    }
-    assert.fail(`known bug no longer reproduces, remove the knownBug marker: ${description}`);
-  };
-
   // Stored timestamps are UTC without a zone; a session in another zone must not change that.
   const [{ name: database }] = await db.$queryRaw`SELECT current_database()::text AS name`;
   await db.$executeRawUnsafe(`ALTER DATABASE "${database}" SET timezone TO 'America/Toronto'`);
@@ -1060,15 +1046,7 @@ async function child() {
 
       assert.equal(await eraseLateRows(ORGS.a), true);
       const second = await snapshot(db);
-      const ignoringUpdatedAt = (table, r) =>
-        ["Organization", "EmailAutomation", "TenantWebhook", "DunningState"].includes(table)
-          ? { updatedAt: ANY }
-          : null;
-      assertDatabase(after, second, { orgId: ORGS.a, rule: ignoringUpdatedAt }, "second run");
-      await knownBug(
-        "Low: a second eraseLateRows run rewrites updatedAt on Organization, EmailAutomation, TenantWebhook and DunningState",
-        async () => assertDatabase(after, second, {}, "second run, strictly"),
-      );
+      assertDatabase(after, second, {}, "second run changes nothing");
     });
 
     await scenario("an admin of B naming A in body, query and headers only affects B", async () => {

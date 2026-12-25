@@ -10,7 +10,7 @@ const API_URL = process.env.API_URL || "http://backend:4000/api";
 /**
  * Server actions for the data page (/settings/data).
  *
- * Export returns the JSON bundle and the client turns it into a download.
+ * The export is a download, in settings/data/export/route.ts.
  * Delete can be repeated: a deletion that stopped halfway is finished by
  * calling it again (CAL-070).
  *
@@ -28,6 +28,8 @@ export type DeletionState =
   /** Payment is overdue or the account is suspended: not available here. */
   | { kind: "blocked" }
   | { kind: "not-admin" }
+  /** Too many requests from this organisation or address. */
+  | { kind: "busy" }
   | { kind: "unavailable" };
 
 export interface DeleteResult {
@@ -83,7 +85,7 @@ async function readDeletionState(token: string): Promise<DeletionState> {
       const closed = settings.status === 402 && settings.body.status === "CANCELED";
       return { kind: closed ? "closed" : "not-admin" };
     }
-    return { kind: "unavailable" };
+    return { kind: status === 429 ? "busy" : "unavailable" };
   } catch (err) {
     unstable_rethrow(err);
     return { kind: "unavailable" };
@@ -96,29 +98,7 @@ export async function getDeletionState(): Promise<DeletionState> {
   return readDeletionState(token);
 }
 
-export async function exportMyData(): Promise<{
-  success: boolean;
-  bundle?: unknown;
-  error?: string;
-}> {
-  const failed = "We couldn't prepare the export. Please try again.";
-  const token = await sessionToken();
-  if (!token) return { success: false, error: "Please sign in again." };
-  try {
-    const res = await fetch(`${API_URL}/privacy/export`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    await endSessionIfDead(res);
-    const text = await res.text();
-    if (!res.ok) return { success: false, error: failed };
-    return { success: true, bundle: JSON.parse(text) };
-  } catch (err) {
-    unstable_rethrow(err);
-    return { success: false, error: failed };
-  }
-}
+const TOO_MANY_REQUESTS = "Too many requests. Wait a minute, then try again.";
 
 function deleteErrorText(status: number, body: Body): string {
   // Only the deletion route's own 500 and 502 carry text written for the admin.
@@ -129,7 +109,7 @@ function deleteErrorText(status: number, body: Body): string {
     return "Deletion isn't available while a payment is overdue or the account is suspended or cancelled. Email hello@callora.ai.";
   }
   if (status === 403) return "Only an admin can delete the organisation.";
-  if (status === 429) return "Too many requests. Wait a minute, then try again.";
+  if (status === 429) return TOO_MANY_REQUESTS;
   return "Deletion did not finish. Please try again.";
 }
 
@@ -142,6 +122,7 @@ export async function deleteMyOrganization(input: {
 
   // The name is checked against the API's, not one the browser sends.
   const state = await readDeletionState(token);
+  if (state.kind === "busy") return { success: false, error: TOO_MANY_REQUESTS };
   if (state.kind !== "open" && state.kind !== "unfinished") {
     return {
       success: false,

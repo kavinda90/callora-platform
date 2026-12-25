@@ -155,14 +155,14 @@ async function stopSending(tx: Tx, organizationId: string): Promise<void> {
     where: { organizationId, status: "RUNNING" },
     data: { status: "PAUSED" },
   });
-  await tx.emailAutomation.updateMany({ where: { organizationId }, data: { active: false } });
+  await tx.emailAutomation.updateMany({ where: { organizationId, active: true }, data: { active: false } });
   await tx.emailAutomationRun.updateMany({
     where: { organizationId, status: "RUNNING" },
     data: { status: "CANCELED" },
   });
-  await tx.tenantWebhook.updateMany({ where: { organizationId }, data: { active: false } });
+  await tx.tenantWebhook.updateMany({ where: { organizationId, active: true }, data: { active: false } });
   await tx.dunningState.updateMany({
-    where: { organizationId, status: { not: "RESOLVED" } },
+    where: { organizationId, status: { notIn: ["RESOLVED", "CANCELED"] } },
     data: { status: "CANCELED" },
   });
   // Its webhook then stores no new contacts.
@@ -308,8 +308,20 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
     where: { organizationId, status: { not: "CANCELED" } },
     data: { status: "CANCELED" },
   });
-  await tx.organization.update({
-    where: { id: organizationId },
+  await tx.organization.updateMany({
+    where: {
+      id: organizationId,
+      OR: [
+        { status: { not: "CANCELED" } },
+        { aiCallerName: { not: "Alex" } },
+        { aiCallerCompany: { not: "" } },
+        { aiCallerPhone: { not: "" } },
+        { aiSystemPrompt: { not: null } },
+        { vapiPhoneNumberId: { not: null } },
+        { vapiPhoneNumber: { not: null } },
+        { zapierTriggerToken: { not: null } },
+      ],
+    },
     data: {
       status: "CANCELED",
       aiCallerName: "Alex",
