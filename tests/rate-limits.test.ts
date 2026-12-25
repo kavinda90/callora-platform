@@ -441,8 +441,9 @@ describe("edge: requests that make us email someone", () => {
         await gate;
         throw new Error("refused");
       };
-      const pending = Array.from({ length: 10 }, () => signUp(ip, REGISTER, { body: fresh() }));
-      await vi.waitFor(async () => expect((await signUp(ip, REGISTER, { body: weak })).status).toBe(429));
+      // Ten password hashes at once take a while on a busy machine.
+      const pending = Array.from({ length: 10 }, () => signUp(ip, REGISTER, { body: fresh(), timeoutMs: 20_000 }));
+      await vi.waitFor(async () => expect((await signUp(ip, REGISTER, { body: weak })).status).toBe(429), { timeout: 10_000 });
       for (let i = 0; i < 5; i++) expect((await signUp(ip, REGISTER, { body: weak })).status).toBe(429);
       open();
       expect(statuses(await Promise.all(pending), 500)).toBe(10);
@@ -450,7 +451,7 @@ describe("edge: requests that make us email someone", () => {
       const res = await signUp(ip, REGISTER, { body: fresh() });
       expect(res.status).toBe(201);
       expect(remaining(res)).toBe(9);
-    });
+    }, 30_000);
 
     it("a private address, the frontend itself, is not limited", async () => {
       for (let i = 0; i < 12; i++) expect((await signUp("172.18.0.5", REGISTER, { body: fresh() })).status).toBe(201);

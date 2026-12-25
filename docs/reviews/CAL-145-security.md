@@ -179,3 +179,33 @@ The ways around the sign-up limit are closed, and the trial reminders no longer 
 - **A: fixed.** A verified account has its own allowance for resets. Test: "a stranger's sign-ups can't stop a verified customer's password reset".
 - **B: fixed.** `giveBackRefusedSignup` runs before the limiter, with a test.
 - **C:** an email service that answers 500 is now logged (merged in with CAL-158). Dots in Gmail addresses and broken-off uploads are accepted. The slip with `before` is fixed.
+
+## Second re-review
+Commit ed2be53 and the merge of `main` before it (5c32b0e). Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Findings A and B are fixed, and the 500 from finding C is logged. I found no new way around the limits for a visitor.
+
+**A, fixed** (*run*). With the same attack as before, the verified owner now gets the reset email in all three hours. A stranger who uses up the owner's own five has sent the owner five links, and each works at least until the count starts again. One mailbox can now get up to ten emails an hour: five for the mailbox and five resets for the verified account. That is acceptable.
+
+**B, fixed** (*run*). 6 addresses with 160 requests each, valid and invalid, many of them cut off: exactly 10 sign-ups for each address.
+
+**Can a refund take the count below what is in progress?** Not within one hour: each request is counted once and gives back at most one place. It can when a refusal finishes in the next hour.
+- **Ten held open:** 20 sign-ups in that hour, none in the one before (*run*). As before, the average stays at 10 an hour.
+- **New in theory:** the limiter's own 429s now give a place back too. 60 of them, queued behind a slow answer on one connection until the next hour, set the count to 0 (*run*, 20 sign-ups). Several such batches could add ten each. This needs a direct connection to `edge`, which only listens on 127.0.0.1. Caddy doesn't queue requests like that (from my knowledge, not run). To rule it out, only give a place back in the hour in which it was taken.
+
+**The merge.** No conflict in the code. The combined `auth.ts` keeps this branch's rules and `main`'s logging without addresses, and the trial job still mails only verified admins.
+
+### Note
+**Low: the new test for B sometimes fails.** `tests/rate-limits.test.ts:445`. `vi.waitFor` gives up after one second, and ten password hashes at once can take longer on a busy machine. It failed in 1 of my 4 full root runs, in 1 of 8 runs of the file alone, and in 3 of 10 under load. The code is fine, but this can turn CI red at random.
+Fix, *tried*: `{ timeout: 10_000 }` for `waitFor` and `timeoutMs: 20_000` for the ten waiting sign-ups. 15 of 15 runs under the same load then passed. I recommend this before the merge.
+
+### Tests
+Apart from that test, all pass: root (1,163), auth-service (229), campaign-service (116), notification-service (1,243), api-gateway (5), platform-service (50). Type checks of these services are clean. The new tests for A and B fail when I undo their fix. I didn't check that for the log line of finding C.
+
+### Summary for the human
+The password reset problem is solved, and the sign-up limit holds. From a security point of view this can be merged. Make the one unreliable test more patient first, or the checks may fail now and then for no real reason.
+
+### After the second re-review (main session, 2026-12-25)
+The test for B now waits long enough on a busy machine. The refund across the hour change is accepted: the average stays at 10 an hour.
