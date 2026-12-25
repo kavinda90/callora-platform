@@ -25,6 +25,7 @@ import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
+import { pauseAutomationRuns, pauseBlockedOrgs, pauseColdSequence, pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { replyAddressFor } from "../lib/replyToken.js";
 import { svixHeaders, EMAIL_KEY, INBOUND_KEY } from "./helpers/svix.js";
 
@@ -710,5 +711,43 @@ describe.each(BLOCKED)("B is %s, A is active", (status) => {
     expect(audits().every((a) => a.organizationId === "b")).toBe(true);
     expect(audits()).toHaveLength(4);
     expect(billing.filter((c) => c.endsWith(" b"))).toEqual([]);
+  });
+});
+
+describe("a cold step queued late", () => {
+  it("is not sent twice, and the next step still goes out", async () => {
+    seedOrg("a", "ACTIVE");
+    seedPool();
+    seedCold("a");
+    db.seed("coldSequenceStep", { ...db.row("coldSequenceStep", "cstep-a"), id: "cstep2-a", order: 1 });
+
+    await coldJob("a");
+    await coldJob("a");
+    expect(mailedTo()).toEqual([prospect("cold", "a")]);
+    expect(db.rows("coldSend")).toHaveLength(1);
+
+    await coldSendDispatch({ data: { recipientId: "rcpt-a", sequenceId: "cold-a", organizationId: "a", stepId: "cstep2-a" } } as never);
+    expect(mailedTo()).toHaveLength(2);
+    expect(db.row("coldRecipient", "rcpt-a")!.status).toBe("COMPLETED");
+  });
+});
+
+describe("pausing", () => {
+  it("leaves another organisation's work alone when the ids don't belong together", async () => {
+    seedAll("a");
+    await pauseColdSequence("b", "cold-a");
+    await pauseEmailCampaign("b", "ec-a", ["SENDING"]);
+    await pauseAutomationRuns("b");
+    expect(statuses("a")).toEqual({ cold: "RUNNING", outreach: "RUNNING", campaign: "SENDING", run: "RUNNING" });
+    expect(audits()).toEqual([]);
+  });
+
+  it("stands when the audit row can't be written, and the rest is paused too", async () => {
+    seedOrg("a", "SUSPENDED");
+    seedAll("a");
+    db.failOnce("auditLog", "create");
+    await pauseBlockedOrgs();
+    expect(statuses("a")).toEqual(PAUSED);
+    expect(audits()).toHaveLength(3);
   });
 });

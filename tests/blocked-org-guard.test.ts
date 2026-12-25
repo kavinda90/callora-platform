@@ -22,7 +22,7 @@ const goesOn = (reason: string): Entry => ({ goesOn: reason });
 const OWN_EMAIL = goesOn("our own email to the customer or to us");
 const SIGNED_IN = goesOn("only from signed-in routes, which answer 402");
 const AFTER_CALL = goesOn("only for a call that took place");
-const CLIENT = goesOn("the client; its callers are listed");
+const CLIENT = goesOn("the client; calls and email are metered before it is used");
 const NO_CUSTOMER = goesOn("not for a customer");
 
 const FILES: Record<string, Entry> = {

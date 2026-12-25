@@ -14,6 +14,7 @@ import { createApp } from "../app.js";
 import { campaignCallsWorker } from "../workers/index.js";
 import { coachingDigestWorker } from "../workers/coachingDigestWorker.js";
 import { scorecardWorker } from "../workers/scorecardWorker.js";
+import { pauseCampaign } from "../workers/campaignWorker.js";
 
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
@@ -563,5 +564,21 @@ describe.each(["ACTIVE", "TRIAL"])("weekly coaching digest, control %s", (status
 
     expect(h.gemini).toHaveBeenCalledTimes(2);
     expect(emails).toHaveLength(2);
+  });
+});
+
+describe("pauseCampaign", () => {
+  it("leaves another organisation's campaign alone", async () => {
+    seedCampaign("a");
+    await pauseCampaign("camp-a", "b", true);
+    expect(campaignStatus("a")).toBe("RUNNING");
+    expect(audits()).toEqual([]);
+  });
+
+  it("stands when the audit row can't be written", async () => {
+    seedCampaign("a");
+    db.failOnce("auditLog", "create");
+    await expect(pauseCampaign("camp-a", "a", true)).resolves.toBeUndefined();
+    expect(campaignStatus("a")).toBe("PAUSED_QUOTA");
   });
 });

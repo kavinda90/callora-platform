@@ -59,7 +59,7 @@ beforeEach(() => {
   h.db.coldSend.create.mockResolvedValue({ id: "cs-1" });
   h.db.coldRecipient.findUnique.mockResolvedValue({
     id: "rcpt-1",
-    status: "ACTIVE",
+    status: "ACTIVE", currentStep: 0,
     email: EMAIL,
     assignedSenderId: null,
     vars: {},

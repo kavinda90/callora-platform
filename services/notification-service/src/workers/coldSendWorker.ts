@@ -107,6 +107,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     logger.warn({ stepId, recipientId }, "[cold-send] step missing");
     return;
   }
+  // Queued late by a tick that read the recipient before the last send: that
+  // step has gone out already (CAL-124).
+  if (step.order !== recipient.currentStep) {
+    logger.info({ stepId, recipientId }, "[cold-send] not the current step — skip");
+    return;
+  }
 
   // Late suppression check (could have been added between tick and dispatch).
   const sup = await isSuppressed(recipient.email, organizationId);

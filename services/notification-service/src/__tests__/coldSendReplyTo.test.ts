@@ -87,7 +87,7 @@ describe("coldSendDispatch (sequence step)", () => {
     arrange({ senderReplyTo });
     h.db.coldRecipient.findUnique.mockResolvedValue({
       id: "rcpt-1",
-      status: "ACTIVE",
+      status: "ACTIVE", currentStep: 0,
       email: "jane@prospect.test",
       assignedSenderId: null,
       vars: {},
