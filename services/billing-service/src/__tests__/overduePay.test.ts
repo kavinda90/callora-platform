@@ -481,6 +481,12 @@ describe.each(["owed", "portal", "sync"] as const)("%s: the session", (route) =>
 
 // The real session check reports a marked organisation as CANCELED. The gate also
 // looks at `deletionRequested`, so that admitting CANCELED one day can't let it in.
+it.each(["owed", "portal", "sync"] as const)("%s: an overdue admin without a verified email can still pay", async (route) => {
+  const o = org();
+  await prisma.user.update({ where: { id: o.userId }, data: { emailVerified: false } });
+  expect((await ROUTES[route](o)).status).toBe(200);
+});
+
 it("authenticateBilling refuses an organisation being deleted even if reported PAST_DUE", async () => {
   const o = org();
   h.session = {
@@ -528,6 +534,8 @@ describe("GET /owed", () => {
       dueAt: null,
       payUrl: null,
     });
+    // An invoice Stripe has given up on can still be paid.
+    expect(res.body.invoices[0].payUrl).toBe(`${PAY_URL}/in_1`);
     expect(res.body.invoices[2]).toMatchObject({
       number: "N-in_3",
       amountRemaining: 4900,
@@ -1176,6 +1184,15 @@ describe.each([
     expect((await route(o)).status).toBe(429);
     now += 1_000;
     expect((await route(o)).status).toBe(200);
+  });
+
+  it("is shared by the organisation's admins", async () => {
+    const o = org();
+    const email = `second@${o.id}.test`;
+    db.seed("user", { id: `a2-${o.id}`, organizationId: o.id, role: "ADMIN", email, tokenVersion: 0, emailVerified: true });
+    const second = jwt.sign({ userId: `a2-${o.id}`, organizationId: o.id, email, role: "ADMIN", tokenVersion: 0 }, SECRET, { expiresIn: 600 });
+    for (let i = 0; i < points; i++) expect((await route(o)).status).toBe(200);
+    expect((await route({ ...o, token: second })).status).toBe(429);
   });
 
   it("is not used up by members", async () => {
