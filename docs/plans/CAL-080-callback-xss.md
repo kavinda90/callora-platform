@@ -34,3 +34,4 @@ qa covers criteria 1 to 5 in each service's `__tests__/`.
 
 ## Log
 - 2026-12-25 main session: spec and plan written
+- 2026-12-25 main session: both callbacks fixed (fb44eda); full build and existing tests pass
