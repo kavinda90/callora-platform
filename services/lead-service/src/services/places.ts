@@ -33,14 +33,12 @@ const BASE_URL = "https://places.googleapis.com/v1/places:searchText";
 // Singleton breaker scoped to the Places vendor.
 const placesBreaker = new CircuitBreaker("google-places");
 
-let cachedKey: string | null = null;
+// Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 async function loadKey(): Promise<string> {
-  if (cachedKey) return cachedKey;
   const key = await getServiceSecret("GOOGLE_MAPS_API_KEY");
   if (!key) {
     throw new Error("GOOGLE_MAPS_API_KEY is not configured for the platform.");
   }
-  cachedKey = key;
   return key;
 }
 

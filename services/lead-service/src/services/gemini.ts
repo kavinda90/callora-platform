@@ -33,16 +33,14 @@ function tokensUsed(prompt: string, responseText: string, result: GenerateResult
 
 const geminiBreaker = new CircuitBreaker("gemini");
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getServiceSecret("GEMINI_API_KEY");
   if (!key) {
     throw new Error("GEMINI_API_KEY is not configured for the platform.");
   }
   const genAI = new GoogleGenerativeAI(key);
-  cachedModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-  return cachedModel;
+  return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
 }
 
 async function callGemini(prompt: string): Promise<{ text: string; result: GenerateResult }> {

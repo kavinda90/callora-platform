@@ -462,7 +462,8 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         .status(503)
         .json({ error: "no_available_number", message: e.message });
     }
-    console.error("[/internal/outreach-call] error:", e);
+    // Name and message only: a vendor error object can carry the request headers.
+    console.error("[/internal/outreach-call] error:", e?.name, e?.message);
     return res.status(500).json({ error: e?.message || "outreach_call_failed" });
   }
 });
