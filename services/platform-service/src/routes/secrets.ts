@@ -1,6 +1,7 @@
 // Admin-managed platform secrets. Read/write encrypted PlatformSecret rows.
-// Only keys in SECRET_CATALOG can be written. Values are returned MASKED on
-// GET — never in clear. The PUT endpoint requires super-admin.
+// Only keys in SECRET_CATALOG can be written, by a super-admin. GET never
+// returns any part of a key, masked or not (CLAUDE.md rule 2, CAL-075). Only
+// `cleartext` entries (IDs and settings) have a value, for super-admins.
 
 import express, { Request, Response } from "express";
 import { z } from "zod";
@@ -8,7 +9,6 @@ import {
   prisma,
   encryptSecret,
   decryptSecret,
-  maskSecret,
   clearSecretsCache,
 } from "@callora/shared";
 import {
@@ -22,8 +22,9 @@ import { SECRET_CATALOG, isManagedSecret, getSecretMeta } from "../lib/secretCat
 const router = express.Router();
 router.use(authenticatePlatform);
 
-// GET /api/platform/secrets — list catalog with masked values + isSet flag.
-router.get("/", async (_req: Request, res: Response) => {
+// GET /api/platform/secrets — the catalog, with an isSet flag.
+router.get("/", async (req: Request, res: Response) => {
+  const isSuperAdmin = (req as PlatformAuthRequest).platformUser?.isSuperAdmin === true;
   const rows = await prisma.platformSecret.findMany();
   const byKey = new Map<string, any>(rows.map((r: any) => [r.key, r]));
 
@@ -34,8 +35,9 @@ router.get("/", async (_req: Request, res: Response) => {
     if (row) {
       isSet = true;
       try {
+        // Decrypted even when it is not shown, so a value that can't be read is reported.
         const value = decryptSecret(row.valueEncrypted);
-        preview = meta.cleartext ? value : maskSecret(value);
+        if (meta.cleartext && isSuperAdmin) preview = value;
       } catch {
         preview = "DECRYPT_ERROR";
       }
