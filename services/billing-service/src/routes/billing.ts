@@ -8,6 +8,7 @@ import {
   verifyWebhook,
   ensureMeteredItems,
   ensureStripe,
+  publicStripeMessage,
   clearMeterItemCacheForOrg,
 } from "../services/stripe.js";
 
@@ -200,7 +201,7 @@ router.post(
       res.json({ clientSecret: setupIntent.client_secret });
     } catch (err: any) {
       console.error("[billing] setup-intent failed:", err);
-      res.status(500).json({ error: err.message || "Stripe error" });
+      res.status(500).json({ error: publicStripeMessage(err) });
     }
   }
 );
@@ -243,7 +244,7 @@ router.post(
       res.json({ ok: true });
     } catch (err: any) {
       console.error("[billing] payment-method attach failed:", err);
-      res.status(500).json({ error: err.message || "Stripe error" });
+      res.status(500).json({ error: publicStripeMessage(err) });
     }
   }
 );
@@ -314,7 +315,7 @@ router.post(
       console.error("[billing] topup failed:", err);
       res
         .status(500)
-        .json({ error: err.message || "Stripe error", code: err.code });
+        .json({ error: publicStripeMessage(err), code: err?.type === "StripeCardError" ? err.code : undefined });
     }
   }
 );
@@ -327,7 +328,7 @@ export const webhookHandler = async (req: Request, res: Response) => {
     event = await verifyWebhook(req.body as Buffer, sig);
   } catch (err: any) {
     console.error("stripe webhook verify failed:", err.message);
-    return res.status(400).send(`Webhook Error: ${err.message}`);
+    return res.status(400).send("Webhook Error");
   }
 
   try {
@@ -335,7 +336,7 @@ export const webhookHandler = async (req: Request, res: Response) => {
     res.json({ received: true });
   } catch (err: any) {
     console.error("stripe webhook handler failed:", err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Webhook handler failed" });
   }
 };
 

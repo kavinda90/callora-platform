@@ -166,8 +166,9 @@ router.get(
             hosted_invoice_url: inv.hosted_invoice_url,
             invoice_pdf: inv.invoice_pdf,
           }));
-        } catch (err: any) {
-          billingHistoryError = err?.message ?? "stripe-fetch-failed";
+        } catch {
+          // Stripe's own text can quote part of the platform key (CAL-073).
+          billingHistoryError = "stripe-fetch-failed";
         }
       }
 
