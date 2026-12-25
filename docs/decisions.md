@@ -2,6 +2,13 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-009 — 2026-12-25 — GoHighLevel workflow action and embedded page stay closed until rebuilt
+Both public routes skipped authentication, and adding a check is not enough (CAL-068). HighLevel documents no signature for workflow
+calls, and nothing it documents produces the HMAC our embed route checks (its documentation as read on 2026-12-25 by the researcher).
+The workflow action can't queue a call today anyway: `services/campaign-service/src/routes/internal.ts:25` builds a job id that BullMQ
+rejects (read, not run). Close both now and rebuild as a separate backlog item, expected to use a per-connection secret sent as a header
+from HighLevel's Custom Webhook action, and HighLevel's encrypted user context for the page. No switch reopens them. — Kavinda
+
 ## D-008 — 2026-12-25 — A bounce with a missing or unknown type does not suppress
 D-005 did not cover it. Such a bounce changes nothing and logs one warning (CAL-033). A tenant can't undo a wrong suppression, and a
 bounce is not an opt-out. The risk is that a change in Resend's payload would quietly stop bounce suppression, so CAL-030 needs a check

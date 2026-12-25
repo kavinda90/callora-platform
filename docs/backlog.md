@@ -7,20 +7,20 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
+| CAL-067 | CAL-061 review 1, CAL-062 review 5: one request can crash a whole bundle, because no process handles a rejected async handler. `GET /api/ghl-embed/resolve?locationId=%00` (`services/crm-service/src/routes/ghlPublic.ts:200`, no login) and `POST /api/coaching/generate` with `{}` (`services/campaign-service/src/routes/coaching.ts:77`, any tenant admin) each killed `core`; `io` and `edge` died when Postgres stopped under load, and `io` on checkout without a Stripe key. Forward async errors to an error handler in every service app, add a last-resort process handler, and fix the org-wide digest upsert that rejects a null `userId` (`coachingAnalyzer.ts:210`). Required before go-live. Needs architect plan The `locationId` validation in `ghlPublic.ts` moves to CAL-068, which owns that file. (score 5×5÷2 = 12.5) | security | architect → backend-dev | branch `cal-067-async-crash` |
+| CAL-068 | CAL-061 review 3: two GHL routes skip authentication. `services/crm-service/src/routes/ghlPublic.ts:204` checks the embed token only if one is sent, so a location id alone returns the org's name, recent call names and booking notes. `:285` checks the signature on `/api/ghl-workflow/trigger-call` only if the header is sent, so a location id and contact id could queue a real call (read, not run). Require both and fail closed when the secret is missing. The spec settles how GHL workflows sign requests, together with CAL-028, and confirms that calls queued here pass quota, spend cap, DNC, consent and window checks. Required before go-live. Needs spec Also validate `locationId` (from CAL-067). (score 5×5÷2 = 12.5) | security | backend-dev | branch `cal-068-ghl-open-routes` |
 
 ## Ready
 
 | ID | Title | Type | Score | Owner | Needs approval |
 |---|---|---|---|---|---|
-| CAL-067 | CAL-061 review 1, CAL-062 review 5: one request can crash a whole bundle, because no process handles a rejected async handler. `GET /api/ghl-embed/resolve?locationId=%00` (`services/crm-service/src/routes/ghlPublic.ts:200`, no login) and `POST /api/coaching/generate` with `{}` (`services/campaign-service/src/routes/coaching.ts:77`, any tenant admin) each killed `core`; `io` and `edge` died when Postgres stopped under load, and `io` on checkout without a Stripe key. Forward async errors to an error handler in every service app, add a last-resort process handler, validate `locationId`, and fix the org-wide digest upsert that rejects a null `userId` (`coachingAnalyzer.ts:210`). Required before go-live. Needs architect plan | security | 5×5÷2 = 12.5 | architect → backend-dev | no |
-| CAL-068 | CAL-061 review 3: two GHL routes skip authentication. `services/crm-service/src/routes/ghlPublic.ts:204` checks the embed token only if one is sent, so a location id alone returns the org's name, recent call names and booking notes. `:285` checks the signature on `/api/ghl-workflow/trigger-call` only if the header is sent, so a location id and contact id could queue a real call (read, not run). Require both and fail closed when the secret is missing. The spec settles how GHL workflows sign requests, together with CAL-028, and confirms that calls queued here pass quota, spend cap, DNC, consent and window checks. Required before go-live. Needs spec | security | 5×5÷2 = 12.5 | backend-dev | no |
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
 | CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
 | CAL-028 | GHL webhooks: verify `X-GHL-Signature` (Ed25519, GHL public key) instead of a shared-secret HMAC — inbound GHL sync can't work today | bug | 4×5÷2 = 10 | backend-dev | no |
 
 ## Next
 
-Order: the go-live fixes from the CAL-061 and CAL-062 reviews first (CAL-067 and CAL-068 in Ready, then CAL-069 to CAL-076 and
+Order: the go-live fixes from the CAL-061 and CAL-062 reviews first (CAL-067 and CAL-068 in Now, then CAL-069 to CAL-076 and
 CAL-023), agreed by Kavinda on 2026-12-25. Then the CAL-030 chain (CAL-053, CAL-054 and CAL-056 in any order, then CAL-030), CAL-017,
 CAL-057 before the first real cold send, then risk-driven items from the reviews (CAL-042, CAL-044, CAL-043, CAL-063, CAL-064,
 CAL-058), the rest of the CAL-027 family, then the older items.
