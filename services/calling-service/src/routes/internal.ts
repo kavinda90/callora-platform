@@ -202,7 +202,8 @@ router.post("/call", async (req: Request, res: Response) => {
       lead.phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({
@@ -423,7 +424,8 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({

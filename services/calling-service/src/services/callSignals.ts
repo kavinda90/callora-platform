@@ -25,6 +25,7 @@
 import { prisma, logger, isOrgClosed } from "@callora/shared";
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
+import { normalizeE164 } from "../lib/phone.js";
 
 const VAPI_BASE = "https://api.vapi.ai";
 
@@ -92,15 +93,19 @@ async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
 // DNC append
 // ---------------------------------------------------------------------
 
-async function appendToDnc(args: { organizationId: string; phoneE164: string; reason: string }): Promise<void> {
+async function appendToDnc(args: { organizationId: string; phone: string; reason: string }): Promise<void> {
+  // The check before a call looks numbers up in this format; a lead's phone is
+  // stored as it was typed (CAL-093).
+  const phoneE164 = normalizeE164(args.phone);
   try {
     await prisma.dncEntry.upsert({
-      where: { phoneE164: args.phoneE164 },
+      where: { phoneE164 },
       create: {
-        phoneE164: args.phoneE164,
+        phoneE164,
         source: `call_hard_stop:${args.reason}`,
       },
-      update: {},
+      // An entry that has expired must block again.
+      update: { expiresAt: null },
     });
   } catch (err) {
     // No phone number and no error text: Prisma's can repeat the arguments.
@@ -187,7 +192,7 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
       if (phone) {
         await appendToDnc({
           organizationId: ctx.organizationId,
-          phoneE164: phone,
+          phone,
           reason: p.label,
         });
       }

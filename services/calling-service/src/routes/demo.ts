@@ -120,7 +120,7 @@ router.post("/call", async (req: Request, res: Response) => {
       aiSystemPrompt: org.aiSystemPrompt,
     };
 
-    const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId);
+    const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id);
 
     // Marked during the call: store no result (CAL-070).
     if (await isOrgClosed(organizationId)) {

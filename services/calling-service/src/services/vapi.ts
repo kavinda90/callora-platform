@@ -218,32 +218,54 @@ async function assertWithinTrialCap(organizationId: string): Promise<void> {
 }
 
 /**
+ * True if any lead of the organisation with this number has opted out, however
+ * the number was typed and even if that lead was deleted since (CAL-093).
+ */
+async function hasOptedOut(e164: string, organizationId: string): Promise<boolean> {
+  const digits = e164.replace(/\D/g, "");
+  if (!digits) return false; // refused later as an invalid number
+  // A North American number may have been typed without its leading 1.
+  const typed = digits.length === 11 && digits.startsWith("1") ? [digits, digits.slice(1)] : [digits];
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Lead"
+    WHERE "organizationId" = ${organizationId}
+      AND "doNotCall"
+      AND regexp_replace("phone", '[^0-9]', '', 'g') = ANY(${typed})
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
+/**
  * Pre-flight: compliance + TCPA + DNC + trial cap. Throws on block.
  * Returns the normalized E.164 number.
  */
 async function preflight(
   businessPhone: string,
-  organizationId: string
+  organizationId: string,
+  leadId: string
 ): Promise<string> {
   const formattedPhone = formatPhone(businessPhone);
 
+  // The lead being called decides on consent, never another one that happens to
+  // have the same number (CAL-089).
   const lead = await prisma.lead.findFirst({
-    where: { phone: businessPhone, organizationId },
+    where: { id: leadId, organizationId },
     select: { id: true, consentGiven: true, doNotCall: true },
   });
-  if (lead) {
-    if (lead.doNotCall) throw new ConsentRequiredError("DO_NOT_CALL", lead.id);
-    if (!lead.consentGiven) throw new ConsentRequiredError("NO_CONSENT", lead.id);
+  if (!lead) throw new ConsentRequiredError("NO_CONSENT", leadId);
+  if (lead.doNotCall || (await hasOptedOut(formattedPhone, organizationId))) {
+    throw new ConsentRequiredError("DO_NOT_CALL", lead.id);
   }
+  if (!lead.consentGiven) throw new ConsentRequiredError("NO_CONSENT", lead.id);
   const dnc = await isOnDNC(formattedPhone, organizationId);
-  if (dnc.onDnc) throw new DNCBlockedError(dnc.source, lead?.id);
+  if (dnc.onDnc) throw new DNCBlockedError(dnc.source, lead.id);
 
   // Compliance hook (Agent 2D will fill in).
   const compliance = await complianceCheck(formattedPhone, organizationId);
   if (!compliance.allowed) {
     throw new DNCBlockedError(
       compliance.code ?? compliance.reason ?? "compliance_block",
-      lead?.id
+      lead.id
     );
   }
 
@@ -265,7 +287,8 @@ export class VapiService {
     businessPhone: string,
     businessName: string,
     orgConfig: VapiOrgConfig,
-    organizationId: string
+    organizationId: string,
+    leadId: string
   ): Promise<{ vapiCallId: string }> {
     if (!organizationId) {
       throw new Error(scrubBrandStrings("organizationId is required to place a call"));
@@ -276,7 +299,7 @@ export class VapiService {
       throw new QuotaExceededError("VAPI_CALL", 0, 0, 1);
     }
     const systemPrompt = buildSystemPrompt(orgConfig);
-    const formattedPhone = await preflight(businessPhone, organizationId);
+    const formattedPhone = await preflight(businessPhone, organizationId, leadId);
 
     // Wave O2 — sandbox mode short-circuit. No real Vapi dial, no spend
     // cap charge, no metered usage. Returns a synthetic vapiCallId so
@@ -366,14 +389,16 @@ export class VapiService {
     businessPhone: string,
     businessName: string,
     orgConfig: VapiOrgConfig,
-    organizationId: string
+    organizationId: string,
+    leadId: string
   ): Promise<CallResult> {
     try {
       const { vapiCallId } = await this.initiateCall(
         businessPhone,
         businessName,
         orgConfig,
-        organizationId
+        organizationId,
+        leadId
       );
       return await this.pollForCompletion(vapiCallId);
     } catch (error: any) {
