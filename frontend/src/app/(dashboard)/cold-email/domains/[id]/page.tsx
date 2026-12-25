@@ -53,7 +53,7 @@ export default async function DomainDetail({ params }: { params: Promise<{ id: s
  )}
  {domain.status === "SUSPENDED" && (
  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
- This domain is suspended. Only Callora can lift this. Your cold email waits until then.
+ This domain is suspended. Only Callora can lift this. No cold email is sent from this domain until then.
  </div>
  )}
 

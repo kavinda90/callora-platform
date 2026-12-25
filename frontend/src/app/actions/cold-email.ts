@@ -35,7 +35,7 @@ export async function createColdDomain(input: {
 
 export type ColdDomainVerifyResult =
   | { explanation: string }
-  | { explanation?: never; outcome: "verified" | "waiting" | "cooldown" | "suspended" };
+  | { explanation?: never; outcome: "verified" | "waiting" | "gone" | "cooldown" | "suspended" };
 
 export async function verifyColdDomain(id: string): Promise<ColdDomainVerifyResult> {
   const r = await explained(fetchWithAuth(`${DOMAINS}/${id}/verify`, { method: "POST" }));

@@ -13,6 +13,7 @@ type Outcome = Extract<ColdDomainVerifyResult, { outcome: string }>["outcome"];
 const OUTCOME_MESSAGES: Record<Outcome, string> = {
  verified: "Verified. Your DNS records are in place.",
  waiting: "Still waiting for your DNS records. DNS changes can take time. We also check once a day.",
+ gone: "Our email provider no longer has this domain, so nothing can be sent from it. Please contact Callora support.",
  cooldown: "We checked your DNS records. This domain is still cooling down, so nothing is sent from it yet.",
  suspended: "We checked your DNS records. This domain is still suspended.",
 };
