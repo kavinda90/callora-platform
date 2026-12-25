@@ -4,10 +4,10 @@
 
 ## Acceptance criteria
 1. No email to an unverified address holds text typed at sign-up: verification, resend and password reset.
-2. The welcome email goes out once, after the address is verified. A failure there doesn't undo the verification.
+2. The welcome email and the trial reminders go only to a verified address. The welcome email goes out once, after the address is verified. A failure there doesn't undo the verification.
 3. Names of people and companies: 1 to 80 characters, one line, no `://` or `www.`. The form shows why a sign-up was refused.
-4. One person gets at most five password and verification emails an hour, whoever asks. The public answers don't show that the limit was reached.
-5. `edge`: 5 successful sign-ups and 10 requests for a password or verification email an hour for each visitor's address (`SIGNUP_IP_LIMIT`, `FORGOT_IP_LIMIT`). Failed sign-ups don't count.
+4. One mailbox gets at most five password and verification emails an hour, the one at sign-up included, whoever asks and however the address is spelled (capitals, `+tag`). The public answers don't show that the limit was reached.
+5. `edge`: 10 sign-ups and 10 requests for a password or verification email an hour for each visitor's address (`SIGNUP_IP_LIMIT`, `FORGOT_IP_LIMIT`). A refused sign-up doesn't count; one where the visitor hangs up does. Both can be changed in the compose settings.
 6. The frontend passes the visitor's address on for sign-up, login (customers and admin), reset, verification and resend. So the login limit of 200 in 15 minutes now counts for each visitor.
 
 ## Choices
@@ -23,3 +23,4 @@ No migration, no new dependency.
 
 ## Log
 - 2026-12-25 main session: planned and built; tests in `signupAbuse.test.ts` and `tests/rate-limits.test.ts`
+- 2026-12-25 security review: FAIL (an extra slash or hanging up early avoided the limits). Main session: all seven findings fixed. The sign-up limit went from 5 to 10 an hour, so that an office behind one address is not blocked so soon
