@@ -297,3 +297,4 @@ It changes `shared/src/secrets/**`, `schema.prisma` and probably `shared/src/ind
 ## Log
 - 2026-12-25 product-owner: spec
 - 2026-12-25 architect: technical plan
+- 2026-12-25 backend-dev: shared session check wired into the eight tenant services and /api/me; analytics test script; no tests (qa) (2adcf94)
