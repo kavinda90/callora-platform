@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@callora/shared", () => ({
   prisma: h.db,
-  isOrgClosed: async () => false,
+  isOrgBlocked: async () => false,
   meterAndCharge: vi.fn(async () => undefined),
   QuotaExceededError: class QuotaExceededError extends Error {},
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -87,7 +87,7 @@ describe("coldSendDispatch (sequence step)", () => {
     arrange({ senderReplyTo });
     h.db.coldRecipient.findUnique.mockResolvedValue({
       id: "rcpt-1",
-      status: "ACTIVE",
+      status: "ACTIVE", currentStep: 0,
       email: "jane@prospect.test",
       assignedSenderId: null,
       vars: {},

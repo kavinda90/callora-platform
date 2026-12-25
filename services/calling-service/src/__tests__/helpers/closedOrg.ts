@@ -150,8 +150,12 @@ export function resetWorld() {
 
 export const mark = (id = ORG) => void (db.row("organization", id).gdprDeletedAt = MARKED_AT);
 
-export const failOrgLookup = () =>
-  void db.failures.set("organization.findUnique", new Error("Invalid `prisma.organization.findUnique()` invocation"));
+/** Both ways the organisation is read: `isOrgClosed` uses findUnique, `isOrgBlocked` findMany. */
+export const failOrgLookup = () => {
+  for (const op of ["findUnique", "findMany"]) {
+    db.failures.set(`organization.${op}`, new Error(`Invalid \`prisma.organization.${op}()\` invocation`));
+  }
+};
 
 export const logText = () => inspect(logs, { depth: 8, breakLength: Infinity });
 

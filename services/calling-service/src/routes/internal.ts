@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { isOrgBlocked, prisma } from "@callora/shared";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
@@ -271,6 +271,7 @@ router.post("/call", async (req: Request, res: Response) => {
         current: err.current,
         limit: err.limit,
         units: err.units,
+        ...(err.blocked && { blocked: true }),
       });
     }
     if (err?.name === "TrialCallCapExceededError") {
@@ -375,11 +376,13 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       },
     });
     if (!org) return res.status(404).json({ error: "organization_not_found" });
-    // Before the stub campaign and lead below are created (CAL-070).
-    if (org.gdprDeletedAt) {
-      return res
-        .status(429)
-        .json({ error: "quota_exceeded", message: "Organization is closed" });
+    // Before the stub campaign and lead below are created (CAL-070, CAL-124).
+    if (org.gdprDeletedAt || (await isOrgBlocked(organizationId))) {
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: org.gdprDeletedAt ? "Organization is closed" : "Organization is blocked",
+        blocked: true,
+      });
     }
 
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
@@ -467,9 +470,13 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
 
     return res.json({ callLogId: callLog.id, vapiCallId });
   } catch (err: unknown) {
-    const e = err as { name?: string; message?: string };
+    const e = err as { name?: string; message?: string; blocked?: boolean };
     if (e?.name === "QuotaExceededError") {
-      return res.status(429).json({ error: "quota_exceeded", message: e.message });
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: e.message,
+        ...(e.blocked && { blocked: true }),
+      });
     }
     if (e?.name === "ConsentRequiredError") {
       return res.status(451).json({ error: "consent_required", message: e.message });

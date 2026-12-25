@@ -21,7 +21,7 @@ vi.mock("@callora/shared", async () => {
   const helper = await vi.importActual<Helper>("../../../../tests/_helpers/tenantDb");
   const db = helper.createTenantDb();
   h.db = db;
-  return { prisma: db.prisma, logger: { warn: () => {}, error: () => {} }, isOrgClosed: async () => false };
+  return { prisma: db.prisma, logger: { warn: () => {}, error: () => {} }, isOrgClosed: async () => false, isOrgBlocked: async () => false };
 });
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: { user?: unknown }, _res: unknown, next: () => void) => {

@@ -56,6 +56,8 @@ vi.mock("@callora/shared", async () => {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
     isOrgClosed: quota.isOrgClosed,
+    isOrgBlocked: quota.isOrgBlocked,
+    findBlockedOrgs: quota.findBlockedOrgs,
     meterAndCharge: quota.meterAndCharge,
     QuotaExceededError: quota.QuotaExceededError,
     logger: h.log,
@@ -257,7 +259,7 @@ function seedSenderPool() {
 function seedColdSend() {
   seedSenderPool();
   db.seed("coldSequence", { id: "seq", organizationId: "a", status: "RUNNING", deletedAt: null, personaFromName: "Ann", ...WINDOW });
-  db.seed("coldRecipient", { id: "rcpt", sequenceId: "seq", organizationId: "a", email: PROSPECT, status: "ACTIVE", vars: { businessName: "Target" } });
+  db.seed("coldRecipient", { id: "rcpt", sequenceId: "seq", organizationId: "a", email: PROSPECT, status: "ACTIVE", currentStep: 0, vars: { businessName: "Target" } });
   db.seed("coldSequenceStep", { id: "step", sequenceId: "seq", order: 0, waitDays: 0, subjectTemplate: "Quick question", bodyTemplate: "<p>Hello there, a short note about your business.</p>", textBodyTemplate: null, useAiOpener: true });
 }
 
