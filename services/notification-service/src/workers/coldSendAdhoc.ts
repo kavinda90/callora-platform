@@ -38,6 +38,7 @@ import {
   assertColdEmailSpendCap,
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
+import { formatFrom } from "../lib/senderAddress.js";
 
 const SHADOW_NAME = "__outreach_shadow__";
 
@@ -260,7 +261,7 @@ export async function dispatchAdhocColdSend(
   let providerMessageId: string | null = null;
   let errorMessage: string | null = null;
   try {
-    const fromHeader = `${fromName} <${allocated.sender.fromEmail}>`;
+    const fromHeader = formatFrom(fromName, allocated.sender.fromEmail);
     const replyTo = buildReplyTo({
       sendId: send.id,
       configured: outreachSeq?.personaReplyTo ?? allocated.sender.replyToEmail ?? null,

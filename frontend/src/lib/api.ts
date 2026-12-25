@@ -69,6 +69,16 @@ function rawRequest(
   });
 }
 
+/** `explanation` is the API's text for the customer; `message` is its error code. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly explanation?: string
+  ) {
+    super(message);
+  }
+}
+
 export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   const session = await getServerSession(authOptions);
   const token = session?.user?.accessToken;
@@ -95,7 +105,10 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   if (token && isDeadSession(res.status, data)) await endDeadSession();
 
   if (!res.ok) {
-    throw new Error(data?.error || `API Error: ${res.status} ${res.statusText}`);
+    throw new ApiError(
+      data?.error || `API Error: ${res.status} ${res.statusText}`,
+      typeof data?.message === "string" ? data.message : undefined
+    );
   }
   return data;
 }

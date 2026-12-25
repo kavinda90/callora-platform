@@ -42,6 +42,7 @@ import {
   assertColdEmailSpendCap,
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
+import { formatFrom } from "../lib/senderAddress.js";
 
 interface ColdSendJob {
   recipientId: string;
@@ -306,7 +307,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   let errorMessage: string | null = null;
 
   try {
-    const fromHeader = `${seq.personaFromName} <${allocated.sender.fromEmail}>`;
+    const fromHeader = formatFrom(seq.personaFromName, allocated.sender.fromEmail);
     const replyTo = buildReplyTo({
       sendId: send.id,
       configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,

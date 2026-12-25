@@ -358,6 +358,7 @@ describe("outreach email step", () => {
 // Queued marketing batch
 // ---------------------------------------------------------------------------
 function seedCampaign() {
+  db.seed("coldEmailDomain", { id: "dom-a", organizationId: "a", domain: "a.test", status: "ACTIVE" });
   db.seed("emailCampaign", { id: "ec", organizationId: "a", status: "SENDING", fromName: "Ann", fromEmail: "ann@a.test", subject: "News", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: 10 });
 }
 const runBatch = () =>

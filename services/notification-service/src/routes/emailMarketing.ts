@@ -22,6 +22,7 @@ import { validateAutomationSequence, type AutomationStep } from "./emailMarketin
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail } from "../lib/email.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
+import { ownsSenderAddress } from "../lib/senderAddress.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -71,6 +72,15 @@ const campaignCreateSchema = z.object({
 
 const campaignUpdateSchema = campaignCreateSchema.partial();
 
+const SENDER_NOT_YOURS = {
+  error: "from_domain_not_registered",
+  message: "Add and verify this email address's domain under Cold email, Domains first.",
+};
+const SENDER_NOT_VERIFIED = {
+  error: "from_domain_not_verified",
+  message: "The domain of this campaign's from address isn't verified yet, or its sending is paused.",
+};
+
 router.post(
   "/campaigns",
   validateBody(campaignCreateSchema),
@@ -79,6 +89,9 @@ router.post(
     const body = req.body as z.infer<typeof campaignCreateSchema>;
 
     try {
+      if (!(await ownsSenderAddress(organizationId, body.fromEmail, { verified: false }))) {
+        return res.status(400).json(SENDER_NOT_YOURS);
+      }
       if (body.listIds.length) {
         const lists = await prisma.emailRecipientList.findMany({
           where: { id: { in: body.listIds }, organizationId },
@@ -170,6 +183,12 @@ router.patch(
           .status(409)
           .json({ error: "campaign_locked", message: `Cannot edit a ${existing.status} campaign` });
       }
+      if (
+        body.fromEmail !== undefined &&
+        !(await ownsSenderAddress(organizationId, body.fromEmail, { verified: false }))
+      ) {
+        return res.status(400).json(SENDER_NOT_YOURS);
+      }
       const { listIds, ...rest } = body;
       if (listIds?.length) {
         const own = await prisma.emailRecipientList.count({
@@ -251,6 +270,9 @@ router.post("/campaigns/:id/send", emailSendLimiter, async (req: Request, res: R
     if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED" || campaign.status === "PAUSED")) {
       return res.status(409).json({ error: "invalid_status", status: campaign.status });
     }
+    if (!(await ownsSenderAddress(organizationId, campaign.fromEmail, { verified: true }))) {
+      return res.status(400).json(SENDER_NOT_VERIFIED);
+    }
     if (!campaign.recipientLists.length) {
       return res.status(400).json({ error: "no_lists" });
     }
@@ -293,6 +315,9 @@ router.post(
       if (!campaign) return res.status(404).json({ error: "not_found" });
       if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED")) {
         return res.status(409).json({ error: "invalid_status", status: campaign.status });
+      }
+      if (!(await ownsSenderAddress(organizationId, campaign.fromEmail, { verified: true }))) {
+        return res.status(400).json(SENDER_NOT_VERIFIED);
       }
       const updated = await prisma.emailCampaign.update({
         where: { id: campaign.id },

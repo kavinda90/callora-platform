@@ -86,7 +86,8 @@ beforeEach(() => {
     db.seed("emailTemplate", { id: `template-${o}`, organizationId: org });
     db.seed("emailAutomation", { id: `automation-${o}`, organizationId: org, sequence: [], deletedAt: null });
   }
-  db.seed("emailCampaign", { id: "campaign-a", organizationId: "org-a", status: "DRAFT" });
+  db.seed("emailCampaign", { id: "campaign-a", organizationId: "org-a", status: "DRAFT", fromName: "A", fromEmail: "news@verified-a.test" });
+  db.seed("coldEmailDomain", { id: "verified-a", organizationId: "org-a", domain: "verified-a.test", status: "ACTIVE" });
   db.seed("emailCampaignList", { campaignId: "campaign-a", listId: "list-a" });
 });
 

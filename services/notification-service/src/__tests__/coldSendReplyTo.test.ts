@@ -69,7 +69,12 @@ function arrange(opts: { personaReplyTo?: string | null; senderReplyTo?: string 
   h.db.coldSend.create.mockResolvedValue({ id: SEND_ID });
 }
 
+let personaName: string;
+const NAME_WITH_ADDRESS = "B Ltd <billing@b.test>"; // CAL-119
+const sentFrom = () => h.sendResendEmail.mock.calls[0][0].from;
+
 beforeEach(() => {
+  personaName = "Sam";
   vi.clearAllMocks();
   vi.stubEnv("COLD_EMAIL_TRACK_SECRET", KEY);
   vi.stubEnv("NEXTAUTH_SECRET", "nextauth-test-secret-0123456789");
@@ -90,7 +95,7 @@ describe("coldSendDispatch (sequence step)", () => {
         id: "seq-1",
         deletedAt: null,
         status: "RUNNING",
-        personaFromName: "Sam",
+        personaFromName: personaName,
         personaReplyTo,
         personaSignatureHtml: null,
       },
@@ -157,13 +162,20 @@ describe("coldSendDispatch (sequence step)", () => {
     await run();
     expect(sentReplyTo()).toBeUndefined();
   });
+
+  it("a persona name that holds another address can't become the sender", async () => {
+    personaName = NAME_WITH_ADDRESS;
+    arrangeSequence(null);
+    await run();
+    expect(sentFrom()).toBe("B Ltd billing b.test <sales@acme.test>");
+  });
 });
 
 describe("dispatchAdhocColdSend (outreach)", () => {
   function arrangeAdhoc(personaReplyTo: string | null, senderReplyTo: string | null = null) {
     arrange({ senderReplyTo });
     h.db.outreachSequence.findUnique.mockResolvedValue({
-      personaFromName: "Sam",
+      personaFromName: personaName,
       personaReplyTo,
       personaSignatureHtml: null,
     });
@@ -218,5 +230,12 @@ describe("dispatchAdhocColdSend (outreach)", () => {
     arrangeAdhoc("persona@acme.test");
     await run();
     expect(sentReplyTo()).toBe("persona@acme.test");
+  });
+
+  it("a persona name that holds another address can't become the sender", async () => {
+    personaName = NAME_WITH_ADDRESS;
+    arrangeAdhoc(null);
+    await run();
+    expect(sentFrom()).toBe("B Ltd billing b.test <sales@acme.test>");
   });
 });
