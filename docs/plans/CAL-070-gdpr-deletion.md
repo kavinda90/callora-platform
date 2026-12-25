@@ -352,3 +352,8 @@ None of L1 to L8 is settled here. L1, L2, L5 and L6 use the default only where i
 - 2026-12-25 architect: technical plan added
 - 2026-12-25 main session: approved by Kavinda (D-011); shared/ part done (9f9e0ee)
 - 2026-12-25 backend-dev: calling-service done (5c3a79e)
+- 2026-12-25 backend-dev: billing-service done (dc53a6b)
+- 2026-12-25 backend-dev: notification-service done (8339185)
+- 2026-12-25 backend-dev: campaign-service done (0b2ea87)
+- 2026-12-25 backend-dev: lead-service done (3d00f5b)
+- 2026-12-25 backend-dev: crm-service done (d11397d)
