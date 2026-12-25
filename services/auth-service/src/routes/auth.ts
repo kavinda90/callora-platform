@@ -15,6 +15,7 @@ import {
   requireAuthAllowUnverified,
   AuthRequest,
 } from "../middleware/requireAuth.js";
+import { takeEmailBudget } from "../lib/emailBudget.js";
 
 const router = express.Router();
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
@@ -67,18 +68,29 @@ function rejectWeakPassword(res: Response, pw: string): boolean {
   return true;
 }
 
+/** Text that later appears in our emails: short, on one line, without a link. */
+const displayName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((s) => !/[\u0000-\u001f\u007f\u2028\u2029]|:\/\/|www\./i.test(s));
+
 const registerSchema = z.object({
-  email: z.string().email(),
+  email: z.string().email().max(254),
   password: z.string(),
-  name: z.string().min(1),
-  orgName: z.string().min(1),
+  name: displayName,
+  orgName: displayName,
 });
 
 // REGISTER
 router.post("/register", async (req: Request, res: Response) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Missing or invalid fields" });
+    return res.status(400).json({
+      error: "Missing or invalid fields",
+      message: "Enter a valid email address, and names of up to 80 characters without links.",
+    });
   }
   const { email, password, name, orgName } = parsed.data;
   if (rejectWeakPassword(res, password)) return;
@@ -98,7 +110,7 @@ router.post("/register", async (req: Request, res: Response) => {
     const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const verify = newVerifyToken();
 
-    const result = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    const user = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       const org = await tx.organization.create({
         data: { name: orgName, status: "TRIAL" },
       });
@@ -115,7 +127,7 @@ router.post("/register", async (req: Request, res: Response) => {
           verifyTokenExp: verify.exp,
         },
       });
-      const subscription = await tx.subscription.create({
+      await tx.subscription.create({
         data: {
           organizationId: org.id,
           planId: freePlan.id,
@@ -123,28 +135,14 @@ router.post("/register", async (req: Request, res: Response) => {
           trialEndsAt,
         },
       });
-      return { user, org, subscription };
+      return user;
     });
 
-    fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        template: "verifyEmail",
-        to: email,
-        data: { name, verifyUrl: buildVerifyUrl(verify.raw) },
-      }),
-    }).catch((err) =>
-      console.error("[auth-service] verify email send failed", err)
-    );
+    // Nobody has proved that this address is theirs, so the email holds none of the
+    // text typed at sign-up. The welcome email follows once it is verified (CAL-145).
+    void sendNotificationEmail("verifyEmail", email, { verifyUrl: buildVerifyUrl(verify.raw) });
 
-    await sendNotificationEmail("welcome", result.user.email, {
-      name: result.user.name ?? "",
-      orgName: result.org.name,
-      trialEndDate: result.subscription.trialEndsAt,
-    });
-
-    res.status(201).json({ success: true, userId: result.user.id });
+    res.status(201).json({ success: true, userId: user.id });
   } catch (error: any) {
     if (error instanceof SeatLimitExceededError || error?.name === "SeatLimitExceededError") {
       return res.status(402).json({
@@ -199,6 +197,26 @@ router.post("/login", async (req: Request, res: Response) => {
   }
 });
 
+/** Never fails: the address is verified by now, whatever happens here. */
+async function sendWelcomeEmail(user: { email: string; name: string | null; organizationId: string }): Promise<void> {
+  try {
+    const [org, subscription] = await Promise.all([
+      prisma.organization.findUnique({ where: { id: user.organizationId }, select: { name: true } }),
+      prisma.subscription.findUnique({
+        where: { organizationId: user.organizationId },
+        select: { trialEndsAt: true },
+      }),
+    ]);
+    await sendNotificationEmail("welcome", user.email, {
+      name: user.name ?? "",
+      orgName: org?.name ?? "",
+      trialEndDate: subscription?.trialEndsAt ?? null,
+    });
+  } catch (err) {
+    console.error("[auth-service] welcome email not sent:", { name: (err as Error)?.name });
+  }
+}
+
 // VERIFY EMAIL — POST (preferred) and GET (legacy)
 async function handleVerify(rawToken: string, res: Response) {
   if (!rawToken) return res.status(400).json({ error: "missing token" });
@@ -217,10 +235,12 @@ async function handleVerify(rawToken: string, res: Response) {
   if (!user.verifyTokenExp || user.verifyTokenExp < new Date()) {
     return res.status(400).json({ error: "Verification link expired" });
   }
-  await prisma.user.update({
-    where: { id: user.id },
+  const { count } = await prisma.user.updateMany({
+    where: { id: user.id, emailVerified: false },
     data: { emailVerified: true, verifyToken: null, verifyTokenExp: null },
   });
+  // Only the request that verified the address sends it, so a double click sends one.
+  if (count === 1) void sendWelcomeEmail(user);
   res.json({ success: true, redirect: "/onboarding" });
 }
 
@@ -239,14 +259,13 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
   try {
     if (email) {
       const user = await prisma.user.findUnique({ where: { email } });
-      if (user && !user.emailVerified) {
+      if (user && !user.emailVerified && takeEmailBudget(user.id)) {
         const v = newVerifyToken();
         await prisma.user.update({
           where: { id: user.id },
           data: { verifyToken: v.hashed, verifyTokenExp: v.exp },
         });
         await sendNotificationEmail("verifyEmail", user.email, {
-          name: user.name ?? "",
           verifyUrl: buildVerifyUrl(v.raw),
         });
       }
@@ -270,6 +289,12 @@ router.post(
       if (user.emailVerified) {
         return res.json({ ok: true, alreadyVerified: true });
       }
+      if (!takeEmailBudget(user.id)) {
+        return res.status(429).json({
+          error: "RATE_LIMITED",
+          message: "We've sent you several emails already. Check your spam folder, or try again in an hour.",
+        });
+      }
 
       const v = newVerifyToken();
       await prisma.user.update({
@@ -278,7 +303,6 @@ router.post(
       });
 
       await sendNotificationEmail("verifyEmail", user.email, {
-        name: user.name ?? "",
         verifyUrl: buildVerifyUrl(v.raw),
       });
 
@@ -302,7 +326,8 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
 
   try {
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
+    // The same answer as for an unknown address.
+    if (!user || !takeEmailBudget(user.id)) {
       return res.json({ success: true });
     }
 
@@ -315,7 +340,8 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
 
     const resetUrl = `${APP_URL}/reset-password?token=${token}`;
     await sendNotificationEmail("passwordReset", user.email, {
-      name: user.name ?? "",
+      // Until the address is verified, the name may be a stranger's text (CAL-145).
+      name: user.emailVerified ? (user.name ?? "") : "",
       resetUrl,
     });
 

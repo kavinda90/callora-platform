@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vites
 import express, { type Express } from "express";
 import jwt from "jsonwebtoken";
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { generateKeyPairSync } from "node:crypto";
 import { request, serve, type Answer } from "./_helpers/crash-guard";
@@ -337,6 +338,47 @@ describe("edge: one limiter for each request", () => {
     expect(res.headers["retry-after"]).toBe("60");
     expect(calls).toEqual([]);
   });
+});
+
+// ---- edge: requests that send an email (CAL-145) -------------------------
+
+describe("edge: requests that make us email someone", () => {
+  const send = useApp(EDGE);
+  const post = (ip: string, path: string) => send(ip, path, { method: "POST" });
+
+  it("allows ten an hour from one address, for password reset and verification together", async () => {
+    const ip = newIp();
+    const paths = ["/api/auth/forgot-password", "/api/auth/resend-verification", "/API/auth/Forgot-Password/"];
+    for (let i = 0; i < 10; i++) expect((await post(ip, paths[i % 3])).status).toBe(200);
+    for (const path of paths) {
+      const res = await post(ip, path);
+      expect(res.status, path).toBe(429);
+      expect(policy(res)).toBe("10;w=3600");
+      expect(JSON.parse(res.body).message).toMatch(/Try again in an hour/);
+    }
+    expect((await post(newIp(), paths[0])).status).toBe(200);
+    // Signing in still works from there.
+    expect((await post(ip, "/api/auth/login")).status).not.toBe(429);
+  });
+
+  it("does not count a sign-up that failed", async () => {
+    const ip = newIp();
+    for (let i = 0; i < 8; i++) {
+      const res = await post(ip, "/api/auth/register");
+      expect(res.status).toBe(400);
+      expect(policy(res)).toBe("5;w=3600");
+      expect(remaining(res)).toBe(4);
+    }
+  });
+});
+
+it.each([
+  ["frontend/src/app/actions/auth.ts", 5],
+  ["frontend/src/lib/auth.ts", 2],
+  ["frontend/src/app/admin/login/page.tsx", 1],
+])("%s passes the visitor's address on, without which the limits skip it", (file, count) => {
+  const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  expect(source.match(/await clientIpHeader\(\)/g)).toHaveLength(count);
 });
 
 // ---- edge: who skips the login limiter (criterion 9) ---------------------
