@@ -80,6 +80,8 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
     console.warn(`[callCompletedWorker] Lead ${leadId} not found`);
     return { skipped: true };
   }
+  // Organisation being deleted: no qualification, email or write (CAL-070).
+  if (lead.organization?.gdprDeletedAt) return { skipped: true };
 
   const isCompleted = callLog.status === "COMPLETED";
 

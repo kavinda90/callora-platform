@@ -120,7 +120,8 @@ async function emailDigest(digestId: string): Promise<void> {
 export async function coachingDigestWorker(_job: Job): Promise<{ generated: number; emailed: number }> {
   const weekStart = lastWeekMondayUtc();
   const orgs = await prisma.organization.findMany({
-    where: { status: { in: ["TRIAL", "ACTIVE"] } },
+    // Organisations being deleted get no Gemini analysis or email (CAL-070).
+    where: { status: { in: ["TRIAL", "ACTIVE"] }, gdprDeletedAt: null },
     select: { id: true },
   });
   let generated = 0;

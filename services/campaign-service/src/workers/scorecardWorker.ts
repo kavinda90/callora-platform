@@ -16,6 +16,8 @@ export async function scorecardWorker(_job: Job): Promise<{ scored: number; flag
     where: {
       createdAt: { gte: since },
       transcript: { not: null },
+      // No Gemini for an organisation being deleted (CAL-070).
+      lead: { organization: { gdprDeletedAt: null } },
     },
     select: { id: true, lead: { select: { organizationId: true } } },
     take: 500,
