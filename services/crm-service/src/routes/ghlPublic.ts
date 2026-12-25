@@ -11,7 +11,7 @@
 
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
-import { prisma, getSecret, logger } from "@callora/shared";
+import { prisma, getSecret, logger, isOrgClosed } from "@callora/shared";
 import { exchangeCodeForTokens } from "../services/ghlClient.js";
 import {
   ingestGhlContact,
@@ -45,6 +45,10 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
   if (!decoded) return res.status(400).send("Invalid or expired state");
 
   try {
+    // Save no connection for an organisation that is being deleted (CAL-070).
+    if (await isOrgClosed(decoded.organizationId)) {
+      return res.status(400).send("This account can no longer be connected.");
+    }
     const tokens = await exchangeCodeForTokens(code);
     if (!tokens.locationId) {
       return res.status(400).send("GHL did not return a locationId — is the app installed at the location level?");
