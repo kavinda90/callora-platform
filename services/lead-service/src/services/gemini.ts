@@ -2,6 +2,7 @@ import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai"
 import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
+import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
 
 export interface QualificationResult {
   sentiment: "POSITIVE" | "NEGATIVE" | "NEUTRAL";
@@ -86,7 +87,7 @@ export class GeminiService {
     } catch (error) {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
-      logger.error({ err: err.message }, "[lead-service] Gemini search-query error");
+      logger.error({ err: describeVendorError(error) }, "[lead-service] Gemini search-query error");
       return [userPrompt];
     }
   }
@@ -143,7 +144,7 @@ export class GeminiService {
     } catch (error) {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
-      logger.error({ err: err.message }, "[lead-service] Gemini filtering error");
+      logger.error({ err: describeVendorError(error) }, "[lead-service] Gemini filtering error");
       return leads.map((l) => l.id);
     }
   }
@@ -194,7 +195,7 @@ export class GeminiService {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
       // Per project rules, qualification must fail loud — don't fabricate.
-      throw new Error(`AI service unavailable: ${err.message}`);
+      throw vendorFailure("AI service unavailable", error);
     }
   }
 }

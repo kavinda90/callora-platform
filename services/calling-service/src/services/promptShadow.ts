@@ -12,6 +12,7 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
 
@@ -103,7 +104,7 @@ Rules:
     if (!parsed?.estOutcome) return null;
     return parsed;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[promptShadow] eval failed");
+    logger.warn({ err: describeVendorError(err) }, "[promptShadow] eval failed");
     return null;
   }
 }
