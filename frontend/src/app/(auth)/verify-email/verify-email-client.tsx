@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { resendVerificationEmail, verifyEmail } from "@/app/actions/auth";
 import {
   AuthShell,
+  AuthField,
   AuthSpinner,
   AuthSubmit,
   AuthError,
@@ -13,7 +14,7 @@ import {
 } from "@/components/AuthShell";
 import { Button } from "@/components/ui/button";
 
-type Status = "loading" | "success" | "error";
+type Status = "form" | "sending" | "success" | "error";
 
 export default function VerifyEmailClient({
   isLoggedIn,
@@ -24,21 +25,25 @@ export default function VerifyEmailClient({
   const router = useRouter();
   const token = searchParams.get("token") ?? "";
 
-  const [status, setStatus] = useState<Status>("loading");
+  const [status, setStatus] = useState<Status>(token ? "form" : "error");
+  const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [resendState, setResendState] = useState<
     "idle" | "sending" | "sent" | "error"
   >("idle");
   const [resendMsg, setResendMsg] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-    async function run() {
-      const result = await verifyEmail(token);
-      if (cancelled) return;
+  // A button and the password, not the link alone: a mail scanner opens links, and
+  // a stranger may have signed up with this address (CAL-161).
+  async function handleVerify(e: React.FormEvent) {
+    e.preventDefault();
+    setStatus("sending");
+    setErrorMsg("");
+    try {
+      const result = await verifyEmail(token, password);
       if ("error" in result && result.error) {
         setErrorMsg(result.error);
-        setStatus("error");
+        setStatus("linkInvalid" in result && result.linkInvalid ? "error" : "form");
         return;
       }
       setStatus("success");
@@ -47,12 +52,11 @@ export default function VerifyEmailClient({
       setTimeout(() => {
         router.push(target);
       }, 1500);
+    } catch {
+      setErrorMsg("Something went wrong. Please try again.");
+      setStatus("form");
     }
-    run();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, router]);
+  }
 
   async function handleResend() {
     setResendState("sending");
@@ -73,20 +77,20 @@ export default function VerifyEmailClient({
   }
 
   const eyebrow =
-    status === "loading"
-      ? "Verifying"
+    status === "form" || status === "sending"
+      ? "Verify email"
       : status === "success"
         ? "Verified"
         : "Verification";
   const title =
-    status === "loading"
-      ? "Hold on a second…"
+    status === "form" || status === "sending"
+      ? "Confirm it's you."
       : status === "success"
         ? "Email verified."
         : "Verification failed.";
   const subtitle =
-    status === "loading"
-      ? "We're confirming your email address."
+    status === "form" || status === "sending"
+      ? "Enter the password you chose at sign-up to verify this email address."
       : status === "success"
         ? "Setting up your account."
         : "We couldn't verify your email with that link.";
@@ -98,11 +102,30 @@ export default function VerifyEmailClient({
       subtitle={subtitle}
       legalFooter={false}
     >
-      {status === "loading" && (
-        <div className="flex items-center justify-center py-4 text-ink-600">
-          <AuthSpinner />
-          <span className="ml-3 text-[13px]">Verifying your email…</span>
-        </div>
+      {(status === "form" || status === "sending") && (
+        <form onSubmit={handleVerify} className="space-y-4">
+          <AuthField
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={setPassword}
+          />
+          {errorMsg && <AuthError>{errorMsg}</AuthError>}
+          <AuthSubmit
+            loading={status === "sending"}
+            loadingLabel="Verifying…"
+            label="Verify email"
+          />
+          <p className="text-[13px] text-ink-600">
+            Forgot it, or didn&apos;t sign up yourself?{" "}
+            <Link href="/forgot-password" className="font-medium underline">
+              Set a new password
+            </Link>{" "}
+            and then open this link again.
+          </p>
+        </form>
       )}
 
       {status === "success" && (
