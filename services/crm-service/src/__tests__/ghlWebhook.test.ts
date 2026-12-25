@@ -21,11 +21,12 @@ const m = vi.hoisted(() => ({
   ingestOpp: vi.fn(async () => undefined),
   inbound: vi.fn(async () => undefined),
   secret: { value: "ghl-shared-test-secret" as string },
+  closed: vi.fn(async (_organizationId: string) => false),
 }));
 
 vi.mock("@callora/shared", () => ({
   prisma: { ghlConnection: { findFirst: m.findFirst } },
-  isOrgClosed: async () => false,
+  isOrgClosed: m.closed,
   getSecret: vi.fn(async (name: string) => (name === "GHL_WEBHOOK_SECRET" ? m.secret.value : "")),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -122,6 +123,16 @@ describe("POST /api/ghl-webhook — tenant routing (with a valid signature)", ()
     expect(m.ingestContact).toHaveBeenCalledWith(
       expect.objectContaining({ organizationId: "org-1", ghlContactId: "ghl-contact-1" })
     );
+  });
+
+  it("stores nothing for an organisation that is being deleted (CAL-070)", async () => {
+    m.closed.mockResolvedValueOnce(true);
+    const body = contactEvent("loc-1");
+    const res = await deliver(body, { "x-ghl-signature": hmacHex(body) });
+
+    expect(res.status).toBeLessThan(300);
+    expect(m.closed).toHaveBeenCalledWith("org-1");
+    expect(m.ingestContact).not.toHaveBeenCalled();
   });
 
   it("ignores locations with no ACTIVE connection (no cross-tenant writes)", async () => {

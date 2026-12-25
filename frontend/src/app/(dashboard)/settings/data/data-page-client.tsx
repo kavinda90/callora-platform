@@ -54,6 +54,7 @@ const NOT_YET_ERASED = [
   "Marketing, cold email and outreach campaigns, templates, recipient lists and replies",
   "Lead scores and enrichment, contact tags and call analysis",
   "Calendar bookings, availability, pricing and escalation settings, and webhook addresses and deliveries",
+  "Your email sending domains, sender names and addresses, and the record of your phone number",
   "Call recordings and copies held by our calling provider",
   "Backup copies",
 ];
@@ -141,7 +142,8 @@ export default function DataPageClient({
           A JSON copy of your users, campaigns, leads, contacts, deals, tasks,
           notes, calls, email log, blacklist and billing history. It does not
           include everything we hold, and call transcripts are cut off after
-          5,000 characters. Export before you delete.
+          5,000 characters. It holds at most 100,000 of each kind of record; if
+          you have more, email hello@callora.ai first. Export before you delete.
         </p>
         <p className="mt-2 text-sm text-ink-700">
           Your browser downloads the file, which can take a few minutes. Check

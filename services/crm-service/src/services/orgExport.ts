@@ -7,8 +7,9 @@
  */
 import { prisma } from "@callora/shared";
 
-/** Call rows carry whole transcripts, so pages are small. */
 export const EXPORT_PAGE_SIZE = 250;
+/** Call rows carry whole transcripts. */
+export const EXPORT_CALL_PAGE_SIZE = 50;
 /** Per entity. If hit, the entity records `_truncated: true`. */
 export const EXPORT_ENTITY_CAP = 100_000;
 const TRANSCRIPT_CAP = 5_000;
@@ -52,6 +53,7 @@ const ENTITIES: Record<string, ReadPage> = {
     const calls: (Row & { transcript: string | null })[] = await prisma.callLog.findMany({
       where: { lead: { organizationId }, id: { gt: afterId } },
       ...page,
+      take: EXPORT_CALL_PAGE_SIZE,
       ...includeDeleted,
     });
     return calls.map((call) => ({
@@ -70,6 +72,21 @@ const ENTITIES: Record<string, ReadPage> = {
 
 export const EXPORTED_ENTITIES = Object.keys(ENTITIES);
 
+// Each running export holds a page of rows in memory.
+const MAX_RUNNING = 3;
+const running = new Set<string>();
+
+/** False if this organisation, or this process, already has enough exports running. */
+export function startExport(organizationId: string): boolean {
+  if (running.has(organizationId) || running.size >= MAX_RUNNING) return false;
+  running.add(organizationId);
+  return true;
+}
+
+export function endExport(organizationId: string): void {
+  running.delete(organizationId);
+}
+
 /** One JSON object: the fields of `head`, then every entity. */
 export async function* exportJson(
   organizationId: string,
@@ -80,6 +97,7 @@ export async function* exportJson(
 
   for (const [name, readPage] of Object.entries(ENTITIES)) {
     yield `,${JSON.stringify(name)}:{"_entity":${JSON.stringify(name)},"items":[`;
+    const pageSize = name === "callLogs" ? EXPORT_CALL_PAGE_SIZE : EXPORT_PAGE_SIZE;
     let count = 0;
     let truncated = false;
     let afterId = "";
@@ -91,7 +109,7 @@ export async function* exportJson(
         yield (count > 0 ? "," : "") + kept.map((row) => JSON.stringify(row)).join(",");
         count += kept.length;
       }
-      if (truncated || rows.length < EXPORT_PAGE_SIZE) break;
+      if (truncated || rows.length < pageSize) break;
       afterId = rows[rows.length - 1].id;
     }
     yield `],"_count":${count},"_truncated":${truncated}}`;
