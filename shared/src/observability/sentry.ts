@@ -69,6 +69,16 @@ export function captureError(err: unknown, context?: Record<string, unknown>): v
   }
 }
 
+/** Sends what is still queued, before the process exits. */
+export async function closeSentry(timeoutMs: number): Promise<void> {
+  if (!_sentry) return;
+  try {
+    await _sentry.close(timeoutMs);
+  } catch {
+    /* never throw from telemetry */
+  }
+}
+
 /**
  * Express request handler that attaches Sentry scope per request.
  * Mount BEFORE routes. No-op when Sentry isn't initialized.

@@ -34,6 +34,11 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   coachingDigest: { insights: back("coachingInsight", "digestId") },
 };
 
+const UNIQUE: Record<string, string[]> = {
+  contactAttempt: ["stepKey"],
+  usageRecord: ["organizationId", "periodStart"],
+};
+
 const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte"];
 const isPlain = (v: unknown): v is Row =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
@@ -130,6 +135,7 @@ export function createFakeDb() {
     for (const [k, v] of Object.entries(data)) {
       if (v === undefined) continue;
       if (isPlain(v) && typeof v.increment === "number") row[k] = (row[k] ?? 0) + v.increment;
+      else if (isPlain(v) && typeof v.decrement === "number") row[k] = (row[k] ?? 0) - v.decrement;
       else row[k] = v;
     }
   }
@@ -163,11 +169,14 @@ export function createFakeDb() {
       case "create":
         return shape(model, insert(model, args.data), args);
       case "createMany": {
-        // `skipDuplicates` knows the primary key only, which is what the claim on a
-        // Stripe event relies on (CAL-026).
+        // `skipDuplicates` knows the primary key, which is what the claim on a
+        // Stripe event relies on (CAL-026), and the unique keys below (CAL-081).
         let count = 0;
         for (const d of args.data) {
-          if (args.skipDuplicates && d.id !== undefined && table(model).some((r) => r.id === d.id)) continue;
+          const taken = (r: Row) =>
+            (d.id !== undefined && r.id === d.id) ||
+            (UNIQUE[model] !== undefined && UNIQUE[model].every((k) => same(r[k], d[k])));
+          if (args.skipDuplicates && table(model).some(taken)) continue;
           insert(model, d);
           count++;
         }
