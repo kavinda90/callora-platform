@@ -13,7 +13,8 @@ export function CampaignRefresher({ status, prevStatus }: { status: string; prev
     // No polling while the tab is hidden; catch up once when it is shown again.
     let interval: ReturnType<typeof setInterval> | undefined;
     const start = () => {
-      interval = setInterval(() => router.refresh(), 8000);
+      // One refresh is about seven API calls, of the 120 a user gets each minute.
+      interval = setInterval(() => router.refresh(), 15_000);
     };
     const onVisibilityChange = () => {
       clearInterval(interval);

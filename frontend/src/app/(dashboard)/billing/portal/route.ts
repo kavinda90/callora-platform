@@ -31,6 +31,9 @@ export async function POST() {
   if (await isDeadSessionResponse(res)) return seeOther(SESSION_EXPIRED_PATH);
 
   const data: { url?: string } | null = await res.json().catch(() => null);
-  if (!res.ok || !data?.url) return seeOther("/billing?portal=unavailable");
+  if (!res.ok || !data?.url) {
+    console.error("Billing portal: refused with status", res.status);
+    return seeOther("/billing?portal=unavailable");
+  }
   return NextResponse.redirect(data.url, 303);
 }
