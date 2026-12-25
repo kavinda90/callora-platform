@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "../prisma/generated/index.js"; // type only: must be erased
 
 export interface TenantTokenPayload {
   userId: string;
@@ -63,6 +64,97 @@ export function signTenantAccessToken(args: {
     secret,
     { expiresIn: args.expiresIn ?? "7d" } as jwt.SignOptions
   );
+}
+
+export type TenantSession =
+  | {
+      ok: true;
+      user: TenantTokenPayload & { email: string };
+      emailVerified: boolean;
+      orgStatus: string;
+    }
+  | { ok: false; status: 401 | 500 | 503; error: string };
+
+const TOKEN_REVOKED = { ok: false, status: 401, error: "Unauthorized: Token revoked" } as const;
+const INVALID_TOKEN = { ok: false, status: 401, error: "Unauthorized: Invalid token" } as const;
+
+/** Claims the lookup and comparison depend on. An undefined id must never reach Prisma. */
+function hasSessionClaims(claims: TenantTokenPayload): boolean {
+  const isId = (v: unknown) => typeof v === "string" && v.length > 0;
+  return (
+    isId(claims.userId) &&
+    isId(claims.organizationId) &&
+    isId(claims.role) &&
+    typeof claims.tokenVersion === "number"
+  );
+}
+
+/**
+ * Never throws. The only way a service may accept a tenant login token.
+ *
+ * The token's version, organisation and role must all match the user's row, so
+ * a password reset, role change or deletion ends old sessions at once. Org
+ * status and email verification are returned for the caller to enforce. Not
+ * cached: one read per request. (CAL-061)
+ */
+export async function checkTenantSession(
+  db: Pick<PrismaClient, "user">,
+  authorization: string | undefined
+): Promise<TenantSession> {
+  if (!authorization?.startsWith("Bearer ")) {
+    return { ok: false, status: 401, error: "Unauthorized: Missing token" };
+  }
+
+  // A missing secret must fail closed as a server fault. (CAL-019)
+  if (!process.env.NEXTAUTH_SECRET) {
+    console.error("[auth] NEXTAUTH_SECRET is not set; rejecting request (CAL-019)");
+    return { ok: false, status: 500, error: "Server misconfigured" };
+  }
+
+  let claims: TenantTokenPayload;
+  try {
+    claims = verifyTenantToken(authorization.split(" ")[1]);
+  } catch {
+    return INVALID_TOKEN;
+  }
+  if (!claims || !hasSessionClaims(claims)) return TOKEN_REVOKED;
+
+  const lookup = () =>
+    db.user.findUnique({
+      where: { id: claims.userId },
+      select: {
+        tokenVersion: true,
+        organizationId: true,
+        role: true,
+        emailVerified: true,
+        organization: { select: { status: true } },
+      },
+    });
+  let row: Awaited<ReturnType<typeof lookup>>;
+  try {
+    row = await lookup();
+  } catch (err: unknown) {
+    // Name and code only: a Prisma message can carry query values and internals.
+    const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+    console.error("[auth] session lookup failed", { name, code });
+    return { ok: false, status: 503, error: "Service temporarily unavailable" };
+  }
+
+  if (
+    !row?.organization ||
+    row.tokenVersion !== claims.tokenVersion ||
+    row.organizationId !== claims.organizationId ||
+    row.role !== claims.role
+  ) {
+    return TOKEN_REVOKED;
+  }
+
+  return {
+    ok: true,
+    user: { ...claims, email: claims.email ?? "" },
+    emailVerified: row.emailVerified,
+    orgStatus: row.organization.status,
+  };
 }
 
 // =====================================================================

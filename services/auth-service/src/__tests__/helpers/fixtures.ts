@@ -37,10 +37,18 @@ export async function seedUser(opts: SeedOptions = {}) {
   return { user, org, password };
 }
 
-/** Signs a tenant JWT the way login does (or with overrides for negative tests). */
+/**
+ * Signs a tenant JWT the way login does, or with overrides for negative tests.
+ * `claims` replaces any claim; a claim set to `undefined` is left out of the token.
+ */
 export function tokenFor(
   user: { id: string; organizationId: string; email: string; role: string },
-  opts: { secret?: string; tokenVersion?: number; expiresIn?: string | number } = {}
+  opts: {
+    secret?: string;
+    tokenVersion?: number;
+    expiresIn?: string | number;
+    claims?: Record<string, unknown>;
+  } = {}
 ): string {
   return jwt.sign(
     {
@@ -49,6 +57,7 @@ export function tokenFor(
       email: user.email,
       role: user.role,
       tokenVersion: opts.tokenVersion ?? 0,
+      ...opts.claims,
     },
     opts.secret ?? SECRET,
     { expiresIn: opts.expiresIn ?? "1h" } as jwt.SignOptions
