@@ -33,7 +33,6 @@ const FILES: Record<string, Entry> = {
   "billing-service/src/workers/dunningWorker.ts": OWN_EMAIL,
   "calling-service/src/services/calendarSync.ts": AFTER_CALL,
   "calling-service/src/services/callSignals.ts": goesOn("ends a live call, or transfers it to a person"),
-  "calling-service/src/services/callTools.ts": by("isOrgBlocked"),
   "calling-service/src/services/numberProvisioner.ts": by("isOrgBlocked"),
   "calling-service/src/services/numberReputation.ts": by("isOrgBlocked"),
   "calling-service/src/services/promptShadow.ts": by("isOrgBlocked"),
@@ -114,5 +113,21 @@ describe("evenIfBlocked", () => {
   it("is used by the route for our own email only", () => {
     const users = sources.filter((f) => /\bevenIfBlocked\b/.test(withoutComments(read(f))));
     expect(users).toEqual(["services/notification-service/src/routes/send.ts"]);
+  });
+});
+
+describe("/internal/send-email", () => {
+  it("is called only for our own email to customers, never by calling-service (CAL-131)", () => {
+    const callers = sources.filter((f) => /\/internal\/send-email\b/.test(withoutComments(read(f))));
+    expect(callers.map((f) => f.replace("services/", "")).sort()).toEqual([
+      "auth-service/src/routes/auth.ts",
+      "billing-service/src/routes/billing.ts",
+      "billing-service/src/workers/dunningWorker.ts",
+      "campaign-service/src/workers/callCompletedWorker.ts",
+      "campaign-service/src/workers/coachingDigestWorker.ts",
+      "campaign-service/src/workers/trialExpiryWorker.ts",
+      "platform-service/src/risk/anomalyWorker.ts",
+      "platform-service/src/routes/emails.ts",
+    ]);
   });
 });
