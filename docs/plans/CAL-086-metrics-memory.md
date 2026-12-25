@@ -53,3 +53,4 @@ qa covers criteria 1 to 4 and 7 to 10; the security reviewer runs criterion 5.
 - 2026-12-25 main session: spec and plan written
 - 2026-12-25 main session: implemented (9700976); full build and existing tests pass
 - 2026-12-25 main session: CAL-072 added to this branch (05891d9); full build and existing tests pass
+- 2026-12-25 qa: 159 tests for criteria 1-4 and 7-10, 18 of 18 mutations fail them; one bug pinned with it.fails: a 500 from a mounted router loses the mount path in the route label (e5c9c13)
