@@ -18,10 +18,11 @@ export default function SequenceControls({
  const router = useRouter();
  const [pending, start] = useTransition();
 
- const fire = (fn: () => Promise<unknown>) =>
+ const fire = (fn: () => Promise<{ explanation?: string }>) =>
  start(async () => {
  try {
- await fn();
+ const result = await fn();
+ if (result.explanation) alert(result.explanation);
  router.refresh();
  } catch (err) {
  unstable_rethrow(err);
@@ -34,10 +35,7 @@ export default function SequenceControls({
  {(status === "DRAFT" || status === "PAUSED") && (
  <Button
  onClick={() =>
- fire(async () => {
- if (status === "DRAFT") await launchColdSequence(sequenceId);
- else await resumeColdSequence(sequenceId);
- })
+ fire(() => (status === "DRAFT" ? launchColdSequence(sequenceId) : resumeColdSequence(sequenceId)))
  }
  disabled={pending}
  size="sm"

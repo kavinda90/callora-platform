@@ -86,8 +86,8 @@ export default async function BillingPage({
 
       {portal === "unavailable" && (
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          The customer portal couldn&apos;t be opened. It is available to admins of accounts with a
-          subscription. Please try again later or contact support.
+          The customer portal couldn&apos;t be opened. Only admins can open it, once a card or
+          payment has been set up. Please try again later or email hello@callora.ai.
         </p>
       )}
 

@@ -44,6 +44,7 @@ import {
 } from "../lib/coldEmailBilling.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
+import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
 
 interface ColdSendJob {
   recipientId: string;
@@ -85,6 +86,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   // batch and nobody else's cold email goes out.
   if (await isOrgBlocked(organizationId)) {
     await pauseColdSequence(organizationId, sequenceId);
+    return;
+  }
+
+  // Cold email off: a job queued before sends and stores nothing (CAL-126).
+  if (!coldSendingEnabled()) {
+    await pauseColdSequence(organizationId, sequenceId, COLD_EMAIL_OFF_ACTION);
     return;
   }
 

@@ -2,7 +2,8 @@ import express, { Request, Response } from "express";
 import type Stripe from "stripe";
 import { z } from "zod";
 import { prisma, isOrgClosed } from "@callora/shared";
-import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
+import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
+import { orgRateLimit } from "../lib/rateLimit.js";
 import {
   createCheckoutSession,
   createPortalSession,
@@ -14,6 +15,7 @@ import {
   clearMeterItemCacheForOrg,
   cancelSubscription,
   retrieveInvoice,
+  listUnpaidInvoices,
 } from "../services/stripe.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
 import { syncSubscription } from "../lib/subscriptionSync.js";
@@ -107,20 +109,113 @@ router.post(
 router.post(
   "/portal",
   jsonParser,
-  authenticate,
+  authenticateBilling,
   requireRole("ADMIN"),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const sub = await prisma.subscription.findUnique({ where: { organizationId } });
-    if (!sub?.stripeCustomerId)
+    // A pay-as-you-go organisation has its customer from the top-up only (CAL-101).
+    const stripeCustomerId =
+      sub?.stripeCustomerId ||
+      (
+        await prisma.tenantProvisioning.findUnique({
+          where: { organizationId },
+          select: { stripeCustomerId: true },
+        })
+      )?.stripeCustomerId;
+    if (!stripeCustomerId)
       return res.status(400).json({ error: "No Stripe customer on file" });
 
     const frontend = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     const session = await createPortalSession(
-      sub.stripeCustomerId,
+      stripeCustomerId,
       `${frontend}/billing`
     );
     res.json({ url: session.url });
+  }
+);
+
+// ===========================================================================
+// An overdue customer pays (CAL-071). Neither route may create a charge,
+// payment intent, invoice, checkout session or subscription.
+// ===========================================================================
+
+router.get(
+  "/owed",
+  authenticateBilling,
+  requireRole("ADMIN"),
+  orgRateLimit({ name: "billing-owed", points: 30, duration: 60 }),
+  async (req: Request, res: Response) => {
+    const { organizationId } = (req as AuthRequest).user!;
+    res.setHeader("Cache-Control", "no-store");
+
+    try {
+      // Customer ids come from the organisation's own rows, never from the request.
+      const [sub, provisioning] = await Promise.all([
+        prisma.subscription.findUnique({
+          where: { organizationId },
+          select: { stripeCustomerId: true },
+        }),
+        prisma.tenantProvisioning.findUnique({
+          where: { organizationId },
+          select: { stripeCustomerId: true },
+        }),
+      ]);
+      const stored = [sub?.stripeCustomerId, provisioning?.stripeCustomerId];
+      const customerIds = [...new Set(stored.filter((id): id is string => Boolean(id)))];
+      const lists = await Promise.all(customerIds.map(listUnpaidInvoices));
+
+      res.json({
+        // ISO times in UTC sort as text. Oldest first.
+        invoices: lists.flatMap((l) => l.invoices).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        hasMore: lists.some((l) => l.hasMore),
+      });
+    } catch (err) {
+      console.error("[billing] owed failed:", { organizationId, ...stripeErrorForLog(err) });
+      res.status(502).json({ error: "BILLING_PROVIDER_UNAVAILABLE" });
+    }
+  }
+);
+
+router.post(
+  "/sync",
+  authenticateBilling,
+  requireRole("ADMIN"),
+  orgRateLimit({ name: "billing-sync", points: 6, duration: 60 }),
+  async (req: Request, res: Response) => {
+    const { organizationId, userId } = (req as AuthRequest).user!;
+    const orgStatus = async () =>
+      (await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true } }))?.status;
+
+    try {
+      const [sub, before] = await Promise.all([
+        prisma.subscription.findUnique({
+          where: { organizationId },
+          select: { stripeSubscriptionId: true },
+        }),
+        orgStatus(),
+      ]);
+      if (!sub?.stripeSubscriptionId) return res.json({ synced: false, orgStatus: before });
+
+      // Only the status is re-read. Attaching metered items and buying or releasing
+      // a number stay with the webhook.
+      await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+
+      const after = await orgStatus();
+      if (after !== before) {
+        await writeAudit({
+          actorType: "TENANT",
+          actorId: userId,
+          organizationId,
+          action: "billing.sync",
+          metadata: { from: before, to: after },
+        });
+      }
+      res.json({ synced: true, orgStatus: after });
+    } catch (err) {
+      console.error("[billing] sync failed:", { organizationId, ...stripeErrorForLog(err) });
+      res.status(502).json({ error: "BILLING_PROVIDER_UNAVAILABLE" });
+    }
   }
 );
 
@@ -431,8 +526,10 @@ async function handleStripeEvent(event: Stripe.Event) {
       if (callingServiceUrl) {
         const updatedOrg = await prisma.organization.findUnique({
           where: { id: organizationId },
-          select: { name: true },
+          select: { name: true, status: true },
         });
+        // A payment doesn't lift a suspension, so nothing is bought for one.
+        if (updatedOrg?.status === "SUSPENDED") break;
         fetch(`${callingServiceUrl}/internal/provision-number`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -580,7 +677,10 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
       });
       if (count === 0) return false;
       await tx.organization.updateMany({
-        where: { id: organizationId, gdprDeletedAt: null },
+        // Never over SUSPENDED or CANCELED, which PAST_DUE would open up. `notIn`
+        // keeps PAST_DUE itself: each retry moves `updatedAt`, from which the trial
+        // expiry worker counts its 14 days.
+        where: { id: organizationId, gdprDeletedAt: null, status: { notIn: ["SUSPENDED", "CANCELED"] } },
         data: { status: "PAST_DUE" },
       });
       return true;
@@ -694,8 +794,9 @@ async function triggerProvisionNumber(organizationId: string) {
   }
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
-    select: { name: true, vapiPhoneNumberId: true },
+    select: { name: true, vapiPhoneNumberId: true, status: true },
   });
+  if (org?.status === "SUSPENDED") return; // never buy one for a suspended organisation
   if (org?.vapiPhoneNumberId) return; // already has one
   const r = await fetch(`${callingServiceUrl}/internal/provision-number`, {
     method: "POST",

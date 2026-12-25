@@ -6,7 +6,9 @@
  * orgs with 402, so this router uses `requireAuthAnyOrgStatus`: the session
  * check (including revocation) with no org-status rule. The failed-payment
  * banner and the onboarding wizard are rendered in those states, and the
- * dashboard always needs to learn whether to show the dunning banner.
+ * dashboard always needs to learn whether to show the dunning banner. The
+ * exception is `provisioning/start` and `/retry`, which use
+ * `requireAuthNotBlocked` (CAL-071).
  *
  * The `enqueueProvisioning` action delegates to calling-service via
  * `POST /internal/numbers/provision` (the same idempotent endpoint
@@ -16,7 +18,11 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
-import { requireAuthAnyOrgStatus, type AuthRequest } from "../middleware/requireAuth.js";
+import {
+  requireAuthAnyOrgStatus,
+  requireAuthNotBlocked,
+  type AuthRequest,
+} from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { scrubBrandStrings } from "../lib/brandScrub.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
@@ -245,7 +251,7 @@ async function enqueueProvisioningViaCalling(
 router.post(
   "/provisioning/start",
   express.json(),
-  requireAuthAnyOrgStatus,
+  requireAuthNotBlocked,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
 
@@ -290,7 +296,7 @@ router.post(
 router.post(
   "/provisioning/retry",
   express.json(),
-  requireAuthAnyOrgStatus,
+  requireAuthNotBlocked,
   orgRateLimit({ name: "me-provisioning-retry", points: 5, duration: 3600 }),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;

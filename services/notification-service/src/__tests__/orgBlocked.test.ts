@@ -30,6 +30,7 @@ import { replyAddressFor } from "../lib/replyToken.js";
 import { svixHeaders, EMAIL_KEY, INBOUND_KEY } from "./helpers/svix.js";
 
 const h = vi.hoisted(() => {
+  process.env.COLD_EMAIL_SENDING_ENABLED = "true";
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.SMTP_HOST = "smtp.test";
   process.env.RESEND_API_KEY = "re_test_dummy";
@@ -107,6 +108,10 @@ vi.mock("../middleware/requireAuth.js", () => ({
     req.user = { userId: "u", organizationId: req.headers["x-org"], email: "u@u.test", role: "ADMIN" };
     next();
   },
+}));
+// Campaigns are off (CAL-126); these tests are about the handlers behind that.
+vi.mock("../middleware/campaignsUnavailable.js", () => ({
+  campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: h.queueAdd };
@@ -212,7 +217,7 @@ const blockAfterCheck = (org: string, status: string) =>
   db.after("organization", "findMany", () => setStatus(org, status));
 
 function seedPool() {
-  db.seed("coldEmailDomain", { id: "pool", status: "ACTIVE", organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
+  db.seed("coldEmailDomain", { id: "pool", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true, organizationId: null, cooldownUntil: null, sentToday: 0, dailyCapCurrent: 100, rotationWeight: 1 });
   db.seed("coldEmailSender", { id: "snd", domainId: "pool", status: "ACTIVE", fromEmail: "hi@pool.test", replyToEmail: null, sentToday: 0, dailyCap: 100 });
 }
 
@@ -231,7 +236,7 @@ function seedOutreach(org: string, kind: "EMAIL" | "CALL" = "EMAIL", nextActionA
 }
 
 function seedCampaign(org: string, status = "SENDING") {
-  db.seed("coldEmailDomain", { id: `dom-${org}`, organizationId: org, domain: `${org}.sender.test`, status: "ACTIVE" });
+  db.seed("coldEmailDomain", { id: `dom-${org}`, organizationId: org, domain: `${org}.sender.test`, status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", { id: `ec-${org}`, organizationId: org, status, fromName: "Ann", fromEmail: `ann@${org}.sender.test`, subject: "News", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: 2 });
   db.seed("emailRecipientList", { id: `list-${org}`, organizationId: org });
   db.seed("emailCampaignList", { id: `cl-${org}`, campaignId: `ec-${org}`, listId: `list-${org}` });

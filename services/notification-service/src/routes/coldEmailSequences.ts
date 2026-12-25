@@ -35,6 +35,7 @@ import { Readable } from "node:stream";
 import { verifyAndCache, isSendable } from "../lib/emailVerifier.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import { ownsRecipientLinks } from "../lib/ownership.js";
+import { coldSendingEnabled, COLD_EMAIL_OFF } from "../lib/coldSending.js";
 
 const upload = multer({ limits: { fileSize: 10 * 1024 * 1024 } });
 const MAX_CSV_ROWS = 10_000;
@@ -528,6 +529,7 @@ router.post(
       include: { steps: { orderBy: { order: "asc" } } },
     });
     if (!seq) return res.status(404).json({ error: "not_found" });
+    if (!coldSendingEnabled()) return res.status(409).json(COLD_EMAIL_OFF);
     if (seq.status === "RUNNING") return res.status(409).json({ error: "already_running" });
     if (!seq.steps.length) return res.status(400).json({ error: "no_steps" });
 
@@ -618,6 +620,7 @@ router.post("/:id/resume", async (req: Request, res: Response) => {
     where: { id: req.params.id, organizationId, deletedAt: null },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
+  if (!coldSendingEnabled()) return res.status(409).json(COLD_EMAIL_OFF);
   if (seq.status !== "PAUSED") {
     return res.status(409).json({ error: "invalid_status", status: seq.status });
   }

@@ -7,13 +7,16 @@ import {
   getOnboardingStatus,
   type OnboardingStatus,
 } from "@/app/actions/onboarding";
-import { getBillingStatus } from "@/app/actions/billing-status";
-import BillingStatusBanner from "@/components/billing-status-banner";
+import {
+  getBillingStatus,
+  getBlockedStatus,
+} from "@/app/actions/billing-status";
 import CreditBanners from "@/components/credit-banners";
 import TrialBanner from "@/components/TrialBanner";
 import { getDeletionState } from "@/app/actions/gdpr";
 import ClosedScreen from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
+import BlockedScreen from "./blocked-screen";
 
 export default async function DashboardLayout({
   children,
@@ -59,15 +62,18 @@ export default async function DashboardLayout({
       );
     }
     if (deletion.kind === "closed") return <ClosedScreen />;
+
+    // Overdue or suspended (CAL-071). Also without a redirect.
+    const blocked = await getBlockedStatus();
+    if (blocked) return <BlockedScreen status={blocked} />;
   }
 
-  // Fetch billing status (permissive — works for PAST_DUE/SUSPENDED orgs).
+  // Fetch billing status, for the credit banners.
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
 
   return (
     <ToastProvider>
-      <BillingStatusBanner orgStatus={billing?.orgStatus} />
       <TrialBanner />
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}
