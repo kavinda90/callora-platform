@@ -37,6 +37,7 @@ vi.mock("../../../../shared/src/prisma/index", async () => ({
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
+  isOrgBlocked: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgBlocked,
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
   getSecret: async () => "dummy",
 }));

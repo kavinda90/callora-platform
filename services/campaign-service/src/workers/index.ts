@@ -1,7 +1,7 @@
 import { Worker, Job } from "bullmq";
-import { reportError, watchWorker } from "@callora/shared";
+import { isOrgBlocked, reportError, watchWorker } from "@callora/shared";
 import { callQueue, redisConnection } from "../lib/queue.js";
-import { campaignWorker, CampaignCallJobData } from "./campaignWorker.js";
+import { campaignWorker, pauseCampaign, CampaignCallJobData } from "./campaignWorker.js";
 import { trialExpiryWorker } from "./trialExpiryWorker.js";
 import { callCompletedWorker, CallCompletedJobData } from "./callCompletedWorker.js";
 import { promptPromotionWorker } from "./promptPromotionWorker.js";
@@ -20,6 +20,13 @@ export const campaignCallsWorker = new Worker<any>(
       // Wave O3 — per-tenant concurrency gate. Re-queue if the org is at
       // its cap or the noisy-neighbor breaker has throttled it.
       const data = job.data as CampaignCallJobData;
+      // Before the gate: a job refused a slot is queued again, and a blocked
+      // organisation's job must end here (CAL-124).
+      if (await isOrgBlocked(data.organizationId)) {
+        await pauseCampaign(data.campaignId, data.organizationId, true);
+        console.warn(`[worker] campaign ${data.campaignId} paused: organisation blocked`);
+        return { status: "PAUSED_QUOTA", processed: 0 };
+      }
       const slot = await acquireSlot(data.organizationId);
       if (!slot.acquired) {
         await callQueue.add(
