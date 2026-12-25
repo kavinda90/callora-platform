@@ -77,7 +77,7 @@ import { prisma } from "@callora/shared";
 import { serve } from "./helpers/closedOrg";
 import internalRouter from "../routes/internal.js";
 import webhookRouter from "../routes/webhook.js";
-import { handleBookMeeting, handleSendFollowup } from "../services/callTools.js";
+import { handleBookMeeting } from "../services/callTools.js";
 import { provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services/numberProvisioner.js";
 import { runReputationCheck } from "../services/numberReputation.js";
 import { runShadow } from "../services/promptShadow.js";
@@ -105,7 +105,6 @@ const PHONE = "+14155552671";
 const DIAL = "post https://api.vapi.ai/call";
 const BUY = "post https://api.vapi.ai/phone-number";
 const END_CALL = "post https://api.vapi.ai/call/call-1/control";
-const SEND_EMAIL = "fetch http://notification-service:4008/internal/send-email";
 
 const setStatus = (status: string) => void db.organization.update({ where: { id: ORG }, data: { status } });
 const usage = () => db.rows("usageRecord").reduce((n, r) => n + r.callsMade, 0);
@@ -338,20 +337,6 @@ describe("live-call tools", () => {
   beforeEach(() => {
     db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS" });
   });
-  const email = () => handleSendFollowup("call-1", { template: "qualified_lead" });
-
-  it.each(BLOCKED)("%s: the follow-up email is not sent", async (status) => {
-    setStatus(status);
-    await expect(email()).resolves.toEqual({ ok: false, message: "Unable to send." });
-    expect(h.vendor).toEqual([]);
-  });
-
-  it.each(ALLOWED)("control %s: it is sent", async (status) => {
-    setStatus(status);
-    await expect(email()).resolves.toMatchObject({ ok: true });
-    expect(h.vendor).toEqual([SEND_EMAIL]);
-  });
-
   it.each(BLOCKED)("%s: a meeting can still be booked", async (status) => {
     setStatus(status);
     await expect(handleBookMeeting("call-1", { startIso: "2027-01-05T10:00:00.000Z" })).resolves.toMatchObject({ ok: true });

@@ -372,3 +372,4 @@ subscription, which Q3 excludes. Decide both together.
 ## Log
 - 2026-12-25 product-owner: spec written from the code in this worktree; nothing run. Technical plan to be added by the architect below.
 - 2026-12-25 architect: technical plan added, for the "until answered" column. Read from the code and the installed Stripe types; nothing run. Q3 needs a joint decision with the 14-day job.
+- 2026-12-25 Kavinda approved Q5 and merging both PRs (D-013)

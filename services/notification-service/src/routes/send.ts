@@ -83,10 +83,12 @@ router.post("/send-email", async (req, res) => {
   if (!template || !to) {
     return res.status(400).json({ error: "template and to are required" });
   }
-  const fn = templates[template];
-  if (!fn) {
-    return res.status(400).json({ error: `unknown template: ${template}` });
+  // Own names only: `templates["constructor"]` would return `data` itself as
+  // the email, so any text could be sent from our address (CAL-131).
+  if (typeof template !== "string" || !Object.prototype.hasOwnProperty.call(templates, template)) {
+    return res.status(400).json({ error: "unknown template" });
   }
+  const fn = templates[template];
 
   const orgId: string | null = typeof organizationId === "string" ? organizationId : null;
   const { subject, html } = fn(data ?? {});
