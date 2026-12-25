@@ -6,6 +6,7 @@ import {
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
 import { writeAudit } from "../lib/audit.js";
+import { changeOrgStatus, refusal } from "../lib/orgStatus.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -50,9 +51,13 @@ router.get("/anomalies", async (_req: Request, res: Response) => {
 });
 
 // POST /api/platform/risk/unsuspend/:orgId
-// Reverts an auto-suspended org back to its previous status (defaults to ACTIVE).
+// Lifts a suspension. Without a `status`, the subscription decides: a customer who
+// cancelled or stopped paying meanwhile doesn't get free access (CAL-142).
+const RESTORABLE = ["TRIAL", "ACTIVE", "PAST_DUE"] as const;
+type Restorable = (typeof RESTORABLE)[number];
+
 const unsuspendSchema = z
-  .object({ status: z.enum(["TRIAL", "ACTIVE", "PAST_DUE"]).optional() })
+  .object({ status: z.enum(RESTORABLE).optional(), confirm: z.boolean().optional() })
   .optional();
 
 router.post("/unsuspend/:orgId", async (req: Request, res: Response) => {
@@ -60,32 +65,23 @@ router.post("/unsuspend/:orgId", async (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
   const orgId = req.params.orgId;
-  const org = await prisma.organization.findUnique({ where: { id: orgId } });
-  if (!org) return res.status(404).json({ error: "Organization not found" });
-  if (org.status !== "SUSPENDED") {
-    return res.status(409).json({ error: "Organization is not SUSPENDED" });
-  }
-
-  // Try to read previousStatus from the most recent auto_suspend_anomaly entry.
-  let previous: string | undefined = parsed.data?.status;
-  if (!previous) {
-    const lastSuspend = await prisma.auditLog.findFirst({
-      where: { organizationId: orgId, action: "auto_suspend_anomaly" },
-      orderBy: { createdAt: "desc" },
-    });
-    const meta = (lastSuspend?.metadata as Record<string, unknown> | null) ?? null;
-    const fromMeta = meta && typeof meta["previousStatus"] === "string"
-      ? (meta["previousStatus"] as string)
-      : undefined;
-    previous = fromMeta && ["TRIAL", "ACTIVE", "PAST_DUE"].includes(fromMeta)
-      ? fromMeta
-      : "ACTIVE";
-  }
-
-  const updated = await prisma.organization.update({
-    where: { id: orgId },
-    data: { status: previous as any },
+  const lastSuspend = await prisma.auditLog.findFirst({
+    where: { organizationId: orgId, action: "auto_suspend_anomaly" },
+    orderBy: { createdAt: "desc" },
   });
+  const stored = (lastSuspend?.metadata as Record<string, unknown> | null)?.previousStatus;
+  const before = RESTORABLE.find((s): s is Restorable => s === stored) ?? null;
+
+  const change = await changeOrgStatus(orgId, {
+    to: parsed.data?.status,
+    before,
+    confirm: parsed.data?.confirm,
+    onlyIfSuspended: true,
+  });
+  if (change.ok !== true) {
+    const { status, body } = refusal(change);
+    return res.status(status).json(body);
+  }
 
   const actor = (req as PlatformAuthRequest).platformUser!;
   await writeAudit({
@@ -94,10 +90,14 @@ router.post("/unsuspend/:orgId", async (req: Request, res: Response) => {
     organizationId: orgId,
     action: "manual_unsuspend_anomaly",
     target: orgId,
-    metadata: { restoredTo: previous },
+    metadata: {
+      restoredTo: change.to,
+      subscriptionStatus: change.subscriptionStatus,
+      confirmed: parsed.data?.confirm === true,
+    },
   });
 
-  res.json(updated);
+  res.json(await prisma.organization.findUnique({ where: { id: orgId } }));
 });
 
 export default router;
