@@ -8,7 +8,7 @@
 // the admin-facing HTTP API.
 
 import "dotenv/config";
-import { startOtel } from "@callora/shared";
+import { startOtel, installProcessHandlers } from "@callora/shared";
 if (process.env.NODE_ENV !== "test") {
   startOtel({ serviceName: "platform-service-worker" });
 }
@@ -16,6 +16,8 @@ if (process.env.NODE_ENV !== "test") {
 import { startAnomalyWorker } from "./risk/anomalyWorker.js";
 
 const worker = startAnomalyWorker();
+// CAL-067: no server here, so attach after startup (which still exits on failure).
+installProcessHandlers("platform-service-worker");
 
 console.log("[Callora] platform-service worker started (anomaly scanner)");
 

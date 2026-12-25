@@ -143,12 +143,16 @@ export function requireApiOrJwt(
   authenticate: (req: Request, res: Response, next: NextFunction) => unknown
 ) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    await apiKeyAuth(req, res, async (apiErr?: unknown) => {
+    // An empty rejection value must not reach next() as "carry on".
+    const fail = (err: unknown) => next(err instanceof Error ? err : new Error("api key auth failed"));
+    // Neither callback's promise is awaited by its caller, so each one sends
+    // its own rejection to next (CAL-067).
+    await apiKeyAuth(req, res, (apiErr?: unknown) => void (async () => {
       if (apiErr) return next(apiErr);
       // If apiKeyAuth populated req.user, we're done — it already metered.
       if ((req as AuthRequest).user) return next();
       // Otherwise run JWT auth, then meter once.
-      authenticate(req, res, async (jwtErr?: unknown) => {
+      authenticate(req, res, (jwtErr?: unknown) => void (async () => {
         if (jwtErr) return next(jwtErr);
         const u = (req as AuthRequest).user;
         if (u) {
@@ -162,11 +166,11 @@ export function requireApiOrJwt(
                 message: err.message,
               });
             }
-            return next(err);
+            return fail(err);
           }
         }
         next();
-      });
-    });
+      })().catch(fail));
+    })().catch(fail));
   };
 }

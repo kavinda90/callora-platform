@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
 import cors from "cors";
-import { prisma, makeHealthHandler, wireObservabilityFront } from "@callora/shared";
+import { prisma, makeHealthHandler, wireObservabilityFront, reportError } from "@callora/shared";
 import { Redis } from "ioredis";
 import campaignsRouter from "./routes/campaigns.js";
 import settingsRouter from "./routes/settings.js";
@@ -28,7 +28,7 @@ export function createApp(): Express {
   if (!seeded) {
     seeded = true;
     ensureCallWindowDefaults().catch((err) =>
-      console.error("[campaign-service] ensureCallWindowDefaults failed:", err)
+      reportError("startup", "campaign-service", err)
     );
   }
 

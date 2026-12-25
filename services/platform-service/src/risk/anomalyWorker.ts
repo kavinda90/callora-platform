@@ -11,7 +11,7 @@
 // per-hour table in Postgres.
 
 import { Job, Queue, Worker } from "bullmq";
-import { prisma } from "@callora/shared";
+import { prisma, reportError, watchWorker } from "@callora/shared";
 import { redisConnection } from "../lib/redis.js";
 
 const NOTIFICATION_SERVICE_URL =
@@ -184,9 +184,7 @@ export function startAnomalyWorker() {
     { connection: redisConnection, concurrency: 1 }
   );
 
-  worker.on("failed", (job, err) => {
-    console.error(`[anomaly] job ${job?.id} failed:`, err.message);
-  });
+  watchWorker(worker, "platform-service");
 
   // Schedule hourly. Repeated job is idempotent by jobId.
   anomalyQueue
@@ -195,7 +193,7 @@ export function startAnomalyWorker() {
       {},
       { repeat: { pattern: "0 * * * *" }, jobId: "anomaly-hourly-scan" }
     )
-    .catch((err) => console.error("[anomaly] schedule failed:", err));
+    .catch((err) => reportError("startup", "platform-service", err));
 
   return worker;
 }

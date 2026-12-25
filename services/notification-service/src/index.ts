@@ -3,6 +3,7 @@ import { startOtel } from "./observability.js";
 startOtel("notification-service");
 
 import { createApp } from "./app.js";
+import { reportError } from "@callora/shared";
 
 const app = createApp();
 const PORT = Number(process.env.PORT) || 4008;
@@ -21,6 +22,6 @@ app.listen(PORT, () => console.log(`[Callora] ${SERVICE} listening on port ${POR
 
 if (process.env.NODE_ENV !== "test") {
   import("./workers/index.js").catch((err) =>
-    console.error("[notification-service] failed to start workers:", err)
+    reportError("startup", "notification-service", err)
   );
 }

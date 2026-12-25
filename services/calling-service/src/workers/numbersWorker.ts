@@ -1,4 +1,5 @@
 import { Worker, Job } from "bullmq";
+import { watchWorker } from "@callora/shared";
 import { redisConnection } from "../lib/queue.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import {
@@ -60,12 +61,7 @@ export function startNumbersWorker(): Worker {
     { connection: redisConnection, concurrency: 2 }
   );
 
-  worker.on("failed", (job, err) => {
-    console.error(
-      `[numbersWorker] job ${job?.id} (${job?.name}) failed:`,
-      err?.message
-    );
-  });
+  watchWorker(worker, "calling-service");
 
   return worker;
 }
