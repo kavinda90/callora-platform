@@ -2,6 +2,7 @@ import axios from "axios";
 import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
+import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
 
 export interface Lead {
   id: string;
@@ -33,14 +34,12 @@ const BASE_URL = "https://places.googleapis.com/v1/places:searchText";
 // Singleton breaker scoped to the Places vendor.
 const placesBreaker = new CircuitBreaker("google-places");
 
-let cachedKey: string | null = null;
+// Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 async function loadKey(): Promise<string> {
-  if (cachedKey) return cachedKey;
   const key = await getServiceSecret("GOOGLE_MAPS_API_KEY");
   if (!key) {
     throw new Error("GOOGLE_MAPS_API_KEY is not configured for the platform.");
   }
-  cachedKey = key;
   return key;
 }
 
@@ -70,13 +69,9 @@ export class PlacesService {
           }
         );
       } catch (error) {
-        const err = error as { response?: { data?: { error?: { message?: string } } }; message?: string };
-        const msg =
-          err.response?.data?.error?.message ?? err.message ?? "unknown error";
-        // Don't log the response wholesale — it can leak the key in some
-        // failure modes. Log only the sanitized message.
-        logger.error({ err: msg }, "[lead-service] Places API error");
-        throw new Error(`Google Places API failed: ${msg}`);
+        // Neither the log nor the thrown error may carry Google's text (CAL-092).
+        logger.error({ err: describeVendorError(error) }, "[lead-service] Places API error");
+        throw vendorFailure("Google Places API failed", error);
       }
       })
     );

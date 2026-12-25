@@ -21,16 +21,15 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { meterAndCharge, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "./vendorError.js";
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel | null> {
-  if (cachedModel) return cachedModel;
   try {
     const key = await getServiceSecret("GEMINI_API_KEY");
     if (!key) return null;
     const genAI = new GoogleGenerativeAI(key);
-    cachedModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    return cachedModel;
+    return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
   } catch {
     return null;
   }
@@ -89,7 +88,7 @@ export async function generateOpener(
     return text.split(/\r?\n/)[0].slice(0, 220);
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, organizationId },
+      { err: describeVendorError(err), organizationId },
       "[cold-ai] opener generation failed — sending without aiOpener",
     );
     return "";
@@ -172,7 +171,7 @@ export async function classifyReply(
     };
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, organizationId },
+      { err: describeVendorError(err), organizationId },
       "[cold-ai] reply classification failed — defaulting to OTHER",
     );
     return {

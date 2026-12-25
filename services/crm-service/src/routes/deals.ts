@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
 
@@ -49,6 +50,9 @@ router.post("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { title, contactId, value, probability, stage, closeDate, notes, assignedToId } = req.body;
   try {
+    if (!(await ownsReferences(organizationId, { contactId, assignedToId }))) {
+      return res.status(404).json({ error: "Not found" });
+    }
     const deal = await prisma.deal.create({
       data: {
         title,
@@ -72,7 +76,10 @@ router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { title, value, probability, stage, closeDate, notes, assignedToId } = req.body;
   try {
-    await prisma.deal.updateMany({
+    if (!(await ownsReferences(organizationId, { assignedToId }))) {
+      return res.status(404).json({ error: "Not found" });
+    }
+    const { count } = await prisma.deal.updateMany({
       where: { id: req.params.id, organizationId },
       data: {
         title,
@@ -84,6 +91,7 @@ router.patch("/:id", async (req: Request, res: Response) => {
         assignedToId,
       },
     });
+    if (!count) return res.status(404).json({ error: "Not found" });
     // Wave G2 — push the change to GHL if a connection + pipeline mapping exists.
     if (stage !== undefined || title !== undefined || value !== undefined) {
       const { pushDeal } = await import("../services/ghlSync.js");

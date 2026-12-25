@@ -10,8 +10,7 @@
  *   book_meeting(startIso, name, email?, notes?) → confirmation + writes
  *       a CalendarBooking + CRM Task + Deal in PROSPECT
  *   lookup_pricing(query) → matching PricingItems (sku/name/tags fuzzy)
- *   send_followup_email(template, recipientEmail) → triggers
- *       notification-service to send a templated email to the prospect
+ *   send_followup_email → refused, and no longer offered (CAL-131)
  *   escalate_to_human(reason) → returns the best EscalationRoute number;
  *       Vapi handles the actual warm-transfer
  *   log_fact(field, value) → records prospect-supplied data on the Lead
@@ -23,13 +22,10 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
-
-const NOTIF_URL =
-  process.env.NOTIFICATION_SERVICE_URL || "http://notification-service:4008";
 
 // ---------------------------------------------------------------------
 // Org resolution from vapiCallId
@@ -54,11 +50,16 @@ async function resolveContext(vapiCallId: string): Promise<ToolContext | null> {
           phone: true,
           organizationId: true,
           contact: { select: { email: true } },
+          campaign: { select: { name: true } },
         },
       },
     },
   });
   if (!call?.lead) return null;
+  // A demo must not book, email or transfer for real (CAL-093).
+  if (call.lead.campaign?.name === "__DEMO__") return null;
+  // No tool acts for an organisation that is being deleted (CAL-070).
+  if (await isOrgClosed(call.lead.organizationId)) return null;
   return {
     vapiCallId,
     organizationId: call.lead.organizationId,
@@ -453,51 +454,25 @@ export async function handleLookupPricing(
 // Mid-call follow-up email
 // ---------------------------------------------------------------------
 
-interface SendFollowupArgs {
-  template: string;     // e.g. "qualified_lead", "pricing_followup"
-  recipientEmail?: string;
-  data?: Record<string, unknown>;
-}
-
+/**
+ * Always refuses (CAL-131): we have no follow-up email that carries what an email
+ * to a prospect needs (opt-out check, unsubscribe link, postal address), and the
+ * model chose recipient and template. No longer offered to Vapi; an assistant
+ * created earlier can still ask.
+ */
 export async function handleSendFollowup(
   vapiCallId: string,
-  args: SendFollowupArgs,
+  args: Record<string, unknown>,
 ): Promise<{ ok: boolean; message: string }> {
   const t0 = Date.now();
+  const out = {
+    ok: false,
+    message:
+      "No email was sent, and none can be sent during a call. Don't promise one.",
+  };
   const ctx = await resolveContext(vapiCallId);
-  if (!ctx) return { ok: false, message: "Unable to send — context missing." };
-
-  const to = (args.recipientEmail || ctx.leadEmail || "").trim().toLowerCase();
-  if (!to) {
-    const out = { ok: false, message: "No email on file for this prospect." };
-    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
-    return out;
-  }
-
-  try {
-    const res = await fetch(`${NOTIF_URL}/internal/send-email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        template: args.template,
-        to,
-        data: { ...(args.data ?? {}), organizationId: ctx.organizationId, leadId: ctx.leadId },
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const out = { ok: false, message: `Send failed (${res.status}): ${body.slice(0, 100)}` };
-      await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0, body);
-      return out;
-    }
-    const out = { ok: true, message: `Email sent to ${to}.` };
-    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
-    return out;
-  } catch (err) {
-    const out = { ok: false, message: (err as Error).message };
-    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0, (err as Error).message);
-    return out;
-  }
+  if (ctx) await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
+  return out;
 }
 
 // ---------------------------------------------------------------------
@@ -701,22 +676,6 @@ export const VAPI_TOOLS = [
         properties: {
           query: { type: "string", description: "Free-text query like 'starter plan' or 'annual'." },
           sku: { type: "string", description: "Exact SKU if known." },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    async: false,
-    function: {
-      name: "send_followup_email",
-      description: "Send the prospect a templated follow-up email mid-call (e.g. when they ask 'send me info').",
-      parameters: {
-        type: "object",
-        required: ["template"],
-        properties: {
-          template: { type: "string", description: "Template key (e.g. 'qualified_lead', 'pricing_followup')." },
-          recipientEmail: { type: "string", description: "Override recipient — defaults to the lead's contact email." },
         },
       },
     },

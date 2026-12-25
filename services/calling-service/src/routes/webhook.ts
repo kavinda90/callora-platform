@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import crypto from "crypto";
-import { prisma } from "@callora/shared";
+import { prisma, isOrgClosed } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { callQueue } from "../lib/queue.js";
 import {
@@ -83,7 +83,10 @@ router.post(
         event?.transcript ||
         event?.text ||
         "";
-      handleTranscriptTurn({ vapiCallId, role, text }).catch((err) =>
+      const number: unknown = event?.customer?.number ?? event?.call?.customer?.number;
+      const eventPhone =
+        typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
+      handleTranscriptTurn({ vapiCallId, role, text, eventPhone }).catch((err) =>
         console.warn("[callSignals] turn failed:", (err as Error).message),
       );
       return res.status(200).json({ ok: true });
@@ -199,6 +202,28 @@ router.post(
       const geminiTokensOut =
         event?.costBreakdown?.llmCompletionTokens ?? event?.usage?.completionTokens ?? null;
 
+      // For an organisation that is being deleted, keep what the call cost and
+      // nothing that was said: no transcript, push, embedding or job (CAL-070).
+      const owner = await prisma.lead.findUnique({
+        where: { id: existing.leadId },
+        select: { organizationId: true, campaign: { select: { name: true } } },
+      });
+      if (owner && (await isOrgClosed(owner.organizationId))) {
+        await prisma.callLog.update({
+          where: { vapiCallId: callId },
+          data: {
+            status,
+            duration,
+            cost: event?.cost ?? undefined,
+            costBreakdown: event?.costBreakdown ?? undefined,
+            vapiCostCents: vapiCostCents ?? undefined,
+            geminiTokensIn: geminiTokensIn ?? undefined,
+            geminiTokensOut: geminiTokensOut ?? undefined,
+          },
+        });
+        return res.json({ ok: true });
+      }
+
       await prisma.callLog.upsert({
         where: { vapiCallId: callId },
         update: {
@@ -226,6 +251,10 @@ router.post(
           geminiTokensOut,
         },
       });
+
+      // The demo route handles its own result: no push, embedding or follow-up
+      // job, which would qualify it twice and schedule a retry (CAL-093).
+      if (owner?.campaign?.name === "__DEMO__") return res.json({ ok: true });
 
       // Wave G1 — push the call summary to GHL as a contact note +
       // status field bump if the org has an ACTIVE GhlConnection.

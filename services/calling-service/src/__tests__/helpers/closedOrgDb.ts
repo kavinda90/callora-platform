@@ -1,0 +1,184 @@
+/**
+ * CAL-070: a small in-memory stand-in for Prisma.
+ *
+ * Like Prisma it returns only what `select` names, so a check that forgets to
+ * select `gdprDeletedAt` sees `undefined` and its test fails. `where` matches on
+ * plain values only; operators (`in`, `gt`, `OR`, ...) are ignored, except
+ * `campaign: { name: { not } }`. `$queryRaw` answers only the opt-out lookup of
+ * services/vapi.ts, the way its SQL is meant to work. Every write
+ * is recorded, so "nothing was written" can be asserted.
+ */
+
+type Row = Record<string, any>;
+
+export interface Write {
+  model: string;
+  op: string;
+  args: any;
+}
+
+const WRITES = new Set(["create", "createMany", "update", "updateMany", "upsert", "delete", "deleteMany"]);
+
+/** relation name -> [model, row => where] */
+const RELATIONS: Record<string, [string, (row: Row) => Row]> = {
+  organization: ["organization", (r) => ({ id: r.organizationId })],
+  plan: ["plan", (r) => ({ id: r.planId })],
+  lead: ["lead", (r) => ({ id: r.leadId })],
+  contact: ["contact", (r) => ({ id: r.contactId })],
+  campaign: ["campaign", (r) => ({ id: r.campaignId })],
+};
+
+function isPlain(v: unknown): boolean {
+  return v === null || typeof v !== "object" || v instanceof Date;
+}
+
+export function createDb() {
+  const rows: Record<string, Row[]> = {};
+  const writes: Write[] = [];
+  const reads: { model: string; op: string; args: any }[] = [];
+  /** `"model.op"` -> error to throw, once per call while set. */
+  const failures = new Map<string, Error>();
+  let ids = 0;
+
+  const table = (model: string) => (rows[model] ??= []);
+
+  function flatten(where: Row = {}): [string, unknown][] {
+    return Object.entries(where).flatMap(([k, v]): [string, unknown][] => {
+      if (k === "OR" || k === "AND" || k === "NOT") return [];
+      if (isPlain(v)) return [[k, v]];
+      return k.includes("_") ? flatten(v as Row) : [];
+    });
+  }
+
+  const matches = (row: Row, where?: Row) =>
+    flatten(where).every(([k, v]) => v === undefined || row[k] === v || (v instanceof Date && k in row)) &&
+    (where?.campaign?.name?.not === undefined ||
+      table("campaign").find((c) => c.id === row.campaignId)?.name !== where.campaign.name.not);
+
+  function shape(row: Row | undefined, args: any): Row | null {
+    if (!row) return null;
+    const { select, include } = args ?? {};
+    const relation = (name: string, sub: any) => {
+      const rel = RELATIONS[name];
+      if (!rel) return undefined;
+      const related = table(rel[0]).find((r) => matches(r, rel[1](row)));
+      return shape(related, sub === true ? {} : sub);
+    };
+    if (select) {
+      const out: Row = {};
+      for (const [k, v] of Object.entries(select)) {
+        if (!v) continue;
+        out[k] = k in RELATIONS ? relation(k, v) : row[k];
+      }
+      return out;
+    }
+    const out = { ...row };
+    for (const [k, v] of Object.entries(include ?? {})) if (v) out[k] = relation(k, v);
+    return out;
+  }
+
+  function apply(row: Row, data: Row) {
+    for (const [k, v] of Object.entries(data ?? {})) {
+      if (v === undefined) continue;
+      row[k] = v && typeof v === "object" && "increment" in v ? (row[k] ?? 0) + (v as any).increment : v;
+    }
+    return row;
+  }
+
+  function insert(model: string, data: Row): Row {
+    const counters = model === "usageRecord"
+      ? { callsMade: 0, leadsScraped: 0, placesScraped: 0, aiTokens: 0, emailsSent: 0, apiCallsThisMonth: 0, vapiSpendCents: 0 }
+      : {};
+    const row = apply({ id: `${model}-${++ids}`, ...counters }, data);
+    table(model).push(row);
+    return row;
+  }
+
+  function run(model: string, op: string, args: any): unknown {
+    const failure = failures.get(`${model}.${op}`);
+    if (failure) throw failure;
+    if (WRITES.has(op)) writes.push({ model, op, args: structuredClone(args) });
+    else reads.push({ model, op, args });
+    const found = () => table(model).find((r) => matches(r, args?.where));
+    switch (op) {
+      case "findUnique":
+      case "findFirst":
+        return shape(found(), args);
+      case "findMany":
+        return table(model).filter((r) => matches(r, args?.where)).map((r) => shape(r, args));
+      case "count":
+        return table(model).filter((r) => matches(r, args?.where)).length;
+      case "create":
+        return shape(insert(model, args.data), args);
+      case "update": {
+        const row = found();
+        return shape(row ? apply(row, args.data) : insert(model, { ...args.where, ...args.data }), args);
+      }
+      case "upsert": {
+        const row = found();
+        return shape(row ? apply(row, args.update) : insert(model, args.create), args);
+      }
+      case "updateMany": {
+        const hit = table(model).filter((r) => matches(r, args?.where));
+        hit.forEach((r) => apply(r, args.data));
+        return { count: hit.length };
+      }
+      default:
+        return { count: 0 };
+    }
+  }
+
+  const models: Record<string, any> = {};
+  const prisma: any = new Proxy(
+    {},
+    {
+      get(_t, name: string) {
+        if (name === "then") return undefined;
+        if (name === "$transaction") return async (fn: any) => (typeof fn === "function" ? fn(prisma) : Promise.all(fn));
+        if (name === "$queryRaw") {
+          return async (sql: TemplateStringsArray, org?: unknown, numbers?: unknown) =>
+            sql.join("?").includes('"doNotCall"')
+              ? table("lead").filter(
+                  (r) =>
+                    r.organizationId === org &&
+                    r.doNotCall &&
+                    (numbers as string[]).includes(String(r.phone ?? "").replace(/\D/g, ""))
+                )
+              : [];
+        }
+        if (name === "$queryRawUnsafe") return async () => [];
+        if (name === "$executeRaw" || name === "$executeRawUnsafe") {
+          return async (...args: unknown[]) => (writes.push({ model: "$raw", op: name, args }), 0);
+        }
+        return (models[name] ??= new Proxy(
+          {},
+          { get: (_m, op: string) => async (args: unknown) => run(name, op, args) }
+        ));
+      },
+    }
+  );
+
+  return {
+    prisma,
+    writes,
+    reads,
+    failures,
+    table,
+    seed(model: string, ...items: Row[]) {
+      table(model).push(...items.map((i) => ({ ...i })));
+    },
+    row: (model: string, id: string) => table(model).find((r) => r.id === id)!,
+    /** "model.op" of every write so far. */
+    written: () => writes.map((w) => `${w.model}.${w.op}`),
+    reset() {
+      for (const k of Object.keys(rows)) delete rows[k];
+      writes.length = 0;
+      reads.length = 0;
+      failures.clear();
+    },
+  };
+}
+
+export type ClosedOrgDb = ReturnType<typeof createDb>;
+
+export const MARKED_AT = new Date("2026-12-25T00:00:00.000Z");

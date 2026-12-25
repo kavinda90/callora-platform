@@ -12,10 +12,12 @@
  */
 import type { Job } from "bullmq";
 import { Resend } from "resend";
-import { prisma, meterAndCharge, QuotaExceededError, logger } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, QuotaExceededError, logger } from "@callora/shared";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { isSuppressed } from "../lib/email.js";
+import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
+import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 
 const BATCH_SIZE = 100;
 
@@ -42,14 +44,16 @@ async function gatherRecipients(
   campaignId: string,
   organizationId: string
 ): Promise<string[]> {
+  // Only the organisation's own lists, whatever links are stored (CAL-103).
   const lists = await prisma.emailCampaignList.findMany({
-    where: { campaignId },
+    where: { campaignId, list: { organizationId } },
     select: { listId: true },
   });
   if (!lists.length) return [];
   const members = await prisma.emailRecipientListMember.findMany({
     where: {
       listId: { in: lists.map((l: { listId: string }) => l.listId) },
+      list: { organizationId },
       unsubscribedAt: null,
     },
     select: { email: true },
@@ -67,15 +71,52 @@ async function gatherRecipients(
   return allowed;
 }
 
+/**
+ * Stops a campaign whose sender isn't at a verified domain of the organisation
+ * (CAL-119): paused when the domain is theirs but not ready, so they can resume
+ * it, failed otherwise.
+ */
+async function stoppedForSender(campaign: {
+  id: string;
+  organizationId: string;
+  fromEmail: string;
+}): Promise<boolean> {
+  const { id, organizationId, fromEmail } = campaign;
+  if (await ownsSenderAddress(organizationId, fromEmail, { verified: true })) return false;
+  const theirs = await ownsSenderAddress(organizationId, fromEmail, { verified: false });
+  logger.warn({ campaignId: id, theirs }, "[email-campaign] sender domain can't be used");
+  // Only a running campaign: a late batch must not change a finished one.
+  await prisma.emailCampaign.updateMany({
+    where: { id, organizationId, status: "SENDING" },
+    data: { status: theirs ? "PAUSED" : "FAILED" },
+  });
+  return true;
+}
+
+/** Who of these, or of the whole campaign, was mailed already: resuming starts from the full list. */
+async function mailedAlready(campaignId: string, emails?: string[]): Promise<Set<string>> {
+  const sends = await prisma.emailSend.findMany({
+    where: { campaignId, email: emails && { in: emails }, status: { not: "FAILED" } },
+    select: { email: true },
+  });
+  return new Set(sends.map((s: { email: string }) => s.email));
+}
+
 export async function emailCampaignDispatch(
   job: Job<DispatchJobData>
 ): Promise<void> {
   const { campaignId, organizationId } = job.data;
-  const campaign = await prisma.emailCampaign.findUnique({
-    where: { id: campaignId },
+  const campaign = await prisma.emailCampaign.findFirst({
+    where: { id: campaignId, organizationId },
   });
   if (!campaign) {
     logger.warn({ campaignId }, "[email-campaign] dispatch: campaign not found");
+    return;
+  }
+  // Organisation blocked or being deleted: a paused campaign must not requeue
+  // for ever (CAL-070, CAL-124).
+  if (await isOrgBlocked(organizationId)) {
+    await pauseEmailCampaign(organizationId, campaignId, ["SENDING", "SCHEDULED"]);
     return;
   }
   if (campaign.status === "PAUSED") {
@@ -93,7 +134,10 @@ export async function emailCampaignDispatch(
     return;
   }
 
-  const recipients = await gatherRecipients(campaignId, organizationId);
+  if (await stoppedForSender(campaign)) return;
+
+  const mailed = await mailedAlready(campaignId);
+  const recipients = (await gatherRecipients(campaignId, organizationId)).filter((e) => !mailed.has(e));
   if (!recipients.length) {
     await prisma.emailCampaign.update({
       where: { id: campaignId },
@@ -104,7 +148,7 @@ export async function emailCampaignDispatch(
 
   await prisma.emailCampaign.update({
     where: { id: campaignId },
-    data: { totalRecipients: recipients.length },
+    data: { totalRecipients: mailed.size + recipients.length },
   });
 
   for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
@@ -117,13 +161,24 @@ export async function emailCampaignDispatch(
 }
 
 export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> {
-  const { campaignId, organizationId, emails } = job.data;
+  const { campaignId, organizationId } = job.data;
 
-  const campaign = await prisma.emailCampaign.findUnique({
-    where: { id: campaignId },
+  const campaign = await prisma.emailCampaign.findFirst({
+    where: { id: campaignId, organizationId },
   });
   if (!campaign) return;
   if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
+  // Organisation blocked or being deleted: store no addresses either (CAL-070, CAL-124).
+  if (await isOrgBlocked(organizationId)) {
+    await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
+    return;
+  }
+  // Again for every batch: the domain can be removed or paused in between.
+  if (await stoppedForSender(campaign)) return;
+
+  const mailed = await mailedAlready(campaignId, job.data.emails);
+  const emails = job.data.emails.filter((e) => !mailed.has(e));
+  if (!emails.length) return finishIfDone(campaignId, organizationId);
 
   try {
     await meterAndCharge(organizationId, "EMAIL", emails.length);
@@ -132,6 +187,11 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
       err instanceof QuotaExceededError ||
       err?.name === "QuotaExceededError"
     ) {
+      // Blocked since the check above: a failed campaign can't be resumed (CAL-124).
+      if (err.blocked) {
+        await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
+        return;
+      }
       await prisma.emailCampaign.update({
         where: { id: campaignId },
         data: { status: "FAILED" },
@@ -190,7 +250,7 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
       });
     }
   } else {
-    const FROM = `${campaign.fromName} <${campaign.fromEmail}>`;
+    const FROM = formatFrom(campaign.fromName, campaign.fromEmail);
     const payload = emails.map((e) => {
       const contact = contactsByEmail.get(e) ?? null;
       const ctx = buildMergeContext({ email: e, contact });
@@ -261,14 +321,18 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
     where: { id: campaignId },
     data: { totalSent: { increment: successCount } },
   });
+  await finishIfDone(campaignId, organizationId);
+}
 
+/** Counts the stored sends, because `totalSent` misses some if a batch stops halfway. */
+async function finishIfDone(campaignId: string, organizationId: string): Promise<void> {
   const updated = await prisma.emailCampaign.findUnique({
     where: { id: campaignId },
   });
   if (
     updated &&
     updated.status === "SENDING" &&
-    updated.totalSent >= updated.totalRecipients
+    (await mailedAlready(campaignId)).size >= updated.totalRecipients
   ) {
     await prisma.emailCampaign.update({
       where: { id: campaignId },

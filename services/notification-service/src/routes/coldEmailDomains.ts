@@ -269,13 +269,10 @@ senderRouter.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const body = req.body as z.infer<typeof senderPatchSchema>;
     // Ownership check via the parent domain's organizationId.
-    const sender = await prisma.coldEmailSender.findUnique({
-      where: { id: req.params.id },
-      include: { domain: { select: { organizationId: true } } },
+    const sender = await prisma.coldEmailSender.findFirst({
+      where: { id: req.params.id, domain: { organizationId } },
     });
-    if (!sender || sender.domain.organizationId !== organizationId) {
-      return res.status(404).json({ error: "not_found" });
-    }
+    if (!sender) return res.status(404).json({ error: "not_found" });
     const updated = await prisma.coldEmailSender.update({
       where: { id: sender.id },
       data: body,
@@ -286,13 +283,10 @@ senderRouter.patch(
 
 senderRouter.delete("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const sender = await prisma.coldEmailSender.findUnique({
-    where: { id: req.params.id },
-    include: { domain: { select: { organizationId: true } } },
+  const sender = await prisma.coldEmailSender.findFirst({
+    where: { id: req.params.id, domain: { organizationId } },
   });
-  if (!sender || sender.domain.organizationId !== organizationId) {
-    return res.status(404).json({ error: "not_found" });
-  }
+  if (!sender) return res.status(404).json({ error: "not_found" });
   await prisma.coldEmailSender.delete({ where: { id: sender.id } });
   res.status(204).end();
 });

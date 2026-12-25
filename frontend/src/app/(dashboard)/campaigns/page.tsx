@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { fetchWithAuth } from "@/lib/api";
@@ -12,6 +13,7 @@ const STATUS_STYLES: Record<string, string> = {
  FAILED: "bg-red-50 text-red-700 ring-1 ring-red-200",
  DRAFT: "bg-ink-100 text-ink-700 ring-1 ring-ink-200",
  READY: "bg-ink-100 text-ink-700 ring-1 ring-ink-200",
+ PAUSED_QUOTA: "bg-amber-50 text-amber-700 ring-1 ring-amber-200",
 };
 
 export default async function CampaignsPage() {
@@ -19,6 +21,7 @@ export default async function CampaignsPage() {
  try {
  campaigns = await fetchWithAuth("/campaigns");
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">
@@ -91,7 +94,7 @@ export default async function CampaignsPage() {
  <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
  STATUS_STYLES[campaign.status] || STATUS_STYLES.DRAFT
  }`}>
- {campaign.status}
+ {campaign.status === "PAUSED_QUOTA" ? "PAUSED" : campaign.status}
  </span>
  </td>
  <td className="px-6 py-4 text-sm text-ink-700">

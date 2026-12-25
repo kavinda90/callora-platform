@@ -39,7 +39,7 @@ export default async function SecretsPage() {
         <h1 className="text-3xl font-bold mb-2">Platform Secrets</h1>
         <p className="text-ink-500 text-sm">
           Vendor API keys and platform-wide settings. Values are AES-256-GCM encrypted at rest.
-          Existing values are masked; saving a new value overwrites the old one.
+          Stored keys are never shown; saving a new value overwrites the old one.
         </p>
       </div>
 

@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "@/lib/api";
+import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
 import { LeadCallDetails } from "@/components/lead-call-details";
 import { CsvImport } from "@/components/csv-import";
@@ -6,7 +7,7 @@ import { CampaignRefresher } from "@/components/campaign-refresh";
 import { CampaignProgress } from "@/components/campaign-progress";
 import { format } from "date-fns";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 
 const STATUS_STYLES: Record<string, string> = {
  COMPLETED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
@@ -16,6 +17,7 @@ const STATUS_STYLES: Record<string, string> = {
  FAILED: "bg-red-50 text-red-700 ring-1 ring-red-200 ",
  DRAFT: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
  READY: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
+ PAUSED_QUOTA: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
 };
 
 const LEAD_STATUS_STYLES: Record<string, string> = {
@@ -37,6 +39,7 @@ export default async function CampaignDetailPage({
  try {
  campaign = await fetchWithAuth(`/campaigns/${id}`);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  notFound();
  }
@@ -46,8 +49,20 @@ export default async function CampaignDetailPage({
  let pendingFollowUps = { total: 0 };
  try {
  pendingFollowUps = await fetchWithAuth(`/campaigns/${id}/followups/pending`);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  // non-fatal
+ }
+
+ const isCalling = campaign.status === "RUNNING" || campaign.status === "CALLING";
+ let progress = { completed: 0, total: 0 };
+ if (isCalling) {
+ try {
+ progress = (await getCampaignProgress(id)).progress ?? progress;
+ } catch (err) {
+  unstable_rethrow(err);
+ // non-fatal
+ }
  }
 
  const isCSV = campaign.type === "CSV";
@@ -76,7 +91,7 @@ export default async function CampaignDetailPage({
  <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
  STATUS_STYLES[campaign.status] || STATUS_STYLES.DRAFT
  }`}>
- {campaign.status}
+ {campaign.status === "PAUSED_QUOTA" ? "PAUSED" : campaign.status}
  </span>
  </div>
 
@@ -98,8 +113,8 @@ export default async function CampaignDetailPage({
  </p>
  </div>
 
- {/* Live progress while running */}
- <CampaignProgress campaignId={campaign.id} initialStatus={campaign.status} />
+ {/* Progress while calling; CampaignRefresher reloads it */}
+ {isCalling && <CampaignProgress completed={progress.completed} total={progress.total} />}
 
  {/* Info box */}
  {isCSV ? (

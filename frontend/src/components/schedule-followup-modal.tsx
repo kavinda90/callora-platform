@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
 import { scheduleFollowUp } from "@/app/actions/campaign";
 import { Button } from "@/components/ui/button";
@@ -79,6 +79,7 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
       onClose();
       router.refresh();
     } catch (error: any) {
+      unstable_rethrow(error);
       toast.error("Failed: " + error.message);
     } finally {
       setSaving(false);

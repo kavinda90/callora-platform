@@ -12,18 +12,17 @@
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, getSecret, logger } from "@callora/shared";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getSecret("GEMINI_API_KEY", "campaign-service");
-  cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({
+  return new GoogleGenerativeAI(key).getGenerativeModel({
     model: "gemini-2.5-flash-lite",
     generationConfig: { responseMimeType: "application/json" },
   });
-  return cachedModel;
 }
 
 interface Scorecard {
@@ -54,7 +53,7 @@ Be honest — the median call should land 50-65, not 80+.`;
     const parsed = JSON.parse(r.response.text().trim()) as Scorecard;
     return parsed;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[scorecard] eval failed");
+    logger.warn({ err: describeVendorError(err) }, "[scorecard] eval failed");
     return null;
   }
 }

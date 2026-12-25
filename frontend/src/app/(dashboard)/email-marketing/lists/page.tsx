@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { listLists } from "@/app/actions/email-marketing";
@@ -10,6 +11,7 @@ export default async function ListsPage() {
  const res = await listLists({ limit: 200 });
  items = res.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  console.error("Lists page:", err);
  }
 

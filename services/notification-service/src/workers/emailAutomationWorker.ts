@@ -10,10 +10,11 @@
  * suppression + quota metering.
  */
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 import { sendTenantEmail } from "../lib/email.js";
 import { emailAutomationQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
+import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
 
 interface TickJobData {
   runId: string;
@@ -26,6 +27,12 @@ export async function emailAutomationTick(job: Job<TickJobData>): Promise<void> 
   });
   if (!run) return;
   if (run.status !== "RUNNING") return;
+  // Outside the try below: a failed lookup leaves the run RUNNING for the retry,
+  // not FAILED (CAL-124).
+  if (await isOrgBlocked(run.organizationId)) {
+    await pauseAutomationRuns(run.organizationId);
+    return;
+  }
 
   const seq = (run.automation.sequence as any[]) ?? [];
   let step = run.currentStep;
@@ -133,6 +140,11 @@ export async function emailAutomationTick(job: Job<TickJobData>): Promise<void> 
       data: { status: "FAILED" },
     });
   } catch (err: any) {
+    // Blocked since the check above: the run stays at this step (CAL-124).
+    if (err?.blocked) {
+      await pauseAutomationRuns(run.organizationId);
+      return;
+    }
     logger.error({ err, runId: run.id }, "[email-automation] tick failed");
     await prisma.emailAutomationRun
       .update({ where: { id: run.id }, data: { status: "FAILED" } })

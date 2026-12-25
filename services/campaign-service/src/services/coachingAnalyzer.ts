@@ -19,20 +19,19 @@
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, getSecret, logger } from "@callora/shared";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const MIN_CALLS_FOR_DIGEST = Number(process.env.COACHING_MIN_CALLS || 10);
 const TRANSCRIPT_SAMPLE_SIZE = 8;
 const TRANSCRIPT_CHAR_CAP = 2500;
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getSecret("GEMINI_API_KEY", "campaign-service");
-  cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({
+  return new GoogleGenerativeAI(key).getGenerativeModel({
     model: "gemini-2.5-flash-lite",
     generationConfig: { responseMimeType: "application/json" },
   });
-  return cachedModel;
 }
 
 interface RepStats {
@@ -195,7 +194,7 @@ Rules: 3-5 insights total. Always include at least one ACTION_ITEM. Reference re
     if (!parsed?.insights?.length) return null;
     return parsed;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[coachingAnalyzer] Gemini parse failed");
+    logger.warn({ err: describeVendorError(err) }, "[coachingAnalyzer] Gemini parse failed");
     return null;
   }
 }

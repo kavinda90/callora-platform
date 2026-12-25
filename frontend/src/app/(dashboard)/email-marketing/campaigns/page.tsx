@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { listCampaigns } from "@/app/actions/email-marketing";
@@ -17,15 +18,17 @@ export const dynamic = "force-dynamic";
 export default async function CampaignsListPage({
  searchParams,
 }: {
- searchParams: { status?: string; cursor?: string };
+ searchParams: Promise<{ status?: string; cursor?: string }>;
 }) {
- const status = searchParams.status || "";
- const cursor = searchParams.cursor || undefined;
+ const sp = await searchParams;
+ const status = sp.status || "";
+ const cursor = sp.cursor || undefined;
 
  let res: any = { items: [], nextCursor: null };
  try {
  res = await listCampaigns({ status: status || undefined, cursor, limit: 50 });
  } catch (err) {
+  unstable_rethrow(err);
  console.error("Campaigns list:", err);
  }
  const campaigns: any[] = res.items ?? [];

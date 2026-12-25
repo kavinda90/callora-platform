@@ -2,6 +2,21 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-012 — 2026-12-25 — Uncertain calls, postponed calls and email campaigns
+For CAL-081 and CAL-037, as recommended by the main session:
+- If the app stops and we can't tell whether a call or email went out, the person is not contacted again. They are marked for the customer to check.
+- That uncertain attempt still counts towards the customer's usage, because the vendor may have charged us.
+- Calls postponed by calling hours may start working, but only once CAL-081 prevents repeats and every check runs again just before dialling.
+- Email campaigns and automations stay off at launch, with a clear message, until they have an unsubscribe link and a postal address. — Kavinda
+
+## D-011 — 2026-12-25 — Customer data deletion, first part (CAL-070)
+Approved to build in two PRs, as recommended by the main session:
+- When an admin confirms deletion, call transcripts, summaries and lead notes are erased for good, with the data listed in the plan. Opt-out and
+  consent records, invoices and logs are kept until their retention periods are decided (L1, L2, L5, L6 in the plan).
+- While a deletion is unfinished, everyone in the organisation is locked out, except an admin on the data page.
+- A payment made just before deletion is not refunded automatically. An operator decides.
+- Only deleted organisations release their phone numbers. Other cancelled customers keep theirs until that is decided. — Kavinda
+
 ## D-010 — 2026-12-25 — The main Claude session may merge its own PRs, within limits
 It may merge a PR it opened to `main` when CI is green, the security review passes and the PR has no migration. It asks Kavinda first about
 anything that starts new calls, emails or charges, and about product or legal decisions. PRs with a migration are still merged by Kavinda. It

@@ -18,7 +18,7 @@
  * runs the answer-rate path so the defense works out-of-the-box.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const ANSWER_RATE_QUARANTINE = Number(process.env.NUMBER_ANSWER_RATE_QUARANTINE || 0.1);
@@ -87,7 +87,7 @@ async function fetchFreeCallerRegistry(e164: string): Promise<ProviderResult | n
 // Answer-rate decay (works even with no provider keys)
 // ---------------------------------------------------------------------
 
-async function computeAnswerRate7d(numberE164: string): Promise<{ dials: number; answerRate: number | null }> {
+async function computeAnswerRate7d(organizationId: string): Promise<{ dials: number; answerRate: number | null }> {
   // We don't store outboundFromE164 on CallLog directly today; approximate
   // by joining via OrgVapiNumber + LocalPresenceNumber if needed. For
   // simplicity the worker just looks at CallLog.duration > 30 (answered)
@@ -102,16 +102,12 @@ async function computeAnswerRate7d(numberE164: string): Promise<{ dials: number;
   // The number isn't directly joinable to CallLog, so fall back to the
   // org's call mix as a proxy. (Refining the join is a Wave F7+ task —
   // would require stamping outboundNumberId on CallLog at dial time.)
-  const num = await prisma.localPresenceNumber.findFirst({
-    where: { e164: numberE164 },
-    select: { organizationId: true },
-  });
-  if (!num) return { dials: 0, answerRate: null };
+  // From the number's own row: customers type `e164`, so two can hold the same one (CAL-103).
   const total = await prisma.callLog.count({
-    where: { lead: { organizationId: num.organizationId }, createdAt: { gte: since } },
+    where: { lead: { organizationId }, createdAt: { gte: since } },
   });
   const answered = await prisma.callLog.count({
-    where: { lead: { organizationId: num.organizationId }, createdAt: { gte: since }, status: "COMPLETED", duration: { gt: 30 } },
+    where: { lead: { organizationId }, createdAt: { gte: since }, status: "COMPLETED", duration: { gt: 30 } },
   });
   return { dials: total, answerRate: total > 0 ? answered / total : null };
 }
@@ -127,6 +123,8 @@ export async function runReputationCheck(): Promise<{ checked: number; quarantin
   let quarantined = 0;
   for (const n of numbers) {
     try {
+      // No vendor lookups for a blocked or deleted organisation (CAL-070, CAL-124).
+      if (await isOrgBlocked(n.organizationId)) continue;
       // External providers (best-of, take the worst).
       const results: ProviderResult[] = [];
       const a = await fetchHiya(n.e164);
@@ -156,7 +154,7 @@ export async function runReputationCheck(): Promise<{ checked: number; quarantin
       }
 
       // Answer-rate path.
-      const ar = await computeAnswerRate7d(n.e164);
+      const ar = await computeAnswerRate7d(n.organizationId);
       const fields: Record<string, unknown> = {
         lastReputationAt: new Date(),
         reputationFlags: Array.from(new Set(allFlags)),

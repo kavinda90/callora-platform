@@ -23,6 +23,7 @@ import type { Job } from "bullmq";
 import {
   prisma,
   meterAndCharge,
+  isOrgBlocked,
   QuotaExceededError,
   logger,
 } from "@callora/shared";
@@ -41,6 +42,8 @@ import {
   assertColdEmailSpendCap,
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
+import { formatFrom } from "../lib/senderAddress.js";
+import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 
 interface ColdSendJob {
   recipientId: string;
@@ -77,6 +80,14 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     return;
   }
 
+  // Organisation blocked or being deleted: store no address either (CAL-070,
+  // CAL-124). Pause the sequence, or its overdue recipients fill every tick's
+  // batch and nobody else's cold email goes out.
+  if (await isOrgBlocked(organizationId)) {
+    await pauseColdSequence(organizationId, sequenceId);
+    return;
+  }
+
   const seq = recipient.sequence;
   if (!seq || seq.deletedAt) return;
   if (seq.status !== "RUNNING") {
@@ -94,6 +105,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   });
   if (!step) {
     logger.warn({ stepId, recipientId }, "[cold-send] step missing");
+    return;
+  }
+  // Queued late by a tick that read the recipient before the last send: that
+  // step has gone out already (CAL-124).
+  if (step.order !== recipient.currentStep) {
+    logger.info({ stepId, recipientId }, "[cold-send] not the current step — skip");
     return;
   }
 
@@ -170,6 +187,11 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     await meterAndCharge(organizationId, "EMAIL", 1);
   } catch (err) {
     if (err instanceof QuotaExceededError || (err as { name?: string })?.name === "QuotaExceededError") {
+      // Blocked since the check above: keep the recipient at this step (CAL-124).
+      if ((err as { blocked?: boolean }).blocked) {
+        await pauseColdSequence(organizationId, seq.id);
+        return;
+      }
       await prisma.coldSend.create({
         data: {
           sequenceId: seq.id,
@@ -294,7 +316,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   let errorMessage: string | null = null;
 
   try {
-    const fromHeader = `${seq.personaFromName} <${allocated.sender.fromEmail}>`;
+    const fromHeader = formatFrom(seq.personaFromName, allocated.sender.fromEmail);
     const replyTo = buildReplyTo({
       sendId: send.id,
       configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,

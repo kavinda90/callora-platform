@@ -18,10 +18,11 @@ import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue, emailAutomationQueue } from "../lib/queue.js";
-import { validateAutomationSequence } from "./emailMarketing/automationSchema.js";
+import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail } from "../lib/email.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
+import { ownsSenderAddress } from "../lib/senderAddress.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -71,6 +72,15 @@ const campaignCreateSchema = z.object({
 
 const campaignUpdateSchema = campaignCreateSchema.partial();
 
+const SENDER_NOT_YOURS = {
+  error: "from_domain_not_registered",
+  message: "Add and verify this email address's domain under Cold email, Domains first.",
+};
+const SENDER_NOT_VERIFIED = {
+  error: "from_domain_not_verified",
+  message: "The domain of this campaign's from address isn't verified yet, or its sending is paused.",
+};
+
 router.post(
   "/campaigns",
   validateBody(campaignCreateSchema),
@@ -79,6 +89,9 @@ router.post(
     const body = req.body as z.infer<typeof campaignCreateSchema>;
 
     try {
+      if (!(await ownsSenderAddress(organizationId, body.fromEmail, { verified: false }))) {
+        return res.status(400).json(SENDER_NOT_YOURS);
+      }
       if (body.listIds.length) {
         const lists = await prisma.emailRecipientList.findMany({
           where: { id: { in: body.listIds }, organizationId },
@@ -144,7 +157,7 @@ router.get("/campaigns/:id", async (req: Request, res: Response) => {
   try {
     const campaign = await prisma.emailCampaign.findFirst({
       where: { id: req.params.id, organizationId },
-      include: { recipientLists: { include: { list: true } } },
+      include: { recipientLists: { where: { list: { organizationId } }, include: { list: true } } },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
     res.json(campaign);
@@ -170,7 +183,21 @@ router.patch(
           .status(409)
           .json({ error: "campaign_locked", message: `Cannot edit a ${existing.status} campaign` });
       }
+      if (
+        body.fromEmail !== undefined &&
+        !(await ownsSenderAddress(organizationId, body.fromEmail, { verified: false }))
+      ) {
+        return res.status(400).json(SENDER_NOT_YOURS);
+      }
       const { listIds, ...rest } = body;
+      if (listIds?.length) {
+        const own = await prisma.emailRecipientList.count({
+          where: { id: { in: listIds }, organizationId },
+        });
+        if (own !== new Set(listIds).size) {
+          return res.status(404).json({ error: "not_found" });
+        }
+      }
       const updated = await prisma.emailCampaign.update({
         where: { id: existing.id },
         data: {
@@ -216,9 +243,9 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
   }
 });
 
-async function snapshotRecipientCount(campaignId: string): Promise<number> {
+async function snapshotRecipientCount(campaignId: string, organizationId: string): Promise<number> {
   const lists = await prisma.emailCampaignList.findMany({
-    where: { campaignId },
+    where: { campaignId, list: { organizationId } },
     select: { listId: true },
   });
   if (!lists.length) return 0;
@@ -237,16 +264,19 @@ router.post("/campaigns/:id/send", emailSendLimiter, async (req: Request, res: R
   try {
     const campaign = await prisma.emailCampaign.findFirst({
       where: { id: req.params.id, organizationId },
-      include: { recipientLists: true },
+      include: { recipientLists: { where: { list: { organizationId } } } },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
     if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED" || campaign.status === "PAUSED")) {
       return res.status(409).json({ error: "invalid_status", status: campaign.status });
     }
+    if (!(await ownsSenderAddress(organizationId, campaign.fromEmail, { verified: true }))) {
+      return res.status(400).json(SENDER_NOT_VERIFIED);
+    }
     if (!campaign.recipientLists.length) {
       return res.status(400).json({ error: "no_lists" });
     }
-    const totalRecipients = await snapshotRecipientCount(campaign.id);
+    const totalRecipients = await snapshotRecipientCount(campaign.id, organizationId);
     if (!totalRecipients) {
       return res.status(400).json({ error: "no_recipients" });
     }
@@ -285,6 +315,9 @@ router.post(
       if (!campaign) return res.status(404).json({ error: "not_found" });
       if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED")) {
         return res.status(409).json({ error: "invalid_status", status: campaign.status });
+      }
+      if (!(await ownsSenderAddress(organizationId, campaign.fromEmail, { verified: true }))) {
+        return res.status(400).json(SENDER_NOT_VERIFIED);
       }
       const updated = await prisma.emailCampaign.update({
         where: { id: campaign.id },
@@ -930,6 +963,18 @@ const automationSchema = z.object({
   sequence: z.array(z.any()).min(1),
 });
 
+/** True when every template the sequence sends is the organisation's own (CAL-103). */
+async function ownsTemplates(organizationId: string, sequence: unknown[]): Promise<boolean> {
+  const ids = new Set(
+    (sequence as AutomationStep[]).flatMap((s) => (s.kind === "SEND_EMAIL" ? [s.templateId] : [])),
+  );
+  if (!ids.size) return true;
+  const own = await prisma.emailTemplate.count({
+    where: { id: { in: [...ids] }, organizationId },
+  });
+  return own === ids.size;
+}
+
 router.post(
   "/automations",
   validateBody(automationSchema),
@@ -938,6 +983,9 @@ router.post(
     const issue = validateAutomationSequence(req.body.sequence);
     if (issue) return res.status(400).json({ error: "invalid_sequence", message: issue });
     try {
+      if (!(await ownsTemplates(organizationId, req.body.sequence))) {
+        return res.status(404).json({ error: "not_found" });
+      }
       const a = await prisma.emailAutomation.create({
         data: {
           organizationId,
@@ -980,6 +1028,9 @@ router.patch(
       if (issue) return res.status(400).json({ error: "invalid_sequence", message: issue });
     }
     try {
+      if (req.body.sequence !== undefined && !(await ownsTemplates(organizationId, req.body.sequence))) {
+        return res.status(404).json({ error: "not_found" });
+      }
       const result = await prisma.emailAutomation.updateMany({
         where: { id: req.params.id, organizationId, deletedAt: null },
         data: req.body,

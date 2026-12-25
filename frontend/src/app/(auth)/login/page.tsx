@@ -1,11 +1,12 @@
 "use client";
 
 import { signIn } from "next-auth/react";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
+import DeletedNotice from "./deleted-notice";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -81,6 +82,8 @@ export default function LoginPage() {
 
       <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-center justify-center px-6 py-12">
         <div className="w-full max-w-[420px]">
+          <DeletedNotice />
+
           <div className="mb-8 text-center">
             <span
               className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"
@@ -103,6 +106,11 @@ export default function LoginPage() {
               Sign in to your Callora account to keep the pipeline moving.
             </p>
           </div>
+
+          {/* useSearchParams needs a boundary to prerender the rest of the page */}
+          <Suspense>
+            <SessionExpiredNotice />
+          </Suspense>
 
           <div className="rounded-2xl border border-ink-200 bg-white p-7 shadow-card">
             {hasSSO && (
@@ -214,6 +222,18 @@ export default function LoginPage() {
 }
 
 /* ─────────────── Helpers ─────────────── */
+
+function SessionExpiredNotice() {
+  if (useSearchParams().get("reason") !== "session-expired") return null;
+  return (
+    <div
+      role="status"
+      className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-center text-[13px] text-amber-900"
+    >
+      Your session has ended. Please sign in again.
+    </div>
+  );
+}
 
 function SSOButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (

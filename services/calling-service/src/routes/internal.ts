@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { isOrgBlocked, prisma } from "@callora/shared";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
@@ -169,9 +169,19 @@ router.post("/call", async (req: Request, res: Response) => {
 
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, organizationId },
+      include: { campaign: { select: { name: true } } },
     });
     if (!lead) {
       return res.status(404).json({ error: "Lead not found for organization" });
+    }
+    // A demo call assumes consent for itself only (CAL-093).
+    if (lead.campaign?.name === "__DEMO__") {
+      return res.status(451).json({
+        error: "consent_required",
+        message: "Demo contacts can only be called from the demo page",
+        reason: "NO_CONSENT",
+        leadId: lead.id,
+      });
     }
     if (!lead.phone) {
       return res.status(400).json({ error: "Lead has no phone number" });
@@ -202,7 +212,8 @@ router.post("/call", async (req: Request, res: Response) => {
       lead.phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({
@@ -260,6 +271,7 @@ router.post("/call", async (req: Request, res: Response) => {
         current: err.current,
         limit: err.limit,
         units: err.units,
+        ...(err.blocked && { blocked: true }),
       });
     }
     if (err?.name === "TrialCallCapExceededError") {
@@ -360,15 +372,25 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         aiCallerCompany: true,
         aiCallerPhone: true,
         aiSystemPrompt: true,
+        gdprDeletedAt: true,
       },
     });
     if (!org) return res.status(404).json({ error: "organization_not_found" });
+    // Before the stub campaign and lead below are created (CAL-070, CAL-124).
+    if (org.gdprDeletedAt || (await isOrgBlocked(organizationId))) {
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: org.gdprDeletedAt ? "Organization is closed" : "Organization is blocked",
+        blocked: true,
+      });
+    }
 
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
     // existing Lead if the (phone, org) tuple already has one — avoids
     // CRM clutter on repeated outreach to the same person.
+    // A demo call assumes consent for itself only, so never reuse its lead.
     let lead = await prisma.lead.findFirst({
-      where: { organizationId, phone },
+      where: { organizationId, phone, campaign: { name: { not: "__DEMO__" } } },
       select: { id: true, businessName: true },
     });
     if (!lead) {
@@ -416,7 +438,8 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({
@@ -447,9 +470,13 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
 
     return res.json({ callLogId: callLog.id, vapiCallId });
   } catch (err: unknown) {
-    const e = err as { name?: string; message?: string };
+    const e = err as { name?: string; message?: string; blocked?: boolean };
     if (e?.name === "QuotaExceededError") {
-      return res.status(429).json({ error: "quota_exceeded", message: e.message });
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: e.message,
+        ...(e.blocked && { blocked: true }),
+      });
     }
     if (e?.name === "ConsentRequiredError") {
       return res.status(451).json({ error: "consent_required", message: e.message });
@@ -462,7 +489,8 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         .status(503)
         .json({ error: "no_available_number", message: e.message });
     }
-    console.error("[/internal/outreach-call] error:", e);
+    // Name and message only: a vendor error object can carry the request headers.
+    console.error("[/internal/outreach-call] error:", e?.name, e?.message);
     return res.status(500).json({ error: e?.message || "outreach_call_failed" });
   }
 });

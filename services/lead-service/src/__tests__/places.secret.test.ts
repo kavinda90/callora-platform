@@ -43,7 +43,6 @@ describe("PlacesService secret loading", () => {
 
   it("reads the API key only via getServiceSecret, never from process.env", async () => {
     mocks.getServiceSecret.mockResolvedValue("platform-key-via-secrets-mgr");
-    // Bust the module-level cachedKey from any previous test.
     vi.resetModules();
     const { PlacesService: Fresh } = await import("../services/places.js");
     const svc = new Fresh();
@@ -63,6 +62,15 @@ describe("PlacesService secret loading", () => {
     await expect(new Fresh().findLeads("coffee")).rejects.toThrow(
       /GOOGLE_MAPS_API_KEY/
     );
+  });
+
+  it("uses a rotated key without a restart (CAL-073)", async () => {
+    const svc = new PlacesService();
+    for (const key of ["key-1", "key-2"]) {
+      mocks.getServiceSecret.mockResolvedValue(key);
+      await svc.findLeads("coffee");
+      expect(mocks.axiosPost.mock.lastCall![2].headers["X-Goog-Api-Key"]).toBe(key);
+    }
   });
 
   it("PlacesService class is constructible (sanity)", () => {

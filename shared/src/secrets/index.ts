@@ -148,6 +148,6 @@ export {
   AwsSecretsManagerBackend,
   DbSecretBackend,
 };
-export { encryptSecret, decryptSecret, maskSecret } from "./crypto.js";
+export { encryptSecret, decryptSecret } from "./crypto.js";
 export { BOOTSTRAP_SECRETS } from "./db.js";
 export type { SecretBackend };

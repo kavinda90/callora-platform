@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@callora/shared", () => ({ prisma: mocks.prisma }));
+vi.mock("@callora/shared", () => ({ prisma: mocks.prisma, isOrgBlocked: async () => false }));
 vi.mock("../services/vapiClient.js", () => ({
   purchaseNumber: mocks.purchaseNumber,
   releaseNumber: mocks.releaseNumber,

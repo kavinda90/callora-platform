@@ -65,6 +65,14 @@ vi.mock("@callora/shared", () => {
           }
           return state.campaign;
         }),
+        // The pause (CAL-124): conditional, so a cancel is never replaced.
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const c = state.campaign;
+          if (!c || c.id !== where.id || where.status.notIn.includes(c.status)) return { count: 0 };
+          c.status = data.status;
+          state.campaignUpdates.push(data.status);
+          return { count: 1 };
+        }),
       },
       lead: {
         findUnique: vi.fn(async ({ where }: any) => state.leads.get(where.id) ?? null),

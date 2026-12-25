@@ -1,4 +1,58 @@
+import type { OrgStatus } from "../prisma/generated/index.js";
 import prisma from "../prisma/index.js";
+
+/**
+ * True once an admin has confirmed deletion of the organisation (`gdprDeletedAt`
+ * is set), or if there is no such organisation. Nothing may then call, email,
+ * buy or charge for it. Throws if the lookup fails, so callers stop. (CAL-070)
+ */
+export async function isOrgClosed(organizationId: string): Promise<boolean> {
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { gdprDeletedAt: true },
+  });
+  return !org || org.gdprDeletedAt !== null;
+}
+
+/** The statuses the API answers with 402. A new status doesn't compile until it is listed. */
+const BLOCKED: Record<OrgStatus, boolean> = {
+  TRIAL: false,
+  ACTIVE: false,
+  PAUSED_NO_CREDIT: false,
+  PAST_DUE: true,
+  SUSPENDED: true,
+  CANCELED: true,
+};
+
+const ORG_STATE = { select: { status: true, gdprDeletedAt: true } } as const;
+
+type OrgState = { status: OrgStatus; gdprDeletedAt: Date | null };
+
+const isBlocked = (org: OrgState): boolean => Boolean(org.gdprDeletedAt) || BLOCKED[org.status];
+
+/**
+ * True for an organisation that is overdue, suspended, cancelled, deleted or
+ * unknown. Check it before starting anything that contacts a prospect, buys or
+ * costs money and isn't charged first with `meterAndCharge`. Throws if the
+ * lookup fails, so callers stop. (CAL-124)
+ *
+ * Don't use it for payments, opt-outs, incoming replies or the results of a call
+ * that took place: those go on while blocked. `isOrgClosed` is the check there.
+ */
+export async function isOrgBlocked(organizationId: string): Promise<boolean> {
+  return (await findBlockedOrgs([organizationId])).has(organizationId);
+}
+
+/** `isOrgBlocked` for several organisations in one query. */
+export async function findBlockedOrgs(organizationIds: string[]): Promise<Set<string>> {
+  if (organizationIds.length === 0) return new Set();
+  const orgs = await prisma.organization.findMany({
+    where: { id: { in: organizationIds } },
+    select: { id: true, ...ORG_STATE.select },
+  });
+  const allowed = new Set(orgs.filter((org) => !isBlocked(org)).map((org) => org.id));
+  return new Set(organizationIds.filter((id) => !allowed.has(id)));
+}
 
 // =====================================================================
 // Legacy quota helpers (kept for back-compat with the monolith routes
@@ -34,9 +88,13 @@ export async function assertWithinQuota(
 ) {
   const sub = await prisma.subscription.findUnique({
     where: { organizationId },
-    include: { plan: true },
+    include: { plan: true, organization: ORG_STATE },
   });
   if (!sub) throw new QuotaError("No subscription", 402);
+  if (sub.organization?.gdprDeletedAt) throw new QuotaError("Organization is closed", 402, true);
+  if (sub.organization && isBlocked(sub.organization)) {
+    throw new QuotaError("Organization is blocked", 402, true);
+  }
 
   const usage = await getOrCreateUsage(organizationId);
 
@@ -65,10 +123,13 @@ export async function recordUsage(
 
 export class QuotaError extends Error {
   status: number;
-  constructor(message: string, status = 429) {
+  /** Refused because of the organisation's status, not because of a limit. */
+  readonly blocked: boolean;
+  constructor(message: string, status = 429, blocked = false) {
     super(message);
     this.name = "QuotaError";
     this.status = status;
+    this.blocked = blocked;
   }
 }
 
@@ -105,11 +166,16 @@ export class QuotaExceededError extends Error {
   readonly limit: number;
   readonly units: number;
   readonly status = 429 as const;
+  /** Refused because of the organisation's status, not because of a limit. */
+  readonly blocked: boolean;
 
-  constructor(kind: MeterKind, current: number, limit: number, units: number) {
+  constructor(kind: MeterKind, current: number, limit: number, units: number, blocked = false) {
     super(
-      `Monthly quota exceeded for ${kind}: ${current} + ${units} > ${limit}`
+      blocked
+        ? `Organization is blocked: ${kind} refused`
+        : `Monthly quota exceeded for ${kind}: ${current} + ${units} > ${limit}`
     );
+    this.blocked = blocked;
     this.name = "QuotaExceededError";
     this.kind = kind;
     this.current = current;
@@ -225,22 +291,44 @@ export async function assertSeatAvailableForLimit(
   }
 }
 
+/**
+ * Whether a kind is charged before the work or after the vendor has answered.
+ * Usage that already happened is recorded for a blocked organisation too.
+ */
+const CHARGED: Record<MeterKind, "before" | "after"> = {
+  VAPI_CALL: "before",
+  EMAIL: "before",
+  PLACES: "after",
+  GEMINI_TOKEN: "after",
+  API_CALL: "after",
+  VAPI_SPEND_CENTS: "after",
+};
+
+/**
+ * Throws `QuotaExceededError` over the plan's limit. The kinds charged before the
+ * work are also refused, with `blocked`, for a blocked organisation (CAL-124).
+ * `evenIfBlocked` is only for our own email to the customer.
+ */
 export async function meterAndCharge(
   organizationId: string,
   kind: MeterKind,
-  units: number
+  units: number,
+  { evenIfBlocked = false }: { evenIfBlocked?: boolean } = {}
 ): Promise<void> {
   if (units <= 0) return;
 
   const sub = await prisma.subscription.findUnique({
     where: { organizationId },
-    include: { plan: true },
+    include: { plan: true, organization: ORG_STATE },
   });
-  if (!sub) {
-    // No subscription = no plan to meter against. Treat as quota error so the
-    // caller surfaces a 4xx rather than silently allowing usage.
-    throw new QuotaExceededError(kind, 0, 0, units);
-  }
+  // No subscription = no plan to meter against. Treat as quota error so the
+  // caller surfaces a 4xx rather than silently allowing usage.
+  if (!sub) throw new QuotaExceededError(kind, 0, 0, units);
+  // An organisation being deleted is refused for every kind (CAL-070). Both
+  // checks also stop jobs that were already queued.
+  const org = sub.organization;
+  const refused = org?.gdprDeletedAt || (CHARGED[kind] === "before" && !evenIfBlocked && org && isBlocked(org));
+  if (refused) throw new QuotaExceededError(kind, 0, 0, units, true);
 
   const mapping = KIND_MAP[kind];
   const limit = mapping.resolveLimit(sub.plan);

@@ -71,7 +71,9 @@ export type TenantSession =
       ok: true;
       user: TenantTokenPayload & { email: string };
       emailVerified: boolean;
+      /** "CANCELED" whenever `deletionRequested`, so every status gate refuses it. */
       orgStatus: string;
+      deletionRequested: boolean;
     }
   | { ok: false; status: 401 | 500 | 503; error: string };
 
@@ -127,7 +129,7 @@ export async function checkTenantSession(
         organizationId: true,
         role: true,
         emailVerified: true,
-        organization: { select: { status: true } },
+        organization: { select: { status: true, gdprDeletedAt: true } },
       },
     });
   let row: Awaited<ReturnType<typeof lookup>>;
@@ -149,11 +151,13 @@ export async function checkTenantSession(
     return TOKEN_REVOKED;
   }
 
+  const deletionRequested = Boolean(row.organization.gdprDeletedAt);
   return {
     ok: true,
     user: { ...claims, email: claims.email ?? "" },
     emailVerified: row.emailVerified,
-    orgStatus: row.organization.status,
+    orgStatus: deletionRequested ? "CANCELED" : row.organization.status,
+    deletionRequested,
   };
 }
 

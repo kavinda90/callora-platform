@@ -1,0 +1,261 @@
+/**
+ * CAL-070 — campaign-service workers do nothing for an organisation that is
+ * being deleted: no Gemini, email, qualification or status change.
+ *
+ * Real workers and services on a fake database that HONOURS the query filters and
+ * loaded relations they rely on. Each case runs the same input for a marked
+ * organisation "a" and an unmarked control "b".
+ */
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { inspect } from "node:util";
+import { prisma } from "@callora/shared";
+import { callCompletedWorker } from "../workers/callCompletedWorker.js";
+import { coachingDigestWorker } from "../workers/coachingDigestWorker.js";
+import { scorecardWorker } from "../workers/scorecardWorker.js";
+import { trialExpiryWorker } from "../workers/trialExpiryWorker.js";
+
+const h = vi.hoisted(() => {
+  process.env.LEAD_SERVICE_URL = "http://lead.test";
+  process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
+  process.env.COACHING_MIN_CALLS = "1";
+  return {
+    gemini: vi.fn(async (input: unknown) => ({
+      response: {
+        text: () =>
+          JSON.stringify(input).includes("sales coach")
+            ? JSON.stringify({ headline: "h", summary: "s", insights: [{ kind: "ACTION_ITEM", title: "t", body: "b" }] })
+            : JSON.stringify({ score: 60, pacingScore: 60, interruptionScore: 60, objectionScore: 60, confirmationScore: 60, followThroughScore: 60, critique: "c" }),
+      },
+    })),
+    progress: vi.fn(async (..._a: unknown[]) => undefined),
+  };
+});
+
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
+  isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
+  isOrgBlocked: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgBlocked,
+  prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+  getSecret: async () => "dummy",
+}));
+vi.mock("@google/generative-ai", () => ({
+  GoogleGenerativeAI: class {
+    getGenerativeModel() {
+      return { generateContent: h.gemini };
+    }
+  },
+}));
+vi.mock("../lib/queue.js", () => ({ publishCampaignProgress: h.progress }));
+
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+interface FakeDb {
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+  snapshot(): Record<string, Row[]>;
+  onRaw(fn: () => unknown): void;
+}
+const db = prisma as unknown as FakeDb;
+const MARKED = new Date("2026-12-25T00:00:00Z");
+const DAY = 86_400_000;
+
+const requests: Array<{ url: string; body: Row }> = [];
+vi.stubGlobal("fetch", async (url: any, init?: any) => {
+  requests.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") });
+  const qualify = String(url).endsWith("/internal/qualify");
+  return new Response(JSON.stringify(qualify ? { interestScore: 90, summary: "keen", status: "QUALIFIED" } : { ok: true }), { status: 200 });
+});
+
+const consoleSpies = (["log", "warn", "error", "info"] as const).map((m) =>
+  vi.spyOn(console, m).mockImplementation(() => undefined),
+);
+afterAll(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  db.reset();
+  requests.length = 0;
+  h.gemini.mockClear();
+  h.progress.mockClear();
+  consoleSpies.forEach((s) => s.mockClear());
+});
+
+const loggedText = () => consoleSpies.flatMap((s) => s.mock.calls).map((c) => inspect(c, { depth: 6 })).join("\n");
+
+/** Same data for both organisations; only the mark differs. */
+function seedOrg(id: string, extra: Row = {}) {
+  db.seed("organization", { id, status: "ACTIVE", gdprDeletedAt: id === "a" ? MARKED : null, obFirstQualifiedAt: null, updatedAt: new Date(), ...extra });
+  db.seed("user", { id: `u-${id}`, organizationId: id, role: "ADMIN", email: `owner@customer-${id}.test`, name: "Owner", createdAt: new Date() });
+}
+
+function seedCall(org: string, createdAt = new Date()) {
+  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring" });
+  db.seed("lead", { id: `lead-${org}`, organizationId: org, campaignId: `camp-${org}`, assignedToId: null, businessName: "Biz", phone: "+15551230000", status: "CALLED" });
+  db.seed("callLog", { id: `call-${org}`, leadId: `lead-${org}`, status: "COMPLETED", transcript: "Customer: yes please", duration: 90, createdAt });
+}
+
+const rowsOf = (model: string, org: string) => db.rows(model).filter((r) => r.organizationId === org);
+
+describe("callCompleted job queued before the mark", () => {
+  const run = (org: string) =>
+    callCompletedWorker({ data: { vapiCallId: "v", callLogId: `call-${org}`, leadId: `lead-${org}` } } as never);
+
+  beforeEach(() => {
+    for (const org of ["a", "b"]) {
+      seedOrg(org);
+      seedCall(org);
+    }
+  });
+
+  it("marked: no qualification, email, progress event or write", async () => {
+    const before = db.snapshot();
+
+    await expect(run("a")).resolves.toEqual({ skipped: true });
+
+    expect(requests).toEqual([]);
+    expect(h.progress).not.toHaveBeenCalled();
+    expect(db.snapshot()).toEqual(before);
+    expect(loggedText()).not.toContain("owner@customer-a.test");
+  });
+
+  it("control, unmarked: qualifies the lead and emails the admin", async () => {
+    await run("b");
+
+    expect(requests.map((r) => r.url)).toEqual([
+      "http://lead.test/internal/qualify",
+      "http://notification.test/internal/send-email",
+    ]);
+    expect(db.row("callLog", "call-b")!.summary).toBe("keen");
+  });
+
+  it.each(["NO_ANSWER", "VOICEMAIL"])("marked, %s: the lead is not moved", async (status) => {
+    for (const id of ["a", "b"]) await prisma.callLog.update({ where: { id: `call-${id}` }, data: { status } });
+
+    await run("a");
+    await run("b");
+
+    expect(db.row("lead", "lead-a")!.status).toBe("CALLED");
+    expect(db.row("lead", "lead-b")!.status).toBe("PENDING_RETRY");
+  });
+});
+
+describe("weekly coaching digest", () => {
+  it("analyses and emails only the unmarked organisation", async () => {
+    const lastWeek = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * DAY);
+    lastWeek.setUTCHours(12, 0, 0, 0);
+    for (const org of ["a", "b"]) {
+      seedOrg(org);
+      seedCall(org, lastWeek);
+    }
+    db.onRaw(() => []);
+
+    await coachingDigestWorker({} as never);
+
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+    expect(rowsOf("coachingDigest", "a")).toEqual([]);
+    expect(rowsOf("coachingDigest", "b")).toHaveLength(1);
+    expect(requests.map((r) => r.body.to)).toEqual(["owner@customer-b.test"]);
+  });
+});
+
+describe("daily scorecard", () => {
+  it("scores only the unmarked organisation's calls", async () => {
+    for (const org of ["a", "b"]) {
+      seedOrg(org);
+      seedCall(org, new Date(Date.now() - 60_000));
+    }
+
+    await expect(scorecardWorker({} as never)).resolves.toMatchObject({ scored: 1 });
+
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+    expect(db.rows("callScorecard").map((r) => r.callLogId)).toEqual(["call-b"]);
+  });
+});
+
+describe("an organisation marked while a job is running", () => {
+  /** The first AI answer marks "b", as a deletion request would. */
+  const markDuringFirstAnswer = () => {
+    const real = h.gemini.getMockImplementation()!;
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      await prisma.organization.update({ where: { id: "b" }, data: { gdprDeletedAt: MARKED } });
+      return real(input);
+    });
+  };
+
+  it("scorecard: sends no further transcript to Gemini", async () => {
+    seedOrg("b");
+    seedCall("b", new Date(Date.now() - 60_000));
+    const { id: _id, ...call } = db.row("callLog", "call-b")!;
+    db.seed("callLog", { ...call, id: "call-b2" });
+    markDuringFirstAnswer();
+    await scorecardWorker({} as never);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("coaching: writes no organisation digest after a user's digest", async () => {
+    const lastWeek = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * DAY);
+    lastWeek.setUTCHours(12, 0, 0, 0);
+    seedOrg("b");
+    seedCall("b", lastWeek);
+    db.onRaw(() => [{ user_id: "user-x" }]);
+    await prisma.lead.update({ where: { id: "lead-b" }, data: { assignedToId: "user-x" } });
+    markDuringFirstAnswer();
+    await coachingDigestWorker({} as never);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("trial expiry", () => {
+  const seedSub = (org: string, status: string, trialEndsAt: Date) =>
+    db.seed("subscription", { id: `sub-${org}`, organizationId: org, status, trialEndsAt });
+  /** For each of the three jobs, a marked organisation and its unmarked twin. */
+  const marked = (id: string) => ({ gdprDeletedAt: id.startsWith("a") ? MARKED : null });
+
+  const run = () => trialExpiryWorker({} as never);
+
+  it("sends the reminder only to the unmarked organisation", async () => {
+    for (const id of ["a1", "b1"]) {
+      seedOrg(id, { status: "TRIAL", ...marked(id) });
+      seedSub(id, "TRIALING", new Date(Date.now() + 6.5 * DAY));
+    }
+
+    await expect(run()).resolves.toMatchObject({ sent: 1 });
+
+    expect(requests.map((r) => r.body.to)).toEqual(["owner@customer-b1.test"]);
+    expect(loggedText()).not.toContain("owner@customer-a1.test");
+  });
+
+  it("moves only the unmarked organisation's expired trial to PAST_DUE", async () => {
+    for (const id of ["a2", "b2"]) {
+      seedOrg(id, { status: "TRIAL", ...marked(id) });
+      seedSub(id, "INCOMPLETE", new Date(Date.now() - DAY));
+    }
+
+    await expect(run()).resolves.toMatchObject({ pastDued: 1 });
+
+    expect(db.row("organization", "a2")!.status).toBe("TRIAL");
+    expect(db.row("organization", "b2")!.status).toBe("PAST_DUE");
+    expect(rowsOf("auditLog", "a2")).toEqual([]);
+  });
+
+  it("cancels only the unmarked organisation that is long past due", async () => {
+    for (const id of ["a3", "b3"]) {
+      seedOrg(id, { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY), ...marked(id) });
+      seedSub(id, "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    }
+
+    await expect(run()).resolves.toMatchObject({ canceled: 1 });
+
+    expect(db.row("organization", "a3")!.status).toBe("PAST_DUE");
+    expect(db.row("subscription", "sub-a3")!.status).toBe("PAST_DUE");
+    expect(db.row("organization", "b3")!.status).toBe("CANCELED");
+    expect(db.row("subscription", "sub-b3")!.status).toBe("CANCELED");
+  });
+});
