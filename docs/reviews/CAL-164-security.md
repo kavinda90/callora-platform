@@ -120,3 +120,32 @@ Don't merge yet. Answer the page before its own 15-second limit, and treat an un
 - **4 and 5:** on CAL-090. **6, 7, 8: fixed.**
 - **9: accepted.** Such a run stops at most when its leads are done.
 - **10: tests added**; the 100 ms limit in the older test is now 2 s.
+
+## Re-review
+Commit `e4f6e93` only, without the CAL-165 merge below it. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Both blocking findings are fixed. In the 50 states and DC, two small places can still be called up to an hour outside the hours (note 1). Guam, the Northern Marianas and American Samoa can be called at night (note 2), and always could. Both are quick to fix, and I'd do them before go-live.
+
+**1. Calling hours.** *Run:* every state and the unknown case, every 5 minutes on 8 days, including both clock changes, against each time zone the state has.
+- **Right:** every other state, and the unknown case for the four mainland time zones and Puerto Rico. `nextAllowedWindow` gave the first allowed minute each time. The new area codes are right, and London is no longer read as Maine.
+- **Note 1, low: the list lacks two states** (`callWindow.ts:44-50`). Nevada: West Wendover is on Mountain time, so it can be called until 22:00. Alaska: the western Aleutians (Adak) are an hour behind, so from 7:00. Add `NV: "America/Denver"` and `AK: "America/Adak"`.
+- **Note 2, medium, older: US numbers outside the states** (`callWindow.ts:66-74`). Area codes 671 (Guam), 670 (Northern Marianas) and 684 (American Samoa) count as unknown: Guam can be called from 2:00, Samoa from 5:00. Every plan can call them, because calling-service treats all `+1` numbers as domestic (`numberPolicy.ts:67-74`). CAL-173 covers Canada and other countries, not these. Give them their own hours or refuse them.
+- Newer area codes missing from the table, such as 350, 369 and 837 (California), are safe: they get the unknown-state hours.
+
+**2. Blacklist and deleted leads.** Fixed for the run and for the count on the campaign page, limited to the right organisation.
+- **Note 3, low:** the Follow-Ups page counts for itself (`frontend/src/app/(dashboard)/follow-ups/page.tsx`), so it can still offer "Run 1 Follow-Up" for a blacklisted lead. The answer is then "Started 0 calls." in green, without a reason.
+- The list is read once per run and compared as exact text (CAL-097).
+
+**3. Empty prompt.** Correct (*read*, and covered by a test).
+- **With a prompt variant:** the variant is used with the lead's context in front, also when the organisation has no prompt of its own.
+- **Without any prompt:** refused before anything is claimed or charged. A campaign then tries again and ends `STOPPED`, as it already did for leads without context.
+
+**4. The late-run log line.** No personal data: the campaign ID, three counts and a fixed reason.
+
+**Note 4, low: "Open the campaign to see why."** (`follow-up-message.ts:25`) The campaign page shows no reason when the prompt or phone number is missing (CAL-167). After a second press during a run, leads the first run is calling are also reported as "not called".
+
+**Tests.** 13 changes, 9 noticed. Not noticed: Arizona or Oregon removed from the two-zone list, due leads not limited to the organisation, and the late log line removed. The campaign filter, the most important gap last time, is now tested.
+
+**Ran:** campaign-service (258) and calling-service (558) tests and their type checks, all clean, in a temporary copy, since deleted. **Not run again:** root tests, the restart check, the frontend type check.
