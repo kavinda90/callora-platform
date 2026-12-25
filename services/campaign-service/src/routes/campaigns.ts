@@ -456,7 +456,8 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
-    // The worker and the claim both read this: nothing dials after the answer.
+    // The worker, the claim and a follow-up run read this before each call. A
+    // follow-up call already being asked for still goes out.
     await prisma.campaign.update({
       where: { id: campaignId },
       data: { status: "CANCELLED" },

@@ -31,11 +31,13 @@ export async function assertWithinTrialCap(
   if (!org) return;
   if (org.status !== "TRIAL") return;
 
-  const used = await db.callLog.count({
-    where: { lead: { organizationId } },
-  });
+  // In this order: a call that gets its log between the two is counted twice, not
+  // missed by both.
   const unlogged = await db.contactAttempt.count({
     where: { organizationId, channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
+  });
+  const used = await db.callLog.count({
+    where: { lead: { organizationId } },
   });
   if (used + unlogged - claimed >= TRIAL_CALL_CAP) {
     throw new TrialCallCapExceededError(TRIAL_CALL_CAP);

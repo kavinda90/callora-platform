@@ -528,6 +528,16 @@ describe("a re-arm while the call is in flight", () => {
 });
 
 describe("POST /internal/outreach-call", () => {
+  it("the trial cap is counted again inside the claim, and answers 429", async () => {
+    await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
+    const call = (i: number) => ({ id: `log-${i}`, leadId: "lead-1", lead: { organizationId: ORG }, vapiCallId: `old-${i}` });
+    db.seed("callLog", ...Array.from({ length: 19 }, (_, i) => call(i)));
+    db.after("orgVapiNumber", "findUnique", () => db.seed("callLog", call(19)));
+
+    expect(await app.post("/internal/outreach-call", body("r1"))).toMatchObject({ status: 429, body: { error: "trial_call_cap_exceeded" } });
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
   const body = (recipientId: string, step = 0) => ({
     organizationId: ORG,
     phone: PHONE,

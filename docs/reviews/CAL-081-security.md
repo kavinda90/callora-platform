@@ -126,3 +126,32 @@ After a restart, crash or double click, nobody is called twice for the same step
 - **6: tests added** for the campaign lock and the trial cap (restart check, real Postgres; both fail without the check) and for unknown calls as duplicates. The other survivors are accepted.
 - **7: fixed.** 429 for the trial cap, and the log holds no error text.
 - Criterion 12 is still open: it needs the compact stack in Docker.
+
+## Re-review
+Commit 6ff27ff only. security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Findings 1 to 5 and 7 are fixed, and the tests that mattered most in finding 6 are there. Nothing below blocks the merge. Criterion 12 is still open.
+
+**Run** in a new copy, now deleted, with my own Postgres 17 and Redis: the restart check passes (34 cases, one known failure), and so do the unit tests of calling-service (453) and campaign-service (210). Of 9 changes that break the fixes, 7 were caught.
+
+- **Scheduled for later.** The claim, the worker, Start and the page follow the same rule. A lead scheduled for later keeps its status and date, so nobody is lost or called early. It shows on the follow-ups page. When its time comes, someone still has to start it, as before; only calls postponed for calling hours or best time start by themselves.
+- **Trial cap.**
+  - *Count:* 25 times 30 requests at once gave exactly 20 calls each time (*run*).
+  - *Refusal:* it rolls everything back: no attempt, no unit, and the lead still waits (*run*).
+  - *Deadlock:* none in the Postgres log. The new count only reads.
+  - *Campaign worker:* pauses the campaign as `PAUSED_QUOTA`, with the remaining leads untouched (*run*).
+  - *Outreach worker:* dials nobody and tries again every 5 minutes (*run*).
+- **Cancel.** A follow-up run checks before each lead and stops. A call already past that check can still go out just after the cancel, so the comment at `campaigns.ts:459` promises slightly too much for follow-ups.
+
+**Notes, all Low**
+1. **Sandbox (run):** with 0 units there is no lock on the usage row. Campaign calls stay at 20 because of the campaign lock, but 30 outreach requests at once made 26 sandbox calls. No real call is made and nothing is charged, so I accept it.
+2. **Order of the two counts (read), `services/calling-service/src/services/trialCap.ts:34-39`:** a call recorded between them is missed by both, so one call too many is possible in theory. I couldn't provoke it, even with a 40 ms pause between the counts. Counting the attempts first removes it: a call is then counted twice at worst, never missed.
+3. **Outreach at the trial cap (read):** the recipient stays `ACTIVE`, and the 5-minute retries go on until the customer upgrades; then the calls start by themselves. The same already happens at the monthly quota. Worth a backlog entry.
+4. **Tests:** nothing notices when the trial recheck is removed from the outreach claim, or its 429 answer. One test each would do.
+
+### After the re-review (main session, 2026-12-25)
+- **1 and 3: fixed.** Attempts are counted before call logs, and the outreach claim's trial cap has a test. The comment on cancel says what it does.
+- **2:** on CAL-165.
+- CI found that the deletion check didn't know `ContactAttempt`. Deletion already erased it; the check now proves it.
