@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "@/lib/api";
+import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
 import { LeadCallDetails } from "@/components/lead-call-details";
 import { CsvImport } from "@/components/csv-import";
@@ -52,6 +53,17 @@ export default async function CampaignDetailPage({
  // non-fatal
  }
 
+ const isCalling = campaign.status === "RUNNING" || campaign.status === "CALLING";
+ let progress = { completed: 0, total: 0 };
+ if (isCalling) {
+ try {
+ progress = (await getCampaignProgress(id)).progress ?? progress;
+ } catch (err) {
+  unstable_rethrow(err);
+ // non-fatal
+ }
+ }
+
  const isCSV = campaign.type === "CSV";
 
  return (
@@ -100,8 +112,8 @@ export default async function CampaignDetailPage({
  </p>
  </div>
 
- {/* Live progress while running */}
- <CampaignProgress campaignId={campaign.id} initialStatus={campaign.status} />
+ {/* Progress while calling; CampaignRefresher reloads it */}
+ {isCalling && <CampaignProgress completed={progress.completed} total={progress.total} />}
 
  {/* Info box */}
  {isCSV ? (

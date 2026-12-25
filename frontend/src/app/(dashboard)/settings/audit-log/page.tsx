@@ -21,11 +21,9 @@ interface AuditRow {
 export default async function AuditLogPage({
  searchParams,
 }: {
- searchParams: Record<string, string | undefined>;
+ searchParams: Promise<Record<string, string | undefined>>;
 }) {
- const cursor = searchParams.cursor;
- const entity = searchParams.entity;
- const action = searchParams.action;
+ const { cursor, entity, action } = await searchParams;
 
  const qs = new URLSearchParams();
  qs.set("limit", "50");

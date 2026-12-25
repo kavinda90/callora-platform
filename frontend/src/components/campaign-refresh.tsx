@@ -10,11 +10,24 @@ export function CampaignRefresher({ status, prevStatus }: { status: string; prev
   useEffect(() => {
     if (status !== "RUNNING" && status !== "SCRAPING" && status !== "CALLING") return;
 
-    const interval = setInterval(() => {
+    // No polling while the tab is hidden; catch up once when it is shown again.
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      interval = setInterval(() => router.refresh(), 8000);
+    };
+    const onVisibilityChange = () => {
+      clearInterval(interval);
+      if (document.hidden) return;
       router.refresh();
-    }, 8000);
+      start();
+    };
 
-    return () => clearInterval(interval);
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [status, router]);
 
   // Show a toast when campaign completes (status transitions from running to done)

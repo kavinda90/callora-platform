@@ -4,11 +4,12 @@ import { getScorecard } from "@/app/actions/analytics-pro";
 
 export const dynamic = "force-dynamic";
 
-export default async function ScorecardDetail({ params }: { params: { id: string } }) {
+export default async function ScorecardDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let r: any = null;
  let error: string | null = null;
  try {
- r = await getScorecard(params.id);
+ r = await getScorecard(id);
  } catch (err) {
   unstable_rethrow(err);
  error = (err as Error).message;
