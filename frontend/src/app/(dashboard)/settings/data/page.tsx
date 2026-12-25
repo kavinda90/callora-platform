@@ -1,41 +1,39 @@
-import { unstable_rethrow } from "next/navigation";
-import { fetchWithAuth } from "@/lib/api";
-import DataPageClient from "./data-page-client";
+import Link from "next/link";
+import { getDeletionState } from "@/app/actions/gdpr";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import DataView from "./data-view";
 
 /**
- * /settings/data — GDPR controls for the tenant.
- *
- * Server component fetches the org name (used by the typed-confirmation
- * modal) and hands off to the client component for the destructive flow.
+ * /settings/data — export and deletion for the whole organisation (CAL-070).
  */
 export default async function DataPage() {
- let orgName = "";
- try {
- // /api/settings returns org-scoped settings including the org row.
- const settings = await fetchWithAuth("/settings");
- orgName = settings?.organization?.name ?? settings?.name ?? "";
- } catch (err) {
-  unstable_rethrow(err);
- // If /settings fails, the page still renders — user just won't see the
- // pre-filled org name. The typed-confirmation modal will rely on the
- // user knowing the name, which is a reasonable fallback.
- orgName = "";
- }
+  const state = await getDeletionState();
 
- return (
- <div className="mt-3 space-y-6">
- <div>
- <h1 className="text-2xl font-bold text-ink-900 ">
- Your data
- </h1>
- <p className="mt-1 text-sm text-ink-700">
- Export or permanently delete the data Callora holds for your
- organisation. These actions affect your entire organisation, not
- just your user account.
- </p>
- </div>
+  if (state.kind === "open" || state.kind === "unfinished") {
+    return <DataView orgName={state.name} unfinished={state.kind === "unfinished"} />;
+  }
 
- <DataPageClient orgName={orgName} />
- </div>
- );
+  const message = {
+    "not-admin": "Only an admin of your organisation can export or delete its data.",
+    blocked:
+      "Export and deletion aren't available while a payment is overdue or the account is suspended. Settle the payment, or email hello@callora.ai.",
+    closed: "This organisation is closed.",
+    busy: "Too many requests. Wait a minute, then try again.",
+    unavailable: "We couldn't load this page. Nothing has been changed.",
+  }[state.kind];
+
+  return (
+    <Card extra="mt-3 p-6">
+      <h1 className="text-2xl font-bold text-ink-900">Your data</h1>
+      <p role="alert" className="mt-2 text-sm text-ink-700">
+        {message}
+      </p>
+      {(state.kind === "unavailable" || state.kind === "busy") && (
+        <Button asChild variant="outline" className="mt-4">
+          <Link href="/settings/data">Try again</Link>
+        </Button>
+      )}
+    </Card>
+  );
 }

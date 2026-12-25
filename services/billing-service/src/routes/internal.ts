@@ -8,7 +8,7 @@ import {
 } from "../spendCap.js";
 import {
   reportUsage,
-  cancelSubscription,
+  cancelSubscription, listOpenSubscriptionIds,
   stripeErrorForLog,
   type MeterName,
 } from "../services/stripe.js";
@@ -117,11 +117,13 @@ router.post("/deletion/cancel-subscription", async (req: Request, res: Response)
     }
     const sub = await prisma.subscription.findUnique({
       where: { organizationId: orgId },
-      select: { stripeSubscriptionId: true },
+      select: { stripeSubscriptionId: true, stripeCustomerId: true },
     });
-    if (sub?.stripeSubscriptionId) {
-      await cancelSubscription(sub.stripeSubscriptionId);
+    const ids = new Set(sub?.stripeSubscriptionId ? [sub.stripeSubscriptionId] : []);
+    if (sub?.stripeCustomerId) {
+      for (const id of await listOpenSubscriptionIds(sub.stripeCustomerId)) ids.add(id);
     }
+    for (const id of ids) await cancelSubscription(id);
     return res.json({ cancelled: true });
   } catch (err) {
     console.error("[/internal/deletion/cancel-subscription] failed:", {

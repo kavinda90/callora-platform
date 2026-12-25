@@ -78,6 +78,8 @@ export async function emailCampaignDispatch(
     logger.warn({ campaignId }, "[email-campaign] dispatch: campaign not found");
     return;
   }
+  // Organisation being deleted: a paused campaign must not requeue for ever (CAL-070).
+  if (await isOrgClosed(organizationId)) return;
   if (campaign.status === "PAUSED") {
     await emailCampaignQueue.add("dispatch", job.data, {
       jobId: `dispatch:${campaignId}:${Date.now()}`,

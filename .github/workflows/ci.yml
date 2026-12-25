@@ -79,16 +79,23 @@ jobs:
       - name: prisma migrate deploy
         run: npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma
 
-      - name: Build shared with the generated client
+      - name: Build shared with the generated client, and the services the checks run
         run: |
           npm run prisma:generate -w @callora/shared
           npm run build -w @callora/shared
+          # Before the copy: crm and lead don't typecheck against the generated client (CAL-043).
+          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service
           # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
           cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
       - name: KeyAccessLog rows are written through the real client
         timeout-minutes: 2
         run: node tests/integration/key-access-log.check.mjs
+
+      # Empties every table, so it runs after the checks that only add rows.
+      - name: Deleting an organisation erases it and nothing else
+        timeout-minutes: 4
+        run: node tests/integration/org-deletion.check.mjs
 
       # Compares the migrated DB with schema.prisma. Non-blocking until its first run is confirmed clean
       # (pgvector / hand-written SQL in migrations can show up as diffs) — then remove continue-on-error.

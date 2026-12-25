@@ -31,8 +31,12 @@ const h = vi.hoisted(() => {
   };
 });
 
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
+  isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
   getSecret: async () => "dummy",
 }));
@@ -171,6 +175,39 @@ describe("daily scorecard", () => {
 
     expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(db.rows("callScorecard").map((r) => r.callLogId)).toEqual(["call-b"]);
+  });
+});
+
+describe("an organisation marked while a job is running", () => {
+  /** The first AI answer marks "b", as a deletion request would. */
+  const markDuringFirstAnswer = () => {
+    const real = h.gemini.getMockImplementation()!;
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      await prisma.organization.update({ where: { id: "b" }, data: { gdprDeletedAt: MARKED } });
+      return real(input);
+    });
+  };
+
+  it("scorecard: sends no further transcript to Gemini", async () => {
+    seedOrg("b");
+    seedCall("b", new Date(Date.now() - 60_000));
+    const { id: _id, ...call } = db.row("callLog", "call-b")!;
+    db.seed("callLog", { ...call, id: "call-b2" });
+    markDuringFirstAnswer();
+    await scorecardWorker({} as never);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("coaching: writes no organisation digest after a user's digest", async () => {
+    const lastWeek = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * DAY);
+    lastWeek.setUTCHours(12, 0, 0, 0);
+    seedOrg("b");
+    seedCall("b", lastWeek);
+    db.onRaw(() => [{ user_id: "user-x" }]);
+    await prisma.lead.update({ where: { id: "lead-b" }, data: { assignedToId: "user-x" } });
+    markDuringFirstAnswer();
+    await coachingDigestWorker({} as never);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
   });
 });
 
