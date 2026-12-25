@@ -220,7 +220,7 @@ app.post(
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
 // The limiters do need their path: without one they count every request (CAL-072).
-app.use("/api/auth", authLimiter);
+app.use(["/api/auth", "/api/platform/auth"], authLimiter);
 // The auth app answers these too, before the mounts further down.
 app.use(["/api/developer", "/api/me", "/api/audit-log"], apiLimiter);
 app.use(createAuthApp());

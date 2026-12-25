@@ -24,7 +24,8 @@ needs-approval: no (backlog order, D-010) · type: security · owner: backend-de
 - `apiLimiter` counts by IP. The frontend server calls from one address, so all customers would share 120 requests a minute.
 - The login limiter skips private addresses, but took all of `172.*` as private. Most of that range is public, so attackers there had no login limit.
 
-7. In `edge`, tenant requests count only against `apiLimiter`; `/api/auth` against the login limiter; `/api/platform` against the platform limiter. `/api/me`, `/api/developer` and
+7. In `edge`, tenant requests count only against `apiLimiter`; `/api/auth` against the login limiter; `/api/platform` against the platform limiter, and
+   its sign-in (`/api/platform/auth`) against the login limiter too, as before. `/api/me`, `/api/developer` and
    `/api/audit-log`, which the auth app answers, also count once against `apiLimiter`. No public API route in `edge` is left without a limiter,
    except vendor webhooks and `/api/status`, as today.
 8. `apiLimiter` in `edge` and the gateway counts each signed-in user separately, whatever their address: one user reaching the limit does not affect another.
