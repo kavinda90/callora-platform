@@ -234,9 +234,8 @@ router.get(
         `attachment; filename="callora-export-${organizationId}-${stamp}.json"`
       );
       res.json(bundle);
-    } catch (err: any) {
-      // eslint-disable-next-line no-console
-      console.error("[crm] GDPR export failed:", err);
+    } catch (err) {
+      console.error("[crm] GDPR export failed:", errorForLog(err));
       res.status(500).json({ error: "GDPR export failed" });
     }
   }
