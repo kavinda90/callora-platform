@@ -53,7 +53,7 @@ async function writeAudit(params: {
   }
 }
 
-async function sendNotification(template: string, to: string, data: Record<string, unknown>) {
+async function sendNotification(template: string, to: string, organizationId: string, data: Record<string, unknown>) {
   const url = process.env.NOTIFICATION_SERVICE_URL;
   if (!url) {
     console.warn("[billing] NOTIFICATION_SERVICE_URL not set; skipping notification", template);
@@ -63,13 +63,13 @@ async function sendNotification(template: string, to: string, data: Record<strin
     const res = await fetch(`${url}/internal/send-email`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ template, to, data }),
+      body: JSON.stringify({ template, to, organizationId, data }),
     });
     if (!res.ok) {
       console.error(`[billing] notification-service returned ${res.status} for template=${template}`);
     }
   } catch (err) {
-    console.error(`[billing] notification-service call failed for template=${template}:`, err);
+    console.error(`[billing] notification-service call failed for template=${template}:`, (err as Error)?.name);
   }
 }
 
@@ -695,12 +695,17 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
     }
   }
 
-  // The address was read before the requests to Stripe.
-  if (await isOrgClosed(organizationId)) return;
+  // As it is now, after the requests to Stripe. Only an overdue organisation can
+  // pay in the app: a suspended or cancelled one must not be told to (CAL-143).
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { status: true, gdprDeletedAt: true },
+  });
+  if (org?.status !== "PAST_DUE" || org.gdprDeletedAt) return;
   const admin = sub.organization.users[0];
   if (admin?.email) {
-    await sendNotification("paymentFailed", admin.email, {
-      name: admin.name ?? "there",
+    await sendNotification("paymentFailed", admin.email, organizationId, {
+      name: admin.name ?? "",
       billingUrl: `${APP_URL}/billing`,
     });
   }

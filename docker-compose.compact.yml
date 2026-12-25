@@ -148,6 +148,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4004
+      # Itself: billing asks notification, in the same process, to send (CAL-143).
+      NOTIFICATION_SERVICE_URL: http://localhost:4004
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}

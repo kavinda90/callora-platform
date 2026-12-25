@@ -1,4 +1,4 @@
-import { wrapEmail, ctaButton, highlightBox } from "./_layout.js";
+import { wrapEmail, ctaButton, highlightBox, escapeHtml } from "./_layout.js";
 
 export type DunningEmailKey =
   | "DUNNING_DAY_0_FAILED"
@@ -35,7 +35,7 @@ export function dunningEmail(
   key: DunningEmailKey,
   params: Params
 ): { subject: string; html: string } {
-  const safeName = params.name || "there";
+  const safeName = escapeHtml(params.name || "there");
   const subject = subjectFor(key);
 
   const intro: Record<DunningEmailKey, string> = {
@@ -73,7 +73,7 @@ export function dunningEmail(
   `;
 
   const amountLine = params.amountFormatted
-    ? `<p style="margin:0 0 16px; color:#444;">Amount due: <strong>${params.amountFormatted}</strong></p>`
+    ? `<p style="margin:0 0 16px; color:#444;">Amount due: <strong>${escapeHtml(params.amountFormatted)}</strong></p>`
     : "";
 
   const body = `
@@ -92,7 +92,7 @@ export function dunningEmail(
               )
         }
         <div style="text-align:center; margin:28px 0 16px;">
-          ${ctaButton(`${ctaLabel[key]} &rarr;`, params.billingUrl)}
+          ${ctaButton(`${ctaLabel[key]} &rarr;`, escapeHtml(params.billingUrl))}
         </div>
       </td>
     </tr>

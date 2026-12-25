@@ -196,12 +196,12 @@ describe("invoice.payment_failed on each organisation", () => {
     expect(sent).toEqual(["paymentFailed"]);
   });
 
-  it.each(KEPT)("open invoice, %s: stays, the row follows, and one email", async (org) => {
+  it.each(KEPT)("open invoice, %s: stays, the row follows, and no email (CAL-143)", async (org) => {
     seed({ org });
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe(org);
     expect(subRow().status).toBe("PAST_DUE");
-    expect(sent).toEqual(["paymentFailed"]);
+    expect(sent).toEqual([]);
   });
 
   it("open invoice, marked for deletion between the two writes: the organisation isn't touched", async () => {
@@ -255,11 +255,12 @@ describe("invoice.payment_failed on each organisation", () => {
   });
 
   // Suspended or cancelled while the event is handled: the condition is part of the write.
-  it.each(KEPT)("%s saved during the first look at the invoice: stays", async (status) => {
+  it.each(KEPT)("%s saved during the first look at the invoice: stays, no email", async (status) => {
     seed();
     stripe.onRead = () => void (prisma as any).organization.update({ where: { id: "a" }, data: { status } });
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe(status);
+    expect(sent).toEqual([]);
   });
 });
 
@@ -393,12 +394,12 @@ describe("the order of events doesn't matter", () => {
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
-  ])("an invoice of another subscription (%s) emails and changes no status", async (_n, subscription) => {
+  ])("an invoice of another subscription (%s) changes no status and sends nothing: the app can't show it", async (_n, subscription) => {
     seed();
     stripe.invoices.get("in_1")!.subscription = subscription;
     expect(await paymentFailed()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
-    expect(sent).toEqual(["paymentFailed"]);
+    expect(sent).toEqual([]);
   });
 });
 
