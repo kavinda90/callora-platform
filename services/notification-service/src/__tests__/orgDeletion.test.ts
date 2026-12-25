@@ -56,6 +56,8 @@ vi.mock("@callora/shared", async () => {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
     isOrgClosed: quota.isOrgClosed,
+    isOrgBlocked: quota.isOrgBlocked,
+    findBlockedOrgs: quota.findBlockedOrgs,
     meterAndCharge: quota.meterAndCharge,
     QuotaExceededError: quota.QuotaExceededError,
     logger: h.log,

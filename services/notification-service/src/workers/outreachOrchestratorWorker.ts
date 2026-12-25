@@ -34,6 +34,7 @@ import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
+import { pauseBlockedOrgs } from "../lib/pauseBlockedOrgs.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -84,6 +85,10 @@ async function dispatchCallStep(args: {
 }
 
 export async function outreachTick(_job: Job): Promise<void> {
+  // Before the scan: no dial, email or spend-cap reservation for a blocked
+  // organisation, and nothing of theirs left to start by itself (CAL-124).
+  await pauseBlockedOrgs();
+
   const now = new Date();
 
   const due = await prisma.outreachRecipient.findMany({

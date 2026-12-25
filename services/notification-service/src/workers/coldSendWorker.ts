@@ -23,7 +23,7 @@ import type { Job } from "bullmq";
 import {
   prisma,
   meterAndCharge,
-  isOrgClosed,
+  isOrgBlocked,
   QuotaExceededError,
   logger,
 } from "@callora/shared";
@@ -43,6 +43,7 @@ import {
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
 import { formatFrom } from "../lib/senderAddress.js";
+import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 
 interface ColdSendJob {
   recipientId: string;
@@ -79,14 +80,11 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     return;
   }
 
-  // Organisation being deleted: store no address either (CAL-070). Pause the
-  // sequence, or its overdue recipients fill every tick's batch and nobody
-  // else's cold email goes out.
-  if (await isOrgClosed(organizationId)) {
-    await prisma.coldSequence.updateMany({
-      where: { id: sequenceId, organizationId, status: "RUNNING" },
-      data: { status: "PAUSED" },
-    });
+  // Organisation blocked or being deleted: store no address either (CAL-070,
+  // CAL-124). Pause the sequence, or its overdue recipients fill every tick's
+  // batch and nobody else's cold email goes out.
+  if (await isOrgBlocked(organizationId)) {
+    await pauseColdSequence(organizationId, sequenceId);
     return;
   }
 
@@ -183,6 +181,11 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     await meterAndCharge(organizationId, "EMAIL", 1);
   } catch (err) {
     if (err instanceof QuotaExceededError || (err as { name?: string })?.name === "QuotaExceededError") {
+      // Blocked since the check above: keep the recipient at this step (CAL-124).
+      if ((err as { blocked?: boolean }).blocked) {
+        await pauseColdSequence(organizationId, seq.id);
+        return;
+      }
       await prisma.coldSend.create({
         data: {
           sequenceId: seq.id,

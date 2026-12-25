@@ -306,3 +306,4 @@ applied to our seven id shapes (`dispatch:<id>`, `dispatch:<id>:resume:<time>`, 
 
 ## Log
 - 2026-12-25 architect: spec and technical plan written
+- 2026-12-25 backend-dev, main session: built and tested; follow-ups filed as CAL-131 to CAL-134
