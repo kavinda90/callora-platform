@@ -32,12 +32,19 @@ export async function ownsSenderAddress(
 }
 
 /**
- * The From header. Customers choose the name, so it must not be able to hold an
- * address of its own: `Bank <help@bank.com>` as a name would.
+ * The From header. Customers choose the name, and many phones show only that, so
+ * it must not hold or look like an address: `Bank <help@bank.com>` as a name
+ * would. Removed: address characters and their lookalikes, encoded words
+ * (`=?utf-8?q?..?=`), control, invisible and text-direction characters.
  */
 export function formatFrom(name: string, address: string): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = name.replace(/[<>"\\\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const clean = name
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\p{C}/gu, "")
+    .replace(/./gsu, (c) => (/[<>@"\\]/.test(c.normalize("NFKC")) ? " " : c))
+    .replace(/=\?+/g, "=")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!clean) return address;
-  return /[(),:;@[\]]/.test(clean) ? `"${clean}" <${address}>` : `${clean} <${address}>`;
+  return /[(),:;[\]]/.test(clean) ? `"${clean}" <${address}>` : `${clean} <${address}>`;
 }

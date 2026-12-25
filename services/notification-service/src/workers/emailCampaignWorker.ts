@@ -70,24 +70,44 @@ async function gatherRecipients(
   return allowed;
 }
 
-/** Fails a campaign that isn't sent from the organisation's own verified domain (CAL-119). */
+/**
+ * Stops a campaign whose sender isn't at a verified domain of the organisation
+ * (CAL-119): paused when the domain is theirs but not ready, so they can resume
+ * it, failed otherwise.
+ */
 async function stoppedForSender(campaign: {
   id: string;
   organizationId: string;
   fromEmail: string;
 }): Promise<boolean> {
-  if (await ownsSenderAddress(campaign.organizationId, campaign.fromEmail, { verified: true })) return false;
-  logger.warn({ campaignId: campaign.id }, "[email-campaign] sender domain not verified for this organisation");
-  await prisma.emailCampaign.update({ where: { id: campaign.id }, data: { status: "FAILED" } });
+  const { id, organizationId, fromEmail } = campaign;
+  if (await ownsSenderAddress(organizationId, fromEmail, { verified: true })) return false;
+  const theirs = await ownsSenderAddress(organizationId, fromEmail, { verified: false });
+  logger.warn({ campaignId: id, theirs }, "[email-campaign] sender domain can't be used");
+  // Only a running campaign: a late batch must not change a finished one.
+  await prisma.emailCampaign.updateMany({
+    where: { id, organizationId, status: "SENDING" },
+    data: { status: theirs ? "PAUSED" : "FAILED" },
+  });
   return true;
+}
+
+/** Resuming queues the whole list again, so leave out whoever was mailed already. */
+async function notYetMailed(campaignId: string, emails: string[]): Promise<string[]> {
+  const sends = await prisma.emailSend.findMany({
+    where: { campaignId, email: { in: emails }, status: { not: "FAILED" } },
+    select: { email: true },
+  });
+  const mailed = new Set(sends.map((s: { email: string }) => s.email));
+  return emails.filter((e) => !mailed.has(e));
 }
 
 export async function emailCampaignDispatch(
   job: Job<DispatchJobData>
 ): Promise<void> {
   const { campaignId, organizationId } = job.data;
-  const campaign = await prisma.emailCampaign.findUnique({
-    where: { id: campaignId },
+  const campaign = await prisma.emailCampaign.findFirst({
+    where: { id: campaignId, organizationId },
   });
   if (!campaign) {
     logger.warn({ campaignId }, "[email-campaign] dispatch: campaign not found");
@@ -136,10 +156,10 @@ export async function emailCampaignDispatch(
 }
 
 export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> {
-  const { campaignId, organizationId, emails } = job.data;
+  const { campaignId, organizationId } = job.data;
 
-  const campaign = await prisma.emailCampaign.findUnique({
-    where: { id: campaignId },
+  const campaign = await prisma.emailCampaign.findFirst({
+    where: { id: campaignId, organizationId },
   });
   if (!campaign) return;
   if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
@@ -147,6 +167,9 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   if (await isOrgClosed(organizationId)) return;
   // Again for every batch: the domain can be removed or paused in between.
   if (await stoppedForSender(campaign)) return;
+
+  const emails = await notYetMailed(campaignId, job.data.emails);
+  if (!emails.length) return finishIfDone(campaignId, organizationId);
 
   try {
     await meterAndCharge(organizationId, "EMAIL", emails.length);
@@ -284,7 +307,10 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
     where: { id: campaignId },
     data: { totalSent: { increment: successCount } },
   });
+  await finishIfDone(campaignId, organizationId);
+}
 
+async function finishIfDone(campaignId: string, organizationId: string): Promise<void> {
   const updated = await prisma.emailCampaign.findUnique({
     where: { id: campaignId },
   });

@@ -9,7 +9,7 @@ import type { Router } from "express";
 const h = vi.hoisted(() => ({
   db: null as unknown,
   queued: [] as string[],
-  sent: [] as { from: string }[],
+  sent: [] as { from: string; to: string }[],
   metered: 0,
 }));
 
@@ -57,7 +57,7 @@ vi.mock("../lib/email.js", () => ({
 vi.mock("resend", () => ({
   Resend: class {
     batch = {
-      send: async (payload: { from: string }[]) => {
+      send: async (payload: { from: string; to: string }[]) => {
         h.sent.push(...payload);
         return { data: { data: payload.map((_, i) => ({ id: `m-${i}` })) }, error: null };
       },
@@ -72,7 +72,12 @@ import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 
 const call: Helper["call"] = async (...args) =>
   (await vi.importActual<Helper>("../../../../tests/_helpers/tenantDb")).call(...args);
-const db = h.db as Db;
+const fake = h.db as Db;
+type Model = { update(args: { where: Row; data: Row }): Promise<Row> };
+const db = Object.assign(fake, {
+  prismaUpdate: (model: string, id: string, values: Row) =>
+    (fake.prisma as Record<string, Model>)[model].update({ where: { id }, data: values }),
+});
 
 beforeEach(() => {
   db.reset();
@@ -150,7 +155,7 @@ describe("the worker, whatever was stored or queued before", () => {
     it.each([...NOT_OURS, ...NOT_READY])("sends, charges and queues nothing from %s", async (domain) => {
       campaign(`ann@${domain}`, "Ann", "SENDING");
       await work({ data } as never);
-      expect(db.row("emailCampaign", "c")!.status).toBe("FAILED");
+      expect(db.row("emailCampaign", "c")!.status).toBe(NOT_READY.includes(domain) ? "PAUSED" : "FAILED");
       expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
     });
   });
@@ -162,10 +167,53 @@ describe("the worker, whatever was stored or queued before", () => {
     expect(h.metered).toBe(1);
   });
 
+  it("a late batch doesn't change a finished campaign", async () => {
+    campaign("ann@cooldown.test", "Ann", "SENT");
+    await emailCampaignBatch({ data } as never);
+    expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a campaign paused halfway mails and charges only the rest after resuming", async () => {
+    campaign("ann@cooldown.test", "Ann", "SENDING");
+    db.seed("emailRecipientListMember", { id: "m2", listId: "list", email: "second@c.test", unsubscribedAt: null });
+    db.seed("emailSend",
+      { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "DELIVERED" },
+      { id: "s2", campaignId: "c", organizationId: "org-a", email: "second@c.test", status: "FAILED" });
+    const batch = { ...data, emails: ["to@c.test", "second@c.test"] };
+    await emailCampaignBatch({ data: batch } as never);
+    expect(db.row("emailCampaign", "c")!.status).toBe("PAUSED");
+
+    await db.prismaUpdate("coldEmailDomain", "d-cooldown", { status: "ACTIVE" });
+    expect((await call(router, "POST", "/campaigns/c/resume")).status).toBe(200);
+    await emailCampaignBatch({ data: batch } as never);
+    expect(h.sent.map((m) => m.to)).toEqual(["second@c.test"]);
+    expect(h.metered).toBe(1);
+  });
+
+  it("everyone mailed already: sends nothing and finishes", async () => {
+    campaign("ann@a.test", "Ann", "SENDING");
+    await db.prismaUpdate("emailCampaign", "c", { totalSent: 1, totalRecipients: 1 });
+    db.seed("emailSend", { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "SENT" });
+    await emailCampaignBatch({ data } as never);
+    expect([h.sent, h.metered]).toEqual([[], 0]);
+    expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
+  });
+
+  it.each([["dispatch", emailCampaignDispatch], ["batch", emailCampaignBatch]])(
+    "%s ignores a job that names another organisation",
+    async (_name, work) => {
+      campaign("ann@a.test", "Ann", "SENDING");
+      await work({ data: { ...data, organizationId: "org-b" } } as never);
+      expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
+      expect(db.row("emailCampaign", "c")!.status).toBe("SENDING");
+    }
+  );
+
   it("a name that holds another address can't become the sender", async () => {
     campaign("ann@a.test", "B Ltd <billing@b.test>", "SENDING");
     await emailCampaignBatch({ data } as never);
-    expect(h.sent.map((m) => m.from)).toEqual(['"B Ltd billing@b.test" <ann@a.test>']);
+    expect(h.sent.map((m) => m.from)).toEqual(["B Ltd billing b.test <ann@a.test>"]);
   });
 });
 
@@ -174,10 +222,17 @@ describe("formatFrom", () => {
     ["Ann", "Ann <x@a.test>"],
     ["José O'Neil", "José O'Neil <x@a.test>"],
     ["Acme, Inc.", '"Acme, Inc." <x@a.test>'],
-    ['a" <evil@b.test>, "b', '"a evil@b.test , b" <x@a.test>'],
-    ["Ann\r\nBcc: v@b.test", '"Ann Bcc: v@b.test" <x@a.test>'],
+    ['a" <evil@b.test>, "b', '"a evil b.test , b" <x@a.test>'],
+    ["Ann\r\nBcc: v@b.test", '"Ann Bcc: v b.test" <x@a.test>'],
     ["back\\slash", "back slash <x@a.test>"],
     ["<>", "x@a.test"],
+    ["=?utf-8?q?B_=3Cx=40b.test=3E?=", "=utf-8?q?B_=3Cx=40b.test=3E?= <x@a.test>"],
+    ["==??utf-8?q?B?=", "==utf-8?q?B?= <x@a.test>"],
+    ["=\u200b?utf-8?q?B?=", "=utf-8?q?B?= <x@a.test>"],
+    ["B \uff1cx\uff20b.test\uff1e", "B x b.test <x@a.test>"],
+    ["Ann\u0085B\u2028C", "Ann B C <x@a.test>"],
+    ["\u202eA\u200bnn\u2066", "Ann <x@a.test>"],
+    ["Acme\u2122 \ud83d\ude80", "Acme\u2122 \ud83d\ude80 <x@a.test>"],
   ])("%j", (name, expected) => {
     expect(formatFrom(name, "x@a.test")).toBe(expected);
   });
