@@ -66,6 +66,7 @@ vi.mock("ioredis", async () => {
 const APP_METHODS = new Set(["use", "get", "post", "put", "patch", "delete", "all", "options", "head", "param"]);
 /** Calls that await, or hand to Express, the promise of an async callback. */
 const AWAITS_CALLBACK = new Set([
+  "makeCall", // VapiService waits for its onStarted callback (CAL-093)
   ...APP_METHODS,
   "map",
   "then",
@@ -281,6 +282,14 @@ describe("guard: sources", () => {
   it("every worker is watched and every proxy closes with its upstream", () => {
     expect(violations(checkWorkers, files)).toEqual([]);
     expect(violations(checkProxies, files)).toEqual([]);
+  });
+
+  // CAL-081: a handler of its own could exit before the shared shutdown has let
+  // the workers finish.
+  it("no service or bundle handles SIGTERM or SIGINT itself", () => {
+    const own = /process\s*\.\s*(on|once|addListener|prependListener)\(\s*["'`]SIG(TERM|INT)/;
+    expect(files.filter((f) => own.test(load(f).text)).map((f) => relative(ROOT, f))).toEqual([]);
+    expect(own.test(`process.once("SIGTERM", stop);`)).toBe(true);
   });
 
   it("no async callback drops its promise", () => {

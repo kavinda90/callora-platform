@@ -73,17 +73,18 @@ async function notifyAdmin(email: string, orgId: string, metrics: Record<string,
     });
     if (!resp.ok) {
       console.error(
-        `[anomaly] notification-service HTTP ${resp.status} for ${email}`
+        `[anomaly] notification-service HTTP ${resp.status} for org ${orgId}`
       );
     }
   } catch (err) {
-    console.error(`[anomaly] notify failed for ${email}:`, err);
+    console.error(`[anomaly] notify failed for org ${orgId}:`, (err as Error)?.name);
   }
 }
 
 export async function anomalyWorker(_job: Job) {
   const orgs = (await prisma.organization.findMany({
-    where: { status: { in: ["ACTIVE", "TRIAL"] } },
+    // Not one that is being deleted: only the deletion changes its status (CAL-070).
+    where: { status: { in: ["ACTIVE", "TRIAL"] }, gdprDeletedAt: null },
     select: {
       id: true,
       status: true,

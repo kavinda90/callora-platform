@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
+import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
-import { prisma } from "@callora/shared";
+import { prisma, isOrgClosed } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { callQueue } from "../lib/queue.js";
 import {
@@ -15,6 +16,7 @@ import {
 import { attributePromptOutcome } from "../services/promptResolver.js";
 import { indexCallTranscript } from "../services/transcriptRag.js";
 import { handleTranscriptTurn, rollupTalkRatio } from "../services/callSignals.js";
+import { adoptVendorCall } from "../services/callClaim.js";
 
 const router = express.Router();
 
@@ -64,6 +66,22 @@ router.post(
       return res.status(400).json({ error: "Invalid JSON" });
     }
 
+    // CAL-081 — a call whose answer we lost: its `name` is our attempt id. Before
+    // everything else, so that its transcript (an opt-out included) and tool
+    // calls find a call log.
+    const namedCallId: unknown = event?.call?.id || event?.callId;
+    const attemptName: unknown = event?.call?.name;
+    if (typeof namedCallId === "string" && typeof attemptName === "string") {
+      try {
+        await adoptVendorCall(attemptName, namedCallId);
+      } catch (err) {
+        console.error("[Vapi webhook] attempt not matched:", (err as { code?: unknown }).code);
+        // The end of a call is worth a redelivery; a live turn must not wait.
+        const live = /^(transcript|transcript-update|function-call|tool-calls)$/.test(String(event?.type));
+        if (!live) return res.status(500).json({ error: "webhook processing failed" });
+      }
+    }
+
     // ---------------------------------------------------------------
     // Wave F2 — server tool dispatch.
     // Vapi sends `type: "function-call"` (or "tool-calls") events when the
@@ -83,7 +101,10 @@ router.post(
         event?.transcript ||
         event?.text ||
         "";
-      handleTranscriptTurn({ vapiCallId, role, text }).catch((err) =>
+      const number: unknown = event?.customer?.number ?? event?.call?.customer?.number;
+      const eventPhone =
+        typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
+      handleTranscriptTurn({ vapiCallId, role, text, eventPhone }).catch((err) =>
         console.warn("[callSignals] turn failed:", (err as Error).message),
       );
       return res.status(200).json({ ok: true });
@@ -199,6 +220,36 @@ router.post(
       const geminiTokensOut =
         event?.costBreakdown?.llmCompletionTokens ?? event?.usage?.completionTokens ?? null;
 
+      // For an organisation that is being deleted, keep what the call cost and
+      // nothing that was said: no transcript, push, embedding or job (CAL-070).
+      const owner = await prisma.lead.findUnique({
+        where: { id: existing.leadId },
+        select: { organizationId: true, campaign: { select: { name: true } } },
+      });
+      if (owner && (await isOrgClosed(owner.organizationId))) {
+        await prisma.callLog.update({
+          where: { vapiCallId: callId },
+          data: {
+            status,
+            duration,
+            cost: event?.cost ?? undefined,
+            costBreakdown: event?.costBreakdown ?? undefined,
+            vapiCostCents: vapiCostCents ?? undefined,
+            geminiTokensIn: geminiTokensIn ?? undefined,
+            geminiTokensOut: geminiTokensOut ?? undefined,
+          },
+        });
+        return res.json({ ok: true });
+      }
+
+      // Before the write below, which removes the outreach tag from the summary: if
+      // this fails, Vapi sends the report again and nothing is lost.
+      const booking = owner && (await prisma.calendarBooking.findFirst({
+        where: { organizationId: owner.organizationId, bookedByCallId: callId, status: { not: "CANCELED" } },
+        select: { id: true },
+      }));
+      const outcome = callOutcome({ status, summary, transcript, booked: !!booking });
+
       await prisma.callLog.upsert({
         where: { vapiCallId: callId },
         update: {
@@ -226,6 +277,10 @@ router.post(
           geminiTokensOut,
         },
       });
+
+      // The demo route handles its own result: no push, embedding or follow-up
+      // job, which would qualify it twice and schedule a retry (CAL-093).
+      if (owner?.campaign?.name === "__DEMO__") return res.json({ ok: true });
 
       // Wave G1 — push the call summary to GHL as a contact note +
       // status field bump if the org has an ACTIVE GhlConnection.
@@ -267,16 +322,12 @@ router.post(
       // the same row (re-attribution is idempotent because attributePromptOutcome
       // no-ops when outcome != PENDING).
       try {
-        const haystackF3 = ((summary || "") + " " + (transcript || "")).toLowerCase();
-        const bookedF3 = /\b(book(ed|ing)?|schedule[ds]?|meeting (set|booked))\b/.test(haystackF3);
-        const qualifiedF3 = bookedF3 || /\binterested|\bdemo\b|\bsend (me )?info\b/.test(haystackF3);
-        const rejectedF3 = /\bnot interested|stop calling|don'?t call|remove me\b/.test(haystackF3);
         await attributePromptOutcome({
           vapiCallId: callId,
           status,
-          qualified: qualifiedF3,
-          booked: bookedF3,
-          rejected: rejectedF3,
+          qualified: outcome === "BOOKED" || outcome === "INTERESTED",
+          booked: outcome === "BOOKED",
+          rejected: outcome === "NOT_INTERESTED",
         });
       } catch (err) {
         console.warn("[promptOutcome] attribution failed:", (err as Error).message);
@@ -307,19 +358,6 @@ router.post(
       );
       if (tag?.[1]) {
         const recipientId = tag[1];
-        const disposition = ((): string => {
-          if (status === "NO_ANSWER" || status === "VOICEMAIL") return "NO_ANSWER";
-          // Crude positive-disposition heuristic; Gemini-driven classification
-          // can replace this once campaign-service emits the result.
-          const haystack = (summary || "") + " " + (transcript || "");
-          if (/\b(book|schedule|meet|demo|call back|interested)\b/i.test(haystack)) {
-            return "BOOKED";
-          }
-          if (/\bnot interested|stop calling|don'?t call\b/i.test(haystack)) {
-            return "NOT_INTERESTED";
-          }
-          return "OTHER";
-        })();
         const NOTIF_URL =
           process.env.NOTIFICATION_SERVICE_URL ||
           "http://notification-service:4008";
@@ -329,7 +367,7 @@ router.post(
           body: JSON.stringify({
             outreachRecipientId: recipientId,
             callLogId: existing.id,
-            disposition,
+            disposition: outcome,
             summary: summary?.slice(0, 500) ?? undefined,
           }),
         }).catch((err) =>

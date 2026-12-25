@@ -1,38 +1,187 @@
 import Stripe from "stripe";
 import { getServiceSecret } from "../config.js";
-import { timeVendorCall, logger } from "@callora/shared";
+import { timeVendorCall, logger, isOrgClosed } from "@callora/shared";
 
-let _stripe: Stripe | null = null;
-let _initPromise: Promise<Stripe | null> | null = null;
+let current: { key: string; client: Stripe } | null = null;
 
 /**
- * Lazily resolve the Stripe client using the platform-owned secret backend
- * (`getServiceSecret`). Cached for the process lifetime.
+ * The Stripe client for the platform-owned key. The key is read each time
+ * (getServiceSecret caches it for 60 seconds), so a failed read is retried and a
+ * rotation takes effect without a restart. The client is reused while the key is
+ * the same (CAL-073).
  */
 export async function getStripe(): Promise<Stripe> {
-  if (_stripe) return _stripe;
-  if (!_initPromise) {
-    _initPromise = (async () => {
-      try {
-        const key = await getServiceSecret("STRIPE_SECRET_KEY");
-        if (!key) return null;
-        _stripe = new Stripe(key, { apiVersion: "2024-06-20" as any });
-        return _stripe;
-      } catch (err) {
-        logger.error({ err }, "[billing] failed to load STRIPE_SECRET_KEY");
-        return null;
-      }
-    })();
+  let key = "";
+  try {
+    key = await getServiceSecret("STRIPE_SECRET_KEY");
+  } catch (err) {
+    logger.error({ err }, "[billing] failed to load STRIPE_SECRET_KEY");
   }
-  const s = await _initPromise;
-  if (!s) {
-    throw new Error("Stripe not configured: STRIPE_SECRET_KEY unavailable");
+  if (!key) throw new Error("Stripe not configured: STRIPE_SECRET_KEY unavailable");
+  if (current?.key !== key) {
+    current = { key, client: new Stripe(key, { apiVersion: "2024-06-20" as any }) };
   }
-  return s;
+  return current.client;
 }
 
 export async function ensureStripe(): Promise<Stripe> {
   return getStripe();
+}
+
+/**
+ * What may be logged about a failed Stripe request. The error object and message
+ * can hold part of the platform key, the cardholder's name and email, and the
+ * payment's client secret (CAL-073).
+ */
+export function stripeErrorForLog(err: unknown): Record<string, unknown> {
+  const e = (err ?? {}) as Record<string, unknown>;
+  return { name: e.name, type: e.type, code: e.code, statusCode: e.statusCode, requestId: e.requestId };
+}
+
+/**
+ * For a failed request whose error would otherwise leave this module: log it and
+ * return one without Stripe's text, which could reach Sentry or, as a failed
+ * job's reason, Redis (CAL-092).
+ */
+function failedStripeRequest(reason: string, err: unknown): Error {
+  const facts = stripeErrorForLog(err);
+  logger.error({ err: facts }, `[billing] ${reason}`);
+  const { type, code, statusCode, requestId } = facts;
+  const detail = [type, code, statusCode].filter((v) => v !== undefined).join(", ");
+  return Object.assign(new Error(`${reason}${detail ? ` (${detail})` : ""}`), { type, code, statusCode, requestId });
+}
+
+/**
+ * Text safe to show a customer. Stripe writes card errors for the cardholder;
+ * its other messages can quote part of the platform key (CAL-073).
+ */
+export function publicStripeMessage(err: unknown): string {
+  const e = err as { type?: unknown; message?: unknown } | null;
+  if (e?.type === "StripeCardError" && typeof e.message === "string") return e.message;
+  return "The payment provider could not process this request. Please try again.";
+}
+
+/**
+ * Cancel a subscription of an organisation that is being deleted (CAL-070).
+ * Safe to repeat: if Stripe rejects the request, the subscription is looked up,
+ * and one that is already over or that Stripe doesn't have counts as done.
+ * Anything else throws. `comment` is stored on the subscription by Stripe.
+ */
+export async function cancelSubscription(
+  stripeSubscriptionId: string,
+  comment?: string
+): Promise<{ cancelledNow: boolean; comment: string | null }> {
+  const s = await ensureStripe();
+  try {
+    await timeVendorCall("stripe", "subscriptions.cancel", () =>
+      s.subscriptions.cancel(
+        stripeSubscriptionId,
+        comment ? { cancellation_details: { comment } } : {}
+      )
+    );
+    return { cancelledNow: true, comment: comment ?? null };
+  } catch (err) {
+    let sub: Stripe.Subscription;
+    try {
+      sub = await s.subscriptions.retrieve(stripeSubscriptionId);
+    } catch (lookupErr) {
+      if ((lookupErr as { code?: unknown })?.code === "resource_missing") {
+        return { cancelledNow: false, comment: null };
+      }
+      throw lookupErr;
+    }
+    if (sub.status !== "canceled" && sub.status !== "incomplete_expired") throw err;
+    return { cancelledNow: false, comment: sub.cancellation_details?.comment ?? null };
+  }
+}
+
+/** For the webhook's reads: Stripe waits 30 seconds for our answer (CAL-026). */
+const WEBHOOK_READ = { timeout: 10_000, maxNetworkRetries: 1 };
+
+export async function retrieveSubscription(id: string): Promise<Stripe.Subscription> {
+  const s = await ensureStripe();
+  return timeVendorCall("stripe", "subscriptions.retrieve", () =>
+    s.subscriptions.retrieve(id, {}, WEBHOOK_READ)
+  );
+}
+
+export async function retrieveInvoice(id: string): Promise<Stripe.Invoice> {
+  const s = await ensureStripe();
+  return timeVendorCall("stripe", "invoices.retrieve", () =>
+    s.invoices.retrieve(id, {}, WEBHOOK_READ)
+  );
+}
+
+/**
+ * Every subscription of a customer that isn't cancelled, whatever we have stored:
+ * a second checkout replaces the stored one, and the first goes on charging.
+ */
+export async function listOpenSubscriptionIds(stripeCustomerId: string): Promise<string[]> {
+  const s = await ensureStripe();
+  try {
+    const ids: string[] = [];
+    for await (const sub of s.subscriptions.list({ customer: stripeCustomerId, limit: 100 })) {
+      ids.push(sub.id);
+    }
+    return ids;
+  } catch (err) {
+    if ((err as { code?: unknown })?.code === "resource_missing") return [];
+    throw err;
+  }
+}
+
+/** For the blocked screen's read: the frontend gives up after 15 seconds. */
+const OWED_READ = { timeout: 5_000, maxNetworkRetries: 1 };
+
+export interface UnpaidInvoice {
+  id: string;
+  number: string | null;
+  status: string | null;
+  /** In the currency's smallest unit. */
+  amountRemaining: number;
+  currency: string;
+  createdAt: string;
+  dueAt: string | null;
+  /** Opens a payment page without a login: for admins only, and never logged. */
+  payUrl: string | null;
+}
+
+const isoTime = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/**
+ * A customer's open and uncollectible invoices with something left to pay: the
+ * first 100 of each, and `hasMore` if Stripe has more. Any failure throws,
+ * "no such customer" too, so that it never looks like nothing is owed.
+ */
+export async function listUnpaidInvoices(
+  stripeCustomerId: string
+): Promise<{ invoices: UnpaidInvoice[]; hasMore: boolean }> {
+  const s = await ensureStripe();
+  // Stripe filters on one status at a time.
+  const pages = await Promise.all(
+    (["open", "uncollectible"] as const).map((status) =>
+      timeVendorCall("stripe", "invoices.list", () =>
+        s.invoices.list({ customer: stripeCustomerId, status, limit: 100 }, OWED_READ)
+      )
+    )
+  ).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe invoice list failed", err);
+  });
+
+  const invoices = pages
+    .flatMap((page) => page.data)
+    .filter((i) => i.amount_remaining > 0)
+    .map((i) => ({
+      id: i.id,
+      number: i.number ?? null,
+      status: i.status ?? null,
+      amountRemaining: i.amount_remaining,
+      currency: i.currency,
+      createdAt: isoTime(i.created),
+      dueAt: i.due_date ? isoTime(i.due_date) : null,
+      payUrl: i.hosted_invoice_url ?? null,
+    }));
+  return { invoices, hasMore: pages.some((page) => page.has_more) };
 }
 
 export async function createCheckoutSession(params: {
@@ -44,7 +193,9 @@ export async function createCheckoutSession(params: {
   cancelUrl: string;
 }) {
   const s = await ensureStripe();
-  return timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params));
+  return timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params)).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe checkout failed", err);
+  });
 }
 
 async function _doCreateCheckout(s: Stripe, params: {
@@ -96,7 +247,9 @@ export async function createPortalSession(
       customer: stripeCustomerId,
       return_url: returnUrl,
     })
-  );
+  ).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe portal failed", err);
+  });
 }
 
 export async function verifyWebhook(rawBody: Buffer, signature: string) {
@@ -183,9 +336,11 @@ export async function resolveMeterItemId(
   if (!targetPrice) return null;
 
   const s = await ensureStripe();
-  const sub = await s.subscriptions.retrieve(stripeSubscriptionId, {
-    expand: ["items.data.price"],
-  });
+  const sub = await s.subscriptions
+    .retrieve(stripeSubscriptionId, { expand: ["items.data.price"] })
+    .catch((err: unknown) => {
+      throw failedStripeRequest("Stripe metered item lookup failed", err);
+    });
   for (const item of sub.items.data) {
     const priceId = (item.price as Stripe.Price)?.id;
     if (priceId === targetPrice) {
@@ -242,7 +397,7 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
       );
     } catch (err: any) {
       logger.error(
-        { meter, sub: stripeSubscriptionId, err: err?.message },
+        { meter, sub: stripeSubscriptionId, err: stripeErrorForLog(err) },
         "[billing] failed to attach meter"
       );
     }
@@ -262,6 +417,8 @@ export async function reportUsage(
   hourBucket: string
 ): Promise<{ ok: true; usageRecordId: string } | { ok: false; reason: string }> {
   if (quantity <= 0) return { ok: false, reason: "non-positive quantity" };
+  // No usage, including number rental, is billed to a deleted organisation (CAL-070).
+  if (await isOrgClosed(orgId)) return { ok: false, reason: "organization closed" };
 
   const { prisma } = await import("@callora/shared");
   const sub = await prisma.subscription.findUnique({
@@ -291,9 +448,9 @@ export async function reportUsage(
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
     logger.error(
-      { orgId, meter, hourBucket, err: err?.message },
+      { orgId, meter, hourBucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"
     );
-    return { ok: false, reason: err?.message ?? "stripe error" };
+    return { ok: false, reason: "stripe error" };
   }
 }

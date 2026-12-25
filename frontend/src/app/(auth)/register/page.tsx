@@ -18,7 +18,11 @@ export default function RegisterPage() {
     setError("");
     setLoading(true);
     try {
-      await register(formData);
+      const result = await register(formData);
+      if (result.explanation) {
+        setError(result.explanation);
+        return;
+      }
       router.push("/verify-email-pending");
     } catch (err: any) {
       setError(err.message || "Registration failed. Please try again.");
@@ -176,6 +180,7 @@ export default function RegisterPage() {
                     label="Full name"
                     name="name"
                     type="text"
+                    maxLength={80}
                     required
                     autoComplete="name"
                     placeholder="Jane Smith"
@@ -184,6 +189,7 @@ export default function RegisterPage() {
                     label="Company name"
                     name="orgName"
                     type="text"
+                    maxLength={80}
                     required
                     placeholder="Acme Corp"
                   />
@@ -271,6 +277,7 @@ function Field({
   required,
   autoComplete,
   placeholder,
+  maxLength,
   value,
   onChange,
 }: {
@@ -280,6 +287,7 @@ function Field({
   required?: boolean;
   autoComplete?: string;
   placeholder?: string;
+  maxLength?: number;
   value?: string;
   onChange?: (v: string) => void;
 }) {
@@ -294,6 +302,7 @@ function Field({
         required={required}
         autoComplete={autoComplete}
         placeholder={placeholder}
+        maxLength={maxLength}
         value={value}
         onChange={onChange ? (e) => onChange(e.target.value) : undefined}
         className="h-11 w-full rounded-md border border-ink-200 bg-white px-3.5 text-[14px] text-ink-900 placeholder:text-ink-400 outline-none transition-colors focus:border-red-500 focus:ring-2 focus:ring-red-100"

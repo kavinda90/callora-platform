@@ -1,14 +1,17 @@
+import { unstable_rethrow } from "next/navigation";
 import { getOutreachSequence } from "@/app/actions/outreach";
 import OutreachBuilder from "./OutreachBuilder";
 import OutreachControls from "./OutreachControls";
 
 export const dynamic = "force-dynamic";
 
-export default async function OutreachDetail({ params }: { params: { id: string } }) {
+export default async function OutreachDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let seq: any = null;
  try {
- seq = await getOutreachSequence(params.id);
+ seq = await getOutreachSequence(id);
  } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">
  {(err as Error).message}

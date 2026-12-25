@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getCoachingDigest } from "@/app/actions/coaching";
 
@@ -15,13 +16,15 @@ function pct(x: number | null | undefined): string {
  return `${(x * 100).toFixed(1)}%`;
 }
 
-export default async function CoachingDigestDetail({ params }: { params: { id: string } }) {
+export default async function CoachingDigestDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let digest: any = null;
  let error: string | null = null;
  try {
- const r = await getCoachingDigest(params.id);
+ const r = await getCoachingDigest(id);
  digest = r.digest;
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
  if (error) {

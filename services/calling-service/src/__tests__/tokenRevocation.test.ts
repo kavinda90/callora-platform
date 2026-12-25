@@ -53,6 +53,7 @@ vi.mock("@callora/shared", async () => {
     meterAndCharge: h.effects.meterAndCharge,
     recordUsage: h.effects.recordUsage,
     assertWithinQuota: h.effects.assertWithinQuota,
+    isOrgClosed: async () => false,
     QuotaError: class extends Error {},
     QuotaExceededError: class extends Error {},
   };

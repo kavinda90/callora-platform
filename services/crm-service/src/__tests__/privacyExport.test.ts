@@ -1,0 +1,257 @@
+/**
+ * CAL-070 — the data export is read and sent a page at a time, only for the
+ * caller's organisation, and a failure halfway is a broken download rather than
+ * a file that looks complete. Real router and login check; the database is faked.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import express from "express";
+import jwt from "jsonwebtoken";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+type Row = Record<string, unknown> & { id: string };
+type Args = {
+  where: { organizationId?: string; lead?: { organizationId: string }; id: { gt: string } };
+  take: number;
+  _includeDeleted?: boolean;
+};
+
+const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
+  const MODELS = [
+    "user", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "contactAttempt", "blacklist",
+  ];
+  const rows: Record<string, Row[]> = {};
+  const queries: { model: string; args: Args }[] = [];
+  const state = { failOn: null as null | { model: string; query: number }, role: "ADMIN", headFails: false };
+  const audit = vi.fn(async () => undefined);
+  const prisma: Record<string, unknown> = {
+    organization: {
+      findUnique: async () => {
+        if (state.headFails) throw new Error("PRIVATE-TEXT");
+        return { id: "org-a", name: "Acme" };
+      },
+    },
+    subscription: { findUnique: async () => null },
+    usageRecord: { findMany: async () => [{ id: "usage-1" }] },
+    auditLog: { create: audit },
+  };
+  for (const model of MODELS) {
+    prisma[model] = {
+      findMany: async (args: Args) => {
+        queries.push({ model, args });
+        const nth = queries.filter((q) => q.model === model).length;
+        if (state.failOn?.model === model && state.failOn.query === nth) throw new Error("PRIVATE-TEXT");
+        const org = args.where.organizationId ?? args.where.lead?.organizationId;
+        return (rows[model] ?? [])
+          .filter((r) => r.org === org && r.id > args.where.id.gt)
+          .slice(0, args.take);
+      },
+    };
+  }
+  prisma.user = {
+    ...(prisma.user as object),
+    findUnique: async () => ({
+      tokenVersion: 0,
+      organizationId: "org-a",
+      role: state.role,
+      emailVerified: true,
+      organization: { status: "ACTIVE", gdprDeletedAt: null },
+    }),
+  };
+  return { MODELS, rows, queries, state, audit, prisma };
+});
+
+vi.mock("@callora/shared", async () => ({
+  checkTenantSession: (await vi.importActual<typeof import("@callora/shared")>("@callora/shared"))
+    .checkTenantSession,
+  prisma: h.prisma,
+  rawPrisma: {},
+}));
+
+import router from "../routes/privacy.js";
+import { EXPORT_CALL_PAGE_SIZE, EXPORT_ENTITY_CAP, EXPORT_PAGE_SIZE, endExport, exportJson, startExport } from "../services/orgExport.js";
+
+let server: Server;
+let url = "";
+const logged = vi.spyOn(console, "error");
+
+beforeAll(async () => {
+  const app = express();
+  app.use("/api/privacy", router);
+  server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/privacy/export`;
+});
+afterAll(() => {
+  server.close();
+  vi.restoreAllMocks();
+});
+beforeEach(() => {
+  for (const model of h.MODELS) h.rows[model] = [];
+  h.queries.length = 0;
+  Object.assign(h.state, { failOn: null, role: "ADMIN", headFails: false });
+  h.audit.mockClear();
+  logged.mockReset().mockImplementation(() => undefined);
+});
+
+const make = (n: number, org = "org-a", extra: Record<string, unknown> = {}): Row[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `${org}-${String(i).padStart(6, "0")}`, org, ...extra }));
+
+const get = (query = "", signal?: AbortSignal) =>
+  fetch(url + query, {
+    signal,
+    headers: {
+      "x-organization-id": "org-b",
+      authorization: `Bearer ${jwt.sign(
+        { userId: "user-a", organizationId: "org-a", role: h.state.role, tokenVersion: 0 },
+        process.env.NEXTAUTH_SECRET!
+      )}`,
+    },
+  });
+
+describe("GET /export", () => {
+  it.each([0, 1, EXPORT_PAGE_SIZE, EXPORT_PAGE_SIZE * 2 + 7])(
+    "returns every row once with %i of each, never reading more than a page",
+    async (n) => {
+      for (const model of h.MODELS) h.rows[model] = make(n);
+
+      const res = await get();
+      const body = (await res.json()) as Record<string, { items: Row[]; _count: number; _truncated: boolean }>;
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toContain("attachment");
+      const names = [
+        "users", "contacts", "leads", "deals", "tasks", "notes", "campaigns", "callLogs", "emailLogs", "blacklist",
+      ];
+      for (const name of names) {
+        expect(body[name].items.map((r) => r.id), name).toEqual(make(n).map((r) => r.id));
+        expect(body[name], name).toMatchObject({ _entity: name, _count: n, _truncated: false });
+      }
+      expect(body.organization).toEqual({ id: "org-a", name: "Acme" });
+      expect(body.usage).toEqual([{ id: "usage-1" }]);
+      for (const { model, args } of h.queries) {
+        expect(args.take, model).toBe(model === "callLog" ? EXPORT_CALL_PAGE_SIZE : EXPORT_PAGE_SIZE);
+      }
+      expect(h.audit).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("reads only the token's organisation, whatever the request names", async () => {
+    for (const model of h.MODELS) h.rows[model] = [...make(3, "org-a"), ...make(3, "org-b")];
+
+    const text = await (await get("?organizationId=org-b")).text();
+
+    expect(text).toContain("org-a-000000");
+    expect(text).not.toContain("org-b");
+    for (const { model, args } of h.queries) {
+      expect(args.where.organizationId ?? args.where.lead?.organizationId, model).toBe("org-a");
+    }
+  });
+
+  it("includes soft-deleted rows of every model that has them", async () => {
+    await (await get()).text();
+    const without = h.queries.filter((q) => !q.args._includeDeleted).map((q) => q.model);
+    expect(without.sort()).toEqual(["contactAttempt", "emailLog", "user"]);
+  });
+
+  it("cuts a transcript at 5,000 characters", async () => {
+    h.rows.callLog = make(1, "org-a", { transcript: "x".repeat(5_001) });
+    const body = (await (await get()).json()) as { callLogs: { items: { transcript: string }[] } };
+    expect(body.callLogs.items[0].transcript).toBe("x".repeat(5_000) + "…[truncated]");
+  });
+
+  it("breaks the download when a later page fails, and logs no error text", async () => {
+    h.rows.lead = make(EXPORT_PAGE_SIZE + 1);
+    h.state.failOn = { model: "lead", query: 2 };
+
+    const res = await get();
+
+    await expect(res.text()).rejects.toThrow();
+    await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("PRIVATE-TEXT");
+  });
+
+  it("answers 500 when it fails before the file has started", async () => {
+    h.state.headFails = true;
+    const res = await get();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "GDPR export failed" });
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it("stops reading when the download is cancelled", async () => {
+    // Far more than the sockets can hold.
+    h.rows.contact = make(EXPORT_PAGE_SIZE * 200, "org-a", { note: "y".repeat(2_000) });
+    const cancel = new AbortController();
+    const res = await get("", cancel.signal);
+    await res.body!.getReader().read();
+    cancel.abort();
+
+    await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+    const read = h.queries.length;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.queries.length).toBe(read);
+    expect(read).toBeLessThan(200);
+  });
+
+  it("runs one at a time for an organisation, and three in all", async () => {
+    startExport("org-a");
+    expect((await get()).status).toBe(429);
+    expect(h.queries).toEqual([]);
+    endExport("org-a");
+
+    for (const other of ["org-1", "org-2", "org-3"]) expect(startExport(other)).toBe(true);
+    expect((await get()).status).toBe(429);
+    for (const other of ["org-1", "org-2", "org-3"]) endExport(other);
+    expect((await get()).status).toBe(200);
+  });
+
+  it.each([
+    ["finished", async () => void (await (await get()).text())],
+    ["failed before it started", async () => { h.state.headFails = true; await get(); }],
+    [
+      "failed halfway",
+      async () => {
+        h.state.failOn = { model: "lead", query: 1 };
+        await (await get()).text().catch(() => undefined);
+      },
+    ],
+  ])("an export that %s makes room for the next", async (_name, first) => {
+    await first();
+    Object.assign(h.state, { failOn: null, headFails: false });
+    await vi.waitFor(async () => expect((await get()).status).toBe(200));
+  });
+
+  it("refuses anyone but an admin", async () => {
+    h.state.role = "MEMBER";
+    expect((await get()).status).toBe(403);
+    expect(h.queries).toEqual([]);
+  });
+});
+
+describe("the limit per entity", () => {
+  it.each([
+    [EXPORT_ENTITY_CAP, false],
+    [EXPORT_ENTITY_CAP + 1, true],
+  ])("with %i rows, truncated is %s", async (n, truncated) => {
+    h.rows.contact = [];
+    // Pages made on demand: filtering 100,000 rows for each page is slow.
+    const contact = h.prisma.contact as { findMany: (args: Args) => Promise<Row[]> };
+    const original = contact.findMany;
+    let served = 0;
+    contact.findMany = async ({ take }) => {
+      const size = Math.min(take, n - served);
+      return Array.from({ length: size }, () => ({ id: String(served++).padStart(7, "0") }));
+    };
+    try {
+      let text = "";
+      for await (const piece of exportJson("org-a", { head: 1 })) text += piece;
+      const { contacts } = JSON.parse(text) as { contacts: { items: Row[]; _count: number; _truncated: boolean } };
+      expect(contacts.items).toHaveLength(EXPORT_ENTITY_CAP);
+      expect(contacts).toMatchObject({ _count: EXPORT_ENTITY_CAP, _truncated: truncated });
+    } finally {
+      contact.findMany = original;
+    }
+  });
+});

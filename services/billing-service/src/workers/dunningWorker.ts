@@ -1,6 +1,6 @@
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
-import { ensureStripe } from "../services/stripe.js";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
 import {
   decideTransition,
   shouldRetryCharge,
@@ -12,7 +12,7 @@ import {
 const BATCH_SIZE = 50;
 const NOTIFICATION_URL =
   process.env.NOTIFICATION_SERVICE_URL ?? "http://notification-service:4008";
-const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+const APP_URL = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 
 /**
  * Hourly dunning tick — advances DunningState rows whose nextActionAt is due.
@@ -46,7 +46,7 @@ export async function dunningWorker(_job: Job): Promise<{
       processed++;
     } catch (err) {
       logger.error(
-        { err, dunningId: row.id, invoiceId: row.invoiceId },
+        { err: stripeErrorForLog(err), dunningId: row.id, invoiceId: row.invoiceId },
         "[dunning] failed to process row"
       );
     }
@@ -74,6 +74,16 @@ export async function processOneDunningRow(
     currency?: string | null;
   }
 ): Promise<void> {
+  // The row may have been loaded before the organisation was marked for deletion:
+  // no card retry or email (CAL-070). Close the row, or it fills later batches.
+  if (await isOrgClosed(row.organizationId)) {
+    await prisma.dunningState.updateMany({
+      where: { id: row.id, organizationId: row.organizationId },
+      data: { status: "CANCELED" },
+    });
+    return;
+  }
+
   let retry: RetryOutcome = "SKIPPED";
   if (shouldRetryCharge(row)) {
     retry = await tryStripeInvoicePay(row.invoiceId);
@@ -87,7 +97,7 @@ export async function processOneDunningRow(
       await s.subscriptions.cancel(row.subscriptionId);
     } catch (err) {
       logger.error(
-        { err, subscriptionId: row.subscriptionId },
+        { err: stripeErrorForLog(err), subscriptionId: row.subscriptionId },
         "[dunning] stripe.subscriptions.cancel failed (continuing)"
       );
     }
@@ -159,7 +169,7 @@ async function tryStripeInvoicePay(invoiceId: string): Promise<RetryOutcome> {
     if (inv.status === "paid") return "SUCCEEDED";
     return "FAILED";
   } catch (err) {
-    logger.warn({ err, invoiceId }, "[dunning] stripe.invoices.pay failed");
+    logger.warn({ err: stripeErrorForLog(err), invoiceId }, "[dunning] stripe.invoices.pay failed");
     return "FAILED";
   }
 }

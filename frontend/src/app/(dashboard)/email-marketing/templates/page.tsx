@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { listTemplates } from "@/app/actions/email-marketing";
 import { TemplatesClient } from "./client";
 
@@ -9,6 +10,7 @@ export default async function TemplatesPage() {
     const res = await listTemplates();
     items = res.items ?? [];
   } catch (err) {
+    unstable_rethrow(err);
     console.error("Templates page:", err);
   }
   return <TemplatesClient initial={items} />;

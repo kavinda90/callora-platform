@@ -1,16 +1,22 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import AppShell from "@/components/app-shell/app-shell";
 import { ToastProvider } from "@/components/ui/toast";
 import {
   getOnboardingStatus,
   type OnboardingStatus,
 } from "@/app/actions/onboarding";
-import { getBillingStatus } from "@/app/actions/billing-status";
-import BillingStatusBanner from "@/components/billing-status-banner";
+import {
+  getBillingStatus,
+  getBlockedStatus,
+} from "@/app/actions/billing-status";
 import CreditBanners from "@/components/credit-banners";
 import TrialBanner from "@/components/TrialBanner";
+import { getDeletionState } from "@/app/actions/gdpr";
+import ClosedScreen from "./settings/data/closed-screen";
+import DataView from "./settings/data/data-view";
+import BlockedScreen from "./blocked-screen";
 
 export default async function DashboardLayout({
   children,
@@ -29,7 +35,8 @@ export default async function DashboardLayout({
   let status: OnboardingStatus | null = null;
   try {
     status = await getOnboardingStatus();
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     status = null;
   }
 
@@ -37,18 +44,36 @@ export default async function DashboardLayout({
     if (status.emailVerified === false) {
       redirect("/verify-email-pending");
     }
-    if (status.onboardingStep !== "complete") {
+    if (status.onboardingStep && status.onboardingStep !== "complete") {
       redirect("/onboarding");
     }
   }
 
-  // Fetch billing status (permissive — works for PAST_DUE/SUSPENDED orgs).
+  // No onboarding step means settings didn't answer, which is what happens to a
+  // closed organisation. This replaces every dashboard page, without a redirect,
+  // so an admin with an unfinished deletion can always finish it.
+  if (!status?.onboardingStep) {
+    const deletion = await getDeletionState();
+    if (deletion.kind === "unfinished") {
+      return (
+        <ClosedScreen>
+          <DataView orgName={deletion.name} unfinished />
+        </ClosedScreen>
+      );
+    }
+    if (deletion.kind === "closed") return <ClosedScreen />;
+
+    // Overdue or suspended (CAL-071). Also without a redirect.
+    const blocked = await getBlockedStatus();
+    if (blocked) return <BlockedScreen status={blocked} />;
+  }
+
+  // Fetch billing status, for the credit banners.
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
 
   return (
     <ToastProvider>
-      <BillingStatusBanner orgStatus={billing?.orgStatus} />
       <TrialBanner />
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}

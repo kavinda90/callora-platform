@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
  TenantWebhook,
@@ -50,6 +51,7 @@ export default function WebhooksClient({
  setSelectedEvents([]);
  setShowCreate(false);
  } catch (err: any) {
+ unstable_rethrow(err);
  alert(err.message);
  }
  });
@@ -78,6 +80,7 @@ export default function WebhooksClient({
  await testWebhook(id);
  alert("Test ping queued. Check the deliveries page in a few seconds.");
  } catch (err: any) {
+ unstable_rethrow(err);
  alert(err.message);
  }
  });

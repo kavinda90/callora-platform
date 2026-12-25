@@ -18,14 +18,10 @@ export interface AssignedNumber {
  * dedicated number for the org (404), the org is using the shared trial pool
  * and we surface that to the UI.
  */
-export async function getAssignedNumber(
-  orgId?: string
-): Promise<AssignedNumber | null> {
-  let organizationId = orgId;
-  if (!organizationId) {
-    const session: any = await getServerSession(authOptions);
-    organizationId = session?.user?.organizationId;
-  }
+export async function getAssignedNumber(): Promise<AssignedNumber | null> {
+  // Only from the session: anyone can call a server action with any argument.
+  const session: any = await getServerSession(authOptions);
+  const organizationId: string | undefined = session?.user?.organizationId;
   if (!organizationId) return null;
 
   try {

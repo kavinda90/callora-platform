@@ -18,6 +18,14 @@ export interface CircuitBreakerOptions {
   cooldownMs?: number; // OPEN → HALF_OPEN delay
 }
 
+/** Thrown without running the request: nothing was sent. */
+export class CircuitOpenError extends Error {
+  readonly code = "CIRCUIT_OPEN";
+  constructor(name: string) {
+    super(`[${name}] circuit open`);
+  }
+}
+
 export class CircuitBreaker {
   private state: State = "CLOSED";
   private failures = 0;
@@ -39,10 +47,15 @@ export class CircuitBreaker {
     setCircuitBreakerState(this.name, next);
   }
 
+  /** True while requests are refused without being tried. */
+  get isOpen(): boolean {
+    return this.state === "OPEN" && Date.now() < this.nextAttempt;
+  }
+
   async exec<T>(fn: () => Promise<T>): Promise<T> {
     if (this.state === "OPEN") {
       if (Date.now() < this.nextAttempt) {
-        throw new Error(`[${this.name}] circuit open`);
+        throw new CircuitOpenError(this.name);
       }
       this.transition("HALF_OPEN");
     }

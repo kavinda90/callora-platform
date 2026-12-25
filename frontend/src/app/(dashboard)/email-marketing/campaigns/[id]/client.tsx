@@ -87,7 +87,8 @@ export function CampaignDetailClient({
  function onResume() {
  startTransition(async () => {
  try {
- await resumeCampaign(campaign.id);
+ const result = await resumeCampaign(campaign.id);
+ if (result.explanation) showToast("error", result.explanation);
  router.refresh();
  } catch (err: any) {
  showToast("error", err?.message || "Failed to resume");

@@ -64,6 +64,12 @@ interface DraftState {
  sendMode: "now" | "schedule";
 }
 
+/** A refusal the server explained is an error here, with that text. */
+function accepted<T extends { explanation?: string }>(result: T): T {
+ if (result.explanation) throw new Error(result.explanation);
+ return result;
+}
+
 export function CampaignWizard({ lists, templates }: Props) {
  const router = useRouter();
  const { showToast } = useToast();
@@ -98,17 +104,17 @@ export function CampaignWizard({ lists, templates }: Props) {
  setSubmitting(true);
  try {
  if (draft.campaignId) {
- await updateCampaign(draft.campaignId, {
+ accepted(await updateCampaign(draft.campaignId, {
  name: values.name,
  subject: values.subject,
  previewText: values.previewText || null,
  fromName: values.fromName,
  fromEmail: values.fromEmail,
  replyTo: values.replyTo || null,
- });
+ }));
  setDraft((d) => ({ ...d, setup: values }));
  } else {
- const created = await createCampaign({
+ const created = accepted(await createCampaign({
  name: values.name,
  subject: values.subject,
  previewText: values.previewText || null,
@@ -117,7 +123,7 @@ export function CampaignWizard({ lists, templates }: Props) {
  replyTo: values.replyTo || null,
  htmlBody: draft.htmlBody,
  textBody: draft.textBody || null,
- });
+ }));
  setDraft((d) => ({ ...d, campaignId: created.id, setup: values }));
  }
  setStep(2);
@@ -141,10 +147,10 @@ export function CampaignWizard({ lists, templates }: Props) {
  onSubmit={async (htmlBody, textBody) => {
  setSubmitting(true);
  try {
- await updateCampaign(draft.campaignId!, {
+ accepted(await updateCampaign(draft.campaignId!, {
  htmlBody,
  textBody: textBody || null,
- });
+ }));
  setDraft((d) => ({ ...d, htmlBody, textBody }));
  setStep(3);
  } catch (err: any) {
@@ -180,11 +186,11 @@ export function CampaignWizard({ lists, templates }: Props) {
  }
  setSubmitting(true);
  try {
- await updateCampaign(draft.campaignId!, {
+ accepted(await updateCampaign(draft.campaignId!, {
  listIds: draft.selectedListIds,
- });
+ }));
  if (draft.sendMode === "now") {
- await sendCampaign(draft.campaignId!);
+ accepted(await sendCampaign(draft.campaignId!));
  showToast("success", "Campaign sending");
  } else {
  if (!draft.scheduledAt) {
@@ -192,10 +198,10 @@ export function CampaignWizard({ lists, templates }: Props) {
  setSubmitting(false);
  return;
  }
- await scheduleCampaign(
+ accepted(await scheduleCampaign(
  draft.campaignId!,
  new Date(draft.scheduledAt).toISOString()
- );
+ ));
  showToast("success", "Campaign scheduled");
  }
  router.push(`/email-marketing/campaigns/${draft.campaignId}`);
@@ -380,8 +386,8 @@ function Step2Content({
  setTestSending(true);
  try {
  // Persist current draft so the backend renders the latest body.
- await updateCampaign(campaignId, { htmlBody: html, textBody: text || null });
- await sendTestEmail(campaignId, testRecipient);
+ accepted(await updateCampaign(campaignId, { htmlBody: html, textBody: text || null }));
+ accepted(await sendTestEmail(campaignId, testRecipient));
  showToast("success", `Test email sent to ${testRecipient}`);
  } catch (err: any) {
  showToast("error", err?.message || "Test send failed");
@@ -435,7 +441,7 @@ function Step2Content({
  type="email"
  value={testRecipient}
  onChange={(e) => setTestRecipient(e.target.value)}
- placeholder="test@example.com"
+ placeholder="Email of a team member"
  className={`${inputClass} max-w-xs`}
  />
  <Button

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
+import { followUpMessage } from "@/lib/follow-up-message";
 import { runFollowUps } from "@/app/actions/campaign";
 import { Button } from "@/components/ui/button";
 
@@ -19,9 +20,12 @@ export function FollowUpActions({ campaignId, pendingCount }: FollowUpActionsPro
     setLoading(true);
     try {
       const res = await runFollowUps(campaignId);
-      toast.success(`Processed ${res.processed ?? 0} follow-up${res.processed !== 1 ? "s" : ""}.`);
+      const message = followUpMessage(res);
+      if (message.ok) toast.success(message.text);
+      else toast.error(message.text);
       router.refresh();
     } catch (error: any) {
+      unstable_rethrow(error);
       toast.error("Failed: " + error.message);
     } finally {
       setLoading(false);

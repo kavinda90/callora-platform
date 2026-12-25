@@ -17,7 +17,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -120,7 +120,8 @@ async function emailDigest(digestId: string): Promise<void> {
 export async function coachingDigestWorker(_job: Job): Promise<{ generated: number; emailed: number }> {
   const weekStart = lastWeekMondayUtc();
   const orgs = await prisma.organization.findMany({
-    where: { status: { in: ["TRIAL", "ACTIVE"] } },
+    // Organisations being deleted get no Gemini analysis or email (CAL-070).
+    where: { status: { in: ["TRIAL", "ACTIVE"] }, gdprDeletedAt: null },
     select: { id: true },
   });
   let generated = 0;
@@ -142,6 +143,8 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
 
     for (const u of userRows) {
       try {
+        // Blocked or marked since the list was loaded (CAL-070, CAL-124).
+        if (await isOrgBlocked(org.id)) break;
         const r = await generateDigest({
           organizationId: org.id,
           userId: u.user_id,
@@ -162,6 +165,7 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
 
     // Org-wide digest.
     try {
+      if (await isOrgBlocked(org.id)) continue;
       const r = await generateDigest({
         organizationId: org.id,
         userId: null,

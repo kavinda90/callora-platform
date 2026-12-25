@@ -10,8 +10,8 @@
 
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
-import { CircuitBreaker } from "../lib/circuitBreaker.js";
-import { timeVendorCall, logger, withSpan } from "@callora/shared";
+import { CircuitBreaker, CircuitOpenError } from "../lib/circuitBreaker.js";
+import { timeVendorCall, logger, withSpan, giveUp } from "@callora/shared";
 
 const BASE_URL = "https://api.vapi.ai";
 
@@ -21,16 +21,9 @@ const breaker = new CircuitBreaker({
   cooldownMs: 30_000,
 });
 
-let cachedKey: string | null = null;
-async function getKey(): Promise<string> {
-  if (cachedKey) return cachedKey;
-  cachedKey = await getServiceSecret("VAPI_PRIVATE_KEY");
-  return cachedKey;
-}
-
-/** For testing only. */
-export function _resetVapiClientForTesting(): void {
-  cachedKey = null;
+// Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
+function getKey(): Promise<string> {
+  return getServiceSecret("VAPI_PRIVATE_KEY");
 }
 
 function authHeaders(key: string): Record<string, string> {
@@ -47,6 +40,87 @@ function redactErr(err: any): Record<string, unknown> {
     code: err?.code,
     message: err?.message,
   };
+}
+
+/**
+ * What callers get instead of the axios error, which carries the request and so
+ * the `Authorization` header with the platform key (CAL-073).
+ */
+export class VapiError extends Error {
+  readonly httpStatus: number | undefined;
+  readonly code: string | undefined;
+  constructor(err: any) {
+    super(typeof err?.message === "string" ? err.message : "Vapi request failed");
+    this.name = "VapiError";
+    this.httpStatus = err?.response?.status;
+    this.code = err?.code;
+  }
+}
+
+/**
+ * What a failed `createCall` means for the person (CAL-081):
+ *   unavailable  not sent, and not their fault: call them later
+ *   rejected     not sent: Vapi refuses this request
+ *   unknown      may have been sent: never repeat it
+ */
+export type CallOutcome = "unavailable" | "rejected" | "unknown";
+
+export class VapiCallError extends VapiError {
+  constructor(
+    readonly outcome: CallOutcome,
+    err: unknown,
+  ) {
+    super(err);
+  }
+}
+
+/** Our key can't be read, so no request can be made at all (CAL-073). */
+export class VapiKeyUnavailableError extends VapiCallError {
+  constructor() {
+    super("unavailable", { message: "The calling provider is not configured" });
+  }
+}
+
+/** Errors from before a connection existed, so the request never left. */
+const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
+const BEFORE_SENDING = new Set(["connect", "getaddrinfo"]);
+
+interface NetworkError {
+  code?: string;
+  syscall?: string;
+  cause?: NetworkError;
+  errors?: NetworkError[];
+  response?: { status?: number };
+}
+
+function outcomeOf(err: unknown): CallOutcome {
+  const error = (err ?? {}) as NetworkError;
+  const status = error.response?.status;
+  if (status !== undefined) {
+    // Our account, not this person.
+    if ([401, 402, 403, 429].includes(status)) return "unavailable";
+    return [400, 404, 422].includes(status) ? "rejected" : "unknown";
+  }
+  if (!error.code || !NOT_CONNECTED.has(error.code)) return "unknown";
+  // The same code on an open connection would not prove that nothing was sent.
+  const cause = error.cause ?? error;
+  const attempts = cause.errors ?? [cause]; // one per address tried
+  return attempts.every((a) => BEFORE_SENDING.has(a.syscall ?? "")) ? "unavailable" : "unknown";
+}
+
+async function requireKey(): Promise<string> {
+  const key = await getKey().catch(() => "");
+  if (!key) throw new VapiKeyUnavailableError();
+  return key;
+}
+
+const shuttingDown = () => new VapiCallError("unavailable", { message: "Shutting down" });
+
+/** Throws if a call can't even be tried. Ask before a claim takes a unit (CAL-081). */
+export async function assertVapiReady(): Promise<void> {
+  await requireKey();
+  if (breaker.isOpen) throw new VapiCallError("unavailable", new CircuitOpenError("vapi"));
+  if (giveUp.aborted) throw shuttingDown();
 }
 
 export interface PurchasedNumber {
@@ -84,7 +158,7 @@ export async function purchaseNumber(opts: PurchaseOptions): Promise<PurchasedNu
       return { id, number };
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.purchaseNumber] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }
@@ -103,7 +177,7 @@ export async function releaseNumber(phoneNumberId: string): Promise<void> {
     } catch (err: any) {
       if (err?.response?.status === 404) return;
       logger.error({ err: redactErr(err) }, "[vapi.releaseNumber] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }
@@ -118,41 +192,55 @@ export interface CreateCallInput {
   // so the LLM can invoke them mid-call. Vapi POSTs each invocation to the
   // configured server URL (set on the Vapi account, not per call).
   tools?: ReadonlyArray<unknown>;
+  /** Our attempt id (40 characters at most). Webhooks carry it back as `call.name`. */
+  name?: string;
 }
 
+/** Throws `VapiCallError`, whose `outcome` says whether the person may be tried again. */
 export async function createCall(input: CreateCallInput): Promise<{ id: string }> {
-  const key = await getKey();
-  return breaker.exec(() => timeVendorCall("vapi", "createCall", () => withSpan(
-    "vapi.createCall",
-    { "vapi.phoneNumberId": input.phoneNumberId, "vapi.toNumber": input.toNumber },
-    async () => {
-    try {
-      const res = await axios.post(
-        `${BASE_URL}/call`,
-        {
-          phoneNumberId: input.phoneNumberId,
-          customer: { number: input.toNumber, name: input.customerName },
-          assistant: {
-            firstMessage: input.firstMessage,
-            model: {
-              provider: "openai",
-              model: "gpt-4o-mini",
-              messages: [{ role: "system", content: input.systemPrompt }],
-              ...(input.tools && input.tools.length
-                ? { tools: input.tools }
-                : {}),
+  const key = await requireKey();
+  if (giveUp.aborted) throw shuttingDown();
+  let id: unknown;
+  try {
+    id = await breaker.exec(() => timeVendorCall("vapi", "createCall", () => withSpan(
+      "vapi.createCall",
+      { "vapi.phoneNumberId": input.phoneNumberId },
+      async () => {
+        try {
+          const res = await axios.post(
+            `${BASE_URL}/call`,
+            {
+              name: input.name,
+              phoneNumberId: input.phoneNumberId,
+              customer: { number: input.toNumber, name: input.customerName },
+              assistant: {
+                firstMessage: input.firstMessage,
+                model: {
+                  provider: "openai",
+                  model: "gpt-4o-mini",
+                  messages: [{ role: "system", content: input.systemPrompt }],
+                  ...(input.tools && input.tools.length
+                    ? { tools: input.tools }
+                    : {}),
+                },
+              },
             },
-          },
-        },
-        { headers: authHeaders(key), timeout: 30_000 }
-      );
-      return { id: res.data.id };
-    } catch (err: any) {
-      logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
-      throw err;
-    }
-    }
-  )));
+            // A redirect would hide whether the first request was accepted.
+            { headers: authHeaders(key), timeout: 30_000, maxRedirects: 0, signal: giveUp }
+          );
+          return res.data?.id;
+        } catch (err: unknown) {
+          logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
+          throw new VapiCallError(outcomeOf(err), err);
+        }
+      }
+    )));
+  } catch (err: unknown) {
+    if (err instanceof VapiCallError) throw err;
+    throw new VapiCallError(err instanceof CircuitOpenError ? "unavailable" : "unknown", err);
+  }
+  if (typeof id !== "string" || !id) throw new VapiCallError("unknown", { message: "Vapi returned no call id" });
+  return { id };
 }
 
 export async function getCall(callId: string): Promise<any> {
@@ -166,7 +254,7 @@ export async function getCall(callId: string): Promise<any> {
       return res.data;
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.getCall] failed");
-      throw err;
+      throw new VapiError(err);
     }
   }));
 }

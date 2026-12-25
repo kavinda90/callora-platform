@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
 import { authOptions } from "./auth";
+import { endDeadSession, isDeadSession } from "./deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -68,6 +69,16 @@ function rawRequest(
   });
 }
 
+/** `explanation` is the API's text for the customer; `message` is its error code. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly explanation?: string
+  ) {
+    super(message);
+  }
+}
+
 export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   const session = await getServerSession(authOptions);
   const token = session?.user?.accessToken;
@@ -91,8 +102,13 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
     data = res.text;
   }
 
+  if (token && isDeadSession(res.status, data)) await endDeadSession();
+
   if (!res.ok) {
-    throw new Error(data?.error || `API Error: ${res.status} ${res.statusText}`);
+    throw new ApiError(
+      data?.error || `API Error: ${res.status} ${res.statusText}`,
+      [data?.explanation, data?.message].find((text) => typeof text === "string")
+    );
   }
   return data;
 }

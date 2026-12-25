@@ -21,6 +21,8 @@ import { prisma } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { ownsRecipientLinks } from "../lib/ownership.js";
+import { coldSendingEnabled, COLD_EMAIL_OFF } from "../lib/coldSending.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -163,15 +165,15 @@ router.patch(
       return res
         .status(guard.error === "not_found" ? 404 : 409)
         .json({ error: guard.error });
-    try {
-      const updated = await prisma.outreachStep.update({
-        where: { id: req.params.stepId },
-        data: req.body,
-      });
-      res.json(updated);
-    } catch {
-      res.status(404).json({ error: "step_not_found" });
-    }
+    // The step must belong to the sequence in the URL (CAL-103).
+    const where = {
+      id: req.params.stepId,
+      sequenceId: req.params.id,
+      sequence: { organizationId },
+    };
+    const { count } = await prisma.outreachStep.updateMany({ where, data: req.body });
+    if (!count) return res.status(404).json({ error: "step_not_found" });
+    res.json(await prisma.outreachStep.findFirst({ where }));
   },
 );
 
@@ -182,12 +184,15 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
     return res
       .status(guard.error === "not_found" ? 404 : 409)
       .json({ error: guard.error });
-  try {
-    await prisma.outreachStep.delete({ where: { id: req.params.stepId } });
-    res.status(204).end();
-  } catch {
-    res.status(404).json({ error: "step_not_found" });
-  }
+  const { count } = await prisma.outreachStep.deleteMany({
+    where: {
+      id: req.params.stepId,
+      sequenceId: req.params.id,
+      sequence: { organizationId },
+    },
+  });
+  if (!count) return res.status(404).json({ error: "step_not_found" });
+  res.status(204).end();
 });
 
 const recipientsAddSchema = z.object({
@@ -216,6 +221,10 @@ router.post(
     if (!seq) return res.status(404).json({ error: "not_found" });
 
     const body = req.body as z.infer<typeof recipientsAddSchema>;
+    // IDs sent with the recipients must be the caller's own records (CAL-103).
+    if (!(await ownsRecipientLinks(organizationId, body.recipients))) {
+      return res.status(404).json({ error: "not_found" });
+    }
     let inserted = 0;
     let skipped = 0;
     for (const r of body.recipients) {
@@ -260,6 +269,9 @@ router.post(
       include: { steps: true },
     });
     if (!seq) return res.status(404).json({ error: "not_found" });
+    if (!coldSendingEnabled() && seq.steps.some((s: { kind: string }) => s.kind === "EMAIL")) {
+      return res.status(409).json(COLD_EMAIL_OFF);
+    }
     if (seq.status === "RUNNING") return res.status(409).json({ error: "already_running" });
     if (!seq.steps.length) return res.status(400).json({ error: "no_steps" });
 
@@ -301,8 +313,12 @@ router.post("/:id/resume", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const seq = await prisma.outreachSequence.findFirst({
     where: { id: req.params.id, organizationId, deletedAt: null },
+    include: { steps: true },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
+  if (!coldSendingEnabled() && seq.steps.some((s: { kind: string }) => s.kind === "EMAIL")) {
+    return res.status(409).json(COLD_EMAIL_OFF);
+  }
   if (seq.status !== "PAUSED")
     return res.status(409).json({ error: "invalid_status", status: seq.status });
   const updated = await prisma.outreachSequence.update({

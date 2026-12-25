@@ -16,15 +16,16 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { recordVerifyResult } from "../lib/domainStatus.js";
+import { describeVendorError } from "../lib/vendorError.js";
 import {
   createResendDomain,
   getResendDomain,
   verifyResendDomain,
-  ResendError,
 } from "../lib/resendClient.js";
 
 const router = express.Router();
@@ -39,6 +40,17 @@ const PRIMARY_DOMAIN_DENYLIST = new Set([
 // ---------------------------------------------------------------------
 // Domains
 // ---------------------------------------------------------------------
+
+/** A domain row as a customer may see it: the operator's notes stay with us. */
+function forCustomer<T extends { notes?: string | null }>(row: T): Omit<T, "notes"> {
+  const { notes: _notes, ...rest } = row;
+  return rest;
+}
+
+/** Resend's own error text goes nowhere near a response or the log (CAL-126). */
+function logResendFailure(what: string, err: unknown, domain: string): void {
+  logger.warn({ domain, err: describeVendorError(err) }, `[cold-domains] ${what} failed`);
+}
 
 const domainCreateSchema = z.object({
   domain: z
@@ -77,14 +89,11 @@ router.post(
     try {
       resendDomain = await createResendDomain({ name: lowered });
     } catch (err) {
-      if (err instanceof ResendError) {
-        return res.status(502).json({
-          error: "resend_create_failed",
-          status: err.status,
-          body: err.body,
-        });
-      }
-      throw err;
+      logResendFailure("register", err, lowered);
+      return res.status(502).json({
+        error: "resend_create_failed",
+        message: "We couldn't register this domain. Please try again in a few minutes.",
+      });
     }
 
     const created = await prisma.coldEmailDomain.create({
@@ -103,7 +112,7 @@ router.post(
       domain: lowered,
     });
     res.status(201).json({
-      domain: created,
+      domain: forCustomer(created),
       dnsRecords: resendDomain.records ?? [],
     });
   },
@@ -116,7 +125,7 @@ router.get("/", async (req: Request, res: Response) => {
     orderBy: { createdAt: "desc" },
     include: { _count: { select: { senders: true } } },
   });
-  res.json({ items });
+  res.json({ items: items.map(forCustomer) });
 });
 
 router.get("/:id", async (req: Request, res: Response) => {
@@ -133,10 +142,10 @@ router.get("/:id", async (req: Request, res: Response) => {
       const remote = await getResendDomain(domain.resendDomainId);
       dnsRecords = remote.records ?? null;
     } catch (err) {
-      dnsRecords = err instanceof ResendError ? { error: err.body } : null;
+      logResendFailure("read", err, domain.domain);
     }
   }
-  res.json({ domain, dnsRecords });
+  res.json({ domain: forCustomer(domain), dnsRecords });
 });
 
 router.post("/:id/verify", async (req: Request, res: Response) => {
@@ -153,12 +162,11 @@ router.post("/:id/verify", async (req: Request, res: Response) => {
   try {
     remote = await verifyResendDomain(domain.resendDomainId);
   } catch (err) {
-    if (err instanceof ResendError) {
-      return res
-        .status(502)
-        .json({ error: "resend_verify_failed", status: err.status, body: err.body });
-    }
-    throw err;
+    logResendFailure("verify", err, domain.domain);
+    return res.status(502).json({
+      error: "resend_verify_failed",
+      message: "We couldn't check this domain. Please try again in a few minutes.",
+    });
   }
 
   const records = remote.records ?? [];
@@ -172,29 +180,19 @@ router.post("/:id/verify", async (req: Request, res: Response) => {
   const spfVerified = passed("spf") || remote.status === "verified";
   const dkimVerified = passed("dkim") || remote.status === "verified";
   const dmarcVerified = passed("dmarc") || remote.status === "verified";
-  const fullyVerified = spfVerified && dkimVerified && dmarcVerified;
-
-  const nextStatus =
-    fullyVerified && domain.status === "PENDING_DNS"
-      ? "WARMING"
-      : fullyVerified
-        ? domain.status
-        : "VERIFYING";
-
-  const updated = await prisma.coldEmailDomain.update({
-    where: { id: domain.id },
-    data: {
-      status: nextStatus,
-      spfVerified,
-      dkimVerified,
-      dmarcVerified,
-      lastVerifiedAt: new Date(),
-      warmupStartedAt:
-        fullyVerified && !domain.warmupStartedAt ? new Date() : domain.warmupStartedAt,
-    },
+  await recordVerifyResult(
+    domain,
+    { spfVerified, dkimVerified, dmarcVerified },
+    "customer",
+    (req as AuthRequest).user!.userId,
+  );
+  // Read again: the status may have changed while Resend was answering.
+  const updated = await prisma.coldEmailDomain.findFirst({
+    where: { id: domain.id, organizationId },
   });
+  if (!updated) return res.status(404).json({ error: "not_found" });
 
-  res.json({ domain: updated, resendStatus: remote.status, dnsRecords: records });
+  res.json({ domain: forCustomer(updated), resendStatus: remote.status, dnsRecords: records });
 });
 
 // ---------------------------------------------------------------------
@@ -269,13 +267,10 @@ senderRouter.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const body = req.body as z.infer<typeof senderPatchSchema>;
     // Ownership check via the parent domain's organizationId.
-    const sender = await prisma.coldEmailSender.findUnique({
-      where: { id: req.params.id },
-      include: { domain: { select: { organizationId: true } } },
+    const sender = await prisma.coldEmailSender.findFirst({
+      where: { id: req.params.id, domain: { organizationId } },
     });
-    if (!sender || sender.domain.organizationId !== organizationId) {
-      return res.status(404).json({ error: "not_found" });
-    }
+    if (!sender) return res.status(404).json({ error: "not_found" });
     const updated = await prisma.coldEmailSender.update({
       where: { id: sender.id },
       data: body,
@@ -286,13 +281,10 @@ senderRouter.patch(
 
 senderRouter.delete("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const sender = await prisma.coldEmailSender.findUnique({
-    where: { id: req.params.id },
-    include: { domain: { select: { organizationId: true } } },
+  const sender = await prisma.coldEmailSender.findFirst({
+    where: { id: req.params.id, domain: { organizationId } },
   });
-  if (!sender || sender.domain.organizationId !== organizationId) {
-    return res.status(404).json({ error: "not_found" });
-  }
+  if (!sender) return res.status(404).json({ error: "not_found" });
   await prisma.coldEmailSender.delete({ where: { id: sender.id } });
   res.status(204).end();
 });

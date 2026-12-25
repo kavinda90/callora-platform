@@ -22,6 +22,6 @@ export async function writeAudit(params: {
       },
     });
   } catch (err) {
-    console.error("auditLog write failed:", err);
+    console.error("auditLog write failed:", (err as Error)?.name, (err as { code?: string })?.code);
   }
 }

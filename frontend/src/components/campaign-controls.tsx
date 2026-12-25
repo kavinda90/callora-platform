@@ -2,8 +2,9 @@
 
 import { findLeads, startCalls, runFollowUps, cancelCampaign } from "@/app/actions/campaign";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
+import { followUpMessage } from "@/lib/follow-up-message";
 import { ConfirmationModal } from "./confirmation-modal";
 import { Button } from "@/components/ui/button";
 
@@ -11,6 +12,8 @@ interface CampaignControlsProps {
  campaignId: string;
  status: string;
  leadsCount: number;
+ waitingCount: number;
+ postponedCount: number;
  campaignType?: string;
  pendingFollowUps?: number;
 }
@@ -19,6 +22,8 @@ export function CampaignControls({
  campaignId,
  status,
  leadsCount,
+ waitingCount,
+ postponedCount,
  campaignType = "AI",
  pendingFollowUps = 0,
 }: CampaignControlsProps) {
@@ -34,6 +39,7 @@ export function CampaignControls({
  toast.success(`Found ${res.count || 0} leads.`);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed to find leads: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);
@@ -48,6 +54,7 @@ export function CampaignControls({
  setIsConfirmOpen(false);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed to start calls: " + (error instanceof Error ? error.message : "Unknown error"));
  setIsConfirmOpen(false);
  } finally {
@@ -62,6 +69,7 @@ export function CampaignControls({
  toast.success("Campaign cancelled.");
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Cancel failed: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);
@@ -72,9 +80,12 @@ export function CampaignControls({
  setLoading(true);
  try {
  const res = await runFollowUps(campaignId);
- toast.success(`Processed ${res.processed ?? 0} follow-up${res.processed !== 1 ? "s" : ""}.`);
+ const message = followUpMessage(res);
+ if (message.ok) toast.success(message.text);
+ else toast.error(message.text);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Follow-ups failed: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);
@@ -122,7 +133,10 @@ export function CampaignControls({
  status === "DRAFT" ||
  status === "READY" ||
  status === "FAILED" ||
- status === "COMPLETED";
+ status === "COMPLETED" ||
+ status === "PAUSED_QUOTA" ||
+ status === "STOPPED" ||
+ status === "CANCELLED";
 
  return (
  <>
@@ -131,7 +145,11 @@ export function CampaignControls({
  onClose={() => setIsConfirmOpen(false)}
  onConfirm={executeStartCalls}
  title="Start Calls"
- message={`This will initiate calls to ${leadsCount} lead${leadsCount !== 1 ? "s" : ""}. Proceed?`}
+ message={
+ waitingCount === 0
+ ? "No leads are waiting for a call."
+ : `This will call ${waitingCount} ${waitingCount === 1 ? "lead that is" : "leads that are"} waiting for a call. Proceed?`
+ }
  confirmText="Start Calls"
  isLoading={loading}
  />
@@ -164,6 +182,12 @@ export function CampaignControls({
  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
  </svg>
  {loading ? "Searching..." : leadsCount > 0 ? "Find More Leads" : "Find Leads"}
+ </Button>
+ )}
+
+ {postponedCount > 0 && (
+ <Button onClick={handleCancel} disabled={loading} variant="outline">
+ {loading ? "Cancelling..." : "Cancel postponed calls"}
  </Button>
  )}
 

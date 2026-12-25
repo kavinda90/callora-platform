@@ -1,5 +1,5 @@
 import { fetchWithAuth } from "@/lib/api";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { DealBoard } from "@/components/deal-board";
@@ -17,19 +17,22 @@ const STAGE_STYLES: Record<string, string> = {
  LOST: "bg-red-50 text-red-700 ",
 };
 
-export default async function DealDetailPage({ params }: { params: { id: string } }) {
+export default async function DealDetailPage({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let deal: any;
  try {
- deal = await fetchWithAuth(`/deals/${params.id}`);
- } catch {
+ deal = await fetchWithAuth(`/deals/${id}`);
+ } catch (err) {
+  unstable_rethrow(err);
  notFound();
  }
  if (!deal) notFound();
 
  let timeline: any = { events: [] };
  try {
- timeline = await getDealTimeline(params.id);
- } catch {
+ timeline = await getDealTimeline(id);
+ } catch (err) {
+  unstable_rethrow(err);
  timeline = { events: [] };
  }
 

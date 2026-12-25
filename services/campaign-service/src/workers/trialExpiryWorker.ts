@@ -30,13 +30,16 @@ export async function trialExpiryWorker(_job: Job) {
   const now = new Date();
   const windowEnd = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000);
 
+  // Only confirmed addresses: the name in the email may be a stranger's text (CAL-145).
   const subs = await prisma.subscription.findMany({
     where: {
       status: "TRIALING",
       trialEndsAt: { gte: now, lte: windowEnd },
+      // Organisations being deleted get no email or status change (CAL-070).
+      organization: { gdprDeletedAt: null },
     },
     include: {
-      organization: { include: { users: { where: { role: "ADMIN" } } } },
+      organization: { include: { users: { where: { role: "ADMIN", emailVerified: true } } } },
     },
   });
 
@@ -69,13 +72,13 @@ export async function trialExpiryWorker(_job: Job) {
       });
       if (!resp.ok) {
         console.error(
-          `[trial-expiry] notification-service returned HTTP ${resp.status} for ${admin.email}`
+          `[trial-expiry] notification-service returned HTTP ${resp.status} for org ${sub.organizationId}`
         );
         continue;
       }
       sent++;
     } catch (err) {
-      console.error(`[trial-expiry] email send failed for ${admin.email}:`, err);
+      console.error(`[trial-expiry] email send failed for org ${sub.organizationId}:`, (err as Error)?.name);
     }
   }
 
@@ -84,7 +87,7 @@ export async function trialExpiryWorker(_job: Job) {
     where: {
       status: { notIn: ["ACTIVE"] },
       trialEndsAt: { lt: now },
-      organization: { status: "TRIAL" },
+      organization: { status: "TRIAL", gdprDeletedAt: null },
     },
     include: { organization: true },
   });
@@ -106,7 +109,7 @@ export async function trialExpiryWorker(_job: Job) {
   // ---- PAST_DUE > 14 days -> CANCELED ----
   const cutoff = new Date(now.getTime() - PAST_DUE_GRACE_DAYS * 86400000);
   const stalePastDue = await prisma.organization.findMany({
-    where: { status: "PAST_DUE", updatedAt: { lt: cutoff } },
+    where: { status: "PAST_DUE", updatedAt: { lt: cutoff }, gdprDeletedAt: null },
     include: { subscription: true },
   });
 

@@ -6,7 +6,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 import { scoreCall, recomputeFlags } from "../services/callScorecard.js";
 
 export async function scorecardWorker(_job: Job): Promise<{ scored: number; flagged: number }> {
@@ -16,6 +16,14 @@ export async function scorecardWorker(_job: Job): Promise<{ scored: number; flag
     where: {
       createdAt: { gte: since },
       transcript: { not: null },
+      // No Gemini for an organisation being deleted (CAL-070) or blocked
+      // (CAL-124). Filtered here so their calls don't fill the 500.
+      lead: {
+        organization: {
+          gdprDeletedAt: null,
+          status: { in: ["TRIAL", "ACTIVE", "PAUSED_NO_CREDIT"] },
+        },
+      },
     },
     select: { id: true, lead: { select: { organizationId: true } } },
     take: 500,
@@ -27,6 +35,8 @@ export async function scorecardWorker(_job: Job): Promise<{ scored: number; flag
     const has = await prisma.callScorecard.findUnique({ where: { callLogId: c.id }, select: { id: true } });
     if (has) continue;
     try {
+      // Blocked or marked since the list was loaded (CAL-070, CAL-124).
+      if (await isOrgBlocked(c.lead.organizationId)) continue;
       const r = await scoreCall(c.id);
       if (r.ok) {
         scored++;

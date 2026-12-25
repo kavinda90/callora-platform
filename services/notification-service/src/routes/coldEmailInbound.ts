@@ -26,11 +26,12 @@
  */
 
 import express, { type Request, type Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, isOrgClosed } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 
@@ -53,6 +54,7 @@ type UnmatchedReason =
   | "invalid_token"
   | "multiple_tokens"
   | "send_not_found"
+  | "org_closed"
   | "recipient_mismatch"
   | "recipient_not_active";
 
@@ -195,6 +197,11 @@ router.post(
 
       const coldSend = await prisma.coldSend.findUnique({ where: { id: sendId } });
       if (!coldSend) return await unmatched(res, eventId, verification.id, "send_not_found");
+      // Store nothing new for an organisation that is being deleted (CAL-070).
+      // A failed lookup throws: 500, and Resend delivers the reply again.
+      if (await isOrgClosed(coldSend.organizationId)) {
+        return await unmatched(res, eventId, verification.id, "org_closed");
+      }
 
       const recipient = await prisma.coldRecipient.findUnique({
         where: { id: coldSend.recipientId },
@@ -251,7 +258,7 @@ router.post(
       await enqueueAndFinish(eventId, replyId);
       return res.status(200).json({ received: true, matched: true, replyId });
     } catch (err: unknown) {
-      console.error("[cold-email-inbound] handler error:", err);
+      console.error("[cold-email-inbound] handler error:", describeVendorError(err));
       return res.status(500).json({ error: "internal_error" });
     }
   },

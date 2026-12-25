@@ -12,10 +12,10 @@
  */
 import "dotenv/config";
 
-import express, { type RequestHandler } from "express";
+import express, { type Request, type RequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit, ipKeyGenerator, MemoryStore } from "express-rate-limit";
 import {
   createProxyMiddleware,
   fixRequestBody,
@@ -40,7 +40,7 @@ import {
 } from "@callora/auth-service/dist/app.js";
 import { createApp as createPlatformApp } from "@callora/platform-service/dist/app.js";
 // Tenant JWT validation middleware — reused from api-gateway.
-import tenantAuth from "@callora/api-gateway/dist/middleware/tenantAuth.js";
+import tenantAuth, { rateLimitUser } from "@callora/api-gateway/dist/middleware/tenantAuth.js";
 
 const app = express();
 const SERVICE = "callora-edge";
@@ -67,23 +67,17 @@ const CORE_URL = process.env.CORE_BUNDLE_URL || "http://core:4002";
 const IO_URL = process.env.IO_BUNDLE_URL || "http://io:4004";
 
 // ---- Rate limits ---------------------------------------------------------
-// NextAuth's `authorize()` runs server-side from the frontend container, so
-// every browser login appears to come from the same docker bridge IP. With
-// a per-IP cap of 20/15min the WHOLE tenant base shares one bucket and burns
-// out within a single demo session. We:
-//   1. raise the limit to 200/15min (still tight enough to slow brute-force
-//      against a single user record, since auth-service also enforces
-//      per-account lockout on repeated failures), and
-//   2. skip the limiter when the request comes from a private RFC1918 source
-//      (docker bridge / VPC) — those are the trusted internal hops.
-// Public requests via Caddy carry the real client IP through the X-Forwarded-
-// For chain (`trust proxy: 1` above), so they still get rate-limited.
+// `req.ip` is the last X-Forwarded-For entry (`trust proxy: 1` above). Caddy sets
+// it to the visitor's address, and the frontend passes that on when it signs
+// people in or up (`frontend/src/lib/clientIp.ts`, CAL-145). A private address is
+// a request that the frontend made for itself: it is not limited, or all
+// customers would share one allowance. There is no lockout per account (CAL-154).
 const isPrivateIp = (ip: string | undefined): boolean => {
   if (!ip) return false;
   const v = ip.replace(/^::ffff:/, "");
   return (
     v.startsWith("10.") ||
-    v.startsWith("172.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(v) ||
     v.startsWith("192.168.") ||
     v === "127.0.0.1" ||
     v === "::1"
@@ -97,11 +91,44 @@ const authLimiter = rateLimit({
   skip: (req) => isPrivateIp(req.ip),
   message: { error: "Too many auth attempts. Try again in 15 minutes." },
 });
+// Requests that make us email someone (CAL-145). A sign-up that was refused gives
+// its place back: it sent nothing, and a mistyped password must not lock a new
+// customer out. Not `skipFailedRequests`: that also gives it back when the visitor
+// hangs up, after which the account is still created.
+const signupStore = new MemoryStore();
+const signupKey = (req: Request) => ipKeyGenerator(req.ip ?? "");
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: Number(process.env.SIGNUP_IP_LIMIT) || 10,
+  store: signupStore,
+  keyGenerator: signupKey,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: (req) => isPrivateIp(req.ip),
+  message: { error: "Too many sign-ups.", message: "Too many sign-ups from your network. Try again in an hour." },
+});
+const giveBackRefusedSignup: RequestHandler = (req, res, next) => {
+  const key = signupKey(req);
+  res.on("finish", () => {
+    if (res.statusCode >= 400 && !isPrivateIp(req.ip)) void signupStore.decrement(key);
+  });
+  next();
+};
+const accountEmailLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: Number(process.env.FORGOT_IP_LIMIT) || 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: (req) => isPrivateIp(req.ip),
+  message: { error: "Too many requests.", message: "Too many requests from your network. Try again in an hour." },
+});
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 120,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  // Per signed-in user; by IP for anyone else.
+  keyGenerator: (req) => rateLimitUser(req) ?? ipKeyGenerator(req.ip ?? ""),
   message: { error: "Rate limit exceeded." },
 });
 const platformLimiter = rateLimit({
@@ -121,7 +148,8 @@ app.use(
   cors({
     origin: (origin, cb) => {
       if (!origin || allowedOrigins.has(origin)) return cb(null, true);
-      return cb(new Error(`CORS: origin ${origin} not allowed`));
+      // A client error, so it is answered but not logged: it runs before any rate limit (CAL-086).
+      return cb(Object.assign(new Error("origin not allowed"), { status: 403, expose: true }));
     },
     credentials: true,
   })
@@ -216,14 +244,25 @@ app.post(
 // Mount sub-apps at `/`. Each sub-app already self-prefixes its routes
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
-app.use(authLimiter, createAuthApp());
-app.use(platformLimiter, createPlatformApp());
+// The limiters do need their path: without one they count every request (CAL-072).
+app.use(["/api/auth", "/api/platform/auth"], authLimiter);
+// A router, so that a path is matched as the auth app matches it: `//register` too.
+const accountLimits = express.Router();
+// First, so that it also sees what the limiter itself refuses.
+accountLimits.post("/register", giveBackRefusedSignup, signupLimiter);
+accountLimits.post("/forgot-password", accountEmailLimiter);
+accountLimits.post("/resend-verification", accountEmailLimiter);
+app.use("/api/auth", accountLimits);
+// The auth app answers these too, before the mounts further down.
+app.use(["/api/developer", "/api/me", "/api/audit-log"], apiLimiter);
+app.use(createAuthApp());
+app.use("/api/platform", platformLimiter);
+app.use(createPlatformApp());
 
 // Developer API key CRUD — JWT-protected, mounted in-process from
 // auth-service. Uses the same JSON parser the auth sub-app installs.
 app.use(
   "/api/developer",
-  apiLimiter,
   tenantAuth,
   express.json(),
   developerKeysRouter as unknown as RequestHandler
@@ -234,7 +273,6 @@ app.use(
 // status + onboarding state.
 app.use(
   "/api/me",
-  apiLimiter,
   express.json(),
   meRouter as unknown as RequestHandler
 );
@@ -242,7 +280,6 @@ app.use(
 // Tenant audit-log viewer — in-process from auth-service.
 app.use(
   "/api/audit-log",
-  apiLimiter,
   tenantAuth,
   express.json(),
   auditLogRouter as unknown as RequestHandler

@@ -22,9 +22,11 @@ const m = vi.hoisted(() => ({
   callLog: { findUnique: vi.fn(), upsert: vi.fn(async () => ({})) },
   lead: { findUnique: vi.fn(async () => ({ organizationId: "org-1" })) },
   queueAdd: vi.fn(async () => ({})),
+  findBooking: vi.fn(async (): Promise<{ id: string } | null> => null),
+  attribute: vi.fn(async (_outcome: Record<string, unknown>) => undefined),
 }));
 
-vi.mock("@callora/shared", () => ({ prisma: { callLog: m.callLog, lead: m.lead } }));
+vi.mock("@callora/shared", () => ({ prisma: { callLog: m.callLog, lead: m.lead, calendarBooking: { findFirst: m.findBooking } }, isOrgClosed: async () => false }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: m.queueAdd } }));
 vi.mock("../services/callTools.js", () => ({
   handleCheckAvailability: vi.fn(),
@@ -35,7 +37,7 @@ vi.mock("../services/callTools.js", () => ({
   handleLogFact: vi.fn(),
   handleFindSimilarCalls: vi.fn(),
 }));
-vi.mock("../services/promptResolver.js", () => ({ attributePromptOutcome: vi.fn(async () => undefined) }));
+vi.mock("../services/promptResolver.js", () => ({ attributePromptOutcome: m.attribute }));
 vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(async () => undefined) }));
 vi.mock("../services/callSignals.js", () => ({
   handleTranscriptTurn: vi.fn(async () => undefined),
@@ -171,6 +173,27 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     expect(wheres).toEqual([{ vapiCallId: "call-8" }, { vapiCallId: "call-8" }]);
     const jobIds = m.queueAdd.mock.calls.map((c: any[]) => c[2].jobId);
     expect(new Set(jobIds)).toEqual(new Set(["callCompleted:call-8"]));
+  });
+
+  it("a booking that can't be looked up: 500 before anything is written, so Vapi sends it again", async () => {
+    m.findBooking.mockRejectedValueOnce(new Error("down"));
+    const body = endOfCall("call-7");
+    expect((await deliver(body, hmac(body))).status).toBe(500);
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.queueAdd).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not interested", null, { qualified: false, booked: false, rejected: true }],
+    ["I'm interested", null, { qualified: true, booked: false, rejected: false }],
+    ["Tuesday at ten", { id: "b1" }, { qualified: true, booked: true, rejected: false }],
+    ["who is this?", null, { qualified: false, booked: false, rejected: false }],
+  ])("the prompt statistics get the same judgement: %s", async (words, booking, expected) => {
+    m.findBooking.mockResolvedValueOnce(booking);
+    m.attribute.mockClear();
+    const body = JSON.stringify({ message: { type: "end-of-call-report", call: { id: "call-7" }, transcript: `AI: a demo?\nUser: ${words}` } });
+    await deliver(body, hmac(body));
+    expect(m.attribute).toHaveBeenCalledWith(expect.objectContaining(expected));
   });
 
   it("ignores events for calls it never placed (no row created)", async () => {

@@ -1,9 +1,12 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { z } from "zod";
+import { isOrgBlocked, prisma } from "@callora/shared";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
 import { resolvePromptForCall, recordPromptTrial } from "../services/promptResolver.js";
+import { CallClaimRefused } from "../services/callClaim.js";
+import { VapiCallError, VapiKeyUnavailableError } from "../services/vapiClient.js";
 
 const router = express.Router();
 
@@ -141,11 +144,53 @@ router.post("/provision-number", async (req: Request, res: Response) => {
 /* Place a call                                                     */
 /* ---------------------------------------------------------------- */
 
+const callBody = z.object({
+  leadId: z.string().min(1),
+  organizationId: z.string().min(1),
+  attempt: z.number().int().min(0).optional(),
+  runId: z.string().min(1).optional(),
+});
+
+/** An outreach call must name its step, or there is nothing to claim. */
+const outreachSource = z.object({
+  kind: z.string().optional(),
+  recipientId: z.string().min(1).optional(),
+  sequenceId: z.string().min(1),
+  step: z.number().int().min(0),
+});
+
+/**
+ * CAL-081 — answers for a claim or a vendor request that did not end in a call.
+ * False if the error is something else.
+ */
+function sendDialFailure(res: Response, err: unknown): boolean {
+  if (err instanceof CallClaimRefused) {
+    res.status(409).json({ error: err.code, ...(err.state && { state: err.state }) });
+  } else if (err instanceof VapiKeyUnavailableError) {
+    // Nothing was claimed or charged; the whole campaign has to wait.
+    res.status(503).json({ error: "vendor_key_unavailable", message: err.message });
+  } else if (err instanceof VapiCallError) {
+    if (err.outcome === "unavailable") res.status(503).json({ error: "vendor_unavailable" });
+    else if (err.outcome === "rejected") res.status(422).json({ error: "call_rejected" });
+    else res.status(504).json({ error: "result_unknown" });
+  } else {
+    return false;
+  }
+  return true;
+}
+
+/** Blocked only because a list could not be read: ask again later (CAL-165). */
+const checkFailed = (err: { source?: unknown }) => String(err.source).startsWith("compliance_check_failed");
+
 /**
  * POST /internal/call
  * Body: { leadId, organizationId, aiCallerName, aiCallerCompany,
- *         aiCallerPhone, aiSystemPrompt? }
+ *         aiCallerPhone, aiSystemPrompt?, attempt?, runId? }
+ *   attempt  the lead's `callAttempts` when the caller's run was made
+ *   runId    the campaign's `jobId`, for a campaign run
  * Returns: { callLogId, vapiCallId }
+ *   409 { error: "already_handled" | "duplicate" | "run_stopped", state? }
+ *   422 / 503 / 504: not sent for good / not sent, try later / unknown
  */
 router.post("/call", async (req: Request, res: Response) => {
   try {
@@ -166,12 +211,27 @@ router.post("/call", async (req: Request, res: Response) => {
         error: "Missing required fields: leadId, organizationId",
       });
     }
+    const parsed = callBody.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid leadId, organizationId, attempt or runId" });
+    }
+    const { attempt, runId } = parsed.data;
 
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, organizationId },
+      include: { campaign: { select: { name: true } } },
     });
     if (!lead) {
       return res.status(404).json({ error: "Lead not found for organization" });
+    }
+    // A demo call assumes consent for itself only (CAL-093).
+    if (lead.campaign?.name === "__DEMO__") {
+      return res.status(451).json({
+        error: "consent_required",
+        message: "Demo contacts can only be called from the demo page",
+        reason: "NO_CONSENT",
+        leadId: lead.id,
+      });
     }
     if (!lead.phone) {
       return res.status(400).json({ error: "Lead has no phone number" });
@@ -187,45 +247,47 @@ router.post("/call", async (req: Request, res: Response) => {
       persona: (persona as string | undefined) ?? null,
       fallbackPrompt: aiSystemPrompt ?? null,
     });
-    const finalPrompt =
-      (typeof promptPrefix === "string" ? promptPrefix : "") + (resolved.body ?? "");
+    // The context alone is no prompt: without one the call is refused below.
+    const finalPrompt = resolved.body?.trim()
+      ? (typeof promptPrefix === "string" ? promptPrefix : "") + resolved.body
+      : null;
 
     const orgConfig: VapiOrgConfig = {
       aiCallerName: aiCallerName || "Alex",
       aiCallerCompany: aiCallerCompany || "Callora",
       aiCallerPhone: aiCallerPhone || "",
-      aiSystemPrompt: finalPrompt || null,
+      aiSystemPrompt: finalPrompt,
     };
 
     const vapi = new VapiService();
-    const { vapiCallId } = await vapi.initiateCall(
+    const { vapiCallId, callLogId } = await vapi.placeCall(
       lead.phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id,
+      {
+        kind: "lead",
+        campaignId: lead.campaignId,
+        // A caller without a number means the lead as it is now.
+        attempt: attempt ?? lead.callAttempts,
+        runId,
+      }
     );
 
-    const callLog = await prisma.callLog.upsert({
-      where: { vapiCallId },
-      update: { leadId: lead.id, status: "IN_PROGRESS" },
-      create: {
-        leadId: lead.id,
-        duration: 0,
-        status: "IN_PROGRESS",
-        vapiCallId,
-      },
-    });
-
     if (resolved.variantId) {
+      // The call is placed: a failure from here on must not look like a failed dial.
       await recordPromptTrial({
         organizationId,
         variantId: resolved.variantId,
         vapiCallId,
-        callLogId: callLog.id,
+        callLogId,
         leadId: lead.id,
         industry: resolvedIndustry,
         persona: (persona as string | undefined) ?? null,
-      });
+      }).catch((err: unknown) =>
+        console.warn("[/internal/call] prompt trial not recorded:", (err as { code?: unknown }).code)
+      );
     }
 
     // Wave F7 — stamp campaign + variant + outbound area-code on CallLog
@@ -239,7 +301,7 @@ router.post("/call", async (req: Request, res: Response) => {
       const digits = (leadRow?.phone ?? "").replace(/[^0-9]/g, "");
       const areaCode = digits.length === 11 ? digits.slice(1, 4) : digits.slice(0, 3);
       await prisma.callLog.update({
-        where: { id: callLog.id },
+        where: { id: callLogId },
         data: {
           campaignId: leadRow?.campaignId ?? null,
           promptVariantId: resolved.variantId ?? null,
@@ -250,8 +312,9 @@ router.post("/call", async (req: Request, res: Response) => {
       /* attribution stamp is non-fatal */
     }
 
-    return res.json({ callLogId: callLog.id, vapiCallId, promptVariantId: resolved.variantId });
+    return res.json({ callLogId, vapiCallId, promptVariantId: resolved.variantId });
   } catch (err: any) {
+    if (sendDialFailure(res, err)) return;
     if (err?.name === "QuotaExceededError") {
       return res.status(429).json({
         error: "quota_exceeded",
@@ -260,6 +323,7 @@ router.post("/call", async (req: Request, res: Response) => {
         current: err.current,
         limit: err.limit,
         units: err.units,
+        ...(err.blocked && { blocked: true }),
       });
     }
     if (err?.name === "TrialCallCapExceededError") {
@@ -278,6 +342,7 @@ router.post("/call", async (req: Request, res: Response) => {
       });
     }
     if (err?.name === "DNCBlockedError") {
+      if (checkFailed(err)) return res.status(503).json({ error: "compliance_check_failed" });
       return res.status(451).json({
         error: "dnc_blocked",
         message: err.message,
@@ -313,8 +378,11 @@ router.post("/call", async (req: Request, res: Response) => {
 
 /**
  * POST /internal/outreach-call
- * Body: { organizationId, phone, prompt?, maxDurationSec?, vars?, source }
+ * Body: { organizationId, phone, prompt?, maxDurationSec?, vars?,
+ *         source: { kind, recipientId?, sequenceId, step } }
+ *   step  the order of the sequence step; one number gets one call per step
  * Returns: { callLogId, vapiCallId }
+ *   409 { error: "already_handled", state? }; 422 / 503 / 504 as /internal/call
  *
  * Mirrors POST /internal/call but takes a raw phone (rather than a leadId)
  * — the recipient lives in OutreachRecipient, not Lead. Creates a Lead
@@ -344,13 +412,18 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       prompt?: string;
       maxDurationSec?: number;
       vars?: Record<string, unknown>;
-      source?: { kind?: string; recipientId?: string };
+      source?: unknown;
     };
     if (!organizationId || !phone) {
       return res
         .status(400)
         .json({ error: "organizationId and phone are required" });
     }
+    const parsedSource = outreachSource.safeParse(source);
+    if (!parsedSource.success) {
+      return res.status(400).json({ error: "source.sequenceId and source.step are required" });
+    }
+    const { kind, recipientId, sequenceId, step } = parsedSource.data;
 
     const org = await prisma.organization.findUnique({
       where: { id: organizationId },
@@ -360,15 +433,25 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         aiCallerCompany: true,
         aiCallerPhone: true,
         aiSystemPrompt: true,
+        gdprDeletedAt: true,
       },
     });
     if (!org) return res.status(404).json({ error: "organization_not_found" });
+    // Before the stub campaign and lead below are created (CAL-070, CAL-124).
+    if (org.gdprDeletedAt || (await isOrgBlocked(organizationId))) {
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: org.gdprDeletedAt ? "Organization is closed" : "Organization is blocked",
+        blocked: true,
+      });
+    }
 
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
     // existing Lead if the (phone, org) tuple already has one — avoids
     // CRM clutter on repeated outreach to the same person.
+    // A demo call assumes consent for itself only, so never reuse its lead.
     let lead = await prisma.lead.findFirst({
-      where: { organizationId, phone },
+      where: { organizationId, phone, campaign: { name: { not: "__DEMO__" } } },
       select: { id: true, businessName: true },
     });
     if (!lead) {
@@ -412,49 +495,44 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     };
 
     const vapi = new VapiService();
-    const { vapiCallId } = await vapi.initiateCall(
+    const { vapiCallId, callLogId } = await vapi.placeCall(
       phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id,
+      {
+        kind: "outreach",
+        sequenceId,
+        step,
+        recipientId,
+        // Tags the recipient on the call log, with a fixed prefix the webhook
+        // can match without a schema change.
+        callLogSummary:
+          kind === "outreach" && recipientId
+            ? `__outreach_recipient__:${recipientId}\nprompt: ${(prompt ?? "").slice(0, 500)}`
+            : undefined,
+      }
     );
-
-    const callLog = await prisma.callLog.upsert({
-      where: { vapiCallId },
-      update: { leadId: lead.id, status: "IN_PROGRESS" },
-      create: {
-        leadId: lead.id,
-        duration: 0,
-        status: "IN_PROGRESS",
-        vapiCallId,
-      },
-    });
-
-    // Tag the outreach recipient on the call log via summary header for the
-    // webhook to find when reporting back. We use a deterministic prefix the
-    // webhook can pattern-match without a schema change.
-    if (source?.kind === "outreach" && source.recipientId) {
-      await prisma.callLog.update({
-        where: { id: callLog.id },
-        data: {
-          summary: `__outreach_recipient__:${source.recipientId}\n` +
-            `prompt: ${(prompt ?? "").slice(0, 500)}`,
-        },
-      });
-    }
 
     void maxDurationSec; // currently advisory — Vapi enforces via assistant config
 
-    return res.json({ callLogId: callLog.id, vapiCallId });
+    return res.json({ callLogId, vapiCallId });
   } catch (err: unknown) {
-    const e = err as { name?: string; message?: string };
+    if (sendDialFailure(res, err)) return;
+    const e = err as { name?: string; message?: string; blocked?: boolean; source?: unknown };
     if (e?.name === "QuotaExceededError") {
-      return res.status(429).json({ error: "quota_exceeded", message: e.message });
+      return res.status(429).json({
+        error: "quota_exceeded",
+        message: e.message,
+        ...(e.blocked && { blocked: true }),
+      });
     }
     if (e?.name === "ConsentRequiredError") {
       return res.status(451).json({ error: "consent_required", message: e.message });
     }
     if (e?.name === "DNCBlockedError") {
+      if (checkFailed(e)) return res.status(503).json({ error: "compliance_check_failed" });
       return res.status(451).json({ error: "dnc_blocked", message: e.message });
     }
     if (e?.name === "NoAvailableNumberError") {
@@ -462,8 +540,12 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         .status(503)
         .json({ error: "no_available_number", message: e.message });
     }
-    console.error("[/internal/outreach-call] error:", e);
-    return res.status(500).json({ error: e?.message || "outreach_call_failed" });
+    if (e?.name === "TrialCallCapExceededError") {
+      return res.status(429).json({ error: "trial_call_cap_exceeded", message: e.message });
+    }
+    // Never the message: a database error can quote the phone number.
+    console.error("[/internal/outreach-call] error:", e?.name, (err as { code?: unknown })?.code);
+    return res.status(500).json({ error: "outreach_call_failed" });
   }
 });
 

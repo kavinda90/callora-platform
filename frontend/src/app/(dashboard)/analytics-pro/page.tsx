@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import {
  listCostDaily,
@@ -33,6 +34,7 @@ export default async function AnalyticsProPage() {
  flagged = f.items ?? [];
  funnel = fn.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
 

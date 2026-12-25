@@ -1,12 +1,13 @@
 import { fetchWithAuth } from "@/lib/api";
+import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
-import { LeadCallDetails } from "@/components/lead-call-details";
+import { LeadCallDetails, LeadStatusBadge } from "@/components/lead-call-details";
 import { CsvImport } from "@/components/csv-import";
 import { CampaignRefresher } from "@/components/campaign-refresh";
-import { CampaignProgress } from "@/components/campaign-progress";
+import { CampaignProgress, UnknownResultsNotice } from "@/components/campaign-progress";
 import { format } from "date-fns";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 
 const STATUS_STYLES: Record<string, string> = {
  COMPLETED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
@@ -16,16 +17,11 @@ const STATUS_STYLES: Record<string, string> = {
  FAILED: "bg-red-50 text-red-700 ring-1 ring-red-200 ",
  DRAFT: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
  READY: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
+ PAUSED_QUOTA: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
+ STOPPED: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
 };
 
-const LEAD_STATUS_STYLES: Record<string, string> = {
- QUALIFIED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
- CALLED: "bg-red-50 text-red-500 ring-1 ring-red-200 ",
- DISQUALIFIED: "bg-red-50 text-red-700 ring-1 ring-red-200 ",
- NEW: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
- PENDING_RETRY: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
- PENDING_FOLLOWUP: "bg-violet-50 text-violet-700 ring-1 ring-violet-200 ",
-};
+type LeadRow = { status: string; phone?: string | null; nextCallAt?: string | null };
 
 export default async function CampaignDetailPage({
  params,
@@ -37,6 +33,7 @@ export default async function CampaignDetailPage({
  try {
  campaign = await fetchWithAuth(`/campaigns/${id}`);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  notFound();
  }
@@ -46,11 +43,42 @@ export default async function CampaignDetailPage({
  let pendingFollowUps = { total: 0 };
  try {
  pendingFollowUps = await fetchWithAuth(`/campaigns/${id}/followups/pending`);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  // non-fatal
  }
 
+ const isCalling = campaign.status === "RUNNING" || campaign.status === "CALLING";
+ let progress = { completed: 0, total: 0 };
+ if (isCalling) {
+ try {
+ progress = (await getCampaignProgress(id)).progress ?? progress;
+ } catch (err) {
+  unstable_rethrow(err);
+ // non-fatal
+ }
+ }
+
  const isCSV = campaign.type === "CSV";
+ // The leads that Start Calls picks up.
+ const now = new Date().getTime();
+ const leads: LeadRow[] = campaign.leads ?? [];
+ const dueAt = (lead: LeadRow) =>
+ lead.status === "PENDING_CALL_WINDOW" && lead.nextCallAt ? new Date(lead.nextCallAt).getTime() : null;
+ const waitingCount = leads.filter((lead) => {
+ if (!lead.phone) return false;
+ // A retry scheduled for later waits for its time.
+ if (lead.status === "PENDING_RETRY") return !lead.nextCallAt || new Date(lead.nextCallAt).getTime() <= now;
+ const due = dueAt(lead);
+ return lead.status === "NEW" || (due !== null && due <= now);
+ }).length;
+ // These start by themselves, unless they were due over a week ago (campaign-service, sweep.ts).
+ const postponedCount =
+ campaign.status === "COMPLETED"
+ ? leads.filter((lead) => lead.phone && (dueAt(lead) ?? 0) > now - 7 * 24 * 60 * 60 * 1000).length
+ : 0;
+ const unknownCount =
+ campaign.leads?.filter((lead: { status: string }) => lead.status === "CALL_UNKNOWN").length ?? 0;
 
  return (
  <div className="space-y-6">
@@ -76,7 +104,7 @@ export default async function CampaignDetailPage({
  <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
  STATUS_STYLES[campaign.status] || STATUS_STYLES.DRAFT
  }`}>
- {campaign.status}
+ {campaign.status === "PAUSED_QUOTA" ? "PAUSED" : campaign.status}
  </span>
  </div>
 
@@ -87,6 +115,8 @@ export default async function CampaignDetailPage({
  campaignId={campaign.id}
  status={campaign.status}
  leadsCount={campaign.leads?.length || 0}
+ waitingCount={waitingCount}
+ postponedCount={postponedCount}
  campaignType={campaign.type || "AI"}
  pendingFollowUps={pendingFollowUps.total}
  />
@@ -96,10 +126,22 @@ export default async function CampaignDetailPage({
  <p className="text-sm text-ink-400 mt-1">
  Created {campaign.createdAt ? format(new Date(campaign.createdAt), "PPP") : "-"}
  </p>
+ {postponedCount > 0 && (
+ <p className="text-sm text-ink-600 mt-1">
+ {postponedCount === 1
+ ? "1 call is postponed. It starts by itself during calling hours."
+ : `${postponedCount} calls are postponed. They start by themselves during calling hours.`}
+ </p>
+ )}
+ {campaign.status === "STOPPED" && (
+ <p className="text-sm text-amber-700 mt-1">Stopped before finishing. Press Start to continue.</p>
+ )}
  </div>
 
- {/* Live progress while running */}
- <CampaignProgress campaignId={campaign.id} initialStatus={campaign.status} />
+ {unknownCount > 0 && <UnknownResultsNotice count={unknownCount} />}
+
+ {/* Progress while calling; CampaignRefresher reloads it */}
+ {isCalling && <CampaignProgress completed={progress.completed} total={progress.total} />}
 
  {/* Info box */}
  {isCSV ? (
@@ -163,11 +205,7 @@ export default async function CampaignDetailPage({
  <div className="text-xs text-ink-400 mt-0.5">{lead.phone}</div>
  </td>
  <td className="px-6 py-4">
- <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
- LEAD_STATUS_STYLES[lead.status] || LEAD_STATUS_STYLES.NEW
- }`}>
- {lead.status}
- </span>
+ <LeadStatusBadge status={lead.status} unknownSince={lead.unknownSince} />
  </td>
  <td className="px-6 py-4 text-sm text-ink-700 font-medium">
  {lead.interestScore > 0 ? `${lead.interestScore}/10` : <span className="text-ink-300 ">—</span>}

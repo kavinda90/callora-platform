@@ -12,10 +12,11 @@
  *     → FAILED   on 4xx (non-429)  — terminal, no retry
  *     → RETRYING on 429 / 5xx / network err  — BullMQ retries
  *     → FAILED   when attempts exhausted
+ *     → FAILED   when the organisation is blocked (CAL-124); "redeliver" works later
  */
 import crypto from "node:crypto";
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 
 export interface WebhookDeliveryJobData {
   deliveryId: string;
@@ -51,6 +52,14 @@ export async function webhookDeliveryWorker(
     await prisma.webhookDelivery.update({
       where: { id: delivery.id },
       data: { status: "FAILED", responseBody: "webhook inactive or deleted" },
+    });
+    return { status: "FAILED" };
+  }
+
+  if (await isOrgBlocked(delivery.webhook.organizationId)) {
+    await prisma.webhookDelivery.update({
+      where: { id: delivery.id },
+      data: { status: "FAILED", responseBody: "organisation blocked" },
     });
     return { status: "FAILED" };
   }

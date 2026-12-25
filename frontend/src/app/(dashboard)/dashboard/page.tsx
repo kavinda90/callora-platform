@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
 import { Card } from "@/components/ui/card";
@@ -65,9 +66,13 @@ export default async function DashboardPage() {
  try {
  [stats, activity] = await Promise.all([
  fetchWithAuth("/stats"),
- fetchWithAuth("/stats/activity").catch(() => []),
+ fetchWithAuth("/stats/activity").catch((err) => {
+   unstable_rethrow(err);
+   return [];
+ }),
  ]);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Dashboard Fetch Error:", error);
  return (
  <div className="p-6">

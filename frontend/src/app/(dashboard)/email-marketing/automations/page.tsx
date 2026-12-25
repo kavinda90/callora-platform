@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { listAutomations } from "@/app/actions/email-marketing";
 import { AutomationsList } from "./list";
@@ -10,6 +11,7 @@ export default async function AutomationsPage() {
  const res = await listAutomations();
  items = res.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  console.error("Automations:", err);
  }
 

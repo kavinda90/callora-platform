@@ -13,6 +13,7 @@
  * coldEmailDomain) matches coldEmailInbound's lock order to avoid deadlocks.
  */
 import { prisma } from "@callora/shared";
+import { auditStatusChange, cooldownEnd, type DomainRead } from "./domainStatus.js";
 
 export interface ColdSendRow {
   id: string;
@@ -45,8 +46,6 @@ export interface ColdSendPlan {
   /** Reputation points: 2 bounce, 10 complaint. */
   penalty: number | null;
 }
-
-const COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 export function planColdSendEvent(
   coldSend: ColdSendRow,
@@ -123,7 +122,9 @@ export async function applyColdSendPlan(
   plan: ColdSendPlan,
   now: Date
 ): Promise<boolean> {
-  return prisma.$transaction(
+  // Audited after the commit, so that a failed audit row can't undo a stop.
+  let stopped: DomainRead | null = null;
+  const applied = await prisma.$transaction(
     async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       // `as never`: guard/data are built dynamically per event; Prisma's input
       // unions can't be narrowed from Record<string, unknown> without `any`.
@@ -162,19 +163,28 @@ export async function applyColdSendPlan(
             where: { id: sender.domainId },
             data: { reputationScore: { decrement: plan.penalty } },
           });
-          if (after.reputationScore < 50) {
-            await tx.coldEmailDomain.update({
-              where: { id: sender.domainId },
+          // A penalty stops a domain that sends. It never changes one that
+          // isn't verified yet or that an operator suspended.
+          const stops =
+            after.reputationScore < 50 &&
+            (after.status === "WARMING" || after.status === "ACTIVE" || after.status === "COOLDOWN");
+          if (stops || after.reputationScore < 0) {
+            await tx.coldEmailDomain.updateMany({
+              where: { id: sender.domainId, status: after.status },
               data: {
                 reputationScore: Math.max(0, after.reputationScore),
-                status: "COOLDOWN",
-                cooldownUntil: new Date(now.getTime() + COOLDOWN_MS),
+                ...(stops
+                  ? { status: "COOLDOWN", cooldownUntil: cooldownEnd(after.cooldownUntil, now) }
+                  : {}),
               },
             });
+            if (stops && after.status !== "COOLDOWN") stopped = after;
           }
         }
       }
       return true;
     }
   );
+  if (applied && stopped) await auditStatusChange(stopped, "COOLDOWN", "event");
+  return applied;
 }

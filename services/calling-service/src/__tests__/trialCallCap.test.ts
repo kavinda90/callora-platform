@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const prisma = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
     callLog: { count: vi.fn() },
+    contactAttempt: { count: vi.fn().mockResolvedValue(0) },
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -29,6 +31,8 @@ const mocks = vi.hoisted(() => {
 vi.mock("@callora/shared", () => ({
   prisma: mocks.prisma,
   meterAndCharge: mocks.meterAndCharge,
+  isOrgClosed: async () => false,
+  isOrgBlocked: async () => false,
   QuotaExceededError: class QuotaExceededError extends Error {
     name = "QuotaExceededError";
   },
@@ -65,6 +69,7 @@ vi.mock("../compliance/consent.js", () => ({
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: mocks.createCall,
+  assertVapiReady: async () => undefined,
   getCall: vi.fn(),
   purchaseNumber: vi.fn(),
   releaseNumber: vi.fn(),
@@ -91,6 +96,7 @@ beforeEach(() => {
   mocks.prisma.orgVapiNumber.findUnique.mockReset();
   mocks.prisma.lead.findFirst.mockResolvedValue({
     id: "lead_1",
+    phone: "+14155552222",
     consentGiven: true,
     doNotCall: false,
   });
@@ -108,8 +114,22 @@ describe("trial-org call cap", () => {
 
     const svc = new VapiService();
     await expect(
-      svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial")
+      svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.createCall).not.toHaveBeenCalled();
+  });
+
+  it("counts calls that may have been made and have no log yet", async () => {
+    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
+    mocks.prisma.callLog.count.mockResolvedValue(19);
+    mocks.prisma.contactAttempt.count.mockResolvedValueOnce(1);
+
+    await expect(
+      new VapiService().initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
+    ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.prisma.contactAttempt.count).toHaveBeenCalledWith({
+      where: { organizationId: "org_trial", channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
+    });
     expect(mocks.createCall).not.toHaveBeenCalled();
   });
 
@@ -122,7 +142,8 @@ describe("trial-org call cap", () => {
       "+14155552222",
       "Biz",
       orgConfig,
-      "org_trial2"
+      "org_trial2",
+      "lead_1"
     );
     expect(out.vapiCallId).toBe("vapi_call_123");
   });
@@ -136,7 +157,8 @@ describe("trial-org call cap", () => {
       "+14155552222",
       "Biz",
       orgConfig,
-      "org_paid"
+      "org_paid",
+      "lead_1"
     );
     expect(out.vapiCallId).toBe("vapi_call_123");
   });

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
 import { DealBoard } from "@/components/deal-board";
@@ -11,7 +12,8 @@ export default async function PipelinePage() {
  let deals: any[] = [];
  try {
  deals = await fetchWithAuth("/deals");
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">
  Failed to load pipeline. Please refresh the page.

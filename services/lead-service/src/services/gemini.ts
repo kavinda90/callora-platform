@@ -2,6 +2,7 @@ import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai"
 import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
+import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
 
 export interface QualificationResult {
   sentiment: "POSITIVE" | "NEGATIVE" | "NEUTRAL";
@@ -33,16 +34,14 @@ function tokensUsed(prompt: string, responseText: string, result: GenerateResult
 
 const geminiBreaker = new CircuitBreaker("gemini");
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getServiceSecret("GEMINI_API_KEY");
   if (!key) {
     throw new Error("GEMINI_API_KEY is not configured for the platform.");
   }
   const genAI = new GoogleGenerativeAI(key);
-  cachedModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-  return cachedModel;
+  return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
 }
 
 async function callGemini(prompt: string): Promise<{ text: string; result: GenerateResult }> {
@@ -88,7 +87,7 @@ export class GeminiService {
     } catch (error) {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
-      logger.error({ err: err.message }, "[lead-service] Gemini search-query error");
+      logger.error({ err: describeVendorError(error) }, "[lead-service] Gemini search-query error");
       return [userPrompt];
     }
   }
@@ -145,7 +144,7 @@ export class GeminiService {
     } catch (error) {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
-      logger.error({ err: err.message }, "[lead-service] Gemini filtering error");
+      logger.error({ err: describeVendorError(error) }, "[lead-service] Gemini filtering error");
       return leads.map((l) => l.id);
     }
   }
@@ -196,7 +195,7 @@ export class GeminiService {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;
       // Per project rules, qualification must fail loud — don't fabricate.
-      throw new Error(`AI service unavailable: ${err.message}`);
+      throw vendorFailure("AI service unavailable", error);
     }
   }
 }

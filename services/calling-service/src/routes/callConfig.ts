@@ -15,7 +15,7 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
@@ -49,6 +49,10 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
   if (!decoded) return res.status(400).send("Invalid or expired state");
 
   try {
+    // Before the code is exchanged: no connection for an organisation that is being deleted (CAL-070).
+    if (await isOrgClosed(decoded.organizationId)) {
+      return res.status(403).send("This organization can no longer connect a calendar.");
+    }
     const tokens = await exchangeCodeForTokens(decoded.provider, code);
     await prisma.calendarConnection.upsert({
       where: {
@@ -498,13 +502,31 @@ router.delete("/calendar/connections/:id", async (req: Request, res: Response) =
 // ---------------------------------------------------------------------
 
 const localPresenceSchema = z.object({
-  vapiPhoneNumberId: z.string().min(1).max(120),
+  // One spelling, or another organisation's ID in capitals passes the check below.
+  vapiPhoneNumberId: z.string().trim().toLowerCase().min(1).max(120),
   e164: z.string().regex(/^\+\d{8,15}$/),
   areaCode: z.string().regex(/^\d{3}$/),
   state: z.string().length(2).nullish(),
   status: z.enum(["ACTIVE", "PAUSED", "RELEASED"]).optional(),
   monthlyCostCents: z.number().int().min(0).max(100_000).optional(),
 });
+
+/**
+ * True when our records give this Vapi number to another organisation (or the
+ * shared pool). Vapi numbers share one platform account, so registering such an
+ * ID would dial from someone else's number (CAL-103).
+ */
+async function isAnotherOrgsNumber(vapiPhoneNumberId: string, organizationId: string): Promise<boolean> {
+  const where = { vapiPhoneNumberId, organizationId: { not: organizationId } };
+  const select = { id: true } as const;
+  const found = await Promise.all([
+    prisma.localPresenceNumber.findFirst({ where, select }),
+    prisma.orgVapiNumber.findFirst({ where, select }),
+    prisma.tenantProvisioning.findFirst({ where, select }),
+    prisma.organization.findFirst({ where: { vapiPhoneNumberId, id: { not: organizationId } }, select }),
+  ]);
+  return found.some(Boolean);
+}
 
 router.get("/local-presence", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
@@ -521,6 +543,9 @@ router.post(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const body = req.body as z.infer<typeof localPresenceSchema>;
+    if (await isAnotherOrgsNumber(body.vapiPhoneNumberId, organizationId)) {
+      return res.status(404).json({ error: "not_found" });
+    }
     try {
       const created = await prisma.localPresenceNumber.create({
         data: { organizationId, ...body },
@@ -540,6 +565,10 @@ router.patch(
   validateBody(localPresenceSchema.partial()),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
+    const { vapiPhoneNumberId } = req.body as Partial<z.infer<typeof localPresenceSchema>>;
+    if (vapiPhoneNumberId && (await isAnotherOrgsNumber(vapiPhoneNumberId, organizationId))) {
+      return res.status(404).json({ error: "not_found" });
+    }
     const r = await prisma.localPresenceNumber.updateMany({
       where: { id: req.params.id, organizationId },
       data: req.body,

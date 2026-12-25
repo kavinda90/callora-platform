@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
+import { describeVendorError } from "./vendorError.js";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 
@@ -8,7 +9,7 @@ export const redisConnection = new Redis(REDIS_URL, {
 });
 
 redisConnection.on("error", (err: Error) => {
-  console.error("[notification-service] Redis connection error:", err);
+  console.error("[notification-service] Redis connection error:", describeVendorError(err));
 });
 
 // Email marketing dispatch queue. Mirrors backend/src/lib/queue.ts so the
@@ -73,7 +74,9 @@ export const coldSequenceTickQueue = new Queue("cold-sequence-tick", {
 export const coldSendQueue = new Queue("cold-send", {
   connection: redisConnection,
   defaultJobOptions: {
-    removeOnComplete: { age: 60 * 60 * 24 * 7, count: 5000 },
+    // A finished job that is kept also keeps its id, so a step that was put off
+    // could not be queued again, yet filled every tick for all customers (CAL-124).
+    removeOnComplete: true,
     removeOnFail: false,
     attempts: 3,
     backoff: { type: "exponential", delay: 30_000 },

@@ -1,5 +1,6 @@
 import { Job } from "bullmq";
 import { prisma } from "@callora/shared";
+import { WAITING_STATUSES } from "../lib/campaignRun.js";
 import { publishCampaignProgress } from "../lib/queue.js";
 
 /**
@@ -7,7 +8,8 @@ import { publishCampaignProgress } from "../lib/queue.js";
  * enqueues a `callCompleted` job. Responsible for:
  *   - Calling lead-service /internal/qualify on completed calls with a
  *     transcript (Gemini summary + interest score + lead status flip).
- *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL.
+ *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL, due after the
+ *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
  *
  * This used to live inline in campaignWorker but blocked the BullMQ worker for
@@ -80,6 +82,8 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
     console.warn(`[callCompletedWorker] Lead ${leadId} not found`);
     return { skipped: true };
   }
+  // Organisation being deleted: no qualification, email or write (CAL-070).
+  if (lead.organization?.gdprDeletedAt) return { skipped: true };
 
   const isCompleted = callLog.status === "COMPLETED";
 
@@ -133,13 +137,35 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   } else if (!isCompleted) {
     // For NO_ANSWER / VOICEMAIL / FAILED outcomes set retry/called state here
     // since lead-service is not invoked.
-    const newStatus =
-      callLog.status === "NO_ANSWER" || callLog.status === "VOICEMAIL"
-        ? "PENDING_RETRY"
-        : "CALLED";
-    await prisma.lead
-      .update({ where: { id: lead.id }, data: { status: newStatus } })
-      .catch(() => {});
+    const where = { id: lead.id, organizationId: lead.organizationId };
+    if (callLog.status === "NO_ANSWER" || callLog.status === "VOICEMAIL") {
+      // Only the lead's latest attempt may re-arm it: a replayed job would
+      // otherwise order a call nobody asked for (CAL-081).
+      const attempt = callLog.vapiCallId
+        ? await prisma.contactAttempt.findFirst({
+            where: { vendorId: callLog.vapiCallId, organizationId: lead.organizationId, leadId: lead.id },
+            select: { stepKey: true },
+          })
+        : null;
+      // `callAttempts` includes the first call, which is no retry.
+      const { maxRetryAttempts, retryDelayHours } = lead.campaign;
+      if (attempt?.stepKey === `lead:${lead.id}:${lead.callAttempts}` && lead.callAttempts <= maxRetryAttempts) {
+        await prisma.lead
+          .updateMany({
+            where: { ...where, callAttempts: lead.callAttempts, status: "CALLED" },
+            data: { status: "PENDING_RETRY", nextCallAt: new Date(Date.now() + retryDelayHours * 60 * 60_000) },
+          })
+          .catch(() => {});
+      }
+    } else {
+      // Never over a waiting status (a re-arm) or a call in progress or unknown.
+      await prisma.lead
+        .updateMany({
+          where: { ...where, status: { notIn: [...WAITING_STATUSES, "CALLING", "CALL_UNKNOWN"] } },
+          data: { status: "CALLED" },
+        })
+        .catch(() => {});
+    }
   }
 
   if (isQualified && interestScore >= 60) {

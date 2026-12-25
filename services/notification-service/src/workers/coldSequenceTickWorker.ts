@@ -20,17 +20,30 @@ import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
+import { pauseBlockedOrgs, SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
+import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
 
 const SCAN_BATCH = 250;
 
 export async function coldSequenceTick(_job: Job): Promise<void> {
+  // Before the scan, so nothing is queued for a blocked organisation (CAL-124).
+  await pauseBlockedOrgs();
+
+  // Cold email off: pause what is running and queue nothing (CAL-126).
+  if (!coldSendingEnabled()) {
+    await pauseColdWork();
+    return;
+  }
+
   const now = new Date();
 
   const due = await prisma.coldRecipient.findMany({
     where: {
       status: "ACTIVE",
       nextSendAt: { lte: now },
-      sequence: { status: "RUNNING", deletedAt: null },
+      // Not the hidden helper sequences: only the outreach tick sends for those. An
+      // out-of-office reply makes their recipient due again (CAL-126).
+      sequence: { status: "RUNNING", deletedAt: null, name: { not: SHADOW_NAME } },
     },
     take: SCAN_BATCH,
     orderBy: { nextSendAt: "asc" },

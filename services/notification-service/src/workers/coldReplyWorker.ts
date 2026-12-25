@@ -21,8 +21,9 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { classifyReply } from "../lib/coldEmailAi.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 interface ReplyJob {
   replyId: string;
@@ -63,6 +64,11 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
   const reply = await prisma.coldReply.findUnique({ where: { id: replyId } });
   if (!reply) return;
   if (reply.handled) return;
+  // Organisation being deleted: no Gemini call, contact, task or deal (CAL-070).
+  if (await isOrgClosed(reply.organizationId)) {
+    await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
+    return;
+  }
 
   const recipient = await prisma.coldRecipient.findUnique({
     where: { id: reply.recipientId },
@@ -114,10 +120,18 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
       },
     });
   } else if (classification === "INTERESTED") {
+    // A stored link to another organisation's record is ignored (CAL-103).
+    const own = (id: string | null) => ({ id: id ?? "", organizationId: reply.organizationId });
+    const linkedContact =
+      recipient.contactId &&
+      (await prisma.contact.findFirst({ where: own(recipient.contactId), select: { id: true } }));
+    const linkedLead =
+      recipient.leadId &&
+      (await prisma.lead.findFirst({ where: own(recipient.leadId), select: { id: true } }));
     const contactId = await ensureContactForReply(
       reply.organizationId,
       reply.fromEmail,
-      { contactId: recipient.contactId, email: recipient.email },
+      { contactId: linkedContact ? recipient.contactId : null, email: recipient.email },
     );
 
     try {
@@ -127,13 +141,13 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
           title: `Reply from ${reply.fromEmail}`,
           description: summary || reply.bodyText.slice(0, 1000),
           contactId: contactId ?? null,
-          leadId: recipient.leadId ?? null,
+          leadId: linkedLead ? recipient.leadId : null,
         },
       });
       taskId = task.id;
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, replyId },
+        { err: describeVendorError(err), replyId },
         "[cold-reply] task create failed",
       );
     }
@@ -152,7 +166,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
         dealId = deal.id;
       } catch (err) {
         logger.warn(
-          { err: (err as Error).message, replyId },
+          { err: describeVendorError(err), replyId },
           "[cold-reply] deal create failed",
         );
       }
@@ -191,7 +205,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     }
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, replyId },
+      { err: describeVendorError(err), replyId },
       "[cold-reply] outreach cross-channel update failed",
     );
   }

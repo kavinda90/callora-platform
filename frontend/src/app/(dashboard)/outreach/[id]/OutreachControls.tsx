@@ -1,6 +1,6 @@
 "use client";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import {
  launchOutreach,
  pauseOutreach,
@@ -20,12 +20,14 @@ export default function OutreachControls({
  const [pending, start] = useTransition();
  const [showAdd, setShowAdd] = useState(false);
 
- const fire = (fn: () => Promise<unknown>) =>
+ const fire = (fn: () => Promise<{ explanation?: string }>) =>
  start(async () => {
  try {
- await fn();
+ const result = await fn();
+ if (result.explanation) alert(result.explanation);
  router.refresh();
  } catch (err) {
+ unstable_rethrow(err);
  alert((err as Error).message);
  }
  });

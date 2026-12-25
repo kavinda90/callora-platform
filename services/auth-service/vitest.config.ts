@@ -9,7 +9,7 @@ export default defineConfig({
     exclude: ["node_modules", "dist"],
     testTimeout: 10000,
     pool: "forks",
-    setupFiles: ["src/__tests__/helpers/setup.ts"],
+    setupFiles: [resolve(__dirname, "../../tests/_setup/no-outside-network.ts"), "src/__tests__/helpers/setup.ts"],
     // Route modules read these at import time.
     env: {
       NODE_ENV: "test",

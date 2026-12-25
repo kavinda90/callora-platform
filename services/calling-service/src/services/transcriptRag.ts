@@ -18,18 +18,17 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const EMBED_MODEL = "text-embedding-004";
 const CHUNK_SIZE = 1200;
 const CHUNK_OVERLAP = 200;
 const TOP_K = 5;
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getEmbedder(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getServiceSecret("GEMINI_API_KEY");
-  cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({ model: EMBED_MODEL });
-  return cachedModel;
+  return new GoogleGenerativeAI(key).getGenerativeModel({ model: EMBED_MODEL });
 }
 
 async function embedOne(text: string): Promise<number[] | null> {
@@ -38,7 +37,7 @@ async function embedOne(text: string): Promise<number[] | null> {
     const r = await model.embedContent(text);
     return r.embedding?.values ?? null;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[transcriptRag] embed failed");
+    logger.warn({ err: describeVendorError(err) }, "[transcriptRag] embed failed");
     return null;
   }
 }

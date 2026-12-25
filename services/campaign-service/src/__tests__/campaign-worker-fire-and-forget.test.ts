@@ -3,10 +3,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 /**
  * Verifies the fire-and-forget refactor of the campaign-service campaignWorker:
  *   - For N leads, calls calling-service /internal/call exactly N times.
- *   - Upserts a CallLog row keyed on vapiCallId for each one.
- *   - Marks the lead as CALLED with bumped callAttempts.
+ *   - Writes no CallLog and no lead status: calling-service does both (CAL-081).
  *   - Does NOT poll calling-service for completion.
- *   - Completes a 5-lead campaign in well under 100ms with a mocked HTTP layer
+ *   - Completes a 5-lead campaign without waiting, with a mocked HTTP layer
  *     (proves no setTimeout-based polling loop is on the hot path).
  */
 
@@ -23,6 +22,7 @@ interface FakeCampaign {
   organizationId: string;
   name: string;
   status: string;
+  jobId: string;
   organization: {
     id: string;
     aiCallerName: string | null;
@@ -44,7 +44,7 @@ interface FakeLead {
 const state = {
   campaign: null as FakeCampaign | null,
   leads: new Map<string, FakeLead>(),
-  callLogs: [] as Array<{ leadId: string; vapiCallId: string; status: string }>,
+  leadWrites: 0,
   campaignUpdates: [] as string[],
   recordedUsage: 0,
 };
@@ -58,36 +58,24 @@ vi.mock("@callora/shared", () => {
           if (state.campaign && state.campaign.id === where.id) return state.campaign;
           return null;
         }),
-        update: vi.fn(async ({ data }: any) => {
-          if (state.campaign) {
-            state.campaign.status = data.status;
-            state.campaignUpdates.push(data.status);
-          }
-          return state.campaign;
+        findFirst: vi.fn(async () => state.campaign),
+        // Conditional writes only: a cancel is never replaced.
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const c = state.campaign;
+          if (!c || c.id !== where.id || c.jobId !== where.jobId) return { count: 0 };
+          if (where.status.notIn?.includes(c.status)) return { count: 0 };
+          if (typeof where.status === "string" && c.status !== where.status) return { count: 0 };
+          c.status = data.status;
+          state.campaignUpdates.push(data.status);
+          return { count: 1 };
         }),
       },
       lead: {
-        findUnique: vi.fn(async ({ where }: any) => state.leads.get(where.id) ?? null),
-        update: vi.fn(async ({ where, data }: any) => {
-          const lead = state.leads.get(where.id);
-          if (!lead) return null;
-          if (data.status) lead.status = data.status;
-          if (data.callAttempts?.increment) {
-            lead.callAttempts += data.callAttempts.increment;
-          }
-          return lead;
+        findFirst: vi.fn(async ({ where }: any) => state.leads.get(where.id) ?? null),
+        updateMany: vi.fn(async () => {
+          state.leadWrites += 1;
+          return { count: 1 };
         }),
-      },
-      callLog: {
-        upsert: vi.fn(async ({ where, create }: any) => {
-          state.callLogs.push({
-            leadId: create.leadId,
-            vapiCallId: where.vapiCallId,
-            status: create.status,
-          });
-          return { id: `cl-${state.callLogs.length}`, ...create };
-        }),
-        create: vi.fn(async ({ data }: any) => ({ id: "cl-blocked", ...data })),
       },
       // Wave O2 onboarding milestone (first call placed).
       organization: {
@@ -102,6 +90,9 @@ vi.mock("@callora/shared", () => {
     recordUsage: vi.fn(async () => {
       state.recordedUsage += 1;
     }),
+    reportError: vi.fn(),
+    stopping: new AbortController().signal,
+    giveUp: new AbortController().signal,
   };
 });
 
@@ -116,10 +107,6 @@ vi.mock("../lib/callWindow.js", () => ({
 // Mock the queue module so we don't open a real Redis connection.
 vi.mock("../lib/queue.js", () => {
   return {
-    redisConnection: {
-      sismember: vi.fn(async () => 0), // never cancelled
-      srem: vi.fn(async () => 1),
-    },
     callQueue: { add: vi.fn(async () => ({ id: "fake-job" })) },
     // Live progress events (SSE) — not under test here.
     publishCampaignProgress: vi.fn(async () => undefined),
@@ -138,7 +125,8 @@ beforeEach(() => {
     id: "camp-1",
     organizationId: "org-1",
     name: "Test campaign",
-    status: "DRAFT",
+    status: "RUNNING",
+    jobId: "run-1",
     organization: {
       id: "org-1",
       aiCallerName: "Alex",
@@ -148,7 +136,7 @@ beforeEach(() => {
     },
   };
   state.leads.clear();
-  state.callLogs = [];
+  state.leadWrites = 0;
   state.campaignUpdates = [];
   state.recordedUsage = 0;
   fetchMock.mockReset();
@@ -177,10 +165,12 @@ function makeJob(leadIds: string[]) {
     });
   }
   return {
+    id: "run-1",
     data: {
       campaignId: "camp-1",
       organizationId: "org-1",
       leadIds,
+      attempts: leadIds.map(() => 0),
     },
     updateProgress: vi.fn(async () => {}),
   } as any;
@@ -204,29 +194,20 @@ describe("campaign-service campaignWorker (fire-and-forget)", () => {
       expect(String(call[0])).not.toContain("/call-result");
     }
 
-    // 5 PENDING CallLog rows upserted, keyed on the returned vapiCallIds.
-    expect(state.callLogs).toHaveLength(5);
-    for (const log of state.callLogs) {
-      expect(log.status).toBe("PENDING");
-      expect(log.vapiCallId).toMatch(/^vapi-\d+$/);
-    }
+    // Each request names the attempt and the run it belongs to.
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ leadId: "1", attempt: 0, runId: "run-1" });
 
-    // Every lead is now CALLED with callAttempts incremented.
-    for (const lead of state.leads.values()) {
-      expect(lead.status).toBe("CALLED");
-      expect(lead.callAttempts).toBe(1);
-    }
+    // calling-service writes the lead and the call log; the worker must not.
+    expect(state.leadWrites).toBe(0);
 
-    // Campaign status flipped RUNNING -> COMPLETED, no PAUSED_QUOTA.
-    expect(state.campaignUpdates).toContain("RUNNING");
-    expect(state.campaignUpdates).toContain("COMPLETED");
-    expect(state.campaignUpdates).not.toContain("PAUSED_QUOTA");
+    // RUNNING was set by the start; the worker only completes.
+    expect(state.campaignUpdates).toEqual(["COMPLETED"]);
 
     // Hot path must not call setTimeout (no polling / sleep loop).
     expect(setTimeoutSpy).not.toHaveBeenCalled();
 
-    // 5 leads on a fully-mocked HTTP layer should complete in well under 100ms.
-    expect(elapsed).toBeLessThan(100);
+    // Waiting for a call takes minutes; the margin is for a busy machine.
+    expect(elapsed).toBeLessThan(2000);
 
     // Usage is metered inside calling-service (vapi.initiateCall → meterAndCharge).
     // The worker must NOT record usage itself, or every call would be billed twice.
@@ -246,7 +227,7 @@ describe("campaign-service campaignWorker (fire-and-forget)", () => {
     const result = await campaignWorker(job);
 
     expect(result).toEqual({ status: "PAUSED_QUOTA", processed: 2 });
-    expect(state.campaignUpdates).toContain("PAUSED_QUOTA");
-    expect(state.callLogs).toHaveLength(2);
+    expect(state.campaignUpdates).toEqual(["PAUSED_QUOTA"]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { format } from "date-fns";
 import Link from "next/link";
@@ -9,7 +10,8 @@ export default async function TasksPage() {
  let tasks: any[] = [];
  try {
  tasks = await fetchWithAuth("/tasks");
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">
  Failed to load tasks. Please refresh the page.

@@ -43,7 +43,12 @@ function statusPill(
   );
 }
 
-export default async function BillingPage() {
+export default async function BillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ portal?: string }>;
+}) {
+  const { portal } = await searchParams;
   const [credits, transactions, status] = await Promise.all([
     getCredits(),
     getTransactions(undefined, 50),
@@ -67,14 +72,24 @@ export default async function BillingPage() {
       <div className="flex items-baseline justify-between">
         <h1 className="text-3xl font-bold">Billing</h1>
         <div className="text-xs text-ink-400 space-x-3">
-          <Link href="/billing/portal" className="underline hover:text-ink-200">
-            Customer portal
-          </Link>
+          {/* A form, not a link: the route only takes POST. */}
+          <form action="/billing/portal" method="post" className="inline">
+            <button type="submit" className="underline hover:text-ink-200">
+              Customer portal
+            </button>
+          </form>
           <Link href="/billing/dunning" className="underline hover:text-ink-200">
             Dunning history
           </Link>
         </div>
       </div>
+
+      {portal === "unavailable" && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          The customer portal couldn&apos;t be opened. Only admins can open it, once a card or
+          payment has been set up. Please try again later or email hello@callora.ai.
+        </p>
+      )}
 
       {/* Balance card */}
       <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6">
