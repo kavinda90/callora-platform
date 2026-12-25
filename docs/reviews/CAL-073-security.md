@@ -1,0 +1,61 @@
+# CAL-073 — security review
+
+Branch `cal-073-vendor-keys` vs `origin/main` (712e2fe..7b7e3df; code and tests 5320cb7). Reviewer: security-reviewer · 2026-12-25
+Plan: `docs/plans/CAL-073-vendor-key-caching.md`. Origin: `docs/reviews/CAL-062-security.md` finding 7.
+
+**Verdict:** FAIL, until findings 1 and 4 are fixed. Both are a few lines in `billing-service`. The key handling itself works.
+
+## Verified independently
+I ran the built code of billing, calling and lead, and the old code beside it, with fake keys. The secret store code and vendor libraries were real. The database was faked, and all vendor requests went to a local server.
+
+- **Key reads, for Stripe, Vapi, Places and Gemini.** After a failed read, an empty key or a missing key, nothing was sent and the next use worked. The old Stripe client never recovered.
+- **Rotation.** The old key was used for under 60 seconds, then the new one. During a slow read after a rotation, 20 parallel requests made one database read and all used the new key. When a later read failed, the
+  request failed and the old key was not used.
+- **Access log.** Success and each kind of failure were recorded. By design, there is at most one row per service, key and outcome every 10 minutes in each process, not one per use (`shared/src/secrets/audit.ts`).
+- **Vapi errors.** For 401, 404, 500 and a dropped connection, the old error held the key. The new one doesn't, in the object, as JSON, in our logs or in the trace.
+- **Repeats and skips.** Old and new sent the same number of requests in every case. The breaker still opens after 5 failures and lets one through after 30 seconds. Failed key reads don't count towards it,
+  as before. Releasing a number still treats 404 as success. Stripe still retries twice with the same idempotency key.
+- **Callers of `vapiClient.ts` (read).** `vapi.ts`, `numberProvisioner.ts`, and through them the internal routes, demo route and numbers worker. They use only `name`, `code` and `message`; none reads `response` or `status`.
+- **Stripe webhook.** 12 cases, old and new: valid, no signature, wrong secret, changed body, stale, wrong content type, bad JSON, database failure, key store down and back, and new and old secret after a
+  rotation. Status codes and processing are identical (200, 400, 500), so Stripe's retries are too. Only the text changed.
+- **Frontend (read).** It shows `error` as text and uses no Stripe error code. Card declines and "requires authentication" keep their text, and `code` on top-up. 3-D Secure runs in the browser with Stripe's own library.
+- **Tests.** billing 39, calling 113, lead 49 and the new root test (2) pass.
+- **Scope.** No migration, committed file under `shared/src/prisma/`, dependency, frontend or CLAUDE.md §7 file. No query changed.
+
+## Added by this change
+**1. Medium: a customer who has been charged can be told to try again. Fix before merge.** `services/billing-service/src/services/stripe.ts:38`, used at `services/billing-service/src/routes/billing.ts:318`.
+The top-up charges the card, then adds the credit. If adding the credit fails, the answer is now "The payment provider could not process this request. Please try again." In my run the card was
+charged, no credit was added, and the retry sent a second charge with a different idempotency key. A dropped connection to Stripe gives the same message when the outcome is unknown.
+The missing protection is older, but the old text didn't ask for a retry. Fix here: for top-up, say that we couldn't confirm the payment and to check the balance or contact support before trying again.
+New backlog item, before go-live: an idempotency key for each top-up, and credit added from Stripe's webhook.
+
+**2. Low: the new test misses most ways to keep a key.** `tests/no-kept-vendor-keys.test.ts:9`. It caught 1 of 15 realistic lines. It missed `export let cachedKey`, `let genAI`, `const stripe = new Stripe(key)`, a `Map` of
+clients and class fields. It also misses two that exist: `_resend` in `emailCampaignWorker.ts:32` (CAL-074) and this change's own `current` in `stripe.ts:5`, which is safe.
+It wrongly flags names such as `keyCount` and `modelVersion`. Criterion 5 is only partly met. Fix, can follow with CAL-074: look for vendor clients created or stored outside a function, with a reviewed list of exceptions.
+
+**3. Low: a missing or unreadable key now affects running campaigns at once (read, not run).** The plan accepts that calls fail. But the call is counted against the quota before the key is read
+(`services/calling-service/src/services/vapi.ts:303`), and the campaign worker marks each lead `FAILED` and moves on (`services/campaign-service/src/workers/campaignWorker.ts:329`), so one bad
+key can use up a whole campaign. No call repeats. Before, this needed a restart. Add to CAL-081: pause the campaign instead.
+
+## Older problems
+**4. Medium: billing logs part of the Stripe key and card holders' details. Fix in this branch.** `services/billing-service/src/routes/billing.ts:203,246,315` log the whole Stripe error. With a rejected key, the log
+held `sk_live_****************wxyz`. That breaks CLAUDE.md rule 2, which bans logging keys and doesn't accept masked ones. With a declined card, it held the holder's name and email and the payment's client secret.
+It is older, but this branch edits the next line of each handler and exists to keep keys out of errors. Log only `type`, `code`, `statusCode` and `requestId`.
+The same applies to `services/crm-service/src/routes/privacy.ts:255`, and to Stripe's message in `services/billing-service/src/services/stripe.ts:248,297`. Line 300 also returns it to other services.
+
+**5. Medium: Google's error text can put a whole key in the logs.** `services/lead-service/src/services/places.ts:76-77`, `gemini.ts:89,146,197`, and the other Gemini files changed here, which log `err.message`.
+For a suspended key, Google's text is, as far as I know, `Consumer 'api_key:<the key>' has been suspended`. With that text, the Places log line held the whole key, and so did both the Places and Gemini errors, which
+`services/lead-service/src/routes/internal.ts:105,246` log. Customers get a fixed message. New backlog item, before go-live: log the status and a fixed reason.
+
+**6. Low: Sentry gets Stripe's text.** `/checkout` and `/portal` have no `catch`, so the error goes to Sentry (`shared/src/observability/sentry.ts:95`). In my run the event held `sk_live_****************wxyz`, but not the whole key.
+Remove it before sending; can go with finding 5.
+
+## Not verified
+- Real Stripe, Vapi, Google or Sentry services, a real database, Redis, Docker or the bundles.
+- Gemini in calling, campaign and notification: read only. They have the same change as lead.
+- The frontend was read, not built. I did not run the campaign, notification or crm tests, or the full suite.
+
+## Summary for the human
+The main fix works: a failed key read no longer breaks billing until a restart, a new key takes effect within a minute, and Vapi errors no longer carry the key. No call, purchase or charge repeats by itself, and
+the Stripe webhook behaves as before. Two small fixes are needed before merging. The new message can tell a customer who has already been charged to try again, which charges them twice. Billing also still logs
+part of the Stripe key and card holders' details when a payment fails. The rest can go to the backlog; the top-up protection and Google's error text should be done before go-live.
