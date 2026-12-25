@@ -446,3 +446,5 @@ Numbers in brackets are the acceptance criteria.
 ## Log
 - 2026-12-25 product-owner: spec written
 - 2026-12-25 architect: technical plan added
+- 2026-12-25 main session: Kavinda accepted the defaults (D-012 in the CAL-070 branch): no second contact, the unknown attempt keeps its charge, postponed calls start once this protection is in
+- 2026-12-25 main session: also cover CAL-073 review finding 3. If the Vapi key can't be read, pause the campaign and take no unit; today each lead is charged against the quota and marked `FAILED`
