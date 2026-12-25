@@ -293,3 +293,4 @@ possibly `shared/src/index.ts`. This item touches none of them; its service edit
 - 2026-12-25 Kavinda: approved creating one new migration folder with `prisma migrate dev` (adds `backend` and `errorCode` to `KeyAccessLog`)
 - 2026-12-25 db-migration: stopped, nothing created. `prisma migrate dev` refuses a non-interactive shell, and older drift (CAL-017) would be included, among it dropping `CallEmbedding.embedding`
 - 2026-12-25 Kavinda: approved writing the one new folder from `prisma migrate diff` (old schema to new schema) instead, containing only the `KeyAccessLog` statement
+- 2026-12-25 db-migration: added `backend` and `errorCode` to `KeyAccessLog`; Kavinda created the migration folder `20261225094924_key_access_log_backend_error_code`. Verified on a scratch Postgres: full history deploys, an existing row survives, only the two nullable columns are added (d70113c)
