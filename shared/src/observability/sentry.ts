@@ -10,7 +10,7 @@
  */
 
 import type { RequestHandler, ErrorRequestHandler } from "express";
-import { scrubEvent } from "./sentryScrub.js";
+import { sampleAt, scrubEvent } from "./sentryScrub.js";
 
 interface InitOpts {
   serviceName: string;
@@ -35,7 +35,9 @@ export async function initSentry(opts: InitOpts): Promise<void> {
       release: opts.release ?? process.env.SENTRY_RELEASE,
       environment: process.env.NODE_ENV ?? "development",
       serverName: opts.serviceName,
-      tracesSampleRate: opts.tracesSampleRate ?? Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05),
+      tracesSampler: sampleAt(opts.tracesSampleRate ?? Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05)),
+      // No trace headers to anyone we call: they carry the path and Sentry's key.
+      tracePropagationTargets: [],
       // Only a short list of fields leaves this process (CAL-114).
       beforeSend: scrubEvent,
       beforeSendTransaction: scrubEvent,

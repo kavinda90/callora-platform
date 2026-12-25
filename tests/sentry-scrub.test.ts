@@ -23,7 +23,9 @@ it.each([
   expect(source.match(/\.init\(\{/g)).toHaveLength(1);
   expect(source).toMatch(/\bbeforeSend: scrubEvent,/);
   expect(source).toMatch(/\bbeforeSendTransaction: scrubEvent,/);
-  expect(source).not.toMatch(/sendDefaultPii|replay/i);
+  expect(source).toMatch(/\btracesSampler: sampleAt\(/);
+  expect(source).toMatch(/\btracePropagationTargets: \[\],/);
+  expect(source).not.toMatch(/sendDefaultPii|replay|tracesSampleRate:/i);
 });
 
 describe("the filter", () => {
@@ -49,6 +51,40 @@ describe("the filter", () => {
       contexts: { runtime: { name: "node" }, trace: { trace_id: "t", data: { "http.route": "/a" } } },
       spans: [{ span_id: "s", op: "http.client", description: "GET https://maps.test/x", data: { "http.method": "GET" } }],
     });
+  });
+
+  it.each([
+    ["POST /dnc/%2B14155550123", "POST /dnc/[masked]"],
+    ["GET /dnc/+1 (415) 555-0123/x", "GET /dnc/[masked]/x"],
+    ["GET https://cal.test/calendars/a%40b.test/events?x=1", "GET https://cal.test/calendars/[masked]/events"],
+    ["GET /contacts/clx0123456789abc/2026", "GET /contacts/clx0123456789abc/2026"],
+    ["GET /bad/%E0%A4%A", "GET /bad/%E0%A4%A"],
+  ])("masks phone numbers and addresses in %s", (from, to) => {
+    const event = scrubEvent({
+      transaction: from, request: { url: from }, tags: { path: from, other: from },
+      spans: [{ op: "http.client", description: from, data: {} }],
+    });
+    expect(event).toEqual({
+      transaction: to, request: { method: undefined, url: to }, tags: { path: to },
+      spans: [{ op: "http.client", description: to, data: {} }],
+    });
+  });
+
+  it("keeps only the first word of a database command, whose key can hold an address", () => {
+    expect(scrubSpan({ op: "db", description: "incr ratelimit:ip:203.0.113.77:signup" })).toEqual({ op: "db", description: "incr", data: {} });
+    expect(scrubSpan({ description: "get PRIVATE" })).toEqual({ description: "get", data: {} });
+  });
+
+  it("drops top-level fields it doesn't know, links and local variables", () => {
+    const event = scrubEvent({
+      later: "PRIVATE", spans: [{ links: ["PRIVATE"] }],
+      exception: { values: [{ stacktrace: { frames: [{ lineno: 1, vars: { password: "PRIVATE" } }] } }] },
+    });
+    expect(event).toEqual({ spans: [{ data: {} }], exception: { values: [{ stacktrace: { frames: [{ lineno: 1 }] } }] } });
+  });
+
+  it("drops an event it can't filter, and doesn't throw", () => {
+    expect(scrubEvent(Object.freeze({ later: "PRIVATE" }))).toBeNull();
   });
 
   it("accepts events with odd or missing parts", () => {

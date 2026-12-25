@@ -173,7 +173,7 @@ describe.each(["shared", "gateway"])("Sentry gets nothing private (CAL-114): %s"
     const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
     await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
 
-    await request(port, `/private-request/7?token=PRIVATE-query${query}`, {
+    await request(port, `/private-request/+14155550123?token=PRIVATE-query${query}`, {
       method: "POST",
       headers: {
         authorization: "Bearer PRIVATE-login",
@@ -188,6 +188,22 @@ describe.each(["shared", "gateway"])("Sentry gets nothing private (CAL-114): %s"
     await until("Sentry to receive it", () => sink.received().includes(kind) && sink.received().includes(seen), child);
     await new Promise((r) => setTimeout(r, 300));
     expect(sink.received()).toContain('"method":"POST"');
-    expect(sink.received()).not.toMatch(/PRIVATE|203\.0\.113\.77/);
+    expect(sink.received()).not.toMatch(/PRIVATE|203\.0\.113\.77|4155550123/);
+    expect(child.output()).not.toContain("VENDOR-GOT-TRACE-HEADERS");
+  }, 30_000);
+
+  it("a caller can't force a request to be sampled", async () => {
+    const sink = await sentrySink();
+    const child = start([variant], { SENTRY_DSN: sink.dsn, SENTRY_TRACES_SAMPLE_RATE: "0" });
+    const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
+    await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
+
+    const forced = { "sentry-trace": `${"a".repeat(32)}-${"b".repeat(16)}-1` };
+    await request(port, "/private-request/7", { method: "POST", headers: forced });
+    // An error is always sent, so its arrival shows that the sink works.
+    await request(port, "/private-request/7?fail=1", { method: "POST", headers: forced });
+    await until("Sentry to receive the error", () => sink.received().includes("private-request failed"), child);
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(sink.received()).not.toContain('"type":"transaction"');
   }, 30_000);
 });

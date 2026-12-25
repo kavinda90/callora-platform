@@ -32,6 +32,8 @@ app.get("/ping", (_req, res) => {
   // Sentry hooks into requests when `http` is next loaded after it has started,
   // as services do when they load a vendor SDK late.
   require("http");
+  // Also the "vendor" of the request below.
+  if (_req.headers["sentry-trace"] || _req.headers.baggage) console.log("VENDOR-GOT-TRACE-HEADERS");
   res.json({
     rejection: process.listenerCount("unhandledRejection"),
     exception: process.listenerCount("uncaughtException"),
