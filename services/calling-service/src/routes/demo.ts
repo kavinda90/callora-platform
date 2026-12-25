@@ -15,7 +15,7 @@
  *                               qualification analysis.
  */
 import express, { Request, Response } from "express";
-import { prisma, QuotaError, QuotaExceededError } from "@callora/shared";
+import { prisma, isOrgClosed, QuotaError, QuotaExceededError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
 
@@ -121,6 +121,11 @@ router.post("/call", async (req: Request, res: Response) => {
     };
 
     const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId);
+
+    // Marked during the call: store no result (CAL-070).
+    if (await isOrgClosed(organizationId)) {
+      return res.status(402).json({ error: "Organization access blocked" });
+    }
 
     let analysis: {
       interestScore: number;

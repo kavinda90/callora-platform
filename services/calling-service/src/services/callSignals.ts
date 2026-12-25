@@ -22,7 +22,7 @@
  * detection without a model call per turn.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
 
@@ -103,8 +103,9 @@ async function appendToDnc(args: { organizationId: string; phoneE164: string; re
       update: {},
     });
   } catch (err) {
+    // No phone number and no error text: Prisma's can repeat the arguments.
     logger.warn(
-      { err: (err as Error).message, phone: args.phoneE164 },
+      { err: (err as Error).name, organizationId: args.organizationId },
       "[callSignals] appendToDnc failed",
     );
   }
@@ -118,6 +119,8 @@ interface TranscriptEvent {
   vapiCallId: string;
   role: "assistant" | "user" | "system" | "tool";
   text: string;
+  /** The number on the signed Vapi event, if it carries one. */
+  eventPhone?: string;
 }
 
 interface ContextRow {
@@ -151,6 +154,10 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   const ctx = await loadContext(ev.vapiCallId);
   if (!ctx) return { ended: false, signals: 0 };
 
+  // For an organisation that is being deleted, only a spoken opt-out is acted
+  // on and no words are stored (CAL-070). If the lookup fails, treat it so.
+  const closed = await isOrgClosed(ctx.organizationId).catch(() => true);
+
   const text = ev.text;
   const snippet = text.slice(0, 500);
   let ended = false;
@@ -159,24 +166,28 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   // --- Hard stops (highest priority) ---
   for (const p of HARD_STOP_PATTERNS) {
     if (p.rx.test(text)) {
-      await prisma.callSignal.create({
-        data: {
-          organizationId: ctx.organizationId,
-          callLogId: ctx.callLogId,
-          vapiCallId: ev.vapiCallId,
-          kind: "HARD_STOP",
-          label: p.label,
-          snippet,
-          action: "ended_call",
-        },
-      });
-      signalsWritten++;
+      if (!closed) {
+        await prisma.callSignal.create({
+          data: {
+            organizationId: ctx.organizationId,
+            callLogId: ctx.callLogId,
+            vapiCallId: ev.vapiCallId,
+            kind: "HARD_STOP",
+            label: p.label,
+            snippet,
+            action: "ended_call",
+          },
+        });
+        signalsWritten++;
+      }
       // End the call + add to DNC.
       await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
-      if (ctx.phone) {
+      // The lead's phone may already be erased for a closed organisation.
+      const phone = ctx.phone || (closed ? ev.eventPhone : null);
+      if (phone) {
         await appendToDnc({
           organizationId: ctx.organizationId,
-          phoneE164: ctx.phone,
+          phoneE164: phone,
           reason: p.label,
         });
       }
@@ -191,6 +202,8 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
       return { ended, signals: signalsWritten };
     }
   }
+
+  if (closed) return { ended, signals: signalsWritten };
 
   // --- Objections (logged, no live action) ---
   for (const p of OBJECTION_PATTERNS) {
