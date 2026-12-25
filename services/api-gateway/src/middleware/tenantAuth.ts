@@ -13,6 +13,23 @@ interface TenantJwtPayload {
 
 const SECRET = process.env.NEXTAUTH_SECRET;
 
+/**
+ * Rate-limit key: the user of a correctly signed login, else null (limit by IP).
+ * The frontend server calls the API from one address, so an IP limit alone makes
+ * all customers share one allowance (CAL-072). Never use this to authorise.
+ */
+export function rateLimitUser(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!SECRET || !header?.startsWith("Bearer ")) return null;
+  try {
+    const decoded = jwt.verify(header.slice("Bearer ".length).trim(), SECRET) as TenantJwtPayload;
+    const userId = decoded.userId ?? decoded.sub ?? decoded.id;
+    return typeof userId === "string" && userId ? `user:${userId}` : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function tenantAuth(
   req: Request,
   res: Response,

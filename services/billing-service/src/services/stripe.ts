@@ -2,37 +2,50 @@ import Stripe from "stripe";
 import { getServiceSecret } from "../config.js";
 import { timeVendorCall, logger } from "@callora/shared";
 
-let _stripe: Stripe | null = null;
-let _initPromise: Promise<Stripe | null> | null = null;
+let current: { key: string; client: Stripe } | null = null;
 
 /**
- * Lazily resolve the Stripe client using the platform-owned secret backend
- * (`getServiceSecret`). Cached for the process lifetime.
+ * The Stripe client for the platform-owned key. The key is read each time
+ * (getServiceSecret caches it for 60 seconds), so a failed read is retried and a
+ * rotation takes effect without a restart. The client is reused while the key is
+ * the same (CAL-073).
  */
 export async function getStripe(): Promise<Stripe> {
-  if (_stripe) return _stripe;
-  if (!_initPromise) {
-    _initPromise = (async () => {
-      try {
-        const key = await getServiceSecret("STRIPE_SECRET_KEY");
-        if (!key) return null;
-        _stripe = new Stripe(key, { apiVersion: "2024-06-20" as any });
-        return _stripe;
-      } catch (err) {
-        logger.error({ err }, "[billing] failed to load STRIPE_SECRET_KEY");
-        return null;
-      }
-    })();
+  let key = "";
+  try {
+    key = await getServiceSecret("STRIPE_SECRET_KEY");
+  } catch (err) {
+    logger.error({ err }, "[billing] failed to load STRIPE_SECRET_KEY");
   }
-  const s = await _initPromise;
-  if (!s) {
-    throw new Error("Stripe not configured: STRIPE_SECRET_KEY unavailable");
+  if (!key) throw new Error("Stripe not configured: STRIPE_SECRET_KEY unavailable");
+  if (current?.key !== key) {
+    current = { key, client: new Stripe(key, { apiVersion: "2024-06-20" as any }) };
   }
-  return s;
+  return current.client;
 }
 
 export async function ensureStripe(): Promise<Stripe> {
   return getStripe();
+}
+
+/**
+ * What may be logged about a failed Stripe request. The error object and message
+ * can hold part of the platform key, the cardholder's name and email, and the
+ * payment's client secret (CAL-073).
+ */
+export function stripeErrorForLog(err: unknown): Record<string, unknown> {
+  const e = (err ?? {}) as Record<string, unknown>;
+  return { name: e.name, type: e.type, code: e.code, statusCode: e.statusCode, requestId: e.requestId };
+}
+
+/**
+ * Text safe to show a customer. Stripe writes card errors for the cardholder;
+ * its other messages can quote part of the platform key (CAL-073).
+ */
+export function publicStripeMessage(err: unknown): string {
+  const e = err as { type?: unknown; message?: unknown } | null;
+  if (e?.type === "StripeCardError" && typeof e.message === "string") return e.message;
+  return "The payment provider could not process this request. Please try again.";
 }
 
 export async function createCheckoutSession(params: {
@@ -242,7 +255,7 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
       );
     } catch (err: any) {
       logger.error(
-        { meter, sub: stripeSubscriptionId, err: err?.message },
+        { meter, sub: stripeSubscriptionId, err: stripeErrorForLog(err) },
         "[billing] failed to attach meter"
       );
     }
@@ -291,9 +304,9 @@ export async function reportUsage(
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
     logger.error(
-      { orgId, meter, hourBucket, err: err?.message },
+      { orgId, meter, hourBucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"
     );
-    return { ok: false, reason: err?.message ?? "stripe error" };
+    return { ok: false, reason: "stripe error" };
   }
 }

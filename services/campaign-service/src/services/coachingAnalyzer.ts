@@ -24,15 +24,13 @@ const MIN_CALLS_FOR_DIGEST = Number(process.env.COACHING_MIN_CALLS || 10);
 const TRANSCRIPT_SAMPLE_SIZE = 8;
 const TRANSCRIPT_CHAR_CAP = 2500;
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getSecret("GEMINI_API_KEY", "campaign-service");
-  cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({
+  return new GoogleGenerativeAI(key).getGenerativeModel({
     model: "gemini-2.5-flash-lite",
     generationConfig: { responseMimeType: "application/json" },
   });
-  return cachedModel;
 }
 
 interface RepStats {

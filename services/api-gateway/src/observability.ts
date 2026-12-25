@@ -99,6 +99,8 @@ export async function initSentry(serviceName: string): Promise<void> {
 export const sentryErrorHandler: ErrorRequestHandler = (err, req, _res, next) => {
   if (_sentry) {
     try {
+      // A client's own mistake (bad JSON, refused origin) is not worth an event.
+      if ((err as { expose?: unknown } | null)?.expose === true) return next(err);
       _sentry.withScope((scope: any) => {
         const reqId = (req as Request & { requestId?: string }).requestId;
         if (reqId) scope.setTag("request_id", reqId);
