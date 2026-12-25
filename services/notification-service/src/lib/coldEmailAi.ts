@@ -22,15 +22,13 @@ import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai"
 import { meterAndCharge, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel | null> {
-  if (cachedModel) return cachedModel;
   try {
     const key = await getServiceSecret("GEMINI_API_KEY");
     if (!key) return null;
     const genAI = new GoogleGenerativeAI(key);
-    cachedModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-    return cachedModel;
+    return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
   } catch {
     return null;
   }

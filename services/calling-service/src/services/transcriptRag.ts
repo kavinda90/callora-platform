@@ -24,12 +24,10 @@ const CHUNK_SIZE = 1200;
 const CHUNK_OVERLAP = 200;
 const TOP_K = 5;
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getEmbedder(): Promise<GenerativeModel> {
-  if (cachedModel) return cachedModel;
   const key = await getServiceSecret("GEMINI_API_KEY");
-  cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({ model: EMBED_MODEL });
-  return cachedModel;
+  return new GoogleGenerativeAI(key).getGenerativeModel({ model: EMBED_MODEL });
 }
 
 async function embedOne(text: string): Promise<number[] | null> {

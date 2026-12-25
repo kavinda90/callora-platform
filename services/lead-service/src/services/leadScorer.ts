@@ -14,16 +14,14 @@ import { meterAndCharge, logger, prisma } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import type { Enrichment } from "./enrichment.js";
 
-let cachedModel: GenerativeModel | null = null;
+// Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel | null> {
-  if (cachedModel) return cachedModel;
   try {
     const key = await getServiceSecret("GEMINI_API_KEY");
     if (!key) return null;
-    cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({
+    return new GoogleGenerativeAI(key).getGenerativeModel({
       model: "gemini-2.5-flash-lite",
     });
-    return cachedModel;
   } catch {
     return null;
   }
