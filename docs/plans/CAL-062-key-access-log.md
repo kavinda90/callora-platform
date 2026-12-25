@@ -291,3 +291,5 @@ possibly `shared/src/index.ts`. This item touches none of them; its service edit
 - 2026-12-25 product-owner: spec
 - 2026-12-25 architect: technical plan
 - 2026-12-25 Kavinda: approved creating one new migration folder with `prisma migrate dev` (adds `backend` and `errorCode` to `KeyAccessLog`)
+- 2026-12-25 db-migration: stopped, nothing created. `prisma migrate dev` refuses a non-interactive shell, and older drift (CAL-017) would be included, among it dropping `CallEmbedding.embedding`
+- 2026-12-25 Kavinda: approved writing the one new folder from `prisma migrate diff` (old schema to new schema) instead, containing only the `KeyAccessLog` statement
