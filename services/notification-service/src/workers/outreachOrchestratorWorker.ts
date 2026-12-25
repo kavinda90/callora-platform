@@ -116,7 +116,8 @@ async function dispatchCallStep(args: {
     if (res.ok) return { next: "advance", callLogId: body?.callLogId };
     if (res.status === 409 && body?.state === "ACCEPTED") return { next: "advance" };
     if ((res.status === 409 && body?.state === "UNKNOWN") || res.status === 504) return { next: "unknown" };
-    // Refused for good, or on a do-not-call list: asking again changes nothing (CAL-165).
+    // Refused for good, on a do-not-call list, or a number we may never call:
+    // asking again changes nothing (CAL-165).
     if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {
       return { next: "stop", error: `calling_${res.status}` };
     }

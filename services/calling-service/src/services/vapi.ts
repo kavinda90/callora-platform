@@ -233,7 +233,7 @@ async function preflight(
   // Consent holds only for that lead's own number.
   if (!lead || formatPhone(lead.phone ?? "") !== formattedPhone) throw new ConsentRequiredError("NO_CONSENT", leadId);
   if (lead.doNotCall || (await hasOptedOut(formattedPhone, organizationId))) {
-    throw new ConsentRequiredError("DO_NOT_CALL", lead.id);
+    throw new DNCBlockedError("lead_do_not_call", lead.id);
   }
   if (!lead.consentGiven) throw new ConsentRequiredError("NO_CONSENT", lead.id);
   const dnc = await isOnDNC(formattedPhone, organizationId);

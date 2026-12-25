@@ -179,6 +179,9 @@ function sendDialFailure(res: Response, err: unknown): boolean {
   return true;
 }
 
+/** Blocked only because a list could not be read: ask again later (CAL-165). */
+const checkFailed = (err: { source?: unknown }) => String(err.source).startsWith("compliance_check_failed");
+
 /**
  * POST /internal/call
  * Body: { leadId, organizationId, aiCallerName, aiCallerCompany,
@@ -337,6 +340,7 @@ router.post("/call", async (req: Request, res: Response) => {
       });
     }
     if (err?.name === "DNCBlockedError") {
+      if (checkFailed(err)) return res.status(503).json({ error: "compliance_check_failed" });
       return res.status(451).json({
         error: "dnc_blocked",
         message: err.message,
@@ -514,7 +518,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     return res.json({ callLogId, vapiCallId });
   } catch (err: unknown) {
     if (sendDialFailure(res, err)) return;
-    const e = err as { name?: string; message?: string; blocked?: boolean };
+    const e = err as { name?: string; message?: string; blocked?: boolean; source?: unknown };
     if (e?.name === "QuotaExceededError") {
       return res.status(429).json({
         error: "quota_exceeded",
@@ -526,6 +530,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       return res.status(451).json({ error: "consent_required", message: e.message });
     }
     if (e?.name === "DNCBlockedError") {
+      if (checkFailed(e)) return res.status(503).json({ error: "compliance_check_failed" });
       return res.status(451).json({ error: "dnc_blocked", message: e.message });
     }
     if (e?.name === "NoAvailableNumberError") {

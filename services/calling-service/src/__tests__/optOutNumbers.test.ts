@@ -123,7 +123,8 @@ describe("consent and opt-out before a call", () => {
 
   it("refuses when another lead with the same number has opted out", async () => {
     m.prisma.$queryRaw.mockResolvedValue([{ id: "lead_2" }]);
-    await refused(dial(), "DO_NOT_CALL");
+    await expect(dial()).rejects.toMatchObject({ name: "DNCBlockedError", source: "lead_do_not_call" });
+    expect(m.createCall).not.toHaveBeenCalled();
   });
 
   it.each(["(415) 555-0101", "415.555.0101", "1-415-555-0101", "+1 415 555 0101"])(
