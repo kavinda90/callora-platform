@@ -171,22 +171,8 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   // --- Hard stops (highest priority) ---
   for (const p of HARD_STOP_PATTERNS) {
     if (p.rx.test(text)) {
-      if (!closed) {
-        await prisma.callSignal.create({
-          data: {
-            organizationId: ctx.organizationId,
-            callLogId: ctx.callLogId,
-            vapiCallId: ev.vapiCallId,
-            kind: "HARD_STOP",
-            label: p.label,
-            snippet,
-            action: "ended_call",
-          },
-        });
-        signalsWritten++;
-      }
-      // End the call + add to DNC.
-      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
+      // Save the opt-out before anything else, so that no other failure can
+      // lose it (CAL-093).
       // The lead's phone may already be erased for a closed organisation.
       const phone = ctx.phone || (closed ? ev.eventPhone : null);
       if (phone) {
@@ -201,7 +187,27 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
         await prisma.lead.update({
           where: { id: ctx.leadId },
           data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${p.label}`, doNotCallAt: new Date() },
-        }).catch(() => {});
+        }).catch((err: unknown) =>
+          logger.warn(
+            { err: (err as Error).name, vapiCallId: ev.vapiCallId },
+            "[callSignals] marking the lead do-not-call failed",
+          )
+        );
+      }
+      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
+      if (!closed) {
+        await prisma.callSignal.create({
+          data: {
+            organizationId: ctx.organizationId,
+            callLogId: ctx.callLogId,
+            vapiCallId: ev.vapiCallId,
+            kind: "HARD_STOP",
+            label: p.label,
+            snippet,
+            action: "ended_call",
+          },
+        });
+        signalsWritten++;
       }
       ended = true;
       return { ended, signals: signalsWritten };

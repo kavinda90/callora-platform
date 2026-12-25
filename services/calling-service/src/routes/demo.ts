@@ -120,7 +120,17 @@ router.post("/call", async (req: Request, res: Response) => {
       aiSystemPrompt: org.aiSystemPrompt,
     };
 
-    const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id);
+    const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id, async (vapiCallId) => {
+      // The webhook finds the call through this row, so a spoken opt-out needs
+      // it while the call is still running (CAL-093).
+      try {
+        await prisma.callLog.create({
+          data: { leadId: lead.id, duration: 0, status: "IN_PROGRESS", vapiCallId },
+        });
+      } catch (err) {
+        console.error("[demo] saving the call at its start failed:", (err as Error)?.name);
+      }
+    });
 
     // Marked during the call: store no result (CAL-070).
     if (await isOrgClosed(organizationId)) {
@@ -155,7 +165,15 @@ router.post("/call", async (req: Request, res: Response) => {
           cost: callResult.cost ?? null,
           costBreakdown: (callResult.costBreakdown as any) ?? undefined,
         },
-        update: { leadId: lead.id, status: callResult.status },
+        update: {
+          leadId: lead.id,
+          duration: callResult.durationSeconds,
+          status: callResult.status,
+          transcript: callResult.transcript,
+          summary: analysis.summary,
+          cost: callResult.cost ?? null,
+          costBreakdown: (callResult.costBreakdown as any) ?? undefined,
+        },
       });
     } else {
       await prisma.callLog.create({

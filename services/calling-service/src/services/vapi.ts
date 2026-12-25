@@ -248,11 +248,14 @@ async function preflight(
 
   // The lead being called decides on consent, never another one that happens to
   // have the same number (CAL-089).
+  // Prisma ignores an undefined filter, so a missing id must never reach it.
+  if (!leadId) throw new ConsentRequiredError("NO_CONSENT");
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, organizationId },
-    select: { id: true, consentGiven: true, doNotCall: true },
+    select: { id: true, phone: true, consentGiven: true, doNotCall: true },
   });
-  if (!lead) throw new ConsentRequiredError("NO_CONSENT", leadId);
+  // Consent holds only for that lead's own number.
+  if (!lead || formatPhone(lead.phone ?? "") !== formattedPhone) throw new ConsentRequiredError("NO_CONSENT", leadId);
   if (lead.doNotCall || (await hasOptedOut(formattedPhone, organizationId))) {
     throw new ConsentRequiredError("DO_NOT_CALL", lead.id);
   }
@@ -390,7 +393,8 @@ export class VapiService {
     businessName: string,
     orgConfig: VapiOrgConfig,
     organizationId: string,
-    leadId: string
+    leadId: string,
+    onStarted?: (vapiCallId: string) => Promise<void>
   ): Promise<CallResult> {
     try {
       const { vapiCallId } = await this.initiateCall(
@@ -400,6 +404,7 @@ export class VapiService {
         organizationId,
         leadId
       );
+      await onStarted?.(vapiCallId);
       return await this.pollForCompletion(vapiCallId);
     } catch (error: any) {
       // Quota / cap / consent errors must propagate.

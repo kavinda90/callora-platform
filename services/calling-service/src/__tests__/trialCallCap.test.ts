@@ -93,6 +93,7 @@ beforeEach(() => {
   mocks.prisma.orgVapiNumber.findUnique.mockReset();
   mocks.prisma.lead.findFirst.mockResolvedValue({
     id: "lead_1",
+    phone: "+14155552222",
     consentGiven: true,
     doNotCall: false,
   });

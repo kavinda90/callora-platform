@@ -375,8 +375,9 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
     // existing Lead if the (phone, org) tuple already has one — avoids
     // CRM clutter on repeated outreach to the same person.
+    // A demo call assumes consent for itself only, so never reuse its lead.
     let lead = await prisma.lead.findFirst({
-      where: { organizationId, phone },
+      where: { organizationId, phone, campaign: { name: { not: "__DEMO__" } } },
       select: { id: true, businessName: true },
     });
     if (!lead) {

@@ -67,7 +67,7 @@ beforeEach(() => {
   m.prisma.dNCEntry.findFirst.mockResolvedValue(null);
   m.prisma.dncEntry.findUnique.mockResolvedValue(null);
   m.prisma.$queryRaw.mockResolvedValue([]);
-  m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", consentGiven: true, doNotCall: false });
+  m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", phone: "4155550101", consentGiven: true, doNotCall: false });
   m.createCall.mockResolvedValue({ id: "vapi_1" });
 });
 
@@ -92,13 +92,29 @@ describe("consent and opt-out before a call", () => {
   });
 
   it("refuses a lead without consent", async () => {
-    m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", consentGiven: false, doNotCall: false });
+    m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", phone: "4155550101", consentGiven: false, doNotCall: false });
     await refused(dial(), "NO_CONSENT");
   });
 
   it("refuses when the lead can't be found", async () => {
     m.prisma.lead.findFirst.mockResolvedValue(null);
     await refused(dial(), "NO_CONSENT");
+  });
+
+  it("refuses without a lead id, and never queries with an undefined one", async () => {
+    await refused(new VapiService().initiateCall("4155550101", "Biz", cfg, "org_1", undefined as never), "NO_CONSENT");
+    await refused(dial("(415) 555-0101", ""), "NO_CONSENT");
+    expect(m.prisma.lead.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("refuses a number that isn't the lead's", async () => {
+    await refused(dial("(415) 555-0199"), "NO_CONSENT");
+  });
+
+  it("refuses a number on the organisation's own list", async () => {
+    m.prisma.dNCEntry.findFirst.mockResolvedValue({ source: "manual" });
+    await expect(dial()).rejects.toMatchObject({ name: "DNCBlockedError" });
+    expect(m.createCall).not.toHaveBeenCalled();
   });
 
   it("refuses when another lead with the same number has opted out", async () => {
@@ -161,6 +177,27 @@ describe("a spoken opt-out", () => {
       expect(m.prisma.dncEntry.findUnique.mock.calls[0][0].where).toEqual(saved.where);
     }
   );
+
+  it("marks the lead", async () => {
+    await sayStop("4155550101");
+    expect(m.prisma.lead.update.mock.calls[0][0]).toMatchObject({
+      where: { id: "lead_1" },
+      data: { doNotCall: true, status: "DO_NOT_CALL" },
+    });
+  });
+
+  it("is saved before the call is ended or a signal is stored", async () => {
+    await sayStop("4155550101");
+    const first = (f: { mock: { invocationCallOrder: number[] } }) => f.mock.invocationCallOrder[0];
+    expect(first(m.prisma.dncEntry.upsert)).toBeLessThan(first(m.prisma.callSignal.create));
+    expect(first(m.prisma.lead.update)).toBeLessThan(first(m.prisma.callSignal.create));
+  });
+
+  it("still marks the lead when the list can't be written", async () => {
+    m.prisma.dncEntry.upsert.mockRejectedValueOnce(new Error("db down"));
+    await sayStop("4155550101");
+    expect(m.prisma.lead.update).toHaveBeenCalledOnce();
+  });
 
   it("makes an expired entry block again", async () => {
     await sayStop("4155550101");
