@@ -1,14 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
-import { prisma } from "@callora/shared";
-
-/**
- * Read at request time and never defaulted. A missing secret must fail closed
- * (500), not fall back to a guessable string anyone could sign tokens with. (CAL-019)
- */
-function tenantSecret(): string | null {
-  return process.env.NEXTAUTH_SECRET || null;
-}
+import { checkTenantSession, prisma } from "@callora/shared";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -24,50 +15,29 @@ export const authenticate = async (
   res: Response,
   next: NextFunction
 ) => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader?.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Unauthorized: Missing token" });
+  const session = await checkTenantSession(prisma, req.headers.authorization);
+  if (session.ok !== true) {
+    return res.status(session.status).json({ error: session.error });
   }
 
-  const token = authHeader.split(" ")[1];
+  const { orgStatus } = session;
 
-  try {
-    const secret = tenantSecret();
-    if (!secret) {
-      console.error("[auth] NEXTAUTH_SECRET is not set; rejecting request (CAL-019)");
-      return res.status(500).json({ error: "Server misconfigured" });
-    }
-    const decoded = jwt.verify(token, secret) as any;
-    (req as AuthRequest).user = decoded;
-
-    const org = await prisma.organization.findUnique({
-      where: { id: decoded.organizationId },
-      select: { status: true },
+  if (orgStatus === "SUSPENDED" || orgStatus === "CANCELED") {
+    return res.status(402).json({
+      error: "Organization access blocked",
+      status: orgStatus,
     });
-
-    if (!org) {
-      return res.status(401).json({ error: "Unauthorized: Organization not found" });
-    }
-
-    if (org.status === "SUSPENDED" || org.status === "CANCELED") {
-      return res.status(402).json({
-        error: "Organization access blocked",
-        status: org.status,
-      });
-    }
-
-    if (org.status === "PAST_DUE") {
-      return res.status(402).json({
-        error: "Payment required",
-        status: org.status,
-      });
-    }
-
-    next();
-  } catch (error) {
-    return res.status(401).json({ error: "Unauthorized: Invalid token" });
   }
+
+  if (orgStatus === "PAST_DUE") {
+    return res.status(402).json({
+      error: "Payment required",
+      status: orgStatus,
+    });
+  }
+
+  (req as AuthRequest).user = session.user;
+  next();
 };
 
 export const requireRole = (...roles: string[]) =>

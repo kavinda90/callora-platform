@@ -2,34 +2,26 @@
  * /api/me — tenant self-status + onboarding wizard endpoints. Ported from
  * backend/src/routes/me.ts.
  *
- * The standard auth middleware (`requireAuth`) blocks PAST_DUE / SUSPENDED
- * orgs with 402 — which is the whole reason this router has its OWN
- * "permissive" auth: the failed-payment banner and the onboarding wizard
- * are rendered in those exact states. The dashboard always needs to learn
- * whether to show the dunning banner.
+ * The standard auth middleware (`requireAuth`) blocks SUSPENDED / CANCELED
+ * orgs with 402, so this router uses `requireAuthAnyOrgStatus`: the session
+ * check (including revocation) with no org-status rule. The failed-payment
+ * banner and the onboarding wizard are rendered in those states, and the
+ * dashboard always needs to learn whether to show the dunning banner.
  *
  * The `enqueueProvisioning` action delegates to calling-service via
  * `POST /internal/numbers/provision` (the same idempotent endpoint
  * platform-service uses for retries). This lets us avoid pulling BullMQ
  * into auth-service.
  */
-import express, { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import express, { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
-import type { AuthRequest } from "../middleware/requireAuth.js";
+import { requireAuthAnyOrgStatus, type AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { scrubBrandStrings } from "../lib/brandScrub.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
 
 const router = express.Router();
-/**
- * Read at request time and never defaulted. A missing secret must fail closed
- * (500), not fall back to a guessable string anyone could sign tokens with. (CAL-019)
- */
-function tenantSecret(): string | null {
-  return process.env.NEXTAUTH_SECRET || null;
-}
 const CALLING_SERVICE_URL =
   process.env.CALLING_SERVICE_URL || "http://calling-service:4004";
 const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN;
@@ -41,50 +33,10 @@ function internalHeaders(): Record<string, string> {
 }
 
 /**
- * Permissive auth: accepts any non-CANCELED org so PAST_DUE/SUSPENDED
- * tenants can still poll /me/status + /me/provisioning-status. Token-version
- * revocation is still enforced.
- */
-async function permissiveAuth(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Unauthorized: Missing token" });
-  }
-  const token = authHeader.split(" ")[1];
-  try {
-    const secret = tenantSecret();
-    if (!secret) {
-      console.error("[auth] NEXTAUTH_SECRET is not set; rejecting request (CAL-019)");
-      return res.status(500).json({ error: "Server misconfigured" });
-    }
-    const decoded = jwt.verify(token, secret) as any;
-    (req as AuthRequest).user = decoded;
-    const [org, user] = await Promise.all([
-      prisma.organization.findUnique({
-        where: { id: decoded.organizationId },
-        select: { status: true },
-      }),
-      prisma.user.findUnique({
-        where: { id: decoded.userId },
-        select: { id: true, tokenVersion: true } as any,
-      }),
-    ]);
-    if (!org || !user) return res.status(401).json({ error: "Unauthorized" });
-    const tokenVersion = typeof decoded.tokenVersion === "number" ? decoded.tokenVersion : 0;
-    if (tokenVersion !== ((user as any).tokenVersion ?? 0)) {
-      return res.status(401).json({ error: "Unauthorized: Token revoked" });
-    }
-    next();
-  } catch {
-    return res.status(401).json({ error: "Unauthorized: Invalid token" });
-  }
-}
-
-/**
  * GET /api/me/billing-mode — single source of truth for hiding BYOK
  * affordances in the frontend.
  */
-router.get("/billing-mode", permissiveAuth, async (req: Request, res: Response) => {
+router.get("/billing-mode", requireAuthAnyOrgStatus, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
@@ -99,7 +51,7 @@ router.get("/billing-mode", permissiveAuth, async (req: Request, res: Response) 
  * dashboard layout render LowCredit / NoCredit / dunning banners from a
  * single fetch.
  */
-router.get("/status", permissiveAuth, async (req: Request, res: Response) => {
+router.get("/status", requireAuthAnyOrgStatus, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
 
   const [org, dunning, ledger] = await Promise.all([
@@ -185,13 +137,13 @@ function normaliseSteps(raw: unknown): Record<ProvisioningStepKey, "done" | "pen
 }
 
 /**
- * GET /api/me/provisioning-status — wizard polls this every 3s. Permissive
- * auth so PAST_DUE/SUSPENDED orgs can also read their state. Brand-scrubs
+ * GET /api/me/provisioning-status — wizard polls this every 3s. No org-status
+ * rule, so PAST_DUE/SUSPENDED orgs can also read their state. Brand-scrubs
  * `failureReason` as a final defence-in-depth.
  */
 router.get(
   "/provisioning-status",
-  permissiveAuth,
+  requireAuthAnyOrgStatus,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const row = await prisma.tenantProvisioning.findUnique({
@@ -243,7 +195,7 @@ function stripHtml(s: string): string {
 router.patch(
   "/business-profile",
   express.json(),
-  permissiveAuth,
+  requireAuthAnyOrgStatus,
   async (req: Request, res: Response) => {
     const parsed = businessProfileSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -293,7 +245,7 @@ async function enqueueProvisioningViaCalling(
 router.post(
   "/provisioning/start",
   express.json(),
-  permissiveAuth,
+  requireAuthAnyOrgStatus,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
 
@@ -338,7 +290,7 @@ router.post(
 router.post(
   "/provisioning/retry",
   express.json(),
-  permissiveAuth,
+  requireAuthAnyOrgStatus,
   orgRateLimit({ name: "me-provisioning-retry", points: 5, duration: 3600 }),
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
