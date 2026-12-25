@@ -360,3 +360,4 @@ None of L1 to L8 is settled here. L1, L2, L5 and L6 use the default only where i
 - 2026-12-25 qa: part A, shared checks, 402 in every tenant service and calling-service tests (443e471)
 - 2026-12-25 qa: part B, billing, notification, campaign, lead and crm tests; email and log gaps pinned with it.fails (eaee195)
 - 2026-12-25 fixed the gaps qa pinned: `/api/me` writes, automation, marketing and cold sends (nothing sent or stored), error objects and a phone number in logs.
+- 2026-12-25 frontend-dev: PR 2 data page done (a91f127)
