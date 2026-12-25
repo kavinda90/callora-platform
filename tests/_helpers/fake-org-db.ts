@@ -24,7 +24,12 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   contact: { deals: back("deal", "contactId") },
   coldRecipient: { sequence: one("coldSequence", "sequenceId") },
   outreachRecipient: { sequence: one("outreachSequence", "sequenceId") },
-  emailAutomationRun: { automation: one("emailAutomation", "automationId") },
+  emailAutomationRun: {
+    automation: one("emailAutomation", "automationId"),
+    organization: one("organization", "organizationId"),
+  },
+  emailCampaign: { organization: one("organization", "organizationId") },
+  webhookDelivery: { webhook: one("tenantWebhook", "webhookId") },
   coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
   coachingDigest: { insights: back("coachingInsight", "digestId") },
 };

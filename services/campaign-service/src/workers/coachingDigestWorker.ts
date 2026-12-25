@@ -17,7 +17,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, logger, isOrgBlocked } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -143,8 +143,8 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
 
     for (const u of userRows) {
       try {
-        // The mark may have been set since the list was loaded (CAL-070).
-        if (await isOrgClosed(org.id)) break;
+        // Blocked or marked since the list was loaded (CAL-070, CAL-124).
+        if (await isOrgBlocked(org.id)) break;
         const r = await generateDigest({
           organizationId: org.id,
           userId: u.user_id,
@@ -165,7 +165,7 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
 
     // Org-wide digest.
     try {
-      if (await isOrgClosed(org.id)) continue;
+      if (await isOrgBlocked(org.id)) continue;
       const r = await generateDigest({
         organizationId: org.id,
         userId: null,

@@ -24,6 +24,7 @@ vi.mock("@callora/shared", () => ({
   prisma: m.prisma,
   meterAndCharge: m.meterAndCharge,
   isOrgClosed: async () => false,
+  isOrgBlocked: async () => false,
   QuotaExceededError: class extends Error {},
   ConsentRequiredError: class extends Error {
     name = "ConsentRequiredError";

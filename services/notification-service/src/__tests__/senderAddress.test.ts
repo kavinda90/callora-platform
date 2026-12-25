@@ -33,6 +33,7 @@ vi.mock("@callora/shared", async () => {
     prisma: db.prisma,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     isOrgClosed: async () => false,
+    isOrgBlocked: async () => false,
     meterAndCharge: async () => void h.metered++,
     QuotaExceededError: class extends Error {},
   };

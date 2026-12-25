@@ -1,5 +1,11 @@
 import nodemailer, { type Transporter } from "nodemailer";
-import { prisma, meterAndCharge, isOrgClosed, QuotaExceededError } from "@callora/shared";
+import {
+  prisma,
+  meterAndCharge,
+  isOrgClosed,
+  isOrgBlocked,
+  QuotaExceededError,
+} from "@callora/shared";
 
 const FROM =
   process.env.EMAIL_FROM ??
@@ -83,6 +89,8 @@ interface SendTenantEmailOptions {
  *  - Pre-send suppression check; on hit, write EmailLog + return.
  *  - Pre-send EMAIL quota check; on miss, write EmailLog + return (or
  *    throw if `required`).
+ *  - Organisation blocked: always throw, and write no EmailLog row, so the
+ *    caller doesn't take it for sent (CAL-124).
  *  - Sends via SMTP and writes a SENT/FAILED EmailLog row.
  */
 export async function sendTenantEmail(
@@ -131,6 +139,7 @@ export async function sendTenantEmail(
       const quota =
         err instanceof QuotaExceededError || err?.name === "QuotaExceededError";
       if (quota) {
+        if (err.blocked) throw err;
         try {
           await prisma.emailLog.create({
             data: {
@@ -150,6 +159,10 @@ export async function sendTenantEmail(
         return;
       }
       if (required) throw err;
+      // The meter may not have got as far as the status (CAL-124).
+      if (await isOrgBlocked(organizationId)) {
+        throw new QuotaExceededError("EMAIL", 0, 0, 1, true);
+      }
       console.error("[email] meter failure (continuing):", err);
     }
   }
