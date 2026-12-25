@@ -392,3 +392,119 @@ describe.each(guarded.filter((s) => existsSync(middlewareFile(s))))("%s requireA
       expect(res.status).not.toHaveBeenCalled();
     }));
 });
+
+// ---------------------------------------------------------------------------
+// 3. CAL-071: which gates let a blocked organisation in, by name
+// ---------------------------------------------------------------------------
+
+/**
+ * Every exported gate an ADMIN of a blocked organisation (not marked for
+ * deletion) gets through. Adding one opens part of the API to customers who
+ * don't pay: it needs the architect's and security's word.
+ */
+const ADMITS: Record<"PAST_DUE" | "SUSPENDED", string[]> = {
+  PAST_DUE: [
+    "auth-service:requireAuth", // developer keys and audit log, as before CAL-071
+    "auth-service:requireAuthAllowUnverified",
+    "auth-service:requireAuthAnyOrgStatus",
+    "billing-service:authenticateBilling",
+  ],
+  SUSPENDED: ["auth-service:requireAuthAnyOrgStatus"],
+};
+
+async function exportedGates(): Promise<[string, Middleware][]> {
+  const gates: [string, Middleware][] = [];
+  for (const service of guarded) {
+    const module: Record<string, unknown> = await import(/* @vite-ignore */ middlewareFile(service));
+    for (const [name, value] of Object.entries(module)) {
+      if (typeof value === "function" && value.length === 3) gates.push([`${service}:${name}`, value as Middleware]);
+    }
+  }
+  return gates;
+}
+
+describe("gates that admit a blocked organisation (CAL-071)", () => {
+  async function admitting(status: string, role = "ADMIN") {
+    fake.state.orgStatus = status;
+    fake.state.user = { ...USER, role };
+    const admitted: string[] = [];
+    for (const [name, gate] of await exportedGates()) {
+      const { next } = await run(gate, sign({ role }));
+      if (next.mock.calls.length > 0) admitted.push(name);
+    }
+    return admitted.sort();
+  }
+
+  it("control: every gate admits an ADMIN of an ACTIVE organisation", async () => {
+    const all = (await exportedGates()).map(([name]) => name).sort();
+    expect(all).toContain("billing-service:authenticateBilling");
+    expect(all).toContain("auth-service:requireAuthNotBlocked");
+    expect(await admitting("ACTIVE")).toEqual(all);
+  });
+
+  it.each(Object.entries({ ...ADMITS, CANCELED: ADMITS.SUSPENDED }))("%s is admitted by exactly these", async (status, names) => {
+    expect(await admitting(status)).toEqual(names);
+  });
+
+  it("the billing gate refuses an overdue MEMBER and VIEWER", async () => {
+    for (const role of ["MEMBER", "VIEWER"]) {
+      expect(await admitting("PAST_DUE", role)).not.toContain("billing-service:authenticateBilling");
+    }
+  });
+});
+
+/**
+ * `router.<method>("path", ...)` declarations of a file that name `gate`, and any
+ * other mention of it: an import or a definition is expected, anything else
+ * (`router.use`, an alias, an array of middlewares) shows up as `other`.
+ */
+function gateUses(source: string, gate: string) {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const routes: string[] = [];
+  let rest = code
+    .replace(/^import[^;]*;/gm, "")
+    .replace(new RegExp(`export (?:const|async function|function) ${gate}\\b`), "");
+  const declaration =
+    /\b\w*[rR]outer\s*\.\s*(get|post|put|patch|delete|all)\(\s*["'`]([^"'`]*)["'`]\s*,((?:\s*[\w.]+(?:\([^()]*(?:\{[^{}]*\})?[^()]*\))?\s*,)*)/g;
+  for (const [, method, path, middlewares] of code.matchAll(declaration)) {
+    const uses = middlewares.match(new RegExp(`\\b${gate}\\b`, "g"))?.length ?? 0;
+    if (uses === 0) continue;
+    routes.push(`${method.toUpperCase()} ${path}`);
+    rest = rest.replace(new RegExp(`\\b${gate}\\b`), "");
+  }
+  return { routes, other: rest.match(new RegExp(`\\b${gate}\\b`, "g"))?.length ?? 0 };
+}
+
+describe("where the CAL-071 gates are used (source scan)", () => {
+  it.each([
+    [
+      "authenticateBilling",
+      "services/billing-service/src/middleware/requireAuth.ts",
+      "services/billing-service/src/routes/billing.ts",
+      ["GET /owed", "POST /portal", "POST /sync"],
+    ],
+    [
+      "requireAuthNotBlocked",
+      "services/auth-service/src/middleware/requireAuth.ts",
+      "services/auth-service/src/routes/me.ts",
+      ["POST /provisioning/retry", "POST /provisioning/start"],
+    ],
+  ])("%s guards only its own routes", (gate, definedIn, usedIn, routes) => {
+    const users = productionSources().filter(({ source }) => new RegExp(`\\b${gate}\\b`).test(source));
+    expect(users.map(({ path }) => path).sort()).toEqual([definedIn, usedIn].sort());
+
+    const uses = Object.fromEntries(users.map(({ path, source }) => [path, gateUses(source, gate)]));
+    expect(uses[definedIn]).toEqual({ routes: [], other: 0 });
+    expect(uses[usedIn].routes.sort()).toEqual(routes);
+    expect(uses[usedIn].other).toBe(0);
+  });
+
+  it.each([
+    ['router.use(gate);', { routes: [], other: 1 }],
+    ['const g = gate;\nrouter.get("/x", g, h);', { routes: [], other: 1 }],
+    ['router.get("/x", [gate], h);', { routes: [], other: 1 }],
+    ['router.post(\n  "/y",\n  express.json(),\n  gate,\n  requireRole("ADMIN"),\n  async () => {});', { routes: ["POST /y"], other: 0 }],
+  ])("reads %j", (source, expected) => {
+    expect(gateUses(source, "gate")).toEqual(expected);
+  });
+});

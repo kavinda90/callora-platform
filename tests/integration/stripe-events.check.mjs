@@ -171,6 +171,8 @@ async function child() {
 
   const run = randomBytes(5).toString("hex");
   const secret = `whsec_cal026_${run}`;
+  const tenantSecret = `tenant_cal071_${randomBytes(24).toString("hex")}`;
+  const jwt = billing("jsonwebtoken");
   const signer = new Stripe("sk_test_cal026", { apiVersion: "2024-06-20" });
   const stripe = fakeStripe();
   await new Promise((resolve) => stripe.srv.listen(0, "127.0.0.1", resolve));
@@ -188,6 +190,7 @@ async function child() {
         STRIPE_WEBHOOK_SECRET: secret,
         SECRETS_BACKEND: "env",
         NODE_ENV: "test",
+        NEXTAUTH_SECRET: tenantSecret,
       },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
@@ -524,6 +527,107 @@ async function child() {
     assert.deepEqual(await state(s.id), ["ACTIVE", "ACTIVE"]);
   });
 
+  // CAL-071: the status condition is part of the write, so that Postgres checks it
+  // again after waiting for a row that another transaction is changing.
+
+  /** Writes a status in another transaction and leaves it uncommitted; `null` only locks the row. */
+  async function uncommitted(orgId, status) {
+    let commit;
+    const committed = new Promise((resolve) => (commit = resolve));
+    let written;
+    const isWritten = new Promise((resolve) => (written = resolve));
+    const done = prisma.$transaction(
+      async (tx) => {
+        if (status) await tx.organization.update({ where: { id: orgId }, data: { status } });
+        else await tx.$queryRaw`SELECT 1 FROM "Organization" WHERE id = ${orgId} FOR UPDATE`;
+        written();
+        await committed;
+      },
+      { timeout: 30_000 }
+    );
+    await isWritten;
+    return async () => {
+      commit();
+      await done;
+    };
+  }
+
+  /** What arrives, how the organisation starts, and what it becomes when nothing interferes. */
+  const arrivals = {
+    "an active event": {
+      from: { org: "PAST_DUE", status: "PAST_DUE" },
+      unhindered: ["ACTIVE", "ACTIVE"],
+      send: (s) => deliver(s.event, UPDATED, s.object),
+    },
+    "a cancellation": {
+      from: { stripeStatus: "canceled" },
+      unhindered: ["CANCELED", "CANCELED"],
+      send: (s) => deliver(s.event, "customer.subscription.deleted", s.object),
+    },
+    "a failed payment": {
+      from: { stripeStatus: "past_due" },
+      unhindered: ["PAST_DUE", "PAST_DUE"],
+      send: (s) => {
+        stripe.invoices.set(`in_${s.id}`, { status: "open", subscription: s.sub, customer: `cus_${s.id}` });
+        return deliver(s.event, "invoice.payment_failed", { id: `in_${s.id}`, customer: `cus_${s.id}` });
+      },
+    },
+    "a sync by the overdue admin": {
+      from: { org: "PAST_DUE", status: "PAST_DUE" },
+      unhindered: ["ACTIVE", "ACTIVE"],
+      send: async (s) => {
+        const userId = `u_${s.id}`;
+        await prisma.user.create({
+          data: { id: userId, organizationId: s.id, role: "ADMIN", email: `${userId}@check.test`, password: "x" },
+        });
+        const token = jwt.sign(
+          { userId, organizationId: s.id, role: "ADMIN", tokenVersion: 0 },
+          tenantSecret,
+          { expiresIn: 600 }
+        );
+        const res = await fetch(`http://127.0.0.1:${main.port}/api/billing/sync`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(WAIT_TIMEOUT_MS),
+        });
+        await res.arrayBuffer();
+        return res.status;
+      },
+    },
+  };
+
+  const meanwhile = [
+    ["an active event", null],
+    ["an active event", "SUSPENDED"],
+    ["a cancellation", null],
+    ["a cancellation", "SUSPENDED"],
+    ["a failed payment", null],
+    ["a failed payment", "SUSPENDED"],
+    ["a failed payment", "CANCELED"],
+    ["a sync by the overdue admin", null],
+    ["a sync by the overdue admin", "SUSPENDED"],
+  ];
+  for (const [what, saved] of meanwhile) {
+    const { from, unhindered, send } = arrivals[what];
+    // The control proves that the write waits for this row and would have changed it.
+    const title = saved
+      ? `${saved} saved while ${what} waits for the row: it stays ${saved}`
+      : `control: ${what} waits for a locked row, then writes`;
+    check(title, async () => {
+      const s = await seed(from);
+      const commit = await uncommitted(s.id, saved);
+      const sent = send(s);
+      try {
+        await blockedOnLock();
+      } finally {
+        await commit();
+      }
+      assert.equal(await sent, 200);
+      // The subscription row follows Stripe in every case.
+      assert.deepEqual(await state(s.id), [saved ?? unhindered[0], unhindered[1]]);
+    });
+  }
+
   let failed = 0;
   try {
     for (const [name, fn] of cases) {
@@ -543,6 +647,7 @@ async function child() {
     try {
       await prisma.stripeWebhookEvent.deleteMany({ where: { id: { in: eventIds } } });
       await prisma.auditLog.deleteMany({ where: { organizationId: { in: orgIds } } });
+      await prisma.user.deleteMany({ where: { organizationId: { in: orgIds } } });
       await prisma.subscription.deleteMany({ where: { organizationId: { in: orgIds } } });
       await prisma.organization.deleteMany({ where: { id: { in: orgIds } } });
       if (ownPlan) await prisma.plan.delete({ where: { id: plan.id } });
