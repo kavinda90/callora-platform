@@ -73,11 +73,11 @@ async function notifyAdmin(email: string, orgId: string, metrics: Record<string,
     });
     if (!resp.ok) {
       console.error(
-        `[anomaly] notification-service HTTP ${resp.status} for ${email}`
+        `[anomaly] notification-service HTTP ${resp.status} for org ${orgId}`
       );
     }
   } catch (err) {
-    console.error(`[anomaly] notify failed for ${email}:`, err);
+    console.error(`[anomaly] notify failed for org ${orgId}:`, (err as Error)?.name);
   }
 }
 

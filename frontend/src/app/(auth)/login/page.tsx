@@ -40,6 +40,10 @@ export default function LoginPage() {
       router.push(`/verify-email-pending?email=${encodeURIComponent(email)}`);
       return;
     }
+    if (errMsg === "RATE_LIMITED") {
+      setError("Too many attempts from your network. Please try again in 15 minutes.");
+      return;
+    }
     setError("Invalid email or password. Please try again.");
   };
 

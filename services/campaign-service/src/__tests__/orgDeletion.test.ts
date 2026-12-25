@@ -92,7 +92,7 @@ const loggedText = () => consoleSpies.flatMap((s) => s.mock.calls).map((c) => in
 /** Same data for both organisations; only the mark differs. */
 function seedOrg(id: string, extra: Row = {}) {
   db.seed("organization", { id, status: "ACTIVE", gdprDeletedAt: id === "a" ? MARKED : null, obFirstQualifiedAt: null, updatedAt: new Date(), ...extra });
-  db.seed("user", { id: `u-${id}`, organizationId: id, role: "ADMIN", email: `owner@customer-${id}.test`, name: "Owner", createdAt: new Date() });
+  db.seed("user", { id: `u-${id}`, organizationId: id, role: "ADMIN", email: `owner@customer-${id}.test`, name: "Owner", emailVerified: true, createdAt: new Date() });
 }
 
 function seedCall(org: string, createdAt = new Date()) {
@@ -235,6 +235,14 @@ describe("trial expiry", () => {
 
     expect(requests.map((r) => r.body.to)).toEqual(["owner@customer-b1.test"]);
     expect(loggedText()).not.toContain("owner@customer-a1.test");
+  });
+
+  it("sends no reminder to an address nobody confirmed", async () => {
+    seedOrg("b9", { status: "TRIAL" });
+    seedSub("b9", "TRIALING", new Date(Date.now() + 6.5 * DAY));
+    await prisma.user.update({ where: { id: "u-b9" }, data: { emailVerified: false } });
+    await expect(run()).resolves.toMatchObject({ sent: 0 });
+    expect(requests).toEqual([]);
   });
 
   it("moves only the unmarked organisation's expired trial to PAST_DUE", async () => {

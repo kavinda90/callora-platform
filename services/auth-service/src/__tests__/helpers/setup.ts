@@ -9,6 +9,7 @@
  */
 import { beforeEach, vi } from "vitest";
 import { db } from "./fakeDb";
+import { resetEmailBudgets } from "../../lib/emailBudget";
 
 vi.mock("@callora/shared", async () => {
   // Real token signer + password policy from shared/src/auth (depends only on jsonwebtoken).
@@ -41,6 +42,7 @@ export const sentEmails: SentEmail[] = [];
 
 beforeEach(() => {
   db.reset();
+  resetEmailBudgets();
   sentEmails.length = 0;
   vi.stubGlobal(
     "fetch",

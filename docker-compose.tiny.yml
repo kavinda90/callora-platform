@@ -69,6 +69,8 @@ services:
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       ADMIN_APP_ORIGIN: ${ADMIN_APP_ORIGIN}
       CORE_BUNDLE_URL: http://core:4002
+      SIGNUP_IP_LIMIT: ${SIGNUP_IP_LIMIT:-10}
+      FORGOT_IP_LIMIT: ${FORGOT_IP_LIMIT:-10}
       IO_BUNDLE_URL: http://io:4004
     depends_on:
       core: { condition: service_started }
@@ -125,12 +127,15 @@ services:
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=200
       PORT: 4004
+      # Itself: billing asks notification, in the same process, to send (CAL-143).
+      NOTIFICATION_SERVICE_URL: http://localhost:4004
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY}
       SECRETS_BACKEND: ${SECRETS_BACKEND:-db}
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
+      APP_URL: ${TENANT_APP_ORIGIN}
       # CAL-025: email tracking/reply-token key; empty = falls back to NEXTAUTH_SECRET
       COLD_EMAIL_TRACK_SECRET: ${COLD_EMAIL_TRACK_SECRET:-}
     healthcheck:
