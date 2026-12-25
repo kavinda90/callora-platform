@@ -55,7 +55,7 @@ vi.mock("@callora/shared", async () => {
       coachingDigest: { upsert: h.upsertDigest, update: anything },
       coachingInsight: { deleteMany: anything, create: anything },
       $queryRawUnsafe: async () => [],
-      campaign: { findUnique: h.findCampaign },
+      campaign: { findUnique: h.findCampaign, findFirst: async () => ({ status: "COMPLETED" }) },
       lead: { findMany: h.findLeads, updateMany: h.updateLead },
     },
   };

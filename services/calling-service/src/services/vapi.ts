@@ -11,6 +11,7 @@ import {
 import crypto from "node:crypto";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
+import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
 import { VAPI_TOOLS } from "./callTools.js";
@@ -41,7 +42,6 @@ function scrubBrandStrings(input: string): string {
   return out;
 }
 
-const TRIAL_CALL_CAP = Number(process.env.TRIAL_CALL_CAP ?? "20");
 
 function normalizeE164(raw: string): string {
   if (!raw) return "";
@@ -94,14 +94,7 @@ export interface VapiOrgConfig {
   aiSystemPrompt?: string | null;
 }
 
-export class TrialCallCapExceededError extends Error {
-  readonly name = "TrialCallCapExceededError";
-  readonly cap: number;
-  constructor(cap: number) {
-    super(`Trial call cap of ${cap} reached. Upgrade to a paid plan to continue.`);
-    this.cap = cap;
-  }
-}
+export { TrialCallCapExceededError };
 
 export class NoAvailableNumberError extends Error {
   readonly name = "NoAvailableNumberError";
@@ -198,29 +191,6 @@ async function resolveOutboundNumberId(
     );
   }
   return { phoneNumberId: pool.vapiPhoneNumberId, isPool: true };
-}
-
-/**
- * Trial-org call cap. Counts CallLog rows scoped via Lead → Organization, and
- * the calls that may have been made but have no log yet (CAL-081).
- */
-async function assertWithinTrialCap(organizationId: string): Promise<void> {
-  const org = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    select: { status: true },
-  });
-  if (!org) return;
-  if (org.status !== "TRIAL") return;
-
-  const used = await prisma.callLog.count({
-    where: { lead: { organizationId } },
-  });
-  const unlogged = await prisma.contactAttempt.count({
-    where: { organizationId, channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
-  });
-  if (used + unlogged >= TRIAL_CALL_CAP) {
-    throw new TrialCallCapExceededError(TRIAL_CALL_CAP);
-  }
 }
 
 /**

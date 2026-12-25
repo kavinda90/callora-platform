@@ -423,7 +423,7 @@ Numbers in brackets are the acceptance criteria.
 - **A bug in the claim stops all calls.** It fails closed: no claim, no call.
 - **Vapi answers 400 for account limits too** ("limits, validation, missing resources"). Such a lead ends `FAILED`, as today, and can be re-armed.
 - **Shutdown takes up to 20 s** and ends in-flight follow-up requests. The lead stays `CALLED`; its result arrives by webhook.
-- **Rollback:** stop campaigns, redeploy the previous images, keep the table. Leads in `CALLING` or `CALL_UNKNOWN` are not in the old start list, so they are not
+- **Rollback:** stop campaigns, set outreach recipients with status `UNKNOWN` to `STOPPED` (the old code can't read `UNKNOWN`; never `ACTIVE`, which calls them again), redeploy the previous images, keep the table. Leads in `CALLING` or `CALL_UNKNOWN` are not in the old start list, so they are not
   called again. The old restart problem comes back. Reverting only the last commit switches postponed calls off.
 
 ### Order

@@ -696,6 +696,43 @@ test("two leads with one number give one call", async (ctx) => {
   assert.equal(await ctx.used(t), 2);
 });
 
+// The unit tests' fake database has no locks. Without the campaign lock all of
+// these pass the duplicate check together.
+test("twenty leads with one number, asked for at the same moment, give one call", async (ctx) => {
+  const t = await ctx.seed({ leads: 20, campaign: { status: "COMPLETED" } });
+  await ctx.db.lead.updateMany({ where: { campaignId: t.campaignId }, data: { phone: t.phones[0] } });
+  await ctx.both();
+  const answers = await Promise.all(
+    t.leads.map((lead) =>
+      fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+      }).then((r) => r.status),
+    ),
+  );
+  assert.deepEqual(answers.sort(), [200, ...Array(19).fill(409)]);
+  assert.equal(ctx.vendor.requests.length, 1);
+  assert.equal(await ctx.used(t), 1);
+});
+
+test("a trial organisation gets twenty calls, however many are asked for at once", async (ctx) => {
+  const t = await ctx.seed({ leads: 30, campaign: { status: "COMPLETED" } });
+  await ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "TRIAL" } });
+  await ctx.both();
+  await Promise.all(
+    t.leads.map((lead) =>
+      fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+      }),
+    ),
+  );
+  assert.equal(ctx.vendor.requests.length, 20);
+  assert.equal(await ctx.used(t), 20);
+});
+
 // KNOWN FAILURE (in origin/main too): the follow-up run polls
 // GET /internal/call-result/:id, which calling-service does not have. Each lead
 // is polled for 5 minutes, then written down as a failed call with no answer.

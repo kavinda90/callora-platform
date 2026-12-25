@@ -500,6 +500,29 @@ describe("worker: reruns and late copies", () => {
   });
 });
 
+describe("a call scheduled for later", () => {
+  const LATER = () => new Date(Date.now() + 86_400_000);
+
+  it.each([
+    ["PENDING_RETRY", "nextCallAt"],
+    ["PENDING_FOLLOWUP", "followUpAt"],
+  ])("%s set while the campaign runs: this run leaves it alone", async (status, field) => {
+    seed();
+    await prisma.lead.update({ where: { id: "a-l2" }, data: { status, [field]: LATER() } });
+    await run();
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l1", "a-l3"]);
+    expect(db.row("lead", "a-l2")!.status).toBe(status);
+  });
+
+  it("Start leaves it out, and takes the ones that are due or have no time", async () => {
+    seed("a", { status: "COMPLETED" }, { status: "PENDING_RETRY", nextCallAt: null });
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { nextCallAt: LATER() } });
+    await prisma.lead.update({ where: { id: "a-l2" }, data: { nextCallAt: PAST() } });
+    expect((await api("POST", "camp-a/call")).body.totalLeads).toBe(2);
+    expect((h.queueAdd.mock.calls[0] as unknown[])[1]).toMatchObject({ leadIds: ["a-l2", "a-l3"] });
+  });
+});
+
 describe("start", () => {
   it("two clicks give one job, named on the campaign before it is queued", async () => {
     seed("a", { status: "DRAFT", jobId: null });
@@ -870,6 +893,21 @@ describe("follow-up run", () => {
     expect(requests.map((r) => [r.leadId, r.attempt, r.runId])).toEqual(LEADS.map((l) => [`a-${l}`, 1, undefined]));
     expect(leads()).toEqual(["DISQUALIFIED", "PENDING_FOLLOWUP", "CALLED"]);
     expect(db.row("lead", "intruder")!.status).toBe("PENDING_RETRY");
+  });
+
+  it("starts no call after a cancel during the run", async () => {
+    answer = async (body) => {
+      await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
+      return dialled(body);
+    };
+    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 1 });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("follow-ups of a campaign that was cancelled before still run", async () => {
+    await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
+    answer = (body) => dialled(body);
+    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 3 });
   });
 
   it("starts no call once shutting down, and writes no made-up result", async () => {

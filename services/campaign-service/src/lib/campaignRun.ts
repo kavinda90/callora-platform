@@ -14,11 +14,25 @@ export const POSTPONED = "PENDING_CALL_WINDOW";
 /** Statuses of a lead whose call is still to be made: results are never written over them. */
 export const WAITING_STATUSES: string[] = ["NEW", "PENDING_RETRY", "PENDING_FOLLOWUP", POSTPONED];
 
-/** May be dialled now. A postponed lead without a time never may. */
-export function isWaiting(lead: { status: string; nextCallAt: Date | null }): boolean {
+/**
+ * May be dialled now: a lead scheduled for later waits for its time. A postponed
+ * lead without a time never may. The claim in calling-service has the same rule.
+ */
+export function isWaiting(lead: { status: string; nextCallAt: Date | null; followUpAt: Date | null }): boolean {
   if (!WAITING_STATUSES.includes(lead.status)) return false;
-  return lead.status !== POSTPONED || (lead.nextCallAt !== null && lead.nextCallAt.getTime() <= Date.now());
+  if (lead.status === "NEW") return true;
+  const due = lead.status === "PENDING_FOLLOWUP" ? lead.followUpAt : lead.nextCallAt;
+  return due ? due.getTime() <= Date.now() : lead.status !== POSTPONED;
 }
+
+/** The query for the leads that Start calls. */
+export const startable = () => ({
+  OR: [
+    { status: "NEW" },
+    { status: "PENDING_RETRY", nextCallAt: null },
+    { status: { in: ["PENDING_RETRY", POSTPONED] }, nextCallAt: { lte: new Date() } },
+  ],
+});
 
 /** The query for the postponed leads that are due. */
 export const duePostponed = () => ({ status: POSTPONED, nextCallAt: { lte: new Date() } });

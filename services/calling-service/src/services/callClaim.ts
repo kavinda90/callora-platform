@@ -14,17 +14,27 @@ import {
   prisma,
   releaseStep,
 } from "@callora/shared";
+import { assertWithinTrialCap } from "./trialCap.js";
 
 type Tx = Parameters<typeof claimStep>[0];
 
-/** Statuses from which a campaign lead may be dialled. */
-const WAITING = ["NEW", "PENDING_RETRY", "PENDING_FOLLOWUP"];
-/** A postponed call: waiting too, once its time has come. */
 const POSTPONED = "PENDING_CALL_WINDOW";
 
-function isWaiting(lead: { status: string; nextCallAt: Date | null }): boolean {
-  if (lead.status !== POSTPONED) return WAITING.includes(lead.status);
-  return lead.nextCallAt !== null && lead.nextCallAt.getTime() <= Date.now();
+/** May be dialled now: a lead scheduled for later waits for its time. */
+function isWaiting(lead: { status: string; nextCallAt: Date | null; followUpAt: Date | null }): boolean {
+  const passed = (at: Date) => at.getTime() <= Date.now();
+  switch (lead.status) {
+    case "NEW":
+      return true;
+    case "PENDING_RETRY":
+      return !lead.nextCallAt || passed(lead.nextCallAt);
+    case "PENDING_FOLLOWUP":
+      return !lead.followUpAt || passed(lead.followUpAt);
+    case POSTPONED:
+      return lead.nextCallAt !== null && passed(lead.nextCallAt);
+    default:
+      return false;
+  }
 }
 
 /** Attempts that have contacted the number, or may have. */
@@ -86,7 +96,7 @@ export class CallClaimRefused extends Error {
 function withoutDetails(what: string) {
   return (err: unknown): never => {
     const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
-    if (name === "CallClaimRefused" || name === "QuotaExceededError") throw err;
+    if (name === "CallClaimRefused" || name === "QuotaExceededError" || name === "TrialCallCapExceededError") throw err;
     throw Object.assign(new Error(`${what} failed`), { code });
   };
 }
@@ -170,6 +180,7 @@ async function claimLead(
   if (!id) return refuseTaken(tx, organizationId, stepKey);
   // Also reads the organisation's status: blocked or deleted rolls all of this back.
   await chargeInTx(tx, organizationId, "VAPI_CALL", units);
+  await assertWithinTrialCap(organizationId, tx, 1);
   return {
     id,
     organizationId,
@@ -198,6 +209,7 @@ async function claimOutreach(
   });
   if (!id) return refuseTaken(tx, organizationId, stepKey);
   await chargeInTx(tx, organizationId, "VAPI_CALL", units);
+  await assertWithinTrialCap(organizationId, tx, 1);
   // Outreach leaves the lead as it is: it is not that lead's campaign call.
   return {
     id,
@@ -210,7 +222,7 @@ async function claimOutreach(
   };
 }
 
-/** Throws `CallClaimRefused` or `QuotaExceededError`; nothing is kept then. */
+/** Throws `CallClaimRefused`, `QuotaExceededError` or `TrialCallCapExceededError`; nothing is kept then. */
 export async function claimCall(input: ClaimInput): Promise<CallClaim> {
   const { target } = input;
   const claim = await prisma

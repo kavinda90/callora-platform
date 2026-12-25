@@ -88,6 +88,7 @@ interface FakeDb {
   onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
   lead: { update(args: Row): Promise<unknown> };
   campaign: { update(args: Row): Promise<unknown> };
+  contactAttempt: { update(args: Row): Promise<unknown> };
   organization: { update(args: Row): Promise<unknown> };
   after(model: string, op: string, fn: () => void): void;
 }
@@ -252,6 +253,31 @@ describe("POST /internal/call", () => {
     expect((await app.post("/internal/call", followUp)).status).toBe(200);
   });
 
+  it.each([
+    ["PENDING_RETRY", "nextCallAt"],
+    ["PENDING_FOLLOWUP", "followUpAt"],
+  ])("a %s lead scheduled for later is not dialled before its time", async (status, field) => {
+    await setLead({ status, [field]: new Date(Date.now() + 86_400_000) });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(409);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(lead()).toMatchObject({ status, callAttempts: 0 });
+    expect(used()).toBe(0);
+
+    await setLead({ [field]: new Date(Date.now() - 1000) });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+  });
+
+  it("the trial cap is counted again inside the claim", async () => {
+    await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
+    const call = (i: number) => ({ id: `log-${i}`, leadId: "lead-1", lead: { organizationId: ORG }, vapiCallId: `old-${i}` });
+    db.seed("callLog", ...Array.from({ length: 19 }, (_, i) => call(i)));
+    // Another request gets the last call between this one's check and its claim.
+    db.after("orgVapiNumber", "findUnique", () => db.seed("callLog", call(19)));
+
+    expect(await app.post("/internal/call", DIAL)).toMatchObject({ status: 429, body: { error: "trial_call_cap_exceeded" } });
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
   it("another organisation can't claim this organisation's lead", async () => {
     db.seed("organization", { id: "org-b", status: "ACTIVE", gdprDeletedAt: null });
     expect((await app.post("/internal/call", { ...DIAL, organizationId: "org-b" })).status).toBe(404);
@@ -278,12 +304,12 @@ describe("POST /internal/call", () => {
     });
 
     it.each([
-      ["before it became due", 60_000, 200],
-      ["after it became due", -60_000, 409],
-    ])("contacted %s", async (_what, dueIn, status) => {
+      ["before it became due", 120_000, 200],
+      ["after it became due", 30_000, 409],
+    ])("contacted %s", async (_what, before, status) => {
       await app.post("/internal/call", DIAL);
-      const claimedAt = attempts()[0].claimedAt as Date;
-      await setLead({ status: "PENDING_FOLLOWUP", followUpAt: new Date(claimedAt.getTime() + dueIn) }, "lead-2");
+      await db.contactAttempt.update({ where: { id: attempts()[0].id }, data: { claimedAt: new Date(Date.now() - before) } });
+      await setLead({ status: "PENDING_FOLLOWUP", followUpAt: new Date(Date.now() - 60_000) }, "lead-2");
       expect((await app.post("/internal/call", second)).status).toBe(status);
     });
 
@@ -298,6 +324,14 @@ describe("POST /internal/call", () => {
       await new Promise((r) => setTimeout(r, 5));
       await setLead({ status: "PENDING_CALL_WINDOW", nextCallAt: new Date(Date.now() - 1), followUpAt }, "lead-2");
       expect((await app.post("/internal/call", second)).status).toBe(status);
+    });
+
+    it("a call that may have been made counts", async () => {
+      h.post.mockRejectedValueOnce(new Error("socket hang up"));
+      await app.post("/internal/call", DIAL);
+      expect(attempts()[0].state).toBe("UNKNOWN");
+      expect((await app.post("/internal/call", second)).body).toEqual({ error: "duplicate" });
+      expect(h.post).toHaveBeenCalledTimes(1);
     });
 
     it("a call that never reached Vapi doesn't count", async () => {

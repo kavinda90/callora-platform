@@ -533,9 +533,12 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         .status(503)
         .json({ error: "no_available_number", message: e.message });
     }
-    // Name and message only: a vendor error object can carry the request headers.
-    console.error("[/internal/outreach-call] error:", e?.name, e?.message);
-    return res.status(500).json({ error: e?.message || "outreach_call_failed" });
+    if (e?.name === "TrialCallCapExceededError") {
+      return res.status(429).json({ error: "trial_call_cap_exceeded", message: e.message });
+    }
+    // Never the message: a database error can quote the phone number.
+    console.error("[/internal/outreach-call] error:", e?.name, (err as { code?: unknown })?.code);
+    return res.status(500).json({ error: "outreach_call_failed" });
   }
 });
 

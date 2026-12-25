@@ -405,12 +405,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       try {
         const lead = await prisma.lead.findFirst({ where: { id: leadId, organizationId, campaignId } });
         if (!lead?.phone || !isWaiting(lead)) continue;
-        // A job queued before CAL-081 names no attempt: the lead as it is now,
-        // but never ahead of the time it is due.
+        // A job queued before CAL-081 names no attempt: the lead as it is now.
         const attempt = attempts?.[index] ?? lead.callAttempts;
-        const due = lead.status === "PENDING_RETRY" ? lead.nextCallAt : lead.followUpAt;
         if (lead.callAttempts !== attempt) continue;
-        if (!attempts && lead.status !== "NEW" && due && due.getTime() > Date.now()) continue;
         outcome = await dialLead(lead, lead.phone, attempt, campaignId, runId, org);
       } catch (err) {
         console.error(`Lead ${leadId} left as it is in campaign ${campaignId}: ${safe(err)}`);

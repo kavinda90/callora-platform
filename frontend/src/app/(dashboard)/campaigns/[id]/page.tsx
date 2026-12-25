@@ -66,8 +66,11 @@ export default async function CampaignDetailPage({
  const dueAt = (lead: LeadRow) =>
  lead.status === "PENDING_CALL_WINDOW" && lead.nextCallAt ? new Date(lead.nextCallAt).getTime() : null;
  const waitingCount = leads.filter((lead) => {
+ if (!lead.phone) return false;
+ // A retry scheduled for later waits for its time.
+ if (lead.status === "PENDING_RETRY") return !lead.nextCallAt || new Date(lead.nextCallAt).getTime() <= now;
  const due = dueAt(lead);
- return lead.phone && (lead.status === "NEW" || lead.status === "PENDING_RETRY" || (due !== null && due <= now));
+ return lead.status === "NEW" || (due !== null && due <= now);
  }).length;
  // These start by themselves, unless they were due over a week ago (campaign-service, sweep.ts).
  const postponedCount =

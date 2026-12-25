@@ -3,7 +3,7 @@ import { prisma, assertWithinQuota, recordUsage, QuotaError, stopping } from "@c
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
   WAITING_STATUSES,
-  duePostponed,
+  startable,
   startCampaignRun,
   untilGiveUp,
 } from "../lib/campaignRun.js";
@@ -346,8 +346,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       where: {
         campaignId,
         organizationId,
-        // Postponed calls only once their time has come.
-        OR: [{ status: { in: ["NEW", "PENDING_RETRY"] } }, duePostponed()],
+        ...startable(),
       },
       select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true },
       // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.
@@ -526,6 +525,13 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
     for (const lead of allLeads) {
       // A shutdown starts no new call (CAL-081).
       if (stopping.aborted) break;
+      // Nor does a cancel during this run. One from before it doesn't count:
+      // follow-ups of a cancelled campaign are started by hand.
+      const current = await prisma.campaign.findFirst({
+        where: { id: campaignId, organizationId },
+        select: { status: true },
+      });
+      if (!current || (current.status === "CANCELLED" && campaign.status !== "CANCELLED")) break;
       // Start the call via calling-service. Vapi credentials are platform-
       // owned and read from env on calling-service — never forwarded.
       // `attempt` makes a second request for the same step get a 409.
