@@ -83,3 +83,37 @@ Capitals no longer matter when signing in, and nobody can get a verified account
 - **2: fixed.** The form stays unless the link itself is invalid.
 - **3: tests added** for the admin login, resend and the expiry check. **4: fixed.**
 - Older problems: the raw-token fallback is gone, and a login without a password answers 401 for every address. Reset links in Caddy's log: CAL-170. The missing `seed:admin` script is on CAL-030.
+
+## Re-review
+Commit 62b522f only. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Findings 1 to 4 are fixed. A stranger can no longer stop the owner's password reset. One slower variation can still stop the last step, verifying, once the sign-up link has expired (note A). `main` has the same limit there, so it doesn't block the merge.
+
+**The attack and its variations** (*run*, five requests an hour for 26 hours, checked in hours 1, 2 and 26):
+
+| The stranger uses up | Owner's reset | Owner can verify after 26 hours |
+|---|---|---|
+| verification emails for the address | arrives | yes, with the newest link the stranger caused |
+| the owner's own resets | no new email, but the stranger's requests sent five links; the newest still worked 50 minutes later | yes |
+| verification emails for `kim+1@` | arrives | **no**: link expired, resend sends nothing |
+| resets for `kim+1@` | arrives | **no**, the same |
+
+**The limit per visitor** (10 an hour in `edge`) counts the visitor's own address, so a stranger can only use it up from the same network. The page then says so (*read*).
+
+**Note A. Low: the resend can still be blocked through a `+tag` address.** `services/auth-service/src/routes/auth.ts`, `/resend-verification`.
+It needs a stranger who keeps going for more than 24 hours and an owner who didn't use the sign-up link in that time. The owner has set a password by then, but can't verify. Two ways to fix it, for the backlog:
+- Give resends for an address without a `+tag` their own allowance too. One mailbox could then get 15 emails an hour.
+- Let a completed reset verify the address: its link went to the same mailbox, and it replaces the stranger's password. *Tried:* only the takeover test fails, because it still expects the separate verify step. The welcome email would have to be sent there too.
+
+**Does anything new open?** Not found.
+- **More emails:** at most ten an hour to one mailbox, five of each kind. Many `+tag` accounts still share the mailbox's five, and a test guards that.
+- **Raw-token fallback:** gone. The stored hash gets 400.
+- **Login without a text password:** 401 before any lookup, the same for every address.
+- **The page** (*read*): only a 400 removes the form, and the API sends 400 only for a missing, invalid or expired link.
+
+**Tests** (*run* in a copy, now deleted): auth-service (253) and platform-service (55) pass. Undoing the fix for finding 1 fails two tests; giving `+tag` addresses their own allowance fails one. Not run this time: root tests, type checks, ESLint, a browser.
+
+### Summary for the human
+The gap that blocked the merge is closed, and I found nothing new that is worse than before. A very persistent stranger can still delay someone who ignores the sign-up email for more than a day; that is worth a small backlog item.
