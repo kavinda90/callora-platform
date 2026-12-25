@@ -37,3 +37,4 @@ Stripe client is reused while the key is unchanged, to keep its connections. No 
 - 2026-12-25 main session: findings 1 and 4 fixed (616b476); CAL-091 and CAL-092 filed for 1, 2, 5 and 6; finding 3 goes to CAL-081
 - 2026-12-25 security-reviewer: re-review, FAIL until R1 and R2 are fixed
 - 2026-12-25 main session: R1 and R2 fixed with tests (0e56e34); R3: CAL-092 extended, the CAL-081 note is in its plan
+- 2026-12-25 security-reviewer: third check, PASS WITH NOTES

@@ -3,8 +3,8 @@
 Branch `cal-073-vendor-keys` vs `origin/main` (712e2fe..7b7e3df; code and tests 5320cb7). Reviewer: security-reviewer · 2026-12-25
 Plan: `docs/plans/CAL-073-vendor-key-caching.md`. Origin: `docs/reviews/CAL-062-security.md` finding 7.
 
-**Verdict:** FAIL, until findings 1 and 4 are fixed. Both are a few lines in `billing-service`. The key handling itself works.
-**Re-review of 616b476:** still FAIL, for two missed log lines and one sentence. See the end.
+**Verdict:** PASS WITH NOTES (third check, 0e56e34). Everything that blocked the merge is fixed. The notes are in the backlog.
+Earlier checks: 7b7e3df FAIL (findings 1 and 4), 616b476 FAIL (R1 and R2). The sections below describe the code as it was at each check.
 
 ## Verified independently
 I ran the built code of billing, calling and lead, and the old code beside it, with fake keys. The secret store code and vendor libraries were real. The database was faked, and all vendor requests went to a local server.
@@ -88,3 +88,20 @@ think nothing was charged. My first review suggested this wording, and it was wr
 ### Summary for the human
 Nearly done. A failed top-up no longer simply says "try again", and most billing logs no longer hold key fragments or card holders' details. Two log lines were missed, and the new message should send customers to
 support rather than to their balance, which can look as if no payment was taken. After those small fixes this can merge.
+
+## Third check, 2026-12-25 (0e56e34 and 896d99d)
+**Verdict:** PASS WITH NOTES.
+
+- **R1 fixed.** The webhook's metered-item error, the dunning cancellation and the dunning worker's outer catch log only the kind of error.
+- **Other raw errors in `billing-service`.** I read every place that logs or returns one. None can receive an error from a Stripe request. They come from the database, Redis, the secret store or requests to our own services.
+  One comes from Stripe's library: `services/billing-service/src/routes/billing.ts:337` logs the message of a failed signature check. That check runs locally, and its messages hold neither key nor signing secret.
+- **R2 fixed.** After an unconfirmed payment, the customer is told the card may have been charged and to contact support before trying again.
+- **R3 done.** CAL-092 covers `reportUsage`. The CAL-081 plan covers pausing the campaign when the Vapi key can't be read (d28af14, on that item's branch, so it must be merged with it).
+- **Tests.** billing 46 pass. On the code before this fix, both tests in `stripeErrorLogs.test.ts` and the two tests of the new wording fail.
+- **Scope.** Only billing code and tests, the backlog, the plan and this review changed.
+
+**Left for the backlog, before go-live:** CAL-091 (a repeated top-up still charges again; only the message protects the customer now), CAL-092 (Google's error text, Sentry, `reportUsage`, the wider test) and CAL-081 (finding 3).
+
+### Summary for the human
+CAL-073 is safe to merge. A new vendor key takes effect within a minute without a restart, one failed read no longer breaks billing, and our billing logs no longer hold parts of the Stripe key or card holders'
+details. A customer whose payment can't be confirmed is sent to support instead of being invited to pay again. Before go-live, do CAL-091, so that a repeated top-up can't charge twice, and CAL-092.
