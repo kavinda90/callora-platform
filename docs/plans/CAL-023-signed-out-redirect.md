@@ -34,3 +34,4 @@ settings, which reads as "onboarding not complete".
 
 ## Log
 - 2026-12-25 main session: spec and plan written
+- 2026-12-25 frontend-dev: session 401 signs out to /login; Server Actions clear the cookie themselves (a redirect to the route handler alone leaves it set), renders use /session-expired; catches re-throw; wizard needs settings (a2d0723)
