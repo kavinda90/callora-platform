@@ -65,6 +65,11 @@ describe("local-presence numbers", () => {
     expect(db.rows("localPresenceNumber")).toEqual(before);
   });
 
+  it.each([" vapi-b-main ", "VAPI-B-MAIN"])("another spelling, %j, is refused too", async (id) => {
+    expect((await call(router, "POST", "/local-presence", number(id))).status).toBe(404);
+    expect((await call(router, "PATCH", "/local-presence/local-a", { vapiPhoneNumberId: id })).status).toBe(404);
+  });
+
   it.each(["vapi-a-main", "vapi-unrecorded"])("POST still takes %s", async (id) => {
     expect((await call(router, "POST", "/local-presence", number(id))).status).toBe(201);
   });
@@ -74,5 +79,29 @@ describe("local-presence numbers", () => {
     expect(own.status).toBe(200);
     expect((await call(router, "PATCH", "/local-presence/local-a", { status: "PAUSED" })).status).toBe(200);
     expect(db.row("localPresenceNumber", "local-a")).toMatchObject({ vapiPhoneNumberId: "vapi-a-main", status: "PAUSED" });
+  });
+});
+
+describe("the daily number check", () => {
+  it("judges a number by its own organisation's calls, whoever else typed the same number", async () => {
+    const { runReputationCheck } = await import("../services/numberReputation.js");
+    db.reset();
+    // A comes first and has 60 unanswered calls; B's calls are answered.
+    for (const org of ["a", "b"]) {
+      db.seed("localPresenceNumber", { id: `n-${org}`, organizationId: `org-${org}`, e164: "+14155550100", status: "ACTIVE" });
+      db.seed("lead", { id: `lead-${org}`, organizationId: `org-${org}` });
+      for (let i = 0; i < 60; i++) {
+        db.seed("callLog", {
+          id: `call-${org}-${i}`,
+          leadId: `lead-${org}`,
+          createdAt: new Date(),
+          status: org === "a" ? "NO_ANSWER" : "COMPLETED",
+          duration: org === "a" ? 0 : 60,
+        });
+      }
+    }
+    await runReputationCheck();
+    expect(db.row("localPresenceNumber", "n-a")).toMatchObject({ status: "PAUSED" });
+    expect(db.row("localPresenceNumber", "n-b")).toMatchObject({ status: "ACTIVE" });
   });
 });

@@ -502,7 +502,8 @@ router.delete("/calendar/connections/:id", async (req: Request, res: Response) =
 // ---------------------------------------------------------------------
 
 const localPresenceSchema = z.object({
-  vapiPhoneNumberId: z.string().min(1).max(120),
+  // One spelling, or another organisation's ID in capitals passes the check below.
+  vapiPhoneNumberId: z.string().trim().toLowerCase().min(1).max(120),
   e164: z.string().regex(/^\+\d{8,15}$/),
   areaCode: z.string().regex(/^\d{3}$/),
   state: z.string().length(2).nullish(),

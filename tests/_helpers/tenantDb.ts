@@ -39,6 +39,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   },
   deal: { contact: one("contact", "contactId"), assignedTo: one("user", "assignedToId") },
   task: { assignedTo: one("user", "assignedToId") },
+  callLog: { lead: one("lead", "leadId") },
 };
 
 const SOFT_DELETE = new Set(["lead", "contact", "deal", "task", "note", "campaign", "callLog", "blacklist"]);
@@ -71,6 +72,9 @@ export function createTenantDb() {
       }
       if (isObject(condition)) {
         if (Array.isArray(condition.in)) return condition.in.includes(row[field]);
+        const value = row[field] as never;
+        if ("gte" in condition) return value >= (condition.gte as never);
+        if ("gt" in condition) return value > (condition.gt as never);
         if ("not" in condition) return (row[field] ?? null) !== condition.not;
         throw new Error(`fake prisma: unsupported filter on ${model}.${field}`);
       }
