@@ -28,6 +28,7 @@ interface FakeDb {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
   row(model: string, id: string): Row | undefined;
+  rows(model: string): Row[];
 }
 const db = prisma as unknown as FakeDb;
 
@@ -98,6 +99,7 @@ describe("outreach call step", () => {
     ["429", reply(429, { error: "quota_exceeded" })],
     ["451 consent", reply(451, { error: "consent_required" })],
     ["503", reply(503, { error: "vendor_unavailable" })],
+    ["503 unread list", reply(503, { error: "compliance_check_failed" })],
     ["500", reply(500)],
     [
       "no connection",
@@ -134,6 +136,7 @@ describe("outreach call step", () => {
     await tick();
     expect(requests).toHaveLength(1);
     expect(db.row("outreachSequence", "s1")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_TRIAL_CALL_CAP", entityId: "s1" })]);
     for (const id of ["r1", "r2"]) expect(recipient(id)).toMatchObject({ status: "ACTIVE", currentStep: 3 });
   });
 

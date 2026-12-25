@@ -91,3 +91,7 @@ The retries don't happen in production yet. The call result doesn't reach the wo
 
 ## Summary for the human
 The retry settings now work as the form describes: the first call plus at most the chosen number of retries, never before the delay, and always started by a person. The commit can be merged. Add the small test from finding 1; the other findings are rare cases or old values and can follow. Customers will only notice the change once CAL-088 and CAL-037 are done.
+
+## After the review (main session, 2026-12-25)
+- **1: test added.** **4: fixed:** the form sends only what changed. **2:** the form now says that 0 stops new retries.
+- **3:** noted on CAL-037, which makes it possible.

@@ -139,7 +139,7 @@ describe("the mark is checked first; consent and do-not-call are unchanged", () 
   const lead = () => db.row("lead", "lead-1");
   const BLOCKS: [string, () => void, string][] = [
     ["no consent", () => void (lead().consentGiven = false), "consent_required"],
-    ["doNotCall", () => void (lead().doNotCall = true), "consent_required"],
+    ["doNotCall", () => void (lead().doNotCall = true), "dnc_blocked"],
     ["the platform do-not-call list", () => db.seed("dncEntry", { id: "d1", phoneE164: LEAD_PHONE, source: "x", expiresAt: null }), "dnc_blocked"],
     [
       "the tenant do-not-call list",
@@ -153,6 +153,17 @@ describe("the mark is checked first; consent and do-not-call are unchanged", () 
       "dnc_blocked",
     ],
   ];
+
+  it.each([
+    ["/internal/call", ROUTES[0][1]],
+    ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", sequenceId: "seq-1", step: 0 } }],
+  ])("%s: a do-not-call list that can't be read blocks, but not for good", async (path, body) => {
+    lead().consentGiven = true;
+    db.failures.set("dncEntry.findUnique", new Error("down"));
+    const res = await app.post(path, body);
+    expect(res).toMatchObject({ status: 503, body: { error: "compliance_check_failed" } });
+    expect(vendor).toEqual([]);
+  });
 
   it.each(BLOCKS)("not marked: %s still blocks with 451 before any request or charge", async (_name, block, error) => {
     block();
