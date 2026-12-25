@@ -19,7 +19,7 @@ import inboundRouter from "../routes/coldEmailInbound.js";
 import complianceRouter from "../routes/emailCompliance.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
-import { emailCampaignBatch } from "../workers/emailCampaignWorker.js";
+import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
 import { coldReplyClassify } from "../workers/coldReplyWorker.js";
 import { replyAddressFor } from "../lib/replyToken.js";
@@ -296,6 +296,13 @@ describe("queued cold send", () => {
     nothingSent();
   });
 
+  it("marked: the sequence is paused, so its recipients don't fill every tick", async () => {
+    seedOrg("a", true);
+    seedColdSend();
+    await runColdSend();
+    expect(db.row("coldSequence", "seq")!.status).toBe("PAUSED");
+  });
+
   it("a refused cold send for a marked organisation stores no address", async () => {
     seedOrg("a", true);
     seedColdSend();
@@ -357,6 +364,18 @@ const runBatch = () =>
   emailCampaignBatch({ data: { campaignId: "ec", organizationId: "a", emails: [PROSPECT] } } as never);
 
 describe("queued marketing batch", () => {
+  it.each([
+    ["marked: a paused campaign isn't queued again", true, 0],
+    ["control, unmarked: a paused campaign is checked again later", false, 1],
+  ])("%s", async (_n, marked, queued) => {
+    seedOrg("a", marked);
+    seedCampaign();
+    await prisma.emailCampaign.update({ where: { id: "ec" }, data: { status: "PAUSED" } });
+    h.queueAdd.mockClear();
+    await emailCampaignDispatch({ data: { campaignId: "ec", organizationId: "a" } } as never);
+    expect(h.queueAdd).toHaveBeenCalledTimes(queued);
+  });
+
   it("marked: nothing sent", async () => {
     seedOrg("a", true);
     seedCampaign();

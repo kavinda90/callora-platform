@@ -11,6 +11,9 @@ import { getBillingStatus } from "@/app/actions/billing-status";
 import BillingStatusBanner from "@/components/billing-status-banner";
 import CreditBanners from "@/components/credit-banners";
 import TrialBanner from "@/components/TrialBanner";
+import { getDeletionState } from "@/app/actions/gdpr";
+import ClosedScreen from "./settings/data/closed-screen";
+import DataView from "./settings/data/data-view";
 
 export default async function DashboardLayout({
   children,
@@ -38,9 +41,24 @@ export default async function DashboardLayout({
     if (status.emailVerified === false) {
       redirect("/verify-email-pending");
     }
-    if (status.onboardingStep !== "complete") {
+    if (status.onboardingStep && status.onboardingStep !== "complete") {
       redirect("/onboarding");
     }
+  }
+
+  // No onboarding step means settings didn't answer, which is what happens to a
+  // closed organisation. This replaces every dashboard page, without a redirect,
+  // so an admin with an unfinished deletion can always finish it.
+  if (!status?.onboardingStep) {
+    const deletion = await getDeletionState();
+    if (deletion.kind === "unfinished") {
+      return (
+        <ClosedScreen>
+          <DataView orgName={deletion.name} unfinished />
+        </ClosedScreen>
+      );
+    }
+    if (deletion.kind === "closed") return <ClosedScreen />;
   }
 
   // Fetch billing status (permissive — works for PAST_DUE/SUSPENDED orgs).

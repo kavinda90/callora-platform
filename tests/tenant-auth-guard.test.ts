@@ -165,8 +165,15 @@ describe("tenant tokens are only accepted through the shared check (source scan)
 // 2. Behaviour of every service's real middleware
 // ---------------------------------------------------------------------------
 
-/** Middlewares with no organisation-status rule at all, so a marked organisation passes them too. */
-const ANY_ORG_STATUS = new Set(["auth-service:requireAuthAnyOrgStatus"]);
+/**
+ * Middlewares a marked organisation passes: one with no organisation-status rule
+ * at all, and the privacy routes', which admits its ADMIN to finish the deletion
+ * (crm-service `privacyDeletion.test.ts` covers who else is refused there).
+ */
+const ANY_ORG_STATUS = new Set([
+  "auth-service:requireAuthAnyOrgStatus",
+  "crm-service:authenticatePrivacy",
+]);
 
 type Middleware = (req: any, res: any, next: () => void) => Promise<unknown>;
 
