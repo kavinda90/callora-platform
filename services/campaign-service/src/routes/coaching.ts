@@ -63,6 +63,13 @@ router.post("/generate", async (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { userId, weekStartUtc } = parsed.data;
   const targetUserId = role === "ADMIN" ? userId ?? null : callerUserId;
+  if (targetUserId && targetUserId !== callerUserId) {
+    const member = await prisma.user.findFirst({
+      where: { id: targetUserId, organizationId },
+      select: { id: true },
+    });
+    if (!member) return res.status(404).json({ error: "not_found" });
+  }
   const weekStart = weekStartUtc
     ? new Date(weekStartUtc)
     : (() => {

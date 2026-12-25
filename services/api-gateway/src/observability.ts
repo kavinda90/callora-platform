@@ -52,6 +52,7 @@ export function startOtel(serviceName = "api-gateway"): void {
 
 import type { RequestHandler, ErrorRequestHandler, Request } from "express";
 import crypto from "crypto";
+import { sampleAt, scrubEvent } from "./sentryScrub.js";
 
 export const requestIdMiddleware: RequestHandler = (req, res, next) => {
   const incoming = req.headers["x-request-id"];
@@ -77,7 +78,12 @@ export async function initSentry(serviceName: string): Promise<void> {
       release: process.env.SENTRY_RELEASE,
       environment: process.env.NODE_ENV ?? "development",
       serverName: serviceName,
-      tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05),
+      tracesSampler: sampleAt(Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05)),
+      // No trace headers to anyone we call: they carry the path and Sentry's key.
+      tracePropagationTargets: [],
+      // Only a short list of fields leaves this process (CAL-114).
+      beforeSend: scrubEvent,
+      beforeSendTransaction: scrubEvent,
       // CAL-067: the default rejection listener prints the whole error,
       // message included. "none" still reports it and prints nothing.
       integrations: (defaults: { name: string }[]) =>

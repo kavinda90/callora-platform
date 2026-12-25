@@ -119,10 +119,18 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
       },
     });
   } else if (classification === "INTERESTED") {
+    // A stored link to another organisation's record is ignored (CAL-103).
+    const own = (id: string | null) => ({ id: id ?? "", organizationId: reply.organizationId });
+    const linkedContact =
+      recipient.contactId &&
+      (await prisma.contact.findFirst({ where: own(recipient.contactId), select: { id: true } }));
+    const linkedLead =
+      recipient.leadId &&
+      (await prisma.lead.findFirst({ where: own(recipient.leadId), select: { id: true } }));
     const contactId = await ensureContactForReply(
       reply.organizationId,
       reply.fromEmail,
-      { contactId: recipient.contactId, email: recipient.email },
+      { contactId: linkedContact ? recipient.contactId : null, email: recipient.email },
     );
 
     try {
@@ -132,7 +140,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
           title: `Reply from ${reply.fromEmail}`,
           description: summary || reply.bodyText.slice(0, 1000),
           contactId: contactId ?? null,
-          leadId: recipient.leadId ?? null,
+          leadId: linkedLead ? recipient.leadId : null,
         },
       });
       taskId = task.id;

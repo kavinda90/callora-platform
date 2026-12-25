@@ -34,6 +34,7 @@ import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { verifyAndCache, isSendable } from "../lib/emailVerifier.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
+import { ownsRecipientLinks } from "../lib/ownership.js";
 
 const upload = multer({ limits: { fileSize: 10 * 1024 * 1024 } });
 const MAX_CSV_ROWS = 10_000;
@@ -236,15 +237,15 @@ router.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const guard = await assertSequenceOwnedAndEditable(req.params.id, organizationId);
     if (guard.error) return res.status(guard.error === "not_found" ? 404 : 409).json({ error: guard.error });
-    try {
-      const updated = await prisma.coldSequenceStep.update({
-        where: { id: req.params.stepId },
-        data: req.body,
-      });
-      res.json(updated);
-    } catch {
-      res.status(404).json({ error: "step_not_found" });
-    }
+    // The step must belong to the sequence in the URL (CAL-103).
+    const where = {
+      id: req.params.stepId,
+      sequenceId: req.params.id,
+      sequence: { organizationId },
+    };
+    const { count } = await prisma.coldSequenceStep.updateMany({ where, data: req.body });
+    if (!count) return res.status(404).json({ error: "step_not_found" });
+    res.json(await prisma.coldSequenceStep.findFirst({ where }));
   },
 );
 
@@ -252,12 +253,15 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const guard = await assertSequenceOwnedAndEditable(req.params.id, organizationId);
   if (guard.error) return res.status(guard.error === "not_found" ? 404 : 409).json({ error: guard.error });
-  try {
-    await prisma.coldSequenceStep.delete({ where: { id: req.params.stepId } });
-    res.status(204).end();
-  } catch {
-    res.status(404).json({ error: "step_not_found" });
-  }
+  const { count } = await prisma.coldSequenceStep.deleteMany({
+    where: {
+      id: req.params.stepId,
+      sequenceId: req.params.id,
+      sequence: { organizationId },
+    },
+  });
+  if (!count) return res.status(404).json({ error: "step_not_found" });
+  res.status(204).end();
 });
 
 // ---------------------------------------------------------------------
@@ -322,6 +326,11 @@ router.post(
           leadId: r.leadId ?? null,
         });
       }
+    }
+
+    // IDs sent with the addresses must be the caller's own records (CAL-103).
+    if (!(await ownsRecipientLinks(organizationId, incoming))) {
+      return res.status(404).json({ error: "not_found" });
     }
 
     let inserted = 0;
