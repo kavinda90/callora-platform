@@ -119,3 +119,4 @@ qa covers criteria 1, 2, 5 and 7. Merge order with CAL-067: either; whichever is
 ## Log
 - 2026-12-25 product-owner: spec written
 - 2026-12-25 main session: technical plan and removal (d5c2760); full build and existing tests pass
+- 2026-12-25 qa: 20 tests for criteria 1, 2, 5, 7 and the proxy guard; 12 fail on the old code; criterion 6 checked; 1323 tests pass (a71f9cc)
