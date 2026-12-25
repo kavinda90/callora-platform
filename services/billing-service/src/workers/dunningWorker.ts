@@ -1,5 +1,5 @@
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { ensureStripe } from "../services/stripe.js";
 import {
   decideTransition,
@@ -74,6 +74,10 @@ export async function processOneDunningRow(
     currency?: string | null;
   }
 ): Promise<void> {
+  // The row may have been loaded before the organisation was marked for deletion:
+  // no card retry, email or status change (CAL-070).
+  if (await isOrgClosed(row.organizationId)) return;
+
   let retry: RetryOutcome = "SKIPPED";
   if (shouldRetryCharge(row)) {
     retry = await tryStripeInvoicePay(row.invoiceId);

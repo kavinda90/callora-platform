@@ -1,11 +1,17 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
+import { prisma } from "@callora/shared";
 import {
   assertSpendCap,
   peekSpendCap,
   SpendCapExceededError,
 } from "../spendCap.js";
-import { reportUsage, type MeterName } from "../services/stripe.js";
+import {
+  reportUsage,
+  cancelSubscription,
+  safeStripeError,
+  type MeterName,
+} from "../services/stripe.js";
 
 const router = express.Router();
 
@@ -83,6 +89,47 @@ router.post("/usage/report", async (req: Request, res: Response) => {
     return res.status(409).json({ error: "report_failed", reason: result.reason });
   }
   return res.json(result);
+});
+
+const cancelSchema = z.object({ orgId: z.string().min(1) });
+
+/**
+ * POST /internal/deletion/cancel-subscription  (CAL-070)
+ *
+ * Called by crm-service while deleting an organisation. There is no login on this
+ * route, so it does nothing unless the organisation is already marked for
+ * deletion (`gdprDeletedAt`). Deliberately not `isOrgClosed`, which is also true
+ * for an organisation that doesn't exist. Safe to repeat.
+ */
+router.post("/deletion/cancel-subscription", async (req: Request, res: Response) => {
+  const parsed = cancelSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "invalid_body" });
+  }
+  const { orgId } = parsed.data;
+  try {
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { gdprDeletedAt: true },
+    });
+    if (!org?.gdprDeletedAt) {
+      return res.status(409).json({ error: "organization_not_marked_for_deletion" });
+    }
+    const sub = await prisma.subscription.findUnique({
+      where: { organizationId: orgId },
+      select: { stripeSubscriptionId: true },
+    });
+    if (sub?.stripeSubscriptionId) {
+      await cancelSubscription(sub.stripeSubscriptionId);
+    }
+    return res.json({ cancelled: true });
+  } catch (err) {
+    console.error("[/internal/deletion/cancel-subscription] failed:", {
+      orgId,
+      ...safeStripeError(err),
+    });
+    return res.status(502).json({ error: "cancel_failed" });
+  }
 });
 
 export default router;
