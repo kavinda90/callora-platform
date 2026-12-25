@@ -1,7 +1,9 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -42,9 +44,11 @@ export async function getCredits(): Promise<CreditsSummary | null> {
       headers: { Authorization: `Bearer ${t}` },
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     if (!res.ok) return null;
     return (await res.json()) as CreditsSummary;
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return null;
   }
 }
@@ -66,9 +70,11 @@ export async function getTransactions(
         cache: "no-store",
       }
     );
+    await endSessionIfDead(res);
     if (!res.ok) return null;
     return (await res.json()) as TransactionsPage;
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return null;
   }
 }
@@ -93,6 +99,7 @@ export async function addCredits(
       cache: "no-store",
       body: JSON.stringify({ amountCents }),
     });
+    await endSessionIfDead(res);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
@@ -103,6 +110,7 @@ export async function addCredits(
       status: data?.status,
     };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { ok: false, error: err?.message ?? "Top-up failed" };
   }
 }
@@ -124,12 +132,14 @@ export async function updateAutoRecharge(args: {
       cache: "no-store",
       body: JSON.stringify(args),
     });
+    await endSessionIfDead(res);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
     }
     return { ok: true };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { ok: false, error: err?.message ?? "Update failed" };
   }
 }
@@ -151,12 +161,14 @@ export async function createSetupIntentForUpdate(): Promise<{
       cache: "no-store",
       body: "{}",
     });
+    await endSessionIfDead(res);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { clientSecret: null, error: data?.error ?? `HTTP ${res.status}` };
     }
     return { clientSecret: data?.clientSecret ?? null };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { clientSecret: null, error: err?.message ?? "Setup-intent failed" };
   }
 }
@@ -176,12 +188,14 @@ export async function attachPaymentMethod(
       cache: "no-store",
       body: JSON.stringify({ paymentMethodId }),
     });
+    await endSessionIfDead(res);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
     }
     return { ok: true };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { ok: false, error: err?.message ?? "Attach failed" };
   }
 }

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { listPublicApiKeys } from "@/app/actions/api-keys";
 import ApiKeysClient from "./api-keys-client";
 
@@ -9,6 +10,7 @@ export default async function ApiKeysPage() {
   try {
     keys = await listPublicApiKeys();
   } catch (err: any) {
+    unstable_rethrow(err);
     error = err.message ?? "Failed to load API keys";
   }
   return <ApiKeysClient initial={keys} error={error} />;

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import { useState } from "react";
 import { signOut } from "next-auth/react";
 import PaymentStep from "./_steps/PaymentStep";
@@ -106,6 +106,7 @@ export default function OnboardingWizard({
                 try {
                   await markOnboardingComplete();
                 } catch (err) {
+                  unstable_rethrow(err);
                   alert(
                     "Couldn't open the sandbox dashboard — please try again. " +
                       (err instanceof Error ? err.message : "")

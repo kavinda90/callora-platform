@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { BlacklistManager } from "@/components/blacklist-manager";
 
@@ -5,7 +6,8 @@ export default async function BlacklistPage() {
  let entries: any[] = [];
  try {
  entries = await fetchWithAuth("/blacklist");
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  entries = [];
  }
 

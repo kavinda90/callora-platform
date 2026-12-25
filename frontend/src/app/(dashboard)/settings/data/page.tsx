@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import DataPageClient from "./data-page-client";
 
@@ -13,7 +14,8 @@ export default async function DataPage() {
  // /api/settings returns org-scoped settings including the org row.
  const settings = await fetchWithAuth("/settings");
  orgName = settings?.organization?.name ?? settings?.name ?? "";
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  // If /settings fails, the page still renders — user just won't see the
  // pre-filled org name. The typed-confirmation modal will rely on the
  // user knowing the name, which is a reasonable fallback.

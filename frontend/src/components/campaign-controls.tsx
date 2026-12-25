@@ -2,7 +2,7 @@
 
 import { findLeads, startCalls, runFollowUps, cancelCampaign } from "@/app/actions/campaign";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
 import { ConfirmationModal } from "./confirmation-modal";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ export function CampaignControls({
  toast.success(`Found ${res.count || 0} leads.`);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed to find leads: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);
@@ -48,6 +49,7 @@ export function CampaignControls({
  setIsConfirmOpen(false);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed to start calls: " + (error instanceof Error ? error.message : "Unknown error"));
  setIsConfirmOpen(false);
  } finally {
@@ -62,6 +64,7 @@ export function CampaignControls({
  toast.success("Campaign cancelled.");
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Cancel failed: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);
@@ -75,6 +78,7 @@ export function CampaignControls({
  toast.success(`Processed ${res.processed ?? 0} follow-up${res.processed !== 1 ? "s" : ""}.`);
  router.refresh();
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Follow-ups failed: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);

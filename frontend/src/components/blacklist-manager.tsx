@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import { addToBlacklist, removeFromBlacklist } from "@/app/actions/blacklist";
 import { format } from "date-fns";
 import toast from "react-hot-toast";
@@ -35,6 +35,7 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  setReason("");
  router.refresh();
  } catch (err: unknown) {
+ unstable_rethrow(err);
  toast.error(err instanceof Error ? err.message : "Failed to add number");
  } finally {
  setAdding(false);
@@ -46,7 +47,8 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  await removeFromBlacklist(id);
  setEntries((prev) => prev.filter((e) => e.id !== id));
  toast.success(`${number} removed from blacklist.`);
- } catch {
+ } catch (err) {
+ unstable_rethrow(err);
  toast.error("Failed to remove entry.");
  }
  }

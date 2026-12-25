@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { getColdDomain } from "@/app/actions/cold-email";
 import DomainActions from "./DomainActions";
 
@@ -11,6 +12,7 @@ export default async function DomainDetail({ params }: { params: { id: string } 
  domain = r.domain;
  dnsRecords = Array.isArray(r.dnsRecords) ? r.dnsRecords : [];
  } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">
  {(err as Error).message}

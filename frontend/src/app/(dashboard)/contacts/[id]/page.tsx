@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getContact, getContactTimeline } from "@/app/actions/contacts";
 import { Card } from "@/components/ui/card";
@@ -18,10 +19,12 @@ export default async function ContactDetailPage({
  contact = await getContact(id);
  try {
  timeline = await getContactTimeline(id);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  timeline = { events: [] };
  }
  } catch (err: any) {
+  unstable_rethrow(err);
  error = err.message || "Failed to load contact.";
  }
 
