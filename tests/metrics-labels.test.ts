@@ -266,10 +266,8 @@ describe("metrics: edge route labels", () => {
     expect(await labelFor(path)).toEqual([expected]);
   });
 
-  // BUG (CAL-086, criterion 1): an error that leaves a mounted router is counted
-  // after Express has dropped the mount path again, so the label is only the
-  // pattern ("/billing-mode"). The crash guard already keeps the full one.
-  it.fails("keeps the mount path when a route in a mounted router fails", async () => {
+  // By the time the request is counted, Express has dropped the mount path again.
+  it("keeps the mount path when a route in a mounted router fails", async () => {
     answers["organization.findUnique"] = () => {
       throw new Error("db down");
     };

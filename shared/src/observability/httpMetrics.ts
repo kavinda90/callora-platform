@@ -15,11 +15,16 @@ import {
 // A bundle and each app mounted in it install this middleware; the first one counts.
 const COUNTED = Symbol.for("callora.httpMetrics.counted");
 
+// Set by the crash guard where an error happened. By `finish`, Express has already
+// dropped the mount path of the router the error left.
+const FAILED_ROUTE = Symbol.for("callora.crashGuard.route");
+
 interface ReqLike {
   method: string;
   route?: { path?: unknown };
   baseUrl?: string;
   [COUNTED]?: boolean;
+  [FAILED_ROUTE]?: string;
 }
 interface ResLike {
   statusCode: number;
@@ -30,6 +35,7 @@ type Next = () => void;
 const SERVICE = process.env.SERVICE_NAME || "callora";
 
 function routeLabel(req: ReqLike): string {
+  if (req[FAILED_ROUTE] !== undefined) return req[FAILED_ROUTE];
   const mount = (req.baseUrl ?? "").toLowerCase();
   const pattern = req.route?.path;
   if (pattern !== undefined) return mount + String(pattern);
