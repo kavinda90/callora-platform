@@ -24,7 +24,14 @@ export default function StatusControls({
 
   async function save(path: string, body: any) {
     setBusy(true);
-    const r = await platformPatch(path, body);
+    let r = await platformPatch(path, body);
+    if (
+      !r.ok &&
+      r.error.includes("subscription_mismatch") &&
+      window.confirm("This customer's subscription is overdue or cancelled. Give them access anyway?")
+    ) {
+      r = await platformPatch(path, { ...body, confirm: true });
+    }
     setBusy(false);
     if (!r.ok) alert(r.error);
     else router.refresh();
