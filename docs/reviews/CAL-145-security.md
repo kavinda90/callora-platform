@@ -114,3 +114,63 @@ All findings are fixed, each with a test unless noted.
 7. Real sign-ups go through `edge` in `tests/rate-limits.test.ts`. They fail with the old limiter and without the router. The recording database there lost its records when an app was loaded again, so older checks for "no database read" could not fail; they can now, and pass.
 
 Older problems: CAL-160 to CAL-162. The IPv6 check is on CAL-030.
+
+## Re-review
+Commits 8f04a9e, 6ff1a54 and e70f694, on 3babf87 (`main` merged in). Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** FAIL, for one new problem with a small fix.
+
+Findings 1 to 7 are fixed, and I could no longer get past the sign-up limit. But the new limit per mailbox lets a stranger stop a customer's password reset for as long as they like (finding A). `main` doesn't have that problem. My earlier advice to count by mailbox led to it.
+
+### New findings
+**A. Medium, blocks the merge: a stranger can stop a customer's password resets.** `services/auth-service/src/routes/auth.ts:338`, `lib/emailBudget.ts:21`.
+Verification emails for `owner+z@customer.test` now use up the allowance of `owner@customer.test`. *Run*, from one address: one sign-up as `owner+z@`, then five resend requests an hour. The verified owner asked for a reset in three hours in a row, was told it had worked, and got no email. The stranger needs only the address, stays below the limit of 10 an hour, and the owner sees no error.
+Before this change nothing stopped a reset. In the version I reviewed first, the five emails were at least the owner's own reset links.
+Fix, *tried*: count resets for a verified user per account, for example `takeEmailBudget(user.email, user.emailVerified ? user.id : undefined)` with the second value as the key. A stranger who uses that up has sent the owner five working links. The owner then got the reset email in all three hours, and the existing tests of auth-service and `rate-limits.test.ts` pass. Add a test for it.
+
+**B. Low: refusals over the limit never give their place back.** `bundles/edge/src/index.ts:251`.
+`giveBackRefusedSignup` runs after the limiter, so it doesn't see the limiter's own 429s. *Run:* ten sign-ups in progress, 12 more refused meanwhile, then all ten answered 400. Nobody had signed up, but the address stayed blocked for the rest of the hour.
+Fix, *tried*: put `giveBackRefusedSignup` before `signupLimiter`. No attack below got more sign-ups that way, apart from one more in the window case (20 instead of 19).
+
+**C. Low: small gaps.**
+- An email service that answers 500 isn't logged (`routes/auth.ts`, `sendNotificationEmail`). This is older, but worth fixing here: log it when `!res.ok`.
+- Gmail ignores dots, so `vic.tim@gmail.com` and `victim@gmail.com` still count as two mailboxes (*read*).
+- Ten uploads broken off halfway block an address for an hour (*run*). Ten real sign-ups do the same.
+
+### Trying to avoid the limits (*run*)
+Real `edge` and auth routes, an in-memory database with 12 ms delay in the hang-up and pipelining runs.
+
+| Attempt | Result |
+|---|---|
+| 25 spellings of the path, after ten sign-ups | 429, 404 or 401; no account |
+| 40 at once, half on `//register` | 10 accounts |
+| 30 pipelined on one connection, cut after 0 to 2,000 ms | never more than 10 |
+| 120 requests for each of 12 addresses: valid, invalid and mixed, cut at random moments or at the first byte of the answer | never more than 10; after only invalid ones, all 10 places were free again |
+| Refund without a count | not found; the count doesn't go below 0 |
+| Ten refusals held open until the next window | 19 sign-ups in that window, but none in the one before, so the average stays at 10 an hour |
+| Refund after the entry has expired | the next window allows 10 |
+
+`//forgot-password` and `//resend-verification` go through the same router; the branch's own test covers the second. The gateway I only read.
+
+### Your questions
+**Can the mailbox limit stop someone?**
+- **Password reset:** yes, and that is worse than before: finding A.
+- **Sign-up:** yes, for as long as a stranger sends five sign-ups an hour with `+tag` spellings (*run*). The person sees a clear message. Not really worse than before: a stranger could already register the address itself, and then it says "User exists".
+
+**What the sign-up 429 shows.** A little more than "User exists": that some spelling of this mailbox got emails in the last hour, so for example that `victim+work@` may have an account. Finding out costs the stranger sign-ups and sends the victim emails. Acceptable. An existing address still gets "User exists" first, and a test guards that order.
+
+**Unawaited emails.** They can't crash the process: with a failed connection and with `fetch` throwing at once, all three routes answered normally, with no unhandled rejection and one log line each (*run*). A 500 isn't logged: finding C. Emails being sent while the process stops can be lost; the customer can ask again.
+
+**The shared test records.** They don't weaken the tests. A database read added before the limiters fails 4 tests, and one added for a refused origin fails 1. One slip in `tests/rate-limits.test.ts:377`: `before` is copied while the tests are being collected, before `beforeAll` sets the answers, so it is empty and `afterAll` removes the `user.findUnique` answer. No later test needs it (*read*).
+
+### Tests
+All pass: root (1,162), auth-service (228), campaign-service (116), api-gateway (5), notification-service (1,238). Type checks of these services and the frontend are clean.
+I broke 17 conditions one at a time, and ran `rate-limits`, `refused-origin`, `metrics-labels` and the auth-service tests against each. 10 were noticed. The other 7:
+- **Harmless:** refund on `close` instead of `finish`, and the refund placed before the limiter (finding B's fix).
+- **Worth a test:** no refund for a 429 or 500 from the auth app; a budget window of 30 minutes; the 254-character limit.
+- **Minor:** old budget entries never removed; the verification template showing a name again (the notification tests weren't part of this run).
+
+Not run: the new 429 messages in a browser, Caddy, Docker, Postgres.
+
+### Summary for the human
+The ways around the sign-up limit are closed, and the trial reminders no longer go to unconfirmed addresses. One of the fixes opened a new hole: anyone who knows a customer's address can keep them from resetting their password, without the customer seeing why. The fix is about two lines plus a test, and I tried it. With finding A fixed and tested, I would pass this. Finding B is swapping two words and fits in the same commit.
