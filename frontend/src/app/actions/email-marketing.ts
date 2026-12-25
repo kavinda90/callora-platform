@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { endSessionIfDead } from "@/lib/deadSession";
-import { fetchWithAuth } from "@/lib/api";
+import { ApiError, fetchWithAuth } from "@/lib/api";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -13,6 +13,19 @@ const BASE = "/email-marketing";
 // =====================================================================
 // Campaigns
 // =====================================================================
+
+/**
+ * Next.js hides the message of a thrown error from the browser in production,
+ * so a refusal that the API explains is returned as `{ explanation }`.
+ */
+async function explained(request: ReturnType<typeof fetchWithAuth>) {
+  try {
+    return await request;
+  } catch (err) {
+    if (err instanceof ApiError && err.explanation) return { explanation: err.explanation };
+    throw err;
+  }
+}
 
 export async function listCampaigns(params: { status?: string; cursor?: string; limit?: number } = {}) {
   const qs = new URLSearchParams();
@@ -38,10 +51,11 @@ export async function createCampaign(input: {
   replyTo?: string | null;
   listIds?: string[];
 }) {
-  const result = await fetchWithAuth(`${BASE}/campaigns`, {
+  const result = await explained(fetchWithAuth(`${BASE}/campaigns`, {
     method: "POST",
     body: JSON.stringify({ ...input, listIds: input.listIds ?? [] }),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath("/email-marketing/campaigns");
   return result;
 }
@@ -60,10 +74,11 @@ export async function updateCampaign(
     listIds: string[];
   }>
 ) {
-  const result = await fetchWithAuth(`${BASE}/campaigns/${id}`, {
+  const result = await explained(fetchWithAuth(`${BASE}/campaigns/${id}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath(`/email-marketing/campaigns/${id}`);
   revalidatePath("/email-marketing/campaigns");
   return result;
@@ -76,17 +91,19 @@ export async function deleteCampaign(id: string) {
 }
 
 export async function sendCampaign(id: string) {
-  const result = await fetchWithAuth(`${BASE}/campaigns/${id}/send`, { method: "POST" });
+  const result = await explained(fetchWithAuth(`${BASE}/campaigns/${id}/send`, { method: "POST" }));
+  if (result.explanation) return result;
   revalidatePath(`/email-marketing/campaigns/${id}`);
   revalidatePath("/email-marketing/campaigns");
   return result;
 }
 
 export async function scheduleCampaign(id: string, scheduledAt: string) {
-  const result = await fetchWithAuth(`${BASE}/campaigns/${id}/schedule`, {
+  const result = await explained(fetchWithAuth(`${BASE}/campaigns/${id}/schedule`, {
     method: "POST",
     body: JSON.stringify({ scheduledAt }),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath(`/email-marketing/campaigns/${id}`);
   revalidatePath("/email-marketing/campaigns");
   return result;
