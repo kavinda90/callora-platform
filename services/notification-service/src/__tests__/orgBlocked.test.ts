@@ -592,6 +592,18 @@ describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) =
   });
 });
 
+describe("POST /internal/send-email, template names", () => {
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "qualified_lead", ["passwordReset"], { a: 1 }])(
+    "%j is refused and sends nothing (CAL-131)",
+    async (template) => {
+      const data = { subject: "Your account", html: "<p>Any text</p>" };
+      const res = await request("POST", "/internal/send-email", { template, to: "x@victim.test", data });
+      expect(res.status).toBe(400);
+      expect(mailedTo()).toEqual([]);
+    },
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Opt-outs, bounces, complaints and replies
 // ---------------------------------------------------------------------------
