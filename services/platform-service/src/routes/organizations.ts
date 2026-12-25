@@ -6,6 +6,7 @@ import {
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
 import { writeAudit } from "../lib/audit.js";
+import { changeOrgStatus, refusal } from "../lib/orgStatus.js";
 
 const router = express.Router();
 
@@ -41,6 +42,8 @@ router.get("/:id", async (req: Request, res: Response) => {
 const statusSchema = z.object({
   status: z.enum(["TRIAL", "ACTIVE", "PAST_DUE", "SUSPENDED", "CANCELED"]),
   reason: z.string().optional(),
+  // Open the app although the subscription is overdue or cancelled (CAL-142).
+  confirm: z.boolean().optional(),
 });
 
 router.patch("/:id/status", async (req: Request, res: Response) => {
@@ -48,22 +51,30 @@ router.patch("/:id/status", async (req: Request, res: Response) => {
   if (!parsed.success)
     return res.status(400).json({ error: "Invalid status" });
 
-  const org = await prisma.organization.update({
-    where: { id: req.params.id },
-    data: { status: parsed.data.status },
-  });
+  const { status, reason, confirm } = parsed.data;
+  const change = await changeOrgStatus(req.params.id, { to: status, confirm });
+  if (change.ok !== true) {
+    const { status: code, body } = refusal(change);
+    return res.status(code).json(body);
+  }
 
   const actor = (req as PlatformAuthRequest).platformUser!;
   await writeAudit({
     actorType: "PLATFORM",
     actorId: actor.id,
-    organizationId: org.id,
+    organizationId: req.params.id,
     action: "org.status.change",
-    target: org.id,
-    metadata: { to: parsed.data.status, reason: parsed.data.reason },
+    target: req.params.id,
+    metadata: {
+      from: change.from,
+      to: change.to,
+      reason,
+      subscriptionStatus: change.subscriptionStatus,
+      confirmed: confirm === true,
+    },
   });
 
-  res.json(org);
+  res.json(await prisma.organization.findUnique({ where: { id: req.params.id } }));
 });
 
 const planChangeSchema = z.object({

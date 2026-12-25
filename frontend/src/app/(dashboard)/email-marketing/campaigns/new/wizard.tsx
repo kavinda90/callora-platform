@@ -387,7 +387,7 @@ function Step2Content({
  try {
  // Persist current draft so the backend renders the latest body.
  accepted(await updateCampaign(campaignId, { htmlBody: html, textBody: text || null }));
- await sendTestEmail(campaignId, testRecipient);
+ accepted(await sendTestEmail(campaignId, testRecipient));
  showToast("success", `Test email sent to ${testRecipient}`);
  } catch (err: any) {
  showToast("error", err?.message || "Test send failed");
@@ -441,7 +441,7 @@ function Step2Content({
  type="email"
  value={testRecipient}
  onChange={(e) => setTestRecipient(e.target.value)}
- placeholder="test@example.com"
+ placeholder="Email of a team member"
  className={`${inputClass} max-w-xs`}
  />
  <Button
