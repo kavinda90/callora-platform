@@ -18,6 +18,7 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const EMBED_MODEL = "text-embedding-004";
 const CHUNK_SIZE = 1200;
@@ -36,7 +37,7 @@ async function embedOne(text: string): Promise<number[] | null> {
     const r = await model.embedContent(text);
     return r.embedding?.values ?? null;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[transcriptRag] embed failed");
+    logger.warn({ err: describeVendorError(err) }, "[transcriptRag] embed failed");
     return null;
   }
 }

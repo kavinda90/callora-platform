@@ -3,10 +3,11 @@ import DeliveriesClient from "./deliveries-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function WebhookDetailPage({ params }: { params: { id: string } }) {
+export default async function WebhookDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const [webhook, deliveries] = await Promise.all([
-    getWebhook(params.id),
-    listDeliveries(params.id),
+    getWebhook(id),
+    listDeliveries(id),
   ]);
   return <DeliveriesClient webhook={webhook} initialDeliveries={deliveries} />;
 }

@@ -17,7 +17,9 @@ export async function validateGoogleMapsKey(key: string): Promise<ValidationResu
     if (data.status === "OK" || data.status === "ZERO_RESULTS") {
       return { valid: true };
     }
-    return { valid: false, error: `Google API returned status: ${data.status ?? "unknown"}` };
+    // A status word only, never other text from Google (CAL-092).
+    const status = /^[A-Z_]{1,40}$/.test(data.status ?? "") ? data.status : "unknown";
+    return { valid: false, error: `Google API returned status: ${status}` };
   } catch (err) {
     return { valid: false, error: "Could not reach Google — check your network" };
   }
@@ -25,10 +27,11 @@ export async function validateGoogleMapsKey(key: string): Promise<ValidationResu
 
 export async function validateGeminiKey(key: string): Promise<ValidationResult> {
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${encodeURIComponent(key)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      // In a header: URLs end up in traces and error reports (CAL-092).
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         contents: [{ parts: [{ text: "Hello" }] }],
       }),

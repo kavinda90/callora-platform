@@ -4,12 +4,13 @@ import { ListDetailClient } from "./client";
 
 export const dynamic = "force-dynamic";
 
-export default async function ListDetailPage({ params }: { params: { id: string } }) {
+export default async function ListDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   let list: any = null;
   let members: any[] = [];
   try {
-    list = await getList(params.id);
-    const m = await listMembers(params.id, { limit: 100 });
+    list = await getList(id);
+    const m = await listMembers(id, { limit: 100 });
     members = m.items ?? [];
   } catch (err) {
     unstable_rethrow(err);
