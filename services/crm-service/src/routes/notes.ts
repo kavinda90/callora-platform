@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
 
@@ -29,6 +30,9 @@ router.post("/", async (req: Request, res: Response) => {
   const { organizationId, userId } = (req as AuthRequest).user!;
   const { content, type, leadId, contactId } = req.body;
   try {
+    if (!(await ownsReferences(organizationId, { leadId, contactId }))) {
+      return res.status(404).json({ error: "Not found" });
+    }
     const note = await prisma.note.create({
       data: {
         content,

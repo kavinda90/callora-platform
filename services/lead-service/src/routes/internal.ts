@@ -137,6 +137,14 @@ router.post("/scrape", async (req: Request, res: Response) => {
   }
 
   try {
+    // Leads may only be added to the organisation's own campaign (CAL-103).
+    if (campaignId) {
+      const campaign = await prisma.campaign.findFirst({
+        where: { id: campaignId, organizationId },
+        select: { id: true },
+      });
+      if (!campaign) return res.status(404).json({ error: "Campaign not found" });
+    }
     await assertWithinQuota(organizationId, "lead");
 
     const places = new PlacesService();
