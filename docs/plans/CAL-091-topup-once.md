@@ -293,3 +293,7 @@ In a scratch copy with Postgres 17, the real Prisma client and Stripe library, a
   and PAST_DUE only over ACTIVE or TRIAL; a checkout or event whose subscription isn't active in Stripe activates and provisions nothing; `payment_failed` doesn't bring back a cancelled
   subscription or change status for another subscription's invoice (it still emails), and repairs a PAST_DUE left by a failed delivery when the invoice is paid.
   Claim and ordering cases run on Postgres 17 with a fake Stripe: all passed; without the second read the stalled-handler cases fail.
+- 2026-12-25 qa: a guard now stops every test from reaching outside this machine (`tests/_setup`, own commit). CAL-026 tested: plan tests 15 to 19, every organisation status against every event,
+  and `tests/integration/stripe-events.check.mjs` on Postgres 17 (locking, takeover, a process killed at each step); it needs a CI step (task 6). No new defect that blocks PR 1.
+  Known gaps pinned with `it.fails` in `stripeEvents.test.ts`: the two-live audit row can be written twice; cancelling the kept one of two live subscriptions cuts off a customer who
+  still pays for the other; a failed invoice moves a suspended or cancelled organisation to PAST_DUE (the last two as before CAL-026).

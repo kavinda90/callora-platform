@@ -76,19 +76,6 @@ interface FakeDb {
 }
 const db = prisma as unknown as FakeDb;
 
-// The shared fake ignores `skipDuplicates`, which the claim on an event relies on (CAL-026).
-const claims = prisma as unknown as { stripeWebhookEvent: Record<string, (args: Row) => Promise<unknown>> };
-const events = claims.stripeWebhookEvent;
-claims.stripeWebhookEvent = {
-  createMany: async ({ data: [row] }) => {
-    if (db.row("stripeWebhookEvent", row.id)) return { count: 0 };
-    db.seed("stripeWebhookEvent", { processedAt: null, ...row });
-    return { count: 1 };
-  },
-  updateMany: (args: Row) => events.updateMany(args),
-  findUnique: (args: Row) => events.findUnique(args),
-  deleteMany: (args: Row) => events.deleteMany(args),
-};
 /** Everything but the claims on events. */
 const business = () => {
   const { stripeWebhookEvent: _claims, ...tables } = db.snapshot();
@@ -171,11 +158,17 @@ const stripeCalls = () => stripeState.requests.map((r) => `${r.method} ${r.path}
 // ---------------------------------------------------------------------------
 const outbound: Array<{ url: string; headers: Record<string, string>; body: Row }> = [];
 const realFetch = globalThis.fetch;
+/** How many releases calling-service refuses before it accepts one. */
+let refusedReleases = 0;
+const releaseAnswers: number[] = [];
+const releases = () => releaseAnswers;
 vi.stubGlobal("fetch", async (input: any, init?: any) => {
   const url = String(input);
   if (!/\.test[/:]|notification-service/.test(url)) return realFetch(input, init);
   outbound.push({ url, headers: init?.headers ?? {}, body: JSON.parse(init?.body ?? "{}") });
-  return new Response(JSON.stringify({ phoneNumber: "+15550000000" }), { status: 200 });
+  const status = url.endsWith("/internal/numbers/release") && refusedReleases-- > 0 ? 500 : 200;
+  if (url.endsWith("/internal/numbers/release")) releaseAnswers.push(status);
+  return new Response(JSON.stringify({ phoneNumber: "+15550000000" }), { status });
 });
 
 let server: http.Server;
@@ -221,6 +214,8 @@ beforeEach(() => {
   stripeState.requests.length = 0;
   stripeState.fail.clear();
   outbound.length = 0;
+  refusedReleases = 0;
+  releaseAnswers.length = 0;
   h.redis.clear();
   h.stripeKey = "sk_test_dummy";
   Object.values(h.log).forEach((f) => f.mockClear());
@@ -385,7 +380,9 @@ describe.each([
     seedOrg("b", false);
     const before = business();
 
-    expect(await send("ghost")).toBe(500);
+    expect(await send("ghost", "evt_same")).toBe(500);
+    // Never remembered as done: Stripe's redelivery of it fails in the same way.
+    expect(await send("ghost", "evt_same")).toBe(500);
 
     expect(stripeState.requests).toEqual([]);
     expect(stripeState.subs.get("sub_late_ghost")!.status).toBe("active");
@@ -397,11 +394,15 @@ describe.each([
     db.failOnce("organization", "findUnique");
     const before = business();
 
-    expect(await send("a")).toBe(500);
+    expect(await send("a", "evt_same")).toBe(500);
 
     expect(business()).toEqual(before);
     expect(stripeState.requests).toEqual([]);
     expect(outbound).toEqual([]);
+
+    expect(await send("a", "evt_same")).toBe(200);
+    await settle();
+    expect(db.row("subscription", "dbsub-a")).toMatchObject({ stripeSubscriptionId: "sub_late_a" });
   });
 });
 
@@ -423,6 +424,23 @@ describe("customer.subscription.deleted", () => {
         body: { orgId: "a" },
       },
     ]);
+  });
+
+  it.each<[string, () => void, number]>([
+    ["the subscription row can't be written", () => db.failOnce("subscription", "update"), 0],
+    ["the organisation lookup fails", () => db.failOnce("organization", "findUnique"), 0],
+    ["calling-service refuses the release", () => void (refusedReleases = 1), 1],
+  ])("marked, when %s: 500, then the same event releases the number", async (_name, arrange, refusals) => {
+    seedOrg("a", true);
+    arrange();
+
+    expect(await subscriptionEvent("deleted", "a", "sub_a", "evt_same")).toBe(500);
+    expect(await subscriptionEvent("deleted", "a", "sub_a", "evt_same")).toBe(200);
+    expect(await subscriptionEvent("deleted", "a", "sub_a", "evt_same")).toBe(200);
+
+    expect(db.row("subscription", "dbsub-a")!.status).toBe("CANCELED");
+    // Released by the second delivery; the third one did nothing.
+    expect(releases()).toEqual(refusals ? [500, 200] : [200]);
   });
 
   it("control, unmarked: the organisation is cancelled and the number call is the one made before", async () => {

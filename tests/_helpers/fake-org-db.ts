@@ -157,9 +157,17 @@ export function createFakeDb() {
         return found().length;
       case "create":
         return shape(model, insert(model, args.data), args);
-      case "createMany":
-        for (const d of args.data) insert(model, d);
-        return { count: args.data.length };
+      case "createMany": {
+        // `skipDuplicates` knows the primary key only, which is what the claim on a
+        // Stripe event relies on (CAL-026).
+        let count = 0;
+        for (const d of args.data) {
+          if (args.skipDuplicates && d.id !== undefined && table(model).some((r) => r.id === d.id)) continue;
+          insert(model, d);
+          count++;
+        }
+        return { count };
+      }
       case "update": {
         const row = found()[0];
         if (!row) throw Object.assign(new Error(`fake db: ${model} to update not found`), { code: "P2025" });
