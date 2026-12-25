@@ -79,6 +79,17 @@ jobs:
       - name: prisma migrate deploy
         run: npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma
 
+      - name: Build shared with the generated client
+        run: |
+          npm run prisma:generate -w @callora/shared
+          npm run build -w @callora/shared
+          # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
+          cp -r shared/src/prisma/generated shared/dist/prisma/generated
+
+      - name: KeyAccessLog rows are written through the real client
+        timeout-minutes: 2
+        run: node tests/integration/key-access-log.check.mjs
+
       # Compares the migrated DB with schema.prisma. Non-blocking until its first run is confirmed clean
       # (pgvector / hand-written SQL in migrations can show up as diffs) — then remove continue-on-error.
       - name: Schema and migrations are in sync
