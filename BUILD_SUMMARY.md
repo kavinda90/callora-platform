@@ -84,7 +84,6 @@ POST /api/auth/2fa/setup        (auth)
 POST /api/auth/2fa/verify       (auth)
 POST /api/auth/2fa/disable      (auth)
 POST /api/auth/verify-email
-GET  /api/auth/verify-email
 POST /api/auth/resend-verification
 POST /api/auth/forgot-password
 POST /api/auth/reset-password
