@@ -2,6 +2,12 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-007 — 2026-12-24 — A bounce we can attribute suppresses only for the sending organisation
+When our own rows show which organisation sent a bounced email, only that organisation is suppressed from mailing the address (CAL-038).
+A bounce we can't attribute, and every complaint, suppresses for everyone. One tenant's bounce can't block another tenant's contacts;
+the accepted cost is that another tenant may mail a dead address, which hurts shared sending domains. A bounce is not an opt-out, so no
+consent rule depends on this. Can be widened later without a schema change. — Kavinda (accepted by merging PR #14)
+
 ## D-006 — 2026-11-28 — Attribute inbound cold-email replies by a signed reply token
 Each cold send's Reply-To carries `r-<sendId>-<hmac>@<reply domain>`, and the inbound webhook attributes a reply only through a valid
 token (CAL-032). Resend's inbound webhook has no headers or body and the From address can be forged, so the reply address is the only
