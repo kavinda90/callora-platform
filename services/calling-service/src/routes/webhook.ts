@@ -206,7 +206,7 @@ router.post(
       // nothing that was said: no transcript, push, embedding or job (CAL-070).
       const owner = await prisma.lead.findUnique({
         where: { id: existing.leadId },
-        select: { organizationId: true },
+        select: { organizationId: true, campaign: { select: { name: true } } },
       });
       if (owner && (await isOrgClosed(owner.organizationId))) {
         await prisma.callLog.update({
@@ -251,6 +251,10 @@ router.post(
           geminiTokensOut,
         },
       });
+
+      // The demo route handles its own result: no push, embedding or follow-up
+      // job, which would qualify it twice and schedule a retry (CAL-093).
+      if (owner?.campaign?.name === "__DEMO__") return res.json({ ok: true });
 
       // Wave G1 — push the call summary to GHL as a contact note +
       // status field bump if the org has an ACTIVE GhlConnection.

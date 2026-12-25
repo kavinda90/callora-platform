@@ -169,9 +169,19 @@ router.post("/call", async (req: Request, res: Response) => {
 
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, organizationId },
+      include: { campaign: { select: { name: true } } },
     });
     if (!lead) {
       return res.status(404).json({ error: "Lead not found for organization" });
+    }
+    // A demo call assumes consent for itself only (CAL-093).
+    if (lead.campaign?.name === "__DEMO__") {
+      return res.status(451).json({
+        error: "consent_required",
+        message: "Demo contacts can only be called from the demo page",
+        reason: "NO_CONSENT",
+        leadId: lead.id,
+      });
     }
     if (!lead.phone) {
       return res.status(400).json({ error: "Lead has no phone number" });
@@ -202,7 +212,8 @@ router.post("/call", async (req: Request, res: Response) => {
       lead.phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({
@@ -374,8 +385,9 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     // Find-or-create a transient Lead to anchor the CallLog FK. Reuses an
     // existing Lead if the (phone, org) tuple already has one — avoids
     // CRM clutter on repeated outreach to the same person.
+    // A demo call assumes consent for itself only, so never reuse its lead.
     let lead = await prisma.lead.findFirst({
-      where: { organizationId, phone },
+      where: { organizationId, phone, campaign: { name: { not: "__DEMO__" } } },
       select: { id: true, businessName: true },
     });
     if (!lead) {
@@ -423,7 +435,8 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
       phone,
       lead.businessName,
       orgConfig,
-      organizationId
+      organizationId,
+      lead.id
     );
 
     const callLog = await prisma.callLog.upsert({

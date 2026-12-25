@@ -332,3 +332,64 @@ describe("end-of-call report", () => {
     expect(vendor).toEqual([]);
   });
 });
+
+// CAL-093: a demo call's record exists during the call, so the webhook sees it.
+describe("a demo call", () => {
+  const asDemo = () => {
+    db.seed("campaign", { id: "camp-demo", organizationId: ORG, name: "__DEMO__" });
+    db.row("lead", "lead-1").campaignId = "camp-demo";
+  };
+  const end = () =>
+    app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, transcript: "AI: Hi", summary: "S", endedReason: "customer-did-not-answer" });
+
+  it("ends without a follow-up job, a push or an embedding", async () => {
+    asDemo();
+    expect((await end()).status).toBe(200);
+    await settle();
+    expect(db.table("callLog")[0]).toMatchObject({ status: "NO_ANSWER", transcript: "AI: Hi" });
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(vendor).toEqual([]);
+  });
+
+  it("control: another call gets its follow-up job", async () => {
+    await end();
+    await settle();
+    expect(queueAdd).toHaveBeenCalledOnce();
+  });
+
+  it.each(TOOLS)("tool %s does nothing", async (name, args) => {
+    seedToolData();
+    asDemo();
+    await tool(name, args);
+    await settle();
+    expect(db.writes).toEqual([]);
+    expect(vendor).toEqual([]);
+  });
+
+  it("still obeys a spoken opt-out", async () => {
+    asDemo();
+    await app.webhook({ type: "transcript", role: "user", transcript: "stop calling me", call: { id: "call-1" } });
+    await settle();
+    expect((await isOnDnc(LEAD_PHONE, ORG)).blocked).toBe(true);
+  });
+});
+
+describe("a spoken opt-out on a call that isn't saved yet", () => {
+  const say = (text: string) =>
+    app.webhook({ type: "transcript", role: "user", transcript: text, call: { id: "call-new", customer: { number: "+14155550188" } } });
+
+  it("reaches the list from the signed event and ends the call", async () => {
+    await say("please stop calling me");
+    await settle();
+    expect((await isOnDnc("+14155550188", ORG)).blocked).toBe(true);
+    expect(vendor).toEqual([expect.stringContaining("/call/call-new/control")]);
+    expect(logText()).not.toContain("+14155550188");
+  });
+
+  it("control: other words do nothing", async () => {
+    await say("sounds good");
+    await settle();
+    expect(db.writes).toEqual([]);
+    expect(vendor).toEqual([]);
+  });
+});
