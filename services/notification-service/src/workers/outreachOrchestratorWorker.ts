@@ -58,6 +58,8 @@ type SeqRow = {
 type CallStepResult =
   | { next: "advance"; callLogId?: string }
   | { next: "unknown" }
+  | { next: "stop"; error: string }
+  | { next: "pause" }
   | { next: "retry"; error: string };
 
 /** A write that loses to anything which changed the recipient meanwhile. */
@@ -114,6 +116,12 @@ async function dispatchCallStep(args: {
     if (res.ok) return { next: "advance", callLogId: body?.callLogId };
     if (res.status === 409 && body?.state === "ACCEPTED") return { next: "advance" };
     if ((res.status === 409 && body?.state === "UNKNOWN") || res.status === 504) return { next: "unknown" };
+    // Refused for good, or on a do-not-call list: asking again changes nothing (CAL-165).
+    if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {
+      return { next: "stop", error: `calling_${res.status}` };
+    }
+    // Left running, the calls would start by themselves after an upgrade.
+    if (res.status === 429 && body?.error === "trial_call_cap_exceeded") return { next: "pause" };
     // Status only: an error's text can quote the phone number.
     return { next: "retry", error: `calling_${res.status}` };
   } catch (err) {
@@ -167,10 +175,13 @@ export async function outreachTick(_job: Job): Promise<void> {
   let deferred = 0;
   let completed = 0;
 
+  const paused = new Set<string>(); // sequences paused during this tick
+
   for (const r of due) {
     // A shutdown starts no new step (CAL-081).
     if (stopping.aborted) break;
     const seq = r.sequence as SeqRow;
+    if (paused.has(seq.id)) continue;
     const step = await prisma.outreachStep.findUnique({
       where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
     });
@@ -310,6 +321,12 @@ export async function outreachTick(_job: Job): Promise<void> {
       } else if (result.next === "unknown") {
         logger.warn({ recipientId: r.id }, "[outreach] CALL step result unknown; recipient held");
         await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+      } else if (result.next === "stop") {
+        logger.warn({ recipientId: r.id, error: result.error }, "[outreach] CALL step refused; recipient stopped");
+        await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+      } else if (result.next === "pause") {
+        paused.add(seq.id);
+        await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_TRIAL_CALL_CAP");
       } else {
         logger.warn(
           { recipientId: r.id, error: result.error },

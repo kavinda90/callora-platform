@@ -311,6 +311,27 @@ describe("end-of-call report", () => {
     expect(db.written()).toContain("callSignal.create"); // talk-ratio alert
   });
 
+  it.each([
+    ["User: not interested", false, "NOT_INTERESTED"],
+    ["User: I'm interested", false, "INTERESTED"],
+    ["User: Tuesday at ten", true, "BOOKED"],
+    ["User: who is this?", false, "OTHER"],
+  ])("tells outreach the result: %s, booking %s: %s", async (transcript, booked, disposition) => {
+    const sent: string[] = [];
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).includes("/call-result")) sent.push(JSON.parse(String(init?.body)).disposition);
+      return real(url, init);
+    });
+    // Another call's booking, and another organisation's, are not this one's.
+    db.seed("calendarBooking", { id: "b0", organizationId: ORG, bookedByCallId: "call-0", status: "CONFIRMED" });
+    db.seed("calendarBooking", { id: "b1", organizationId: "org-other", bookedByCallId: "call-1", status: "CONFIRMED" });
+    if (booked) db.seed("calendarBooking", { id: "b2", organizationId: ORG, bookedByCallId: "call-1", status: "CONFIRMED" });
+    await app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, durationSeconds: 5, transcript: `AI: Shall we book a demo?\n${transcript}` });
+    await settle();
+    expect(sent).toEqual([disposition]);
+  });
+
   it("a failed organisation lookup answers 500 (Vapi retries) and stores nothing", async () => {
     failOrgLookup();
     const res = await endOfCall();

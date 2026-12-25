@@ -9,7 +9,7 @@
  *     body: {
  *       outreachRecipientId: string,
  *       callLogId?: string,
- *       disposition: "BOOKED" | "INTERESTED" | "NOT_INTERESTED" | "NO_ANSWER" | "FAILED",
+ *       disposition: "BOOKED" | "INTERESTED" | "NOT_INTERESTED" | "NO_ANSWER" | "FAILED" | "OTHER",
  *       summary?: string
  *     }
  */
@@ -29,6 +29,7 @@ const callResultSchema = z.object({
     "NOT_INTERESTED",
     "NO_ANSWER",
     "FAILED",
+    "OTHER",
   ]),
   summary: z.string().max(2000).optional(),
 });
@@ -55,19 +56,26 @@ router.post("/call-result", async (req: Request, res: Response) => {
   let newStatus: typeof recipient.status | null = null;
   if (disposition === "BOOKED" && seq?.stopOnCallBooked) {
     newStatus = "BOOKED";
-  } else if (disposition === "NOT_INTERESTED") {
+  } else if (disposition === "NOT_INTERESTED" || (disposition === "INTERESTED" && seq?.stopOnCallBooked)) {
+    // Interested without a booking: the customer takes over, but it is no booking.
     newStatus = "STOPPED";
   }
 
-  await prisma.outreachRecipient.update({
-    where: { id: recipient.id },
-    data: {
-      ...(newStatus ? { status: newStatus, nextActionAt: null } : {}),
-      lastCallLogId: callLogId ?? recipient.lastCallLogId ?? null,
-    },
-  });
+  if (callLogId) {
+    await prisma.outreachRecipient.update({
+      where: { id: recipient.id },
+      data: { lastCallLogId: callLogId },
+    });
+  }
+  // Counted once if the report comes twice, and an opt-out or a reply stays.
+  const changed = newStatus
+    ? await prisma.outreachRecipient.updateMany({
+        where: { id: recipient.id, status: { notIn: ["BOOKED", "REPLIED", "UNSUBSCRIBED", "BOUNCED"] } },
+        data: { status: newStatus, nextActionAt: null },
+      })
+    : { count: 0 };
 
-  if (newStatus === "BOOKED") {
+  if (newStatus === "BOOKED" && changed.count === 1) {
     await prisma.outreachSequence.update({
       where: { id: recipient.sequenceId },
       data: { totalBooked: { increment: 1 } },
@@ -78,7 +86,7 @@ router.post("/call-result", async (req: Request, res: Response) => {
     { outreachRecipientId, disposition, newStatus },
     "[outreach-internal] call result applied",
   );
-  res.json({ ok: true, status: newStatus ?? recipient.status });
+  res.json({ ok: true, status: changed.count && newStatus ? newStatus : recipient.status });
 });
 
 export default router;
