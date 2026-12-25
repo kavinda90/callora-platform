@@ -14,7 +14,8 @@ declare module "@callora/platform-service/dist/app.js" {
   export function createApp(): Express;
 }
 declare module "@callora/api-gateway/dist/middleware/tenantAuth.js" {
-  import type { RequestHandler } from "express";
+  import type { Request, RequestHandler } from "express";
   const tenantAuth: RequestHandler;
+  export function rateLimitUser(req: Request): string | null;
   export default tenantAuth;
 }

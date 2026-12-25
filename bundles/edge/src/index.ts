@@ -15,7 +15,7 @@ import "dotenv/config";
 import express, { type RequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import {
   createProxyMiddleware,
   fixRequestBody,
@@ -40,7 +40,7 @@ import {
 } from "@callora/auth-service/dist/app.js";
 import { createApp as createPlatformApp } from "@callora/platform-service/dist/app.js";
 // Tenant JWT validation middleware — reused from api-gateway.
-import tenantAuth from "@callora/api-gateway/dist/middleware/tenantAuth.js";
+import tenantAuth, { rateLimitUser } from "@callora/api-gateway/dist/middleware/tenantAuth.js";
 
 const app = express();
 const SERVICE = "callora-edge";
@@ -83,7 +83,7 @@ const isPrivateIp = (ip: string | undefined): boolean => {
   const v = ip.replace(/^::ffff:/, "");
   return (
     v.startsWith("10.") ||
-    v.startsWith("172.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(v) ||
     v.startsWith("192.168.") ||
     v === "127.0.0.1" ||
     v === "::1"
@@ -102,6 +102,8 @@ const apiLimiter = rateLimit({
   limit: 120,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  // Per signed-in user; by IP for anyone else.
+  keyGenerator: (req) => rateLimitUser(req) ?? ipKeyGenerator(req.ip ?? ""),
   message: { error: "Rate limit exceeded." },
 });
 const platformLimiter = rateLimit({
@@ -217,14 +219,18 @@ app.post(
 // Mount sub-apps at `/`. Each sub-app already self-prefixes its routes
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
-app.use(authLimiter, createAuthApp());
-app.use(platformLimiter, createPlatformApp());
+// The limiters do need their path: without one they count every request (CAL-072).
+app.use("/api/auth", authLimiter);
+// The auth app answers these too, before the mounts further down.
+app.use(["/api/developer", "/api/me", "/api/audit-log"], apiLimiter);
+app.use(createAuthApp());
+app.use("/api/platform", platformLimiter);
+app.use(createPlatformApp());
 
 // Developer API key CRUD — JWT-protected, mounted in-process from
 // auth-service. Uses the same JSON parser the auth sub-app installs.
 app.use(
   "/api/developer",
-  apiLimiter,
   tenantAuth,
   express.json(),
   developerKeysRouter as unknown as RequestHandler
@@ -235,7 +241,6 @@ app.use(
 // status + onboarding state.
 app.use(
   "/api/me",
-  apiLimiter,
   express.json(),
   meRouter as unknown as RequestHandler
 );
@@ -243,7 +248,6 @@ app.use(
 // Tenant audit-log viewer — in-process from auth-service.
 app.use(
   "/api/audit-log",
-  apiLimiter,
   tenantAuth,
   express.json(),
   auditLogRouter as unknown as RequestHandler
