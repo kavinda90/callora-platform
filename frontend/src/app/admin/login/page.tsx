@@ -2,6 +2,7 @@ import Image from "next/image";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
+import { clientIpHeader } from "@/lib/clientIp";
 import { Button } from "@/components/ui/button";
 
 const BASE =
@@ -21,7 +22,7 @@ async function loginAction(formData: FormData) {
   const password = String(formData.get("password") || "");
   const res = await fetch(loginUrl(), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
     body: JSON.stringify({ email, password }),
     cache: "no-store",
   });

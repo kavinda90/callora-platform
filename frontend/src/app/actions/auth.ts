@@ -2,10 +2,12 @@
 
 import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
+import { clientIpHeader } from "@/lib/clientIp";
+import { explained } from "@/lib/explained";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
-export async function register(data: FormData) {
+export async function register(data: FormData): Promise<{ success?: true; explanation?: string }> {
   const email = data.get("email") as string;
   const password = data.get("password") as string;
   const name = data.get("name") as string;
@@ -15,10 +17,14 @@ export async function register(data: FormData) {
     throw new Error("Missing required fields");
   }
 
-  await fetchWithAuth("/auth/register", {
-    method: "POST",
-    body: JSON.stringify({ email, password, name, orgName }),
-  });
+  const result = await explained(
+    fetchWithAuth("/auth/register", {
+      method: "POST",
+      headers: await clientIpHeader(),
+      body: JSON.stringify({ email, password, name, orgName }),
+    }),
+  );
+  if (result?.explanation) return { explanation: result.explanation as string };
 
   return { success: true };
 }
@@ -26,7 +32,7 @@ export async function register(data: FormData) {
 export async function forgotPassword(email: string) {
   const res = await fetch(`${API_URL}/auth/forgot-password`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
     body: JSON.stringify({ email }),
     cache: "no-store",
   });
@@ -41,7 +47,7 @@ export async function forgotPassword(email: string) {
 export async function resetPassword(token: string, newPassword: string) {
   const res = await fetch(`${API_URL}/auth/reset-password`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
     body: JSON.stringify({ token, newPassword }),
     cache: "no-store",
   });
@@ -64,6 +70,7 @@ export async function verifyEmail(token: string) {
     `${API_URL}/auth/verify-email?token=${encodeURIComponent(token)}`,
     {
       method: "GET",
+      headers: await clientIpHeader(),
       cache: "no-store",
     }
   );
@@ -84,7 +91,7 @@ export async function resendVerificationEmailPublic(email: string) {
   try {
     const res = await fetch(`${API_URL}/auth/resend-verification`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
       body: JSON.stringify({ email }),
       cache: "no-store",
     });

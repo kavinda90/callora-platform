@@ -3,6 +3,7 @@ import type { Provider } from "next-auth/providers/index";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import AzureADProvider from "next-auth/providers/azure-ad";
+import { clientIpHeader } from "./clientIp";
 
 const API_URL = process.env.API_URL || "http://localhost:4000/api";
 
@@ -54,7 +55,7 @@ export const authOptions: NextAuthOptions = {
           if (credentials.challengeToken) {
             const res = await fetch(`${API_URL}/auth/2fa/login`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
               body: JSON.stringify({
                 challengeToken: credentials.challengeToken,
                 token: credentials.twoFAToken || undefined,
@@ -83,7 +84,7 @@ export const authOptions: NextAuthOptions = {
               email: credentials.email,
               password: credentials.password,
             }),
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
           });
           const data = await res.json();
           if (res.ok && data.token) {
