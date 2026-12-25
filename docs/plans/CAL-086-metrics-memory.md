@@ -1,4 +1,4 @@
-# CAL-086 — Request metrics can't be used to exhaust memory
+# CAL-086 and CAL-072 — Edge hardening: metric memory and rate limits
 
 needs-approval: no (backlog order, D-010) · type: security · owner: backend-dev · services: `shared/`, `bundles/edge`, api-gateway
 
@@ -19,10 +19,24 @@ needs-approval: no (backlog order, D-010) · type: security · owner: backend-de
 5. Real `edge`: memory stays flat over 100,000 different paths.
 6. Full build and `npm run test:all` pass.
 
+**CAL-072: rate limits** (`docs/reviews/CAL-061-security.md`, finding 5). One PR with CAL-086, because both change the same lines of `edge` and need the same run.
+- `edge` mounted the platform limiter (60 a minute) and the login limiter with no path, so both counted every request.
+- `apiLimiter` counts by IP. The frontend server calls from one address, so all customers would share 120 requests a minute.
+- The login limiter skips private addresses, but took all of `172.*` as private. Most of that range is public, so attackers there had no login limit.
+
+7. In `edge`, tenant requests count only against `apiLimiter`; `/api/auth` against the login limiter; `/api/platform` against the platform limiter. `/api/me`, `/api/developer` and
+   `/api/audit-log`, which the auth app answers, also count once against `apiLimiter`. No public API route in `edge` is left without a limiter,
+   except vendor webhooks and `/api/status`, as today.
+8. `apiLimiter` in `edge` and the gateway counts each signed-in user separately, whatever their address: one user reaching the limit does not affect another.
+   A missing, forged or expired token counts by IP, and a forged one can't use up a real user's allowance or get a new allowance.
+9. The login limiter skips only 10/8, 172.16/12, 192.168/16 and loopback.
+10. Limits, 429 bodies and headers are otherwise unchanged. A request over the limit causes no database read or vendor call.
+
 **Behaviour changes.** A refused origin gets 403 with `{"error":"Bad request"}`, not 500. Totals for `core` drop, because requests are no longer counted
 several times. The Grafana panel by `route` keeps working with fewer values.
 
-**Out of scope.** The `service` label, which is `callora` where `SERVICE_NAME` is unset; the rate limits themselves (CAL-072).
+**Out of scope.** The `service` label, which is `callora` where `SERVICE_NAME` is unset; the login limit for sign-ins that arrive through the frontend server, which is skipped as before; one shared limiter store
+for several `edge` processes.
 
 ## Technical plan
 
@@ -30,8 +44,11 @@ several times. The Grafana panel by `route` keeps working with fewer values.
 gateway the CORS callback passes an error with `status: 403` and `expose: true`, which the crash guard answers without logging. `sentryErrorHandler` (both copies) skips errors with
 `expose: true`. `shared/` sign-off:
 `httpMetrics.ts` and `sentry.ts`, no change to exports. No schema or dependency change. Rollback: revert.
-qa covers criteria 1 to 4; the security reviewer runs criterion 5.
+CAL-072: `rateLimitUser` in the gateway's `tenantAuth.ts` verifies the token and returns a key, used by `apiLimiter` in both. It costs one extra signature
+check per request. Each limiter in `edge` is mounted on its path, and the private-address test uses the right 172 range.
+qa covers criteria 1 to 4 and 7 to 10; the security reviewer runs criterion 5.
 
 ## Log
 - 2026-12-25 main session: spec and plan written
 - 2026-12-25 main session: implemented (9700976); full build and existing tests pass
+- 2026-12-25 main session: CAL-072 added to this branch (05891d9); full build and existing tests pass
