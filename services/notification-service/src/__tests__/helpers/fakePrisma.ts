@@ -7,6 +7,8 @@
  *     Prisma 5 on Postgres.
  *   - null is rejected inside a compound-unique `where`.
  *   - duplicate primary keys and updates of missing rows throw.
+ *   - `emailSuppression` is unique on (email, organizationId): a second row for the
+ *     same NON-NULL org throws `code: "P2002"`. Null orgs are distinct, as in Postgres.
  *   - queries are lazy, and `$transaction([...])` / `$transaction(async (tx) => ...)`
  *     are all-or-nothing (table snapshot restored on throw).
  *   - transactions are serialised by a mutex (models Postgres row locks).
@@ -117,16 +119,26 @@ function insert(model: Model, data: Row = {}): Row {
   if (table(model).some((r) => r.id === row.id)) {
     throw new Error(`PrismaClientKnownRequestError: unique constraint failed on ${model}.id`);
   }
+  if (
+    model === "emailSuppression" &&
+    typeof row.organizationId === "string" &&
+    table(model).some((r) => r.email === row.email && r.organizationId === row.organizationId)
+  ) {
+    throw Object.assign(new Error("Unique constraint failed on (email, organizationId)"), { code: "P2002" });
+  }
   table(model).push(row);
   return { ...row };
 }
 
 /** Pending failures keyed by "model.method"; consumed when a call executes. */
-const failures = new Map<string, string[]>();
+const failures = new Map<string, Array<string | Error>>();
 
 function execute(model: Model, method: Method, args: Args): unknown {
   const pending = failures.get(`${model}.${method}`);
-  if (pending?.length) throw new Error(pending.shift());
+  if (pending?.length) {
+    const failure = pending.shift();
+    throw failure instanceof Error ? failure : new Error(failure);
+  }
   switch (method) {
     case "findUnique":
     case "findFirst": {
@@ -237,8 +249,8 @@ export const fakeDb = {
   },
 
   /** Make the next call of one method fail when it executes (client or tx). */
-  failOnce(model: Model, method: Method, message = "database unavailable"): void {
-    failures.set(`${model}.${method}`, [...(failures.get(`${model}.${method}`) ?? []), message]);
+  failOnce(model: Model, method: Method, failure: string | Error = "database unavailable"): void {
+    failures.set(`${model}.${method}`, [...(failures.get(`${model}.${method}`) ?? []), failure]);
   },
 
   /** Every write that was issued (through client or tx), as "model.method". */
