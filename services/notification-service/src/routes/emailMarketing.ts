@@ -32,6 +32,12 @@ const emailSendLimiter = orgRateLimit({
   points: 3,
   duration: 60,
 });
+const testSendLimiter = orgRateLimit({
+  name: "email-marketing-test-send",
+  points: 10,
+  duration: 60,
+  message: "You've sent several test emails in a row. Please try again in a minute.",
+});
 
 const router = express.Router();
 router.use(authenticate);
@@ -426,7 +432,7 @@ async function logTestSend(data: {
 
 // Goes only to the organisation's own users, so it works while campaigns are
 // switched off (CAL-126). Every check below must pass before anything is sent.
-router.post("/campaigns/:id/test-send", async (req: Request, res: Response) => {
+router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const input = testSendSchema.safeParse(req.body);
@@ -439,8 +445,9 @@ router.post("/campaigns/:id/test-send", async (req: Request, res: Response) => {
 
     // Compared here: a case-insensitive filter in the database treats `_` as a wildcard.
     const typed = input.data.testRecipient.toLowerCase();
+    // Only confirmed addresses, so nobody can add a stranger to the team and mail them.
     const users = await prisma.user.findMany({
-      where: { organizationId },
+      where: { organizationId, emailVerified: true },
       select: { email: true },
     });
     const recipient = users.find((u: { email: string }) => u.email.toLowerCase() === typed)?.email;

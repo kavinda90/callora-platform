@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
     noSmtp: false,
+    /** Only the test about the rate limit switches it on. */
+    limits: false,
     processors: new Map<string, (job: unknown, token?: string) => Promise<unknown>>(),
   };
 });
@@ -48,6 +50,15 @@ vi.mock("../lib/email.js", async () => {
   return {
     ...actual,
     sendEmail: async (args: Parameters<typeof actual.sendEmail>[0]) => (h.noSmtp ? false : actual.sendEmail(args)),
+  };
+});
+vi.mock("../middleware/orgRateLimit.js", async (original) => {
+  const real = await original<typeof import("../middleware/orgRateLimit.js")>();
+  return {
+    orgRateLimit: (opts: Parameters<typeof real.orgRateLimit>[0]) => {
+      const limiter = real.orgRateLimit(opts);
+      return (req: any, res: any, next: () => void) => (h.limits ? limiter(req, res, next) : next());
+    },
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
@@ -138,6 +149,7 @@ beforeEach(() => {
   h.smtp.mockReset().mockResolvedValue({ messageId: "smtp-1" });
   h.queueAdd.mockClear();
   h.noSmtp = false;
+  h.limits = false;
 });
 
 const OWNER = "Owner.Person@A-team.test";
@@ -162,7 +174,7 @@ const printedText = () => printed.map((v) => (v instanceof Error ? v.message : J
 function seedTestSend(options?: Parameters<typeof seedOrg>[1]) {
   seedOrg("a", options);
   seedOrg("b");
-  db.seed("user", { id: "ua", organizationId: "a", email: OWNER }, { id: "ub", organizationId: "b", email: OTHERS });
+  db.seed("user", { id: "ua", organizationId: "a", email: OWNER, emailVerified: true }, { id: "ub", organizationId: "b", email: OTHERS, emailVerified: true });
   db.seed("emailCampaign", { id: "ec-a", organizationId: "a", subject: "News", htmlBody: "<p>News</p>" });
 }
 
@@ -190,6 +202,7 @@ describe("test send", () => {
       expect(await testSend(typed)).toEqual({ status: 200, body: { ok: true } });
 
       expect(mailed()).toEqual([OWNER]);
+      expect((h.smtp.mock.calls[0][0] as { subject: string }).subject).toBe("[TEST] News");
       expect(used()).toBe(1);
       expect(logs()).toEqual([["a", OWNER, "SENT"]]);
       expect(capChecks).toEqual([{ orgId: "a", costCents: 1 }]);
@@ -210,6 +223,21 @@ describe("test send", () => {
       expect(logs()).toEqual([]);
     },
   );
+
+  it("a team member who never confirmed the address: refused", async () => {
+    seedTestSend();
+    db.seed("user", { id: "uc", organizationId: "a", email: PROSPECT, emailVerified: false });
+    expect(await testSend(PROSPECT)).toEqual(refusal(400, "recipient_not_in_organization"));
+    nothingSent();
+  });
+
+  it("ten a minute for one organisation", async () => {
+    h.limits = true;
+    seedTestSend();
+    for (let i = 0; i < 10; i++) expect((await testSend()).status).toBe(200);
+    expect(await testSend()).toMatchObject({ status: 429, body: { message: expect.stringMatching(/in a minute/) } });
+    expect(mailed()).toHaveLength(10);
+  });
 
   it.each([undefined, 7, "not-an-address"])("%j is not an address", async (typed) => {
     seedTestSend();
