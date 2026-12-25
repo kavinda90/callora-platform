@@ -25,3 +25,5 @@ No schema, dependency or frontend change. Rollback: revert.
 ## Log
 - 2026-12-25 main session: spec and plan written
 - 2026-12-25 main session: implemented with 5 tests, 3 of which fail on the old code (3fcd5e9); full build and all tests pass
+- 2026-12-25 security-reviewer: PASS WITH NOTES (docs/reviews/CAL-075-security.md)
+- 2026-12-25 main session: review findings 1 to 3 fixed (4cb1f92); 10 tests in this file. Findings 4 and 5 are older and go to the CAL-073 branch
