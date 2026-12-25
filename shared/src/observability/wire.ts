@@ -8,21 +8,90 @@
  * Usage in each createApp():
  *   const finishWiring = wireObservabilityFront(app, "auth-service");
  *   ... mount routes ...
- *   finishWiring(); // mounts sentry error handler last
+ *   finishWiring(); // mounts sentry error handler + final error handler last
+ *
+ * CAL-067 — also binds the crash guard to the logger, the error counter and
+ * Sentry. Bundles and workers use guardApp / reportError / watchWorker.
  */
 
 import type { Express } from "express";
 import { requestIdMiddleware } from "./requestId.js";
 import { httpMetricsMiddleware } from "./httpMetrics.js";
 import { initSentry, sentryRequestHandler, sentryErrorHandler } from "./sentry.js";
+import { logger } from "./logger.js";
+import { errorsCounter } from "./metrics.js";
+import {
+  guardApp as guardExpressApp,
+  installProcessHandlers as installHandlers,
+  describeError,
+  closeWithUpstream,
+  type ErrorKind,
+  type ErrorReport,
+} from "./crashGuard.js";
+
+export { closeWithUpstream };
+
+/** One counter increment and one log line, safe fields only. Never throws. */
+function report(r: ErrorReport): void {
+  try {
+    errorsCounter.inc({
+      service: r.app,
+      kind: r.kind,
+      route: r.route ?? "none",
+      status: r.status === undefined ? "none" : String(r.status),
+    });
+  } catch {
+    /* never throw from telemetry */
+  }
+  try {
+    logger.error(r, "[callora] error");
+  } catch {
+    /* never throw from telemetry */
+  }
+}
+
+/** Call before the routes; call the result after the last one. */
+export function guardApp(app: Express, name: string): () => void {
+  return guardExpressApp(app, name, report, sentryErrorHandler);
+}
+
+export function installProcessHandlers(name: string): void {
+  installHandlers(name, report);
+}
+
+/** Report a failure that has no request behind it. */
+export function reportError(kind: ErrorKind, name: string, err: unknown, route?: string): void {
+  report({ kind, app: name, route, ...describeError(err) });
+}
+
+/** The part of a BullMQ Worker that watchWorker needs. */
+export interface WorkerLike {
+  name: string;
+  on(event: "failed", listener: (job: { name: string } | undefined, err: Error) => void): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
+}
+
+/**
+ * Log and count a worker's failures. It only listens: BullMQ still marks the
+ * job failed and retries it as configured.
+ */
+export function watchWorker(worker: WorkerLike, name: string): void {
+  worker.on("failed", (job, err) => {
+    const jobName = job?.name;
+    const label = jobName && /^[\w.:$-]{1,64}$/.test(jobName) ? jobName : "unknown";
+    reportError("job", name, err, `${worker.name}/${label}`);
+  });
+  worker.on("error", (err) => {
+    reportError("worker", name, err);
+  });
+}
 
 export function wireObservabilityFront(app: Express, serviceName: string): () => void {
   // Fire-and-forget Sentry init — safe to await later but we don't need to.
   void initSentry({ serviceName });
   app.use(requestIdMiddleware);
+  const finishGuard = guardApp(app, serviceName);
   app.use(sentryRequestHandler);
   app.use(httpMetricsMiddleware);
-  return () => {
-    app.use(sentryErrorHandler);
-  };
+  return finishGuard;
 }
