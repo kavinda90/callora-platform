@@ -73,7 +73,7 @@ describe("a failed top-up", () => {
     arrange();
     const { status, body } = await topup();
     expect(status).toBe(500);
-    expect(body.error).toMatch(/couldn't confirm this payment.*before you try again/);
+    expect(body.error).toMatch(/may have been charged\. Contact support before you try again/);
     expect(body.code).toBeUndefined();
   });
 

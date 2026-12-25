@@ -46,7 +46,7 @@ export async function dunningWorker(_job: Job): Promise<{
       processed++;
     } catch (err) {
       logger.error(
-        { err, dunningId: row.id, invoiceId: row.invoiceId },
+        { err: stripeErrorForLog(err), dunningId: row.id, invoiceId: row.invoiceId },
         "[dunning] failed to process row"
       );
     }
@@ -87,7 +87,7 @@ export async function processOneDunningRow(
       await s.subscriptions.cancel(row.subscriptionId);
     } catch (err) {
       logger.error(
-        { err, subscriptionId: row.subscriptionId },
+        { err: stripeErrorForLog(err), subscriptionId: row.subscriptionId },
         "[dunning] stripe.subscriptions.cancel failed (continuing)"
       );
     }

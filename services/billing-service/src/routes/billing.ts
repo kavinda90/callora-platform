@@ -320,7 +320,7 @@ router.post(
       res.status(500).json({
         error: declined
           ? publicStripeMessage(err)
-          : "We couldn't confirm this payment. Check your balance, or contact support, before you try again.",
+          : "We couldn't confirm this payment, and your card may have been charged. Contact support before you try again.",
         code: declined ? err.code : undefined,
       });
     }
@@ -443,7 +443,7 @@ async function handleStripeEvent(event: any) {
       } catch (err) {
         console.error(
           `[billing] ensureMeteredItems failed for org ${organizationId}:`,
-          err
+          stripeErrorForLog(err)
         );
       }
 
