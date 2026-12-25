@@ -1,7 +1,7 @@
 "use client";
 
 import { createCampaign, importLeads } from "@/app/actions/campaign";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import { useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/button";
@@ -88,6 +88,7 @@ export default function NewCampaignPage() {
 
  setTimeout(() => router.push(`/campaigns/${campaign.id}`), 800);
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setLoading(false);

@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import {
   getCampaign,
   getCampaignAnalytics,
@@ -20,6 +20,7 @@ export default async function CampaignDetailPage({
       getCampaignAnalytics(params.id),
     ]);
   } catch (err) {
+    unstable_rethrow(err);
     console.error("Campaign detail:", err);
   }
   if (!campaign) notFound();

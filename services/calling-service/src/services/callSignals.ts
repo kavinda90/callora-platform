@@ -25,6 +25,7 @@
 import { prisma, logger, isOrgClosed } from "@callora/shared";
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
+import { normalizeE164 } from "../lib/phone.js";
 
 const VAPI_BASE = "https://api.vapi.ai";
 
@@ -92,15 +93,19 @@ async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
 // DNC append
 // ---------------------------------------------------------------------
 
-async function appendToDnc(args: { organizationId: string; phoneE164: string; reason: string }): Promise<void> {
+async function appendToDnc(args: { organizationId?: string; phone: string; reason: string }): Promise<void> {
+  // The check before a call looks numbers up in this format; a lead's phone is
+  // stored as it was typed (CAL-093).
+  const phoneE164 = normalizeE164(args.phone);
   try {
     await prisma.dncEntry.upsert({
-      where: { phoneE164: args.phoneE164 },
+      where: { phoneE164 },
       create: {
-        phoneE164: args.phoneE164,
+        phoneE164,
         source: `call_hard_stop:${args.reason}`,
       },
-      update: {},
+      // An entry that has expired must block again.
+      update: { expiresAt: null },
     });
   } catch (err) {
     // No phone number and no error text: Prisma's can repeat the arguments.
@@ -152,7 +157,15 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   if (ev.role !== "user") return { ended: false, signals: 0 };
 
   const ctx = await loadContext(ev.vapiCallId);
-  if (!ctx) return { ended: false, signals: 0 };
+  if (!ctx) {
+    // The call isn't saved yet: still act on an opt-out, from the signed event.
+    const stop = HARD_STOP_PATTERNS.find((p) => p.rx.test(ev.text));
+    if (!stop) return { ended: false, signals: 0 };
+    logger.warn({ vapiCallId: ev.vapiCallId }, "[callSignals] opt-out on an unknown call");
+    if (ev.eventPhone) await appendToDnc({ phone: ev.eventPhone, reason: stop.label });
+    await endVapiCall(ev.vapiCallId, `hard_stop:${stop.label}`);
+    return { ended: true, signals: 0 };
+  }
 
   // For an organisation that is being deleted, only a spoken opt-out is acted
   // on and no words are stored (CAL-070). If the lookup fails, treat it so.
@@ -166,6 +179,30 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   // --- Hard stops (highest priority) ---
   for (const p of HARD_STOP_PATTERNS) {
     if (p.rx.test(text)) {
+      // Save the opt-out before anything else, so that no other failure can
+      // lose it (CAL-093).
+      // The lead's phone may already be erased for a closed organisation.
+      const phone = ctx.phone || (closed ? ev.eventPhone : null);
+      if (phone) {
+        await appendToDnc({
+          organizationId: ctx.organizationId,
+          phone,
+          reason: p.label,
+        });
+      }
+      // Mark lead so the campaign worker doesn't re-attempt.
+      if (ctx.leadId) {
+        await prisma.lead.update({
+          where: { id: ctx.leadId },
+          data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${p.label}`, doNotCallAt: new Date() },
+        }).catch((err: unknown) =>
+          logger.warn(
+            { err: (err as Error).name, vapiCallId: ev.vapiCallId },
+            "[callSignals] marking the lead do-not-call failed",
+          )
+        );
+      }
+      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
       if (!closed) {
         await prisma.callSignal.create({
           data: {
@@ -179,24 +216,6 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
           },
         });
         signalsWritten++;
-      }
-      // End the call + add to DNC.
-      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
-      // The lead's phone may already be erased for a closed organisation.
-      const phone = ctx.phone || (closed ? ev.eventPhone : null);
-      if (phone) {
-        await appendToDnc({
-          organizationId: ctx.organizationId,
-          phoneE164: phone,
-          reason: p.label,
-        });
-      }
-      // Mark lead so the campaign worker doesn't re-attempt.
-      if (ctx.leadId) {
-        await prisma.lead.update({
-          where: { id: ctx.leadId },
-          data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${p.label}`, doNotCallAt: new Date() },
-        }).catch(() => {});
       }
       ended = true;
       return { ended, signals: signalsWritten };

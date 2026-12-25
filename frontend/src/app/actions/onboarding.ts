@@ -1,5 +1,6 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { revalidatePath } from "next/cache";
 
@@ -37,16 +38,28 @@ export interface OnboardingStatus {
 
 /**
  * Combined status: settings + credits + provisioning. Wizard's `page.tsx`
- * uses this to pick the right step on first paint.
+ * uses this to pick the right step on first paint. Throws if settings can't
+ * be loaded.
  */
 export async function getOnboardingStatus(): Promise<OnboardingStatus> {
   const [settings, credits, provisioning] = await Promise.all([
-    fetchWithAuth("/settings").catch(() => ({})),
-    fetchWithAuth("/billing/credits").catch(() => ({ hasPaymentMethod: false })),
-    fetchWithAuth("/me/provisioning-status").catch(() => ({
-      status: "PENDING",
-      phoneNumberE164: null,
-    })),
+    // Without settings there is no answer to "is onboarding done?", so this
+    // throws. An unverified user's 403 is an answer.
+    fetchWithAuth("/settings").catch((err) => {
+      unstable_rethrow(err);
+      if (err instanceof Error && err.message === "EMAIL_NOT_VERIFIED") {
+        return { emailVerified: false };
+      }
+      throw err;
+    }),
+    fetchWithAuth("/billing/credits").catch((err) => {
+      unstable_rethrow(err);
+      return { hasPaymentMethod: false };
+    }),
+    fetchWithAuth("/me/provisioning-status").catch((err) => {
+      unstable_rethrow(err);
+      return { status: "PENDING", phoneNumberE164: null };
+    }),
   ]);
 
   return {

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getContacts } from "@/app/actions/contacts";
 import { Card } from "@/components/ui/card";
@@ -27,6 +28,7 @@ export default async function ContactsPage({
  try {
  contacts = await getContacts(q);
  } catch (err: any) {
+  unstable_rethrow(err);
  error = err.message || "Failed to load contacts.";
  }
 

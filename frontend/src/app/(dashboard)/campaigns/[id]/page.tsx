@@ -6,7 +6,7 @@ import { CampaignRefresher } from "@/components/campaign-refresh";
 import { CampaignProgress } from "@/components/campaign-progress";
 import { format } from "date-fns";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 
 const STATUS_STYLES: Record<string, string> = {
  COMPLETED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
@@ -37,6 +37,7 @@ export default async function CampaignDetailPage({
  try {
  campaign = await fetchWithAuth(`/campaigns/${id}`);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  notFound();
  }
@@ -46,7 +47,8 @@ export default async function CampaignDetailPage({
  let pendingFollowUps = { total: 0 };
  try {
  pendingFollowUps = await fetchWithAuth(`/campaigns/${id}/followups/pending`);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  // non-fatal
  }
 

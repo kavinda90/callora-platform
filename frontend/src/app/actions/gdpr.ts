@@ -1,7 +1,9 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -59,6 +61,7 @@ async function getJson(path: string, token: string) {
     cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
+  await endSessionIfDead(res);
   return { status: res.status, body: parseBody(await res.text()) };
 }
 
@@ -81,7 +84,8 @@ async function readDeletionState(token: string): Promise<DeletionState> {
       return { kind: closed ? "closed" : "not-admin" };
     }
     return { kind: "unavailable" };
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return { kind: "unavailable" };
   }
 }
@@ -106,10 +110,12 @@ export async function exportMyData(): Promise<{
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     const text = await res.text();
     if (!res.ok) return { success: false, error: failed };
     return { success: true, bundle: JSON.parse(text) };
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return { success: false, error: failed };
   }
 }
@@ -160,11 +166,13 @@ export async function deleteMyOrganization(input: {
       }),
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     const text = await res.text();
     if (res.ok) return { success: true };
     if (res.status === 401) return { success: false, signedOut: true };
     error = deleteErrorText(res.status, parseBody(text));
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     error = "We didn't get an answer, so the deletion may or may not have finished. Reload this page to check.";
   }
   const after = await readDeletionState(token);

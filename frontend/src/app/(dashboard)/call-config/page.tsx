@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import {
   listAvailability,
   listPricing,
@@ -59,6 +60,7 @@ export default async function CallConfigPage() {
     signals = sg.items ?? [];
     shadowRuns = sh.items ?? [];
   } catch (err) {
+    unstable_rethrow(err);
     return (
       <div className="p-6">
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">

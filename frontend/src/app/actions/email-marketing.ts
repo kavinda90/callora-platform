@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 import { fetchWithAuth } from "@/lib/api";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
@@ -218,6 +219,7 @@ export async function importListCsv(id: string, formData: FormData) {
     headers: { Authorization: `Bearer ${token}` },
     body: forward,
   });
+  await endSessionIfDead(res);
   const text = await res.text();
   let data: any;
   try {
