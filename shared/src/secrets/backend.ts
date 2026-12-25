@@ -24,6 +24,14 @@ export class SecretNotFoundError extends Error {
   }
 }
 
+/** A stored secret exists but could not be decrypted. */
+export class SecretDecryptError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SecretDecryptError";
+  }
+}
+
 export class EnvSecretBackend implements SecretBackend {
   readonly name = "env";
 

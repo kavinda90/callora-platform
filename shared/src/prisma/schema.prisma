@@ -1032,6 +1032,8 @@ model KeyAccessLog {
   keyName   String
   fetchedAt DateTime @default(now())
   success   Boolean
+  backend   String?
+  errorCode String?
 
   @@index([service, fetchedAt])
 }

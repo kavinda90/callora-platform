@@ -9,6 +9,9 @@ export default defineConfig({
     testTimeout: 5000,
     pool: "forks",
     // As in the service configs, so tests can load service sources without shared/dist.
-    alias: [{ find: "@callora/shared", replacement: resolve(__dirname, "tests/_stubs/callora-shared.ts") }],
+    alias: [
+      { find: "@callora/shared", replacement: resolve(__dirname, "tests/_stubs/callora-shared.ts") },
+      { find: /^(\.{1,2}\/.*)\.js$/, replacement: "$1.ts" },
+    ],
   },
 });

@@ -2,7 +2,11 @@
 // values with SECRETS_ENCRYPTION_KEY. Falls back to process.env for the
 // short list of BOOTSTRAP_SECRETS that must be available before the DB is.
 
-import { SecretBackend, SecretNotFoundError } from "./backend.js";
+import {
+  SecretBackend,
+  SecretDecryptError,
+  SecretNotFoundError,
+} from "./backend.js";
 import { decryptSecret } from "./crypto.js";
 import prisma from "../prisma/index.js";
 
@@ -32,7 +36,11 @@ export class DbSecretBackend implements SecretBackend {
       if (envVal && envVal !== "") return envVal;
       throw new SecretNotFoundError(name, this.name);
     }
-    return decryptSecret(row.valueEncrypted);
+    try {
+      return decryptSecret(row.valueEncrypted);
+    } catch (err: unknown) {
+      throw new SecretDecryptError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   getSecretSync(name: string): string {
