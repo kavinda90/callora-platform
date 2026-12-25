@@ -92,6 +92,10 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/key-access-log.check.mjs
 
+      - name: A Stripe event is processed once, in the right state
+        timeout-minutes: 2
+        run: node tests/integration/stripe-events.check.mjs
+
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
         timeout-minutes: 4

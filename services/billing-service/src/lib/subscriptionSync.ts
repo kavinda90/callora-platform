@@ -1,0 +1,160 @@
+import type Stripe from "stripe";
+import { prisma } from "@callora/shared";
+import { retrieveSubscription, clearMeterItemCacheForOrg } from "../services/stripe.js";
+
+/**
+ * Stripe doesn't deliver events in order (CAL-026), so what is stored comes from
+ * the subscription as Stripe has it now, never from the content of the event.
+ */
+
+const MAX_ROUNDS = 4;
+
+/**
+ * What the event may do to the organisation's status:
+ * `checkout`, a completed checkout; `active`, a subscription event that itself
+ * says active; `none`, anything else. Only the first two may set ACTIVE on an
+ * organisation that is suspended or cancelled, as such events did before.
+ */
+export type Activation = "checkout" | "active" | "none";
+
+export interface SyncResult {
+  /** False if the customer is on another subscription and nothing was written. */
+  kept: boolean;
+  stripeStatus: Stripe.Subscription.Status;
+}
+
+export function mapStripeStatus(s: string): "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELED" | "INCOMPLETE" {
+  switch (s) {
+    case "active":
+      return "ACTIVE";
+    case "trialing":
+      return "TRIALING";
+    case "past_due":
+    case "unpaid":
+      return "PAST_DUE";
+    case "canceled":
+      return "CANCELED";
+    default:
+      return "INCOMPLETE";
+  }
+}
+
+/** 0: over for good. 1: not paid for yet. 2: live. */
+function liveness(sub: Stripe.Subscription | null): 0 | 1 | 2 {
+  if (!sub || sub.status === "canceled" || sub.status === "incomplete_expired") return 0;
+  return sub.status === "incomplete" ? 1 : 2;
+}
+
+export async function syncSubscription(
+  organizationId: string,
+  subscriptionId: string,
+  activation: Activation,
+  stripeCustomerId?: string
+): Promise<SyncResult> {
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const sub = await retrieveSubscription(subscriptionId);
+    const row = await prisma.subscription.findUnique({
+      where: { organizationId },
+      select: { stripeSubscriptionId: true },
+    });
+    if (!row) throw new Error(`no subscription row for organization ${organizationId}`);
+    const storedId = row.stripeSubscriptionId;
+    if (storedId && storedId !== sub.id && !(await replacesStored(organizationId, sub, storedId))) {
+      return { kept: false, stripeStatus: sub.status };
+    }
+
+    if (!(await save(organizationId, storedId, sub, activation, stripeCustomerId))) continue;
+    if (storedId !== sub.id) clearMeterItemCacheForOrg(organizationId);
+
+    // A slower handler may just have written over newer state: look once more.
+    const after = await retrieveSubscription(subscriptionId);
+    if (after.status === sub.status && after.current_period_end === sub.current_period_end) {
+      return { kept: true, stripeStatus: after.status };
+    }
+  }
+  throw new Error(`subscription of organization ${organizationId} did not settle`);
+}
+
+/** Whether the event's subscription takes the place of the one we have stored. */
+async function replacesStored(
+  organizationId: string,
+  sub: Stripe.Subscription,
+  storedId: string
+): Promise<boolean> {
+  if (liveness(sub) === 0) return false;
+  let stored: Stripe.Subscription | null = null;
+  try {
+    stored = await retrieveSubscription(storedId);
+  } catch (err) {
+    if ((err as { code?: unknown })?.code !== "resource_missing") throw err;
+  }
+  if (liveness(sub) === 2 && liveness(stored) === 2) {
+    await recordTwoLive(organizationId, [storedId, sub.id]);
+  }
+  if (liveness(sub) !== liveness(stored)) return liveness(sub) > liveness(stored);
+  return sub.created > (stored as Stripe.Subscription).created;
+}
+
+/** The customer pays twice: tell an operator, once for each pair. */
+async function recordTwoLive(organizationId: string, subscriptionIds: string[]): Promise<void> {
+  const action = "billing.two_live_subscriptions";
+  const target = [...subscriptionIds].sort().join(",");
+  const recorded = await prisma.auditLog.findFirst({
+    where: { organizationId, action, target },
+    select: { id: true },
+  });
+  if (recorded) return;
+  // Errors are not swallowed: the event is then delivered again.
+  await prisma.auditLog.create({
+    data: { actorType: "SYSTEM", actorId: "stripe", organizationId, action, target },
+  });
+}
+
+/**
+ * Both tables in one transaction. False if another handler changed which
+ * subscription is stored since it was read.
+ */
+async function save(
+  organizationId: string,
+  storedId: string | null,
+  sub: Stripe.Subscription,
+  activation: Activation,
+  stripeCustomerId: string | undefined
+): Promise<boolean> {
+  const status = mapStripeStatus(sub.status);
+  const organization = { id: organizationId, gdprDeletedAt: null };
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "subscription" | "organization">) => {
+    const { count } = await tx.subscription.updateMany({
+      where: { organizationId, stripeSubscriptionId: storedId },
+      data: {
+        status,
+        stripeSubscriptionId: sub.id,
+        stripeCustomerId,
+        currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end * 1000) : undefined,
+      },
+    });
+    if (count === 0) return false;
+
+    if (status === "ACTIVE" || (status === "TRIALING" && activation === "checkout")) {
+      await tx.organization.updateMany({
+        where:
+          activation === "none" ? { ...organization, status: { in: ["TRIAL", "PAST_DUE"] } } : organization,
+        data: { status: "ACTIVE" },
+      });
+    } else if (status === "PAST_DUE") {
+      // Never over SUSPENDED or CANCELED: PAST_DUE is let into more of the API.
+      await tx.organization.updateMany({
+        where: { ...organization, status: { in: ["ACTIVE", "TRIAL"] } },
+        data: { status: "PAST_DUE" },
+      });
+    } else if (status === "CANCELED") {
+      await tx.organization.updateMany({ where: organization, data: { status: "CANCELED" } });
+    }
+
+    if (activation === "checkout" && liveness(sub) !== 0) {
+      // The user has paid: onboarding continues with the AI caller.
+      await tx.organization.updateMany({ where: organization, data: { onboardingStep: "setup_caller" } });
+    }
+    return true;
+  });
+}

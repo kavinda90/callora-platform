@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import type Stripe from "stripe";
 import { z } from "zod";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
@@ -12,7 +13,10 @@ import {
   stripeErrorForLog,
   clearMeterItemCacheForOrg,
   cancelSubscription,
+  retrieveInvoice,
 } from "../services/stripe.js";
+import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
+import { syncSubscription } from "../lib/subscriptionSync.js";
 
 const router = express.Router();
 
@@ -339,16 +343,50 @@ export const webhookHandler = async (req: Request, res: Response) => {
     return res.status(400).send("Webhook Error");
   }
 
+  // Events we don't act on are not recorded, so that they can be sent again once
+  // there is a handler for them.
+  if (!HANDLED_EVENTS.has(event.type)) return res.json({ received: true });
+
+  let claim: EventClaim;
+  try {
+    claim = await claimEvent(event);
+  } catch (err) {
+    console.error("stripe webhook claim failed:", stripeErrorForLog(err));
+    return res.status(500).json({ error: "Webhook handler failed" });
+  }
+  if (claim.outcome === "done") return res.json({ received: true });
+  // Not a success, so that Stripe tries again if the other delivery fails.
+  if (claim.outcome === "busy") return res.status(409).json({ error: "Event is being processed" });
+
   try {
     await handleStripeEvent(event);
+    await completeClaim(event.id, claim.receivedAt);
     res.json({ received: true });
-  } catch (err: any) {
-    console.error("stripe webhook handler failed:", stripeErrorForLog(err));
+  } catch (err) {
+    console.error("stripe webhook handler failed:", {
+      eventId: event.id,
+      eventType: event.type,
+      ...stripeErrorForLog(err),
+    });
+    try {
+      await releaseClaim(event.id, claim.receivedAt);
+    } catch (releaseErr) {
+      // The claim can then be taken over after 10 minutes.
+      console.error("stripe webhook claim release failed:", stripeErrorForLog(releaseErr));
+    }
     res.status(500).json({ error: "Webhook handler failed" });
   }
 };
 
-async function handleStripeEvent(event: any) {
+const HANDLED_EVENTS = new Set<string>([
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.payment_failed",
+]);
+
+async function handleStripeEvent(event: Stripe.Event) {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object;
@@ -363,29 +401,28 @@ async function handleStripeEvent(event: any) {
         await cancelLateSubscription(organizationId, stripeSubscriptionId);
         break;
       }
+      if (!stripeSubscriptionId) return;
 
-      await prisma.subscription.update({
-        where: { organizationId },
-        data: {
-          stripeCustomerId,
-          stripeSubscriptionId,
-          status: "ACTIVE",
-        },
-      });
-      await prisma.organization.update({
-        where: { id: organizationId },
-        data: {
-          status: "ACTIVE",
-          // Advance onboarding — user has paid, next step is configure AI caller
-          onboardingStep: "setup_caller",
-        },
-      });
+      const { kept, stripeStatus } = await syncSubscription(
+        organizationId,
+        stripeSubscriptionId,
+        "checkout",
+        stripeCustomerId
+      );
+      // Marked for deletion while we waited for Stripe: the deletion may have looked
+      // for a subscription before this one was stored.
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, stripeSubscriptionId);
+        break;
+      }
+      if (!kept) break;
       await writeAudit({
         actorType: "SYSTEM",
         actorId: "stripe",
         organizationId,
         action: "billing.checkout.completed",
       });
+      if (stripeStatus !== "active" && stripeStatus !== "trialing") break;
 
       // Auto-provision a dedicated Vapi phone number for this org.
       // Fire-and-forget — failure is logged but must not fail the webhook response
@@ -411,9 +448,9 @@ async function handleStripeEvent(event: any) {
                 `[billing] provision-number returned ${r.status}: ${body}`
               );
             } else {
-              const data = await r.json().catch(() => ({}));
+              const data = (await r.json().catch(() => ({}))) as { phoneNumber?: string };
               console.log(
-                `[billing] phone provisioned for org ${organizationId}: ${(data as any).phoneNumber}`
+                `[billing] phone provisioned for org ${organizationId}: ${data.phoneNumber}`
               );
             }
           })
@@ -435,34 +472,34 @@ async function handleStripeEvent(event: any) {
         await cancelLateSubscription(organizationId, sub.id);
         break;
       }
-      const status = mapStripeStatus(sub.status);
-      await prisma.subscription.update({
-        where: { organizationId },
-        data: {
-          status,
-          currentPeriodEnd: new Date(sub.current_period_end * 1000),
-          stripeSubscriptionId: sub.id,
-        },
-      });
+      const saysActive = sub.status === "active";
+      const { kept, stripeStatus } = await syncSubscription(
+        organizationId,
+        sub.id,
+        saysActive ? "active" : "none"
+      );
+      // As for a checkout: marked for deletion while we waited for Stripe.
+      if (await isOrgClosed(organizationId)) {
+        await cancelLateSubscription(organizationId, sub.id);
+        break;
+      }
+      if (!kept) break;
 
       // Make sure all 3 metered items are attached, and refresh the in-memory
       // meter→subscriptionItem cache for this org.
-      try {
-        clearMeterItemCacheForOrg(organizationId);
-        await ensureMeteredItems(sub.id, organizationId);
-      } catch (err) {
-        console.error(
-          `[billing] ensureMeteredItems failed for org ${organizationId}:`,
-          stripeErrorForLog(err)
-        );
+      clearMeterItemCacheForOrg(organizationId);
+      if (stripeStatus !== "canceled" && stripeStatus !== "incomplete_expired") {
+        try {
+          await ensureMeteredItems(sub.id, organizationId);
+        } catch (err) {
+          console.error(
+            `[billing] ensureMeteredItems failed for org ${organizationId}:`,
+            stripeErrorForLog(err)
+          );
+        }
       }
 
-      if (status === "ACTIVE") {
-        await prisma.organization.update({
-          where: { id: organizationId },
-          data: { status: "ACTIVE" },
-        });
-
+      if (saysActive && stripeStatus === "active") {
         // Provision a Vapi number if the org doesn't already have one.
         triggerProvisionNumber(organizationId).catch((err) =>
           console.error("[billing] provision trigger failed:", err)
@@ -474,23 +511,20 @@ async function handleStripeEvent(event: any) {
       const sub = event.data.object;
       const organizationId = sub.metadata?.organizationId;
       if (!organizationId) return;
-      const closed = await isOrgClosed(organizationId);
-      await prisma.subscription.update({
-        where: { organizationId },
-        data: { status: "CANCELED" },
-      });
-      if (closed) {
+      if (await isOrgClosed(organizationId)) {
         // Only the deletion changes this organisation's status (CAL-070).
+        await prisma.subscription.update({
+          where: { organizationId },
+          data: { status: "CANCELED" },
+        });
         clearMeterItemCacheForOrg(organizationId);
         // Waited for: if it fails, the webhook answers 500 and Stripe delivers the
         // event again. Otherwise we would keep paying for the number.
         await releaseNumberOfClosedOrg(organizationId);
         break;
       }
-      await prisma.organization.update({
-        where: { id: organizationId },
-        data: { status: "CANCELED" },
-      });
+      const { kept, stripeStatus } = await syncSubscription(organizationId, sub.id, "none");
+      if (!kept || stripeStatus !== "canceled") break;
       clearMeterItemCacheForOrg(organizationId);
       // Release the dedicated Vapi number — fire and forget.
       triggerReleaseNumber(organizationId).catch((err) =>
@@ -499,38 +533,76 @@ async function handleStripeEvent(event: any) {
       break;
     }
     case "invoice.payment_failed": {
-      const invoice = event.data.object;
-      const stripeCustomerId = invoice.customer as string;
-      const sub = await prisma.subscription.findFirst({
-        where: { stripeCustomerId },
-        include: {
-          organization: { include: { users: { where: { role: "ADMIN" } } } },
-        },
-      });
-      if (!sub) return;
-      if (await isOrgClosed(sub.organizationId)) return;
-      await prisma.subscription.update({
-        where: { id: sub.id },
-        data: { status: "PAST_DUE" },
-      });
-      await prisma.organization.update({
-        where: { id: sub.organizationId },
-        data: { status: "PAST_DUE" },
-      });
+      await handlePaymentFailed(event.data.object);
+      break;
+    }
+  }
+}
 
-      const admin = sub.organization.users[0];
-      if (admin?.email) {
-        await sendNotification("paymentFailed", admin.email, {
-          name: admin.name ?? "there",
-          billingUrl: `${APP_URL}/billing`,
-        });
+async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
+  const stripeCustomerId = eventInvoice.customer as string | null;
+  if (!stripeCustomerId) return;
+  const sub = await prisma.subscription.findFirst({
+    where: { stripeCustomerId },
+    include: {
+      organization: { include: { users: { where: { role: "ADMIN" } } } },
+    },
+  });
+  if (!sub) return;
+  const { organizationId } = sub;
+  if (await isOrgClosed(organizationId)) return;
+
+  // The event may be old: what counts is the invoice as it is now.
+  const invoice = await retrieveInvoice(eventInvoice.id);
+  const invoiceSubscriptionId =
+    typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription?.id;
+  // An invoice of another subscription doesn't change the stored one's status.
+  const ofStored =
+    !invoiceSubscriptionId ||
+    !sub.stripeSubscriptionId ||
+    invoiceSubscriptionId === sub.stripeSubscriptionId;
+  const isSettled = (i: Stripe.Invoice) => i.status === "paid" || i.status === "void";
+
+  if (isSettled(invoice)) {
+    // PAST_DUE can be left over from a delivery that failed after writing it.
+    if (ofStored && sub.status === "PAST_DUE" && sub.stripeSubscriptionId) {
+      await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+    }
+    return;
+  }
+
+  if (ofStored) {
+    const marked = await prisma.$transaction(async (tx: Pick<typeof prisma, "subscription" | "organization">) => {
+      const { count } = await tx.subscription.updateMany({
+        // A failed invoice doesn't bring a cancelled subscription back.
+        where: { id: sub.id, organizationId, status: { not: "CANCELED" } },
+        data: { status: "PAST_DUE" },
+      });
+      if (count === 0) return false;
+      await tx.organization.updateMany({
+        where: { id: organizationId, gdprDeletedAt: null },
+        data: { status: "PAST_DUE" },
+      });
+      return true;
+    });
+
+    // Paid while we were writing: put back what Stripe has, and send no email.
+    if (marked && isSettled(await retrieveInvoice(invoice.id))) {
+      if (sub.stripeSubscriptionId) {
+        await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
       }
-      break;
+      return;
     }
-    case "invoice.payment_succeeded": {
-      // no-op beyond the subscription.updated handler
-      break;
-    }
+  }
+
+  // The address was read before the requests to Stripe.
+  if (await isOrgClosed(organizationId)) return;
+  const admin = sub.organization.users[0];
+  if (admin?.email) {
+    await sendNotification("paymentFailed", admin.email, {
+      name: admin.name ?? "there",
+      billingUrl: `${APP_URL}/billing`,
+    });
   }
 }
 
@@ -542,8 +614,8 @@ const LATE_CANCEL_COMMENT = "callora:organization-deleted";
  * A payment or subscription event for an organisation that is being deleted:
  * cancel that subscription and record it, so an operator can decide on a refund
  * (D-011). Throws on any failure, so the webhook answers 500 and Stripe delivers
- * the event again. Nothing records the event id, so a redelivery is processed in
- * full.
+ * the event again. The claim on the event is then removed (CAL-026), so a
+ * redelivery is processed in full.
  */
 async function cancelLateSubscription(organizationId: string, subscriptionId?: string | null) {
   // `isOrgClosed` is also true for an unknown organisation. Never cancel for one:
@@ -663,22 +735,6 @@ async function triggerReleaseNumber(organizationId: string) {
     }
   } catch (err) {
     console.error("[billing] release-number call failed:", err);
-  }
-}
-
-function mapStripeStatus(s: string): "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELED" | "INCOMPLETE" {
-  switch (s) {
-    case "active":
-      return "ACTIVE";
-    case "trialing":
-      return "TRIALING";
-    case "past_due":
-    case "unpaid":
-      return "PAST_DUE";
-    case "canceled":
-      return "CANCELED";
-    default:
-      return "INCOMPLETE";
   }
 }
 

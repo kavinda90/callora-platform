@@ -95,6 +95,23 @@ export async function cancelSubscription(
   }
 }
 
+/** For the webhook's reads: Stripe waits 30 seconds for our answer (CAL-026). */
+const WEBHOOK_READ = { timeout: 10_000, maxNetworkRetries: 1 };
+
+export async function retrieveSubscription(id: string): Promise<Stripe.Subscription> {
+  const s = await ensureStripe();
+  return timeVendorCall("stripe", "subscriptions.retrieve", () =>
+    s.subscriptions.retrieve(id, {}, WEBHOOK_READ)
+  );
+}
+
+export async function retrieveInvoice(id: string): Promise<Stripe.Invoice> {
+  const s = await ensureStripe();
+  return timeVendorCall("stripe", "invoices.retrieve", () =>
+    s.invoices.retrieve(id, {}, WEBHOOK_READ)
+  );
+}
+
 /**
  * Every subscription of a customer that isn't cancelled, whatever we have stored:
  * a second checkout replaces the stored one, and the first goes on charging.
