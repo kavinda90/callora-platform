@@ -4,11 +4,12 @@ import DomainActions from "./DomainActions";
 
 export const dynamic = "force-dynamic";
 
-export default async function DomainDetail({ params }: { params: { id: string } }) {
+export default async function DomainDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let domain: any = null;
  let dnsRecords: any[] = [];
  try {
- const r = await getColdDomain(params.id);
+ const r = await getColdDomain(id);
  domain = r.domain;
  dnsRecords = Array.isArray(r.dnsRecords) ? r.dnsRecords : [];
  } catch (err) {
