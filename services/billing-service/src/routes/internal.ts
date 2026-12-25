@@ -9,7 +9,7 @@ import {
 import {
   reportUsage,
   cancelSubscription,
-  safeStripeError,
+  stripeErrorForLog,
   type MeterName,
 } from "../services/stripe.js";
 
@@ -126,7 +126,7 @@ router.post("/deletion/cancel-subscription", async (req: Request, res: Response)
   } catch (err) {
     console.error("[/internal/deletion/cancel-subscription] failed:", {
       orgId,
-      ...safeStripeError(err),
+      ...stripeErrorForLog(err),
     });
     return res.status(502).json({ error: "cancel_failed" });
   }

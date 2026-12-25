@@ -33,3 +33,8 @@ Stripe client is reused while the key is unchanged, to keep its connections. No 
 ## Log
 - 2026-12-25 main session: spec and plan written
 - 2026-12-25 main session: implemented with tests (5320cb7); the new tests fail on the old code; full build and all 1,859 tests pass
+- 2026-12-25 security-reviewer: FAIL until findings 1 and 4 are fixed (docs/reviews/CAL-073-security.md)
+- 2026-12-25 main session: findings 1 and 4 fixed (616b476); CAL-091 and CAL-092 filed for 1, 2, 5 and 6; finding 3 goes to CAL-081
+- 2026-12-25 security-reviewer: re-review, FAIL until R1 and R2 are fixed
+- 2026-12-25 main session: R1 and R2 fixed with tests (0e56e34); R3: CAL-092 extended, the CAL-081 note is in its plan
+- 2026-12-25 security-reviewer: third check, PASS WITH NOTES

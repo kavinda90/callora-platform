@@ -252,7 +252,8 @@ router.delete(
         await stripe.subscriptions.cancel(subscription.stripeSubscriptionId);
       } catch (err: any) {
         // eslint-disable-next-line no-console
-        console.error("[crm] GDPR delete: Stripe cancel failed", err);
+        // Not the error itself: it can hold part of the platform key (CAL-073).
+        console.error("[crm] GDPR delete: Stripe cancel failed", { type: err?.type, code: err?.code, requestId: err?.requestId });
         return res.status(502).json({
           error: "STRIPE_CANCEL_FAILED",
           message:

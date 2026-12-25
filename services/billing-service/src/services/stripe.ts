@@ -29,6 +29,16 @@ export async function ensureStripe(): Promise<Stripe> {
 }
 
 /**
+ * What may be logged about a failed Stripe request. The error object and message
+ * can hold part of the platform key, the cardholder's name and email, and the
+ * payment's client secret (CAL-073).
+ */
+export function stripeErrorForLog(err: unknown): Record<string, unknown> {
+  const e = (err ?? {}) as Record<string, unknown>;
+  return { name: e.name, type: e.type, code: e.code, statusCode: e.statusCode, requestId: e.requestId };
+}
+
+/**
  * Text safe to show a customer. Stripe writes card errors for the cardholder;
  * its other messages can quote part of the platform key (CAL-073).
  */
@@ -36,12 +46,6 @@ export function publicStripeMessage(err: unknown): string {
   const e = err as { type?: unknown; message?: unknown } | null;
   if (e?.type === "StripeCardError" && typeof e.message === "string") return e.message;
   return "The payment provider could not process this request. Please try again.";
-}
-
-/** The parts of a Stripe error that are safe to log (CAL-070, CAL-073). */
-export function safeStripeError(err: unknown) {
-  const e = err as { type?: unknown; code?: unknown; statusCode?: unknown; requestId?: unknown } | null;
-  return { type: e?.type, code: e?.code, statusCode: e?.statusCode, requestId: e?.requestId };
 }
 
 /**
@@ -285,7 +289,7 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
       );
     } catch (err: any) {
       logger.error(
-        { meter, sub: stripeSubscriptionId, err: err?.message },
+        { meter, sub: stripeSubscriptionId, err: stripeErrorForLog(err) },
         "[billing] failed to attach meter"
       );
     }
@@ -336,9 +340,9 @@ export async function reportUsage(
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
     logger.error(
-      { orgId, meter, hourBucket, err: err?.message },
+      { orgId, meter, hourBucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"
     );
-    return { ok: false, reason: err?.message ?? "stripe error" };
+    return { ok: false, reason: "stripe error" };
   }
 }

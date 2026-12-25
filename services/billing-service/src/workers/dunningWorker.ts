@@ -1,6 +1,6 @@
 import type { Job } from "bullmq";
 import { prisma, logger, isOrgClosed } from "@callora/shared";
-import { ensureStripe } from "../services/stripe.js";
+import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
 import {
   decideTransition,
   shouldRetryCharge,
@@ -46,7 +46,7 @@ export async function dunningWorker(_job: Job): Promise<{
       processed++;
     } catch (err) {
       logger.error(
-        { err, dunningId: row.id, invoiceId: row.invoiceId },
+        { err: stripeErrorForLog(err), dunningId: row.id, invoiceId: row.invoiceId },
         "[dunning] failed to process row"
       );
     }
@@ -91,7 +91,7 @@ export async function processOneDunningRow(
       await s.subscriptions.cancel(row.subscriptionId);
     } catch (err) {
       logger.error(
-        { err, subscriptionId: row.subscriptionId },
+        { err: stripeErrorForLog(err), subscriptionId: row.subscriptionId },
         "[dunning] stripe.subscriptions.cancel failed (continuing)"
       );
     }
@@ -163,7 +163,7 @@ async function tryStripeInvoicePay(invoiceId: string): Promise<RetryOutcome> {
     if (inv.status === "paid") return "SUCCEEDED";
     return "FAILED";
   } catch (err) {
-    logger.warn({ err, invoiceId }, "[dunning] stripe.invoices.pay failed");
+    logger.warn({ err: stripeErrorForLog(err), invoiceId }, "[dunning] stripe.invoices.pay failed");
     return "FAILED";
   }
 }
