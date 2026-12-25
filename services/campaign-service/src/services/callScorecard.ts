@@ -12,6 +12,7 @@
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { prisma, getSecret, logger } from "@callora/shared";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
 
@@ -52,7 +53,7 @@ Be honest — the median call should land 50-65, not 80+.`;
     const parsed = JSON.parse(r.response.text().trim()) as Scorecard;
     return parsed;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[scorecard] eval failed");
+    logger.warn({ err: describeVendorError(err) }, "[scorecard] eval failed");
     return null;
   }
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { Download, Loader2, Trash2 } from "lucide-react";
-import { exportMyData, deleteMyOrganization } from "@/app/actions/gdpr";
+import { deleteMyOrganization } from "@/app/actions/gdpr";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -66,8 +66,7 @@ export default function DataPageClient({
   unfinished?: boolean;
 }) {
   const router = useRouter();
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const exportFailed = useSearchParams().get("export") === "failed";
   const [step, setStep] = useState<"closed" | "name" | "confirm">("closed");
   const [typedName, setTypedName] = useState("");
   const [reason, setReason] = useState("");
@@ -81,33 +80,6 @@ export default function DataPageClient({
   }, []);
 
   const nameMatches = !!orgName.trim() && typedName.trim() === orgName.trim();
-
-  async function onExport() {
-    setExporting(true);
-    setExportError(null);
-    try {
-      const r = await exportMyData();
-      if (!r.success || !r.bundle) {
-        setExportError(r.error ?? "We couldn't prepare the export. Please try again.");
-        return;
-      }
-      const blob = new Blob([JSON.stringify(r.bundle, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `callora-export-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      setExportError("We couldn't prepare the export. Please try again.");
-    } finally {
-      setExporting(false);
-    }
-  }
 
   function open() {
     setTypedName("");
@@ -171,13 +143,20 @@ export default function DataPageClient({
           include everything we hold, and call transcripts are cut off after
           5,000 characters. Export before you delete.
         </p>
-        <Button variant="outline" className="mt-4" onClick={onExport} disabled={exporting}>
-          <Download aria-hidden />
-          {exporting ? "Preparing export…" : "Export my data"}
-        </Button>
-        {exportError && (
+        <p className="mt-2 text-sm text-ink-700">
+          Your browser downloads the file, which can take a few minutes. Check
+          that the download has finished before you delete anything.
+        </p>
+        {/* The answer is a file, so the browser stays on this page. */}
+        <form method="post" action="/settings/data/export">
+          <Button type="submit" variant="outline" className="mt-4">
+            <Download aria-hidden />
+            Export my data
+          </Button>
+        </form>
+        {exportFailed && (
           <p role="alert" className="mt-3 text-sm text-red-700">
-            {exportError}
+            We couldn&apos;t prepare the export. Wait a minute, then try again.
           </p>
         )}
       </Card>

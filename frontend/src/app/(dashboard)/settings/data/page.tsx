@@ -19,6 +19,7 @@ export default async function DataPage() {
     blocked:
       "Export and deletion aren't available while a payment is overdue or the account is suspended. Settle the payment, or email hello@callora.ai.",
     closed: "This organisation is closed.",
+    busy: "Too many requests. Wait a minute, then try again.",
     unavailable: "We couldn't load this page. Nothing has been changed.",
   }[state.kind];
 
@@ -28,7 +29,7 @@ export default async function DataPage() {
       <p role="alert" className="mt-2 text-sm text-ink-700">
         {message}
       </p>
-      {state.kind === "unavailable" && (
+      {(state.kind === "unavailable" || state.kind === "busy") && (
         <Button asChild variant="outline" className="mt-4">
           <Link href="/settings/data">Try again</Link>
         </Button>

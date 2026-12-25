@@ -13,6 +13,7 @@ import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai"
 import { meterAndCharge, logger, prisma } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import type { Enrichment } from "./enrichment.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel | null> {
@@ -112,7 +113,7 @@ export async function scoreLead(input: ScoreInput): Promise<ScoreResult> {
     return { score, reason };
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message },
+      { err: describeVendorError(err) },
       "[lead-scorer] Gemini failed — falling back to heuristic",
     );
     return heuristicScore(input);

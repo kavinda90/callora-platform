@@ -5,10 +5,11 @@ import OutreachControls from "./OutreachControls";
 
 export const dynamic = "force-dynamic";
 
-export default async function OutreachDetail({ params }: { params: { id: string } }) {
+export default async function OutreachDetail({ params }: { params: Promise<{ id: string }> }) {
+ const { id } = await params;
  let seq: any = null;
  try {
- seq = await getOutreachSequence(params.id);
+ seq = await getOutreachSequence(id);
  } catch (err) {
   unstable_rethrow(err);
  return (

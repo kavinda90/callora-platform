@@ -18,12 +18,10 @@ export interface SpendCap {
  * Returns the org's current spend cap state for today and this month.
  * Used by Settings → Usage & Spend Cap to render progress bars.
  */
-export async function getSpendCap(orgId?: string): Promise<SpendCap | null> {
-  let organizationId = orgId;
-  if (!organizationId) {
-    const session: any = await getServerSession(authOptions);
-    organizationId = session?.user?.organizationId;
-  }
+export async function getSpendCap(): Promise<SpendCap | null> {
+  // Only from the session: anyone can call a server action with any argument.
+  const session: any = await getServerSession(authOptions);
+  const organizationId: string | undefined = session?.user?.organizationId;
   if (!organizationId) return null;
 
   try {
