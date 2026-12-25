@@ -43,7 +43,7 @@ export default function VerifyEmailClient({
       const result = await verifyEmail(token, password);
       if ("error" in result && result.error) {
         setErrorMsg(result.error);
-        setStatus("wrongPassword" in result && result.wrongPassword ? "form" : "error");
+        setStatus("linkInvalid" in result && result.linkInvalid ? "error" : "form");
         return;
       }
       setStatus("success");

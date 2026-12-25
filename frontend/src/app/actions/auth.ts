@@ -78,10 +78,13 @@ export async function verifyEmail(token: string, password: string) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 429) return { error: TOO_MANY };
   if (data.error === "WRONG_PASSWORD") {
-    return { error: data.message as string, wrongPassword: true };
+    return { error: data.message as string };
   }
   if (!res.ok) {
-    return { error: data.error || "Verification failed." };
+    // 400: this link will never work. Anything else can be tried again.
+    return res.status === 400
+      ? { error: (data.error as string) || "Verification failed.", linkInvalid: true }
+      : { error: "Something went wrong. Please try again." };
   }
   return {
     success: true,

@@ -16,7 +16,7 @@ import {
   AuthRequest,
 } from "../middleware/requireAuth.js";
 import { findAccount, normalizeEmail } from "../lib/account.js";
-import { takeEmailBudget } from "../lib/emailBudget.js";
+import { takeEmailBudget, takeResetBudget } from "../lib/emailBudget.js";
 
 const router = express.Router();
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
@@ -170,6 +170,8 @@ router.post("/register", async (req: Request, res: Response) => {
 // LOGIN
 router.post("/login", async (req: Request, res: Response) => {
   const { email, password } = req.body;
+  // The same answer for every address; bcrypt throws on anything but text.
+  if (typeof password !== "string") return res.status(401).json({ error: "Invalid credentials" });
 
   try {
     const user = await findAccount(email);
@@ -235,12 +237,7 @@ async function handleVerify(rawToken: string, password: string, res: Response) {
   if (!rawToken) return res.status(400).json({ error: "missing token" });
   const hashed = sha256(rawToken);
 
-  // Look up by hashed token first, fall back to raw (legacy data written
-  // before this change stored the token raw).
-  let user = await prisma.user.findFirst({ where: { verifyToken: hashed } });
-  if (!user) {
-    user = await prisma.user.findFirst({ where: { verifyToken: rawToken } });
-  }
+  const user = await prisma.user.findFirst({ where: { verifyToken: hashed } });
   if (!user) return res.status(400).json({ error: "invalid or expired token" });
   if (user.emailVerified) {
     return res.json({ success: true, alreadyVerified: true, redirect: "/onboarding" });
@@ -342,7 +339,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   try {
     const user = await findAccount(email);
     // The same answer as for an unknown address.
-    if (!user || !takeEmailBudget(user.email, user.emailVerified ? user.id : undefined)) {
+    if (!user || !takeResetBudget(user)) {
       return res.json({ success: true });
     }
 

@@ -101,6 +101,10 @@ describe("verifying the address", () => {
     db.tables.user.rows[0].verifyTokenExp = new Date(0);
     expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(400);
     expect((await post("verify-email", { token: "wrong", password: STRONG_PASSWORD })).status).toBe(400);
+    // An expired link is no way to try passwords, and the stored hash is no link.
+    expect((await post("verify-email", { token: tokenOf(), password: "Wrong-Horse-9" })).status).toBe(400);
+    db.tables.user.rows[0].verifyTokenExp = new Date(Date.now() + 60_000);
+    expect((await post("verify-email", { token: db.tables.user.rows[0].verifyToken, password: STRONG_PASSWORD })).status).toBe(400);
     await settled();
     expect(templates()).toEqual(["verifyEmail"]);
   });
@@ -143,10 +147,11 @@ describe("five emails an hour to one mailbox", () => {
     await signUp();
     const spellings = ["Victim+a@elsewhere.test", "VICTIM+b@Elsewhere.test", "victim+1@elsewhere.test"];
     for (const email of spellings) expect((await signUp({ email })).status).toBe(201);
-    await post("forgot-password", { email: VICTIM });
+    await post("forgot-password", { email: spellings[0] });
     expect(sentEmails).toHaveLength(5);
 
-    await post("forgot-password", { email: VICTIM });
+    await post("forgot-password", { email: spellings[1] });
+    await post("resend-verification", { email: VICTIM });
     await post("resend-verification", { email: spellings[0] });
     expect(await signUp({ email: "vIctim+2@elsewhere.test" })).toMatchObject({
       status: 429,
@@ -158,15 +163,15 @@ describe("five emails an hour to one mailbox", () => {
     expect((await signUp({ email: "victor@elsewhere.test" })).status).toBe(201);
   });
 
-  it("counts password and verification emails together, and answers the same after that", async () => {
+  it("one address gets five of each kind, and the same answers after that", async () => {
     const { user } = await seedUser({ emailVerified: false });
     const other = await seedUser({ emailVerified: false });
     const answers = [];
-    for (let i = 0; i < 8; i++) answers.push(await post(i % 2 ? "forgot-password" : "resend-verification", { email: user.email }));
+    for (let i = 0; i < 14; i++) answers.push(await post(i % 2 ? "forgot-password" : "resend-verification", { email: user.email }));
     expect(new Set(answers.map((a) => a.status))).toEqual(new Set([200]));
-    expect(answers[6].body).toEqual(answers[0].body);
-    expect(answers[7].body).toEqual(answers[1].body);
-    expect(sentEmails).toHaveLength(5);
+    expect(answers[12].body).toEqual(answers[0].body);
+    expect(answers[13].body).toEqual(answers[1].body);
+    expect(templates().sort()).toEqual([...Array(5).fill("passwordReset"), ...Array(5).fill("verifyEmail")]);
     // The last link that was sent still works: a refused request changes nothing.
     expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(200);
 
@@ -182,6 +187,14 @@ describe("five emails an hour to one mailbox", () => {
 
     for (let i = 0; i < 6; i++) await post("forgot-password", { email: user.email });
     expect(sentEmails.filter((m) => m.template === "passwordReset").map((m) => m.to)).toEqual(Array(5).fill(user.email));
+  });
+
+  it("a stranger who signed up with the address can't stop its owner's reset", async () => {
+    await signUp();
+    for (let i = 0; i < 6; i++) await post("resend-verification", { email: VICTIM });
+    expect(templates()).toEqual(Array(5).fill("verifyEmail"));
+    await post("forgot-password", { email: VICTIM });
+    expect(sentEmails.at(-1)).toMatchObject({ template: "passwordReset", to: VICTIM });
   });
 
   it("starts again after an hour", async () => {

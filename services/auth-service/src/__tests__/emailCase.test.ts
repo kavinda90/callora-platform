@@ -23,6 +23,12 @@ describe("a new account", () => {
     }
   });
 
+  it.each(SPELLINGS)("gets its verification email again as %j", async (email) => {
+    await seedUser({ email: "bo@shop.test", emailVerified: false });
+    await post("resend-verification", { email });
+    expect(sentEmails.map((m) => m.to)).toEqual(["bo@shop.test"]);
+  });
+
   it.each(SPELLINGS)("logs in and resets as %j", async (email) => {
     await seedUser({ email: "bo@shop.test" });
     expect((await post("login", { email, password: STRONG_PASSWORD })).status).toBe(200);
@@ -38,6 +44,11 @@ describe("an account stored with capitals, from before", () => {
     expect((await post("login", { email: "Bo@Shop.test", password: STRONG_PASSWORD })).status).toBe(200);
     expect((await signUp("Bo@Shop.test")).status).toBe(400);
   });
+});
+
+it.each(["bo@shop.test", "nobody@shop.test"])("login without a password answers the same for %s", async (email) => {
+  await seedUser({ email: "bo@shop.test" });
+  expect(await post("login", { email })).toMatchObject({ status: 401, body: { error: "Invalid credentials" } });
 });
 
 it.each([undefined, null, "", 5, { contains: "@" }])("login with %j as the address is refused", async (email) => {
