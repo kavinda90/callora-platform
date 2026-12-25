@@ -15,7 +15,7 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
@@ -27,10 +27,23 @@ router.use(authenticate);
 // tenant auth) by app.ts so the browser redirect from Google/Microsoft
 // can land. State is HMAC-signed so we trust the orgId out of it.
 export const calendarOauthRouter = express.Router();
+
+/** Leading identifier and status only, e.g. "google_token_exchange_failed:400". The rest can hold a vendor's response. */
+function failureReason(err: unknown): string {
+  return (err instanceof Error && /^\w{1,64}(?::\d{3})?/.exec(err.message)?.[0]) || "unknown";
+}
+
 calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
-  const { code, state, error } = req.query as { code?: string; state?: string; error?: string };
-  if (error) return res.status(400).send(`OAuth error: ${error}`);
-  if (!code || !state) return res.status(400).send("Missing code or state");
+  // The query is attacker-controlled and this page shares the app's domain:
+  // never put any of it, or a vendor's error text, in the response (CAL-080).
+  res.type("text/plain");
+  const { code, state, error } = req.query;
+  if (error) {
+    return res.status(400).send("The connection was refused or cancelled. Close this page and try again from Callora.");
+  }
+  if (typeof code !== "string" || typeof state !== "string" || !code || !state) {
+    return res.status(400).send("Missing code or state");
+  }
 
   const decoded = verifyOAuthState(state);
   if (!decoded) return res.status(400).send("Invalid or expired state");
@@ -67,7 +80,8 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
     const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     res.redirect(`${appUrl}/call-config?calendar=connected`);
   } catch (err) {
-    res.status(500).send(`OAuth exchange failed: ${(err as Error).message}`);
+    logger.error({ reason: failureReason(err) }, "[calendar] oauth callback failed");
+    res.status(500).send("The connection could not be completed. Close this page and try again from Callora.");
   }
 });
 
