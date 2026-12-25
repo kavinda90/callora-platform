@@ -290,3 +290,4 @@ possibly `shared/src/index.ts`. This item touches none of them; its service edit
 ## Log
 - 2026-12-25 product-owner: spec
 - 2026-12-25 architect: technical plan
+- 2026-12-25 Kavinda: approved creating one new migration folder with `prisma migrate dev` (adds `backend` and `errorCode` to `KeyAccessLog`)
