@@ -1,7 +1,12 @@
 import express, { Request, Response } from "express";
 import { prisma, assertWithinQuota, recordUsage, QuotaError, stopping } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { WAITING_STATUSES, startCampaignRun, untilGiveUp } from "../lib/campaignRun.js";
+import {
+  WAITING_STATUSES,
+  duePostponed,
+  startCampaignRun,
+  untilGiveUp,
+} from "../lib/campaignRun.js";
 import { callQueue } from "../lib/queue.js";
 
 const router = express.Router();
@@ -341,7 +346,8 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       where: {
         campaignId,
         organizationId,
-        status: { in: ["NEW", "PENDING_RETRY"] },
+        // Postponed calls only once their time has come.
+        OR: [{ status: { in: ["NEW", "PENDING_RETRY"] } }, duePostponed()],
       },
       select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true },
       // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.

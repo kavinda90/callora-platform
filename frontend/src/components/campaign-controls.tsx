@@ -12,6 +12,7 @@ interface CampaignControlsProps {
  status: string;
  leadsCount: number;
  waitingCount: number;
+ postponedCount: number;
  campaignType?: string;
  pendingFollowUps?: number;
 }
@@ -21,6 +22,7 @@ export function CampaignControls({
  status,
  leadsCount,
  waitingCount,
+ postponedCount,
  campaignType = "AI",
  pendingFollowUps = 0,
 }: CampaignControlsProps) {
@@ -177,6 +179,12 @@ export function CampaignControls({
  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
  </svg>
  {loading ? "Searching..." : leadsCount > 0 ? "Find More Leads" : "Find Leads"}
+ </Button>
+ )}
+
+ {postponedCount > 0 && (
+ <Button onClick={handleCancel} disabled={loading} variant="outline">
+ {loading ? "Cancelling..." : "Cancel postponed calls"}
  </Button>
  )}
 

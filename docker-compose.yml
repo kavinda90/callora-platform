@@ -157,6 +157,7 @@ services:
       REDIS_URL: redis://redis:6379
       LEAD_SERVICE_URL: http://lead-service:4003
       CALLING_SERVICE_URL: http://calling-service:4004
+      BILLING_SERVICE_URL: http://billing-service:4006
       NOTIFICATION_SERVICE_URL: http://notification-service:4008
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
     healthcheck:

@@ -21,6 +21,8 @@ const STATUS_STYLES: Record<string, string> = {
  STOPPED: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
 };
 
+type LeadRow = { status: string; phone?: string | null; nextCallAt?: string | null };
+
 export default async function CampaignDetailPage({
  params,
 }: {
@@ -59,8 +61,19 @@ export default async function CampaignDetailPage({
 
  const isCSV = campaign.type === "CSV";
  // The leads that Start Calls picks up.
- const waitingCount =
- campaign.leads?.filter((lead: { status: string }) => lead.status === "NEW" || lead.status === "PENDING_RETRY").length ?? 0;
+ const now = new Date().getTime();
+ const leads: LeadRow[] = campaign.leads ?? [];
+ const dueAt = (lead: LeadRow) =>
+ lead.status === "PENDING_CALL_WINDOW" && lead.nextCallAt ? new Date(lead.nextCallAt).getTime() : null;
+ const waitingCount = leads.filter((lead) => {
+ const due = dueAt(lead);
+ return lead.phone && (lead.status === "NEW" || lead.status === "PENDING_RETRY" || (due !== null && due <= now));
+ }).length;
+ // These start by themselves, unless they were due over a week ago (campaign-service, sweep.ts).
+ const postponedCount =
+ campaign.status === "COMPLETED"
+ ? leads.filter((lead) => lead.phone && (dueAt(lead) ?? 0) > now - 7 * 24 * 60 * 60 * 1000).length
+ : 0;
  const unknownCount =
  campaign.leads?.filter((lead: { status: string }) => lead.status === "CALL_UNKNOWN").length ?? 0;
 
@@ -100,6 +113,7 @@ export default async function CampaignDetailPage({
  status={campaign.status}
  leadsCount={campaign.leads?.length || 0}
  waitingCount={waitingCount}
+ postponedCount={postponedCount}
  campaignType={campaign.type || "AI"}
  pendingFollowUps={pendingFollowUps.total}
  />
@@ -109,6 +123,13 @@ export default async function CampaignDetailPage({
  <p className="text-sm text-ink-400 mt-1">
  Created {campaign.createdAt ? format(new Date(campaign.createdAt), "PPP") : "-"}
  </p>
+ {postponedCount > 0 && (
+ <p className="text-sm text-ink-600 mt-1">
+ {postponedCount === 1
+ ? "1 call is postponed. It starts by itself during calling hours."
+ : `${postponedCount} calls are postponed. They start by themselves during calling hours.`}
+ </p>
+ )}
  {campaign.status === "STOPPED" && (
  <p className="text-sm text-amber-700 mt-1">Stopped before finishing. Press Start to continue.</p>
  )}

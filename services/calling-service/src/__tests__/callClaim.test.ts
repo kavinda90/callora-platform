@@ -216,6 +216,27 @@ describe("POST /internal/call", () => {
     },
   );
 
+  it("dials a postponed lead whose time has come, and puts it back if nothing was sent", async () => {
+    const nextCallAt = new Date(Date.now() - 1000);
+    await setLead({ status: "PENDING_CALL_WINDOW", nextCallAt });
+    h.post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 429 } }));
+
+    expect((await app.post("/internal/call", DIAL)).status).toBe(503);
+    expect(lead()).toMatchObject({ status: "PENDING_CALL_WINDOW", callAttempts: 0, nextCallAt });
+
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    expect(lead()).toMatchObject({ status: "CALLED", callAttempts: 1 });
+  });
+
+  it.each([
+    ["not due yet", new Date(Date.now() + 60_000)],
+    ["without a time", null],
+  ])("does not dial a postponed lead that is %s", async (_what, nextCallAt) => {
+    await setLead({ status: "PENDING_CALL_WINDOW", nextCallAt });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(409);
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["cancelled", { status: "CANCELLED" }],
     ["stopped", { status: "STOPPED" }],
@@ -263,6 +284,19 @@ describe("POST /internal/call", () => {
       await app.post("/internal/call", DIAL);
       const claimedAt = attempts()[0].claimedAt as Date;
       await setLead({ status: "PENDING_FOLLOWUP", followUpAt: new Date(claimedAt.getTime() + dueIn) }, "lead-2");
+      expect((await app.post("/internal/call", second)).status).toBe(status);
+    });
+
+    it.each([
+      ["a first call", null, 409],
+      ["a follow-up due since the other call", 60_000, 200],
+    ])("postponed, %s", async (_what, followUpIn, status) => {
+      await app.post("/internal/call", DIAL);
+      const claimedAt = attempts()[0].claimedAt as Date;
+      const followUpAt = followUpIn === null ? null : new Date(claimedAt.getTime() + followUpIn);
+      // Its own postponed time is after the other call; that must not excuse it.
+      await new Promise((r) => setTimeout(r, 5));
+      await setLead({ status: "PENDING_CALL_WINDOW", nextCallAt: new Date(Date.now() - 1), followUpAt }, "lead-2");
       expect((await app.post("/internal/call", second)).status).toBe(status);
     });
 

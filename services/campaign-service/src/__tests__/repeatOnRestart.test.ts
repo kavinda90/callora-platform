@@ -22,6 +22,7 @@ const h = vi.hoisted(() => {
   process.env.VAPI_PRIVATE_KEY = "test-vapi-key";
   process.env.VAPI_PHONE_NUMBER_ID = "test-phone-id";
   process.env.CALLING_SERVICE_URL = "http://calling.test";
+  process.env.BILLING_SERVICE_URL = "http://billing.test";
   process.env.LEAD_SERVICE_URL = "http://lead.test";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   /** Sorted sets: key → member → score. */
@@ -66,6 +67,7 @@ const h = vi.hoisted(() => {
     sets,
     redis,
     stop: new AbortController(),
+    window: { open: true },
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
     getJob: vi.fn(async (_id: string): Promise<unknown> => undefined),
     expireClaims: vi.fn(async (_ms: number) => 0),
@@ -96,9 +98,21 @@ vi.mock("@callora/shared", async () => {
           }
         : delegate[op],
   });
+  // Nor campaign → leads, which the sweep filters on.
+  const findMany = async ({ where, take, ...args }: any) => {
+    const { leads, ...rest } = where;
+    const rows = await fake.campaign.findMany({ ...args, where: rest });
+    if (!leads) return rows.slice(0, take);
+    const found = [];
+    for (const row of rows) {
+      if (await fake.lead.count({ where: { ...leads.some, campaignId: row.id } })) found.push(row);
+    }
+    return found.slice(0, take);
+  };
+  const campaigns = new Proxy(campaign, { get: (d, op: string) => (op === "findMany" ? findMany : d[op]) });
   return {
     ...(await vi.importActual<object>("@callora/shared")),
-    prisma: new Proxy(fake, { get: (t, p: string) => (p === "campaign" ? campaign : t[p]) }),
+    prisma: new Proxy(fake, { get: (t, p: string) => (p === "campaign" ? campaigns : t[p]) }),
     isOrgBlocked: quota.isOrgBlocked,
     findBlockedOrgs: quota.findBlockedOrgs,
     assertWithinQuota: h.quota,
@@ -126,7 +140,7 @@ vi.mock("../lib/queue.js", () => ({
 }));
 vi.mock("../lib/tcpaSeed.js", () => ({ ensureCallWindowDefaults: async () => ({ seeded: 0 }) }));
 vi.mock("../lib/callWindow.js", () => ({
-  isWithinAllowedWindow: () => true,
+  isWithinAllowedWindow: () => h.window.open,
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
   inferStateFromAreaCode: () => null,
 }));
@@ -138,12 +152,16 @@ interface FakeDb {
   rows(model: string): Row[];
   row(model: string, id: string): Row | undefined;
   failOnce(model: string, op: string): void;
+  after(model: string, op: string, fn: () => void): void;
 }
 const db = prisma as unknown as FakeDb;
 
 const realFetch = globalThis.fetch;
 /** Bodies sent to calling-service. */
 const requests: Row[] = [];
+/** Bodies of the spend-cap checks. */
+const capChecks: Row[] = [];
+let cap: () => Response | Promise<Response>;
 let answer: (body: Row, n: number) => Response | Promise<Response>;
 const ok = () => Response.json({ callLogId: "cl", vapiCallId: "vapi" });
 const reply = (status: number, error?: string, extra: Row = {}) => () => Response.json({ error, ...extra }, { status });
@@ -154,6 +172,10 @@ const unreachable = () => {
 vi.stubGlobal("fetch", async (url: any, init?: any) => {
   if (String(url).includes("/internal/call-result/")) return Response.json({ status: "NO_ANSWER" });
   const body = JSON.parse(init?.body ?? "{}");
+  if (String(url) === "http://billing.test/internal/spend-cap/check") {
+    capChecks.push(body);
+    return cap();
+  }
   requests.push(body);
   return answer(body, requests.length);
 });
@@ -186,11 +208,14 @@ beforeEach(() => {
   db.reset();
   h.sets.clear();
   h.stop = new AbortController();
+  h.window.open = true;
   for (const f of [h.queueAdd, h.getJob, h.expireClaims, h.quota]) f.mockClear();
   h.getJob.mockImplementation(async () => undefined);
   h.queueAdd.mockImplementation(async () => undefined);
   requests.length = 0;
   answer = ok;
+  capChecks.length = 0;
+  cap = ok;
 });
 
 const moveToDelayed = vi.fn(async (_at: number, _token: string) => undefined);
@@ -569,6 +594,224 @@ describe("sweep", () => {
     await sweep();
 
     expect(campaignStatus()).toBe("STOPPED");
+  });
+});
+
+describe("postponed calls", () => {
+  const FUTURE = () => new Date(Date.now() + 3_600_000);
+  const postpone = (id: string, nextCallAt: Date | null, more: Row = {}) =>
+    prisma.lead.update({ where: { id }, data: { status: "PENDING_CALL_WINDOW", nextCallAt, ...more } });
+  /** A completed campaign: l1 due, l2 not due, l3 NEW. */
+  async function postponed(campaign: Row = {}, org = "a") {
+    seed(org, { status: "COMPLETED", ...campaign }, { deletedAt: null });
+    await postpone(`${org}-l1`, PAST());
+    await postpone(`${org}-l2`, FUTURE());
+  }
+  const queued = () => h.queueAdd.mock.calls.map((c) => c[1] as Row);
+  /** Best time is now far off: it would postpone any lead. */
+  const badTime = () => {
+    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "2-digit", hour12: false }).format(new Date()));
+    return { bestCallHourLocal: (hour + 12) % 24, bestCallDow: 1, timezone: "UTC" };
+  };
+
+  it.each(["ACTIVE", "TRIAL"])("%s: the sweep runs the due leads only", async (status) => {
+    await postponed();
+    await prisma.organization.update({ where: { id: "a" }, data: { status: status as never } });
+    await prisma.lead.update({ where: { id: "a-l3" }, data: { status: "PENDING_RETRY", nextCallAt: PAST() } });
+
+    await sweep();
+
+    expect(queued()).toEqual([{ campaignId: "camp-a", organizationId: "a", leadIds: ["a-l1"], attempts: [0] }]);
+    expect(campaignStatus()).toBe("RUNNING");
+    const { jobId } = db.row("campaign", "camp-a")!;
+    expect(h.queueAdd.mock.calls[0][2]).toEqual({ jobId });
+
+    await run(queued()[0], jobId);
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l1"]);
+    expect(campaignStatus()).toBe("COMPLETED");
+  });
+
+  it.each(["CANCELLED", "PAUSED_QUOTA", "STOPPED", "FAILED", "DRAFT", "READY"])("never starts a %s campaign", async (status) => {
+    await postponed({ status });
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe(status);
+  });
+
+  it.each(["__outreach__", "__DEMO__"])("never starts %s", async (name) => {
+    await postponed({ name });
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("a cancel between the read and the start wins", async () => {
+    await postponed();
+    // The blacklist is read after the campaign, and before the start.
+    db.after("blacklist", "findMany", () => void prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } }));
+
+    await sweep();
+
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe("CANCELLED");
+  });
+
+  it.each(["PAST_DUE", "SUSPENDED", "CANCELED"])("%s: paused, and paying starts nothing", async (status) => {
+    await postponed();
+    await prisma.organization.update({ where: { id: "a" }, data: { status: status as never } });
+
+    await sweep();
+    await prisma.organization.update({ where: { id: "a" }, data: { status: "ACTIVE" } });
+    await sweep();
+
+    expect(campaignStatus()).toBe("PAUSED_QUOTA");
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_ORG_BLOCKED", entityId: "camp-a" })]);
+  });
+
+  it("an organisation being deleted starts nothing", async () => {
+    await postponed();
+    await prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("PAUSED_NO_CREDIT is left as it is", async () => {
+    await postponed();
+    await prisma.organization.update({ where: { id: "a" }, data: { status: "PAUSED_NO_CREDIT" as never } });
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe("COMPLETED");
+  });
+
+  it("asks for the spend cap once a run, and only for a campaign it would start", async () => {
+    await postponed();
+    await postponed({ status: "CANCELLED" }, "b");
+    await sweep();
+    expect(capChecks).toEqual([{ orgId: "a", costCents: 100 }]);
+  });
+
+  it.each([
+    ["reached", reply(402, "spend_cap_exceeded")],
+    ["unreadable", reply(500)],
+    ["unreachable", unreachable],
+  ])("spend cap %s: starts nothing, and starts once it allows", async (_name, refused) => {
+    await postponed();
+    cap = refused;
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe("COMPLETED");
+
+    cap = ok;
+    await sweep();
+    expect(h.queueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("a call due more than seven days ago waits for Start", async () => {
+    const DAY = 86_400_000;
+    await postponed();
+    await postpone("a-l1", new Date(Date.now() - 7 * DAY - 60_000));
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(capChecks).toEqual([]);
+
+    expect((await api("POST", "camp-a/call")).status).toBe(200);
+    expect(queued()[0].leadIds).toContain("a-l1");
+  });
+
+  it("cancelling a completed campaign stops its postponed calls", async () => {
+    await postponed();
+    expect((await api("POST", "camp-a/cancel")).status).toBe(200);
+    await sweep();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe("CANCELLED");
+  });
+
+  it("two sweeps at once start one run", async () => {
+    await postponed();
+    await Promise.all([sweep(), sweep()]);
+    expect(h.queueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a lead without a time, one without a phone and a blacklisted one", async () => {
+    seed("a", { status: "COMPLETED" }, { deletedAt: null });
+    await postpone("a-l1", null);
+    await postpone("a-l2", PAST(), { phone: null });
+    await postpone("a-l3", PAST());
+    db.seed("blacklist", { id: "x", organizationId: "a", phoneNumber: db.row("lead", "a-l3")!.phone });
+
+    await sweep();
+
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus()).toBe("COMPLETED");
+  });
+
+  it("puts at most 500 leads in a run, the longest due first", async () => {
+    seed("a", { status: "COMPLETED" }, { deletedAt: null });
+    for (let i = 500; i >= 0; i--) {
+      db.seed("lead", { id: `many-${i}`, organizationId: "a", campaignId: "camp-a", phone: "+15550000000", status: "PENDING_CALL_WINDOW", callAttempts: 0, deletedAt: null, nextCallAt: new Date(Date.now() - 3_600_000 + i) });
+    }
+    await sweep();
+    expect(queued()[0].leadIds).toHaveLength(500);
+    expect(queued()[0].leadIds).not.toContain("many-500");
+  });
+
+  it("reaches campaigns beyond the first hundred", async () => {
+    for (let i = 0; i < 101; i++) await postponed({}, `o${String(i).padStart(3, "0")}`);
+    await sweep();
+    expect(h.queueAdd).toHaveBeenCalledTimes(101);
+  });
+
+  it("Start takes the due ones with the new ones", async () => {
+    await postponed({ status: "STOPPED" });
+
+    const res = await api("POST", "camp-a/call");
+
+    expect(res.body).toMatchObject({ totalLeads: 2 });
+    expect([...queued()[0].leadIds].sort()).toEqual(["a-l1", "a-l3"]);
+  });
+
+  it("out of the window again: postponed again, no call", async () => {
+    await postponed({ status: "RUNNING" });
+    h.window.open = false;
+
+    await run({ leadIds: ["a-l1"], attempts: [0] });
+
+    expect(requests).toEqual([]);
+    expect(db.row("lead", "a-l1")!.status).toBe("PENDING_CALL_WINDOW");
+    expect(db.row("lead", "a-l1")!.nextCallAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("best time puts a lead off once, not again when its time has come", async () => {
+    seed("a", {}, badTime());
+    await run({ leadIds: ["a-l1"], attempts: [0] });
+    expect(requests).toEqual([]);
+    expect(db.row("lead", "a-l1")!.status).toBe("PENDING_CALL_WINDOW");
+
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { nextCallAt: PAST() } });
+    await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "RUNNING" } });
+    await run({ leadIds: ["a-l1"], attempts: [0] });
+
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l1"]);
+  });
+
+  it("a rerun does not dial a lead that is not due", async () => {
+    await postponed({ status: "RUNNING" });
+    await run({ leadIds: ["a-l2"], attempts: [0] });
+    expect(requests).toEqual([]);
+  });
+
+  it.each(["dnc_blocked", "consent_required"])("a due lead refused with %s is skipped, not called later", async (error) => {
+    await postponed({ status: "RUNNING" });
+    answer = reply(451, error);
+    await run({ leadIds: ["a-l1"], attempts: [0] });
+    expect(db.row("lead", "a-l1")!.status).toMatch(/^SKIPPED_/);
+  });
+
+  it("a replayed callCompleted does not write over a postponed lead", async () => {
+    await postponed();
+    db.seed("callLog", { id: "log", leadId: "a-l1", status: "FAILED", vapiCallId: "v1" });
+    await callCompletedWorker({ data: { vapiCallId: "v1", callLogId: "log", leadId: "a-l1" } } as never);
+    expect(db.row("lead", "a-l1")!.status).toBe("PENDING_CALL_WINDOW");
   });
 });
 

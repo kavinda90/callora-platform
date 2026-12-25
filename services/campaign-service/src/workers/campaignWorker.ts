@@ -2,7 +2,9 @@ import { DelayedError, Job } from "bullmq";
 import { prisma, assertWithinQuota, reportError, stopping } from "@callora/shared";
 import {
   CampaignCallJobData,
+  POSTPONED,
   WAITING_STATUSES,
+  isWaiting,
   stopRun,
   untilGiveUp,
 } from "../lib/campaignRun.js";
@@ -113,9 +115,11 @@ export async function pauseCampaign(
   blocked: boolean,
   /** Given by a run, so that an old copy can't pause a newer one. */
   jobId?: string,
+  /** Given by the sweep, to pause only a campaign that is still in this status. */
+  from?: "COMPLETED",
 ): Promise<void> {
   const { count } = await prisma.campaign.updateMany({
-    where: { id: campaignId, organizationId, jobId, status: { notIn: ["CANCELLED", "PAUSED_QUOTA"] } },
+    where: { id: campaignId, organizationId, jobId, status: from ?? { notIn: ["CANCELLED", "PAUSED_QUOTA"] } },
     data: { status: "PAUSED_QUOTA" },
   });
   if (!blocked || count === 0) return;
@@ -220,7 +224,9 @@ async function dialLead(
   }
 
   // ----- Wave F1 — Best-time-to-call deferral (advisory) -----
-  const later = bestTimeDeferral(lead);
+  // Once only: a postponed lead that is due goes as soon as the window allows,
+  // or best time could put it off for ever.
+  const later = lead.status === POSTPONED ? null : bestTimeDeferral(lead);
   if (later) {
     await updateWaitingLead(lead, attempt, { status: "PENDING_CALL_WINDOW", nextCallAt: later });
     return "handled";
@@ -398,7 +404,7 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       let outcome: Outcome;
       try {
         const lead = await prisma.lead.findFirst({ where: { id: leadId, organizationId, campaignId } });
-        if (!lead?.phone || !WAITING_STATUSES.includes(lead.status)) continue;
+        if (!lead?.phone || !isWaiting(lead)) continue;
         // A job queued before CAL-081 names no attempt: the lead as it is now,
         // but never ahead of the time it is due.
         const attempt = attempts?.[index] ?? lead.callAttempts;

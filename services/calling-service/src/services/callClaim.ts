@@ -19,6 +19,14 @@ type Tx = Parameters<typeof claimStep>[0];
 
 /** Statuses from which a campaign lead may be dialled. */
 const WAITING = ["NEW", "PENDING_RETRY", "PENDING_FOLLOWUP"];
+/** A postponed call: waiting too, once its time has come. */
+const POSTPONED = "PENDING_CALL_WINDOW";
+
+function isWaiting(lead: { status: string; nextCallAt: Date | null }): boolean {
+  if (lead.status !== POSTPONED) return WAITING.includes(lead.status);
+  return lead.nextCallAt !== null && lead.nextCallAt.getTime() <= Date.now();
+}
+
 /** Attempts that have contacted the number, or may have. */
 const CONTACTED = ["CLAIMED", "ACCEPTED", "UNKNOWN"] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,13 +123,19 @@ async function claimLead(
     where: { id: leadId, organizationId, campaignId },
     select: { status: true, callAttempts: true, nextCallAt: true, followUpAt: true },
   });
-  if (!lead || !WAITING.includes(lead.status) || lead.callAttempts !== attempt) {
+  if (!lead || !isWaiting(lead) || lead.callAttempts !== attempt) {
     return refuseTaken(tx, organizationId, stepKey);
   }
   const asRead = { id: leadId, organizationId, status: lead.status, callAttempts: attempt, deletedAt: null };
 
+  // Not the postponed time: a twin number called before it must still count.
+  // `followUpAt` outlives a postponement; without it, "ever".
   const due =
-    lead.status === "PENDING_RETRY" ? lead.nextCallAt : lead.status === "PENDING_FOLLOWUP" ? lead.followUpAt : null;
+    lead.status === "PENDING_RETRY"
+      ? lead.nextCallAt
+      : lead.status === "PENDING_FOLLOWUP" || lead.status === POSTPONED
+        ? lead.followUpAt
+        : null;
   const sameNumber = await tx.contactAttempt.findFirst({
     where: {
       organizationId,

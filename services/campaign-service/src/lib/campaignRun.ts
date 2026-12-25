@@ -8,8 +8,20 @@ import { randomUUID } from "node:crypto";
 import { giveUp, prisma } from "@callora/shared";
 import { callQueue } from "./queue.js";
 
-/** Statuses from which a campaign lead may be dialled. */
-export const WAITING_STATUSES: string[] = ["NEW", "PENDING_RETRY", "PENDING_FOLLOWUP"];
+/** A call put off for the calling window or the best time. Dialable once due. */
+export const POSTPONED = "PENDING_CALL_WINDOW";
+
+/** Statuses of a lead whose call is still to be made: results are never written over them. */
+export const WAITING_STATUSES: string[] = ["NEW", "PENDING_RETRY", "PENDING_FOLLOWUP", POSTPONED];
+
+/** May be dialled now. A postponed lead without a time never may. */
+export function isWaiting(lead: { status: string; nextCallAt: Date | null }): boolean {
+  if (!WAITING_STATUSES.includes(lead.status)) return false;
+  return lead.status !== POSTPONED || (lead.nextCallAt !== null && lead.nextCallAt.getTime() <= Date.now());
+}
+
+/** The query for the postponed leads that are due. */
+export const duePostponed = () => ({ status: POSTPONED, nextCallAt: { lte: new Date() } });
 
 export interface CampaignCallJobData {
   campaignId: string;
@@ -25,16 +37,18 @@ export interface CampaignCallJobData {
   emptyRounds?: number;
 }
 
-/** Null: the campaign is already running, so nothing was queued. */
+/** Null: the campaign is running, or not in `from`, so nothing was queued. */
 export async function startCampaignRun(
   campaignId: string,
   organizationId: string,
   leads: { id: string; callAttempts: number }[],
+  /** Given by the sweep: a cancel since it read the campaign then wins. */
+  from?: "COMPLETED",
 ): Promise<string | null> {
   const jobId = randomUUID();
   // Compare-and-set first: of two clicks only one gets to queue a job.
   const { count } = await prisma.campaign.updateMany({
-    where: { id: campaignId, organizationId, status: { notIn: ["RUNNING", "CALLING"] } },
+    where: { id: campaignId, organizationId, status: from ?? { notIn: ["RUNNING", "CALLING"] } },
     data: { status: "RUNNING", jobId },
   });
   if (count === 0) return null;
