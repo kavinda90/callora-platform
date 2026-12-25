@@ -34,15 +34,19 @@ interface Options {
 }
 
 export async function changeOrgStatus(id: string, options: Options): Promise<StatusChange> {
-  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription">): Promise<StatusChange> => {
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription" | "$queryRaw">): Promise<StatusChange> => {
+    // A Stripe event writes the subscription first, then the organisation unless it is
+    // SUSPENDED. Holding the subscription makes that event wait for the whole change.
+    // Holding only the organisation doesn't: the event would skip it, and be lost.
+    await tx.$queryRaw`SELECT 1 FROM "Subscription" WHERE "organizationId" = ${id} FOR UPDATE`;
+
     const org = await tx.organization.findUnique({ where: { id }, select: { status: true, gdprDeletedAt: true } });
     if (!org) return { ok: false, reason: "not_found" };
     // Only the deletion changes the status of an organisation being deleted (CAL-070).
     if (org.gdprDeletedAt) return { ok: false, reason: "org_closed" };
     if (options.onlyIfSuspended && org.status !== "SUSPENDED") return { ok: false, reason: "not_suspended" };
 
-    // Locks the row, before the subscription is read. A Stripe event that is being
-    // saved now then waits, and applies its status to the one written below.
+    // Locks the row, if nobody changed it since the read.
     const { count } = await tx.organization.updateMany({
       where: { id, gdprDeletedAt: null, status: org.status },
       data: { status: org.status },

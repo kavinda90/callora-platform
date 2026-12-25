@@ -23,6 +23,7 @@ const db = prisma as unknown as {
   rows(model: string): Row[];
   row(model: string, id: string): Row | undefined;
   after(model: string, op: string, fn: () => void): void;
+  onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
 };
 
 let server: Server;
@@ -98,6 +99,41 @@ describe("unsuspend without a status", () => {
     expect(audits()).toEqual([]);
   });
 
+  it("holds the subscription before anything is read, so a Stripe event waits", async () => {
+    seed("SUSPENDED", "ACTIVE", "ACTIVE");
+    const locks: unknown[] = [];
+    db.onRaw((sql, values) => {
+      locks.push([sql, values]);
+      // What an event saved just before the lock.
+      void prisma.subscription.update({ where: { id: "s-a" }, data: { status: "CANCELED" } });
+      void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+      return [];
+    });
+    expect((await unsuspend()).status).toBe(409); // The deletion mark is seen, too.
+    expect(locks).toEqual([[expect.stringMatching(/FROM "Subscription" WHERE "organizationId" = \? FOR UPDATE/), ["a"]]]);
+    expect(orgStatus()).toBe("SUSPENDED");
+  });
+
+  it.each([
+    ["the deletion mark", { gdprDeletedAt: new Date() }],
+    ["another status", { status: "CANCELED" }],
+  ])("writes nothing over %s saved after the read", async (_name, data) => {
+    seed("SUSPENDED", "ACTIVE", "ACTIVE");
+    db.after("organization", "findUnique", () => void prisma.organization.update({ where: { id: "a" }, data }));
+    expect((await unsuspend()).status).toBe(409);
+    expect(orgStatus()).toBe("status" in data ? "CANCELED" : "SUSPENDED");
+    expect(audits()).toEqual([]);
+  });
+
+  it("uses the newest suspension of this organisation", async () => {
+    seed("SUSPENDED", null, "ACTIVE");
+    const suspension = (id: string, organizationId: string, at: number, previousStatus: string) =>
+      db.seed("auditLog", { id, organizationId, action: "auto_suspend_anomaly", createdAt: new Date(at), metadata: { previousStatus } });
+    suspension("newer", "a", 1000, "PAST_DUE");
+    suspension("other", "b", 2000, "ACTIVE");
+    expect((await unsuspend()).body.status).toBe("PAST_DUE");
+  });
+
   it("counts a cancellation saved just before the organisation is locked", async () => {
     seed("SUSPENDED", "ACTIVE", "ACTIVE");
     db.after("organization", "updateMany", () =>
@@ -125,6 +161,17 @@ describe.each(["CANCELED", "PAST_DUE"])("opening the app with a %s subscription"
       expect(audits()[0].metadata).toMatchObject({ subscriptionStatus: subscription, confirmed: true });
     }
   });
+});
+
+it.each([
+  ["unsuspend", unsuspend],
+  ["patch", patch],
+])("%s accepts only true or false as confirmation", async (_name, change) => {
+  seed("SUSPENDED", "CANCELED");
+  for (const confirm of ["true", 1, "yes"]) {
+    expect((await change({ status: "ACTIVE", confirm })).status).toBe(400);
+  }
+  expect(orgStatus()).toBe("SUSPENDED");
 });
 
 describe("PATCH /organizations/:id/status", () => {

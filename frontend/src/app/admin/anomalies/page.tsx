@@ -41,7 +41,10 @@ export default async function AnomaliesPage() {
               </tr>
             )}
             {rows.map((row) => {
-              const isSuspended = row.organization?.status === "SUSPENDED";
+              const status = row.organization?.status;
+              const isSuspended = status === "SUSPENDED";
+              // Lifting a suspension follows the subscription, so the customer can still be closed.
+              const isOpen = status === "ACTIVE" || status === "TRIAL";
               return (
                 <tr key={row.id} className="border-t border-ink-200 align-top">
                   <td className="p-3 whitespace-nowrap text-ink-700">
@@ -64,7 +67,9 @@ export default async function AnomaliesPage() {
                       className={
                         isSuspended
                           ? "bg-red-900 text-red-200 px-2 py-0.5 rounded text-xs"
-                          : "bg-emerald-900 text-emerald-200 px-2 py-0.5 rounded text-xs"
+                          : isOpen
+                            ? "bg-emerald-900 text-emerald-200 px-2 py-0.5 rounded text-xs"
+                            : "bg-amber-900 text-amber-200 px-2 py-0.5 rounded text-xs"
                       }
                     >
                       {row.organization?.status ?? "—"}
@@ -86,7 +91,13 @@ export default async function AnomaliesPage() {
                         </Button>
                       </form>
                     ) : (
-                      <span className="text-ink-400 text-xs">resolved</span>
+                      <span className="text-ink-400 text-xs">
+                        {status === "PAST_DUE"
+                          ? "not suspended, payment overdue"
+                          : status === "CANCELED"
+                            ? "not suspended, subscription cancelled"
+                            : "resolved"}
+                      </span>
                     )}
                   </td>
                 </tr>
