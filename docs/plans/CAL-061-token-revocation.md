@@ -298,3 +298,4 @@ It changes `shared/src/secrets/**`, `schema.prisma` and probably `shared/src/ind
 - 2026-12-25 product-owner: spec
 - 2026-12-25 architect: technical plan
 - 2026-12-25 backend-dev: shared session check wired into the eight tenant services and /api/me; analytics test script; no tests (qa) (2adcf94)
+- 2026-12-25 qa: tenant-auth guard (source scan and behaviour matrix), router-level revocation tests in the eight services, /api/v1 and /api/me cases; 75/75 mutations killed; criterion 6 manual check still to do (092b571)
