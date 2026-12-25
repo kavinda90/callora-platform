@@ -253,7 +253,7 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
       }
     }
   } catch (err) {
-    console.error("resend-verification error:", err);
+    console.error("resend-verification error:", (err as Error)?.name, (err as { code?: string })?.code);
   }
   res.json({ ok: true });
 });
@@ -321,8 +321,8 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     });
 
     res.json({ success: true });
-  } catch (error: any) {
-    console.error("forgot-password error:", error);
+  } catch (error) {
+    console.error("forgot-password error:", (error as Error)?.name, (error as { code?: string })?.code);
     res.json({ success: true });
   }
 });

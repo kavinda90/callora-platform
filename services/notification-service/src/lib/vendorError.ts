@@ -6,6 +6,8 @@ export interface SafeVendorError {
   name: string;
   status?: number;
   code?: string;
+  /** The SMTP answer: 4xx may work later, 5xx never will. */
+  smtp?: number;
   reason: string;
 }
 
@@ -13,6 +15,7 @@ interface ErrorShape {
   name?: unknown;
   status?: unknown;
   code?: unknown;
+  responseCode?: unknown;
   response?: { status?: unknown; data?: { error?: { status?: unknown } } };
 }
 
@@ -38,5 +41,7 @@ export function describeVendorError(err: unknown): SafeVendorError {
   const rawStatus = e.status ?? e.response?.status;
   const status = typeof rawStatus === "number" && Number.isInteger(rawStatus) ? rawStatus : undefined;
   const code = token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
-  return { name, status, code, reason: reasonFor(name, status) };
+  const { responseCode: r } = e;
+  const smtp = typeof r === "number" && Number.isInteger(r) && r >= 200 && r < 600 ? r : undefined;
+  return { name, status, code, ...(smtp === undefined ? {} : { smtp }), reason: reasonFor(name, status) };
 }

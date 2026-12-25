@@ -98,6 +98,7 @@ describe("POST /internal/send-email", () => {
     expect(await send(await start())).toEqual({ status: 500, body: { error: "Failed to send email" } });
     expect(text()).not.toMatch(/someone\.private|CANARY/);
     expect(text()).toContain("EENVELOPE");
+    expect(text()).toContain('"smtp":550');
   });
 
   it.each([

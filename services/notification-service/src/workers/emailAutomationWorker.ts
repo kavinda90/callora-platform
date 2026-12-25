@@ -16,6 +16,7 @@ import { sendTenantEmail, sendCheck, SendCheckError } from "../lib/email.js";
 import { emailAutomationQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 interface TickJobData {
   runId: string;
@@ -184,7 +185,7 @@ export async function emailAutomationTick(job: Job<TickJobData>, token?: string)
       logger.warn({ runId: run.id }, "[email-automation] a check failed; trying later");
       return tryLater(job, token);
     }
-    logger.error({ err, runId: run.id }, "[email-automation] tick failed");
+    logger.error({ err: describeVendorError(err), runId: run.id }, "[email-automation] tick failed");
     await prisma.emailAutomationRun
       .update({ where: { id: run.id }, data: { status: "FAILED" } })
       .catch(() => {});
