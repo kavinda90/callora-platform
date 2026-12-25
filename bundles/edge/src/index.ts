@@ -296,8 +296,6 @@ app.use("/api/analytics-pro", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
 // GoHighLevel integration (crm-service in core).
 app.use("/api/ghl", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
 app.use("/api/ghl-oauth", apiLimiter, tenantProxy(CORE_URL));
-app.use("/api/ghl-workflow", apiLimiter, tenantProxy(CORE_URL));
-app.use("/api/ghl-embed", apiLimiter, tenantProxy(CORE_URL));
 
 // io bundle: vapi (calling), billing, demo, compliance, call-config, calendar
 app.use("/api/vapi", apiLimiter, tenantAuth, tenantProxy(IO_URL));

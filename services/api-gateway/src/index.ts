@@ -301,10 +301,6 @@ app.use("/api/onboarding", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_
 //   /api/ghl-webhook   public inbound webhook (no JWT, signature-verified, raw body)
 app.use("/api/ghl", apiLimiter, tenantAuth, tenantProxy(CRM_SERVICE_URL));
 app.use("/api/ghl-oauth", apiLimiter, tenantProxy(CRM_SERVICE_URL));
-// Wave G2 — Workflow custom action target (signed; no tenant JWT).
-app.use("/api/ghl-workflow", apiLimiter, tenantProxy(CRM_SERVICE_URL));
-// Wave G3 — embed session resolver for the GHL iframe menu link.
-app.use("/api/ghl-embed", apiLimiter, tenantProxy(CRM_SERVICE_URL));
 // /api/ghl-webhook is already registered above with raw-body proxy.
 // Wave F3 — public OAuth callback for Google Calendar / Outlook. No
 // tenant auth (browser comes back from the provider with a signed
