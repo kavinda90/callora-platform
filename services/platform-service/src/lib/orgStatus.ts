@@ -1,0 +1,88 @@
+/**
+ * An operator's change of an organisation's status (CAL-142).
+ *
+ * While an organisation is suspended, Stripe events update its subscription but
+ * not the organisation. So whoever lifts the suspension has to look at the
+ * subscription, or a customer who cancelled meanwhile gets the app for free.
+ */
+import { prisma } from "@callora/shared";
+
+export type OrgStatus = "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELED";
+
+export type StatusChange =
+  | { ok: true; from: string; to: OrgStatus; subscriptionStatus: string | null }
+  | { ok: false; reason: "not_found" | "not_suspended" | "org_closed" }
+  | { ok: false; reason: "subscription_mismatch"; subscriptionStatus: string };
+
+/** The status an organisation gets back, given what is stored about its subscription. */
+export function statusAfterSuspension(subscriptionStatus: string | null, before: OrgStatus | null): OrgStatus {
+  if (subscriptionStatus === "ACTIVE") return "ACTIVE";
+  if (subscriptionStatus === "PAST_DUE") return "PAST_DUE";
+  if (subscriptionStatus === "CANCELED") return "CANCELED";
+  // No subscription, a trial or an unfinished checkout: as it was.
+  return before ?? "TRIAL";
+}
+
+interface Options {
+  /** Leave out to work it out from the subscription. */
+  to?: OrgStatus;
+  /** Status before the suspension, if known. */
+  before?: OrgStatus | null;
+  onlyIfSuspended?: boolean;
+  /** The operator has seen that the subscription is overdue or cancelled and opens the app anyway. */
+  confirm?: boolean;
+}
+
+export async function changeOrgStatus(id: string, options: Options): Promise<StatusChange> {
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription">): Promise<StatusChange> => {
+    const org = await tx.organization.findUnique({ where: { id }, select: { status: true, gdprDeletedAt: true } });
+    if (!org) return { ok: false, reason: "not_found" };
+    // Only the deletion changes the status of an organisation being deleted (CAL-070).
+    if (org.gdprDeletedAt) return { ok: false, reason: "org_closed" };
+    if (options.onlyIfSuspended && org.status !== "SUSPENDED") return { ok: false, reason: "not_suspended" };
+
+    // Locks the row, before the subscription is read. A Stripe event that is being
+    // saved now then waits, and applies its status to the one written below.
+    const { count } = await tx.organization.updateMany({
+      where: { id, gdprDeletedAt: null, status: org.status },
+      data: { status: org.status },
+    });
+    if (count === 0) return { ok: false, reason: options.onlyIfSuspended ? "not_suspended" : "org_closed" };
+
+    const subscription = await tx.subscription.findUnique({
+      where: { organizationId: id },
+      select: { status: true },
+    });
+    const subscriptionStatus = subscription?.status ?? null;
+    const to = options.to ?? statusAfterSuspension(subscriptionStatus, options.before ?? null);
+
+    const opens = to === "ACTIVE" || to === "TRIAL";
+    if (opens && !options.confirm && (subscriptionStatus === "CANCELED" || subscriptionStatus === "PAST_DUE")) {
+      return { ok: false, reason: "subscription_mismatch", subscriptionStatus };
+    }
+
+    await tx.organization.update({ where: { id }, data: { status: to } });
+    return { ok: true, from: org.status, to, subscriptionStatus };
+  });
+}
+
+/** The HTTP answer for a refused change. */
+export function refusal(result: Extract<StatusChange, { ok: false }>): { status: number; body: Record<string, unknown> } {
+  switch (result.reason) {
+    case "not_found":
+      return { status: 404, body: { error: "Organization not found" } };
+    case "not_suspended":
+      return { status: 409, body: { error: "Organization is not SUSPENDED" } };
+    case "org_closed":
+      return { status: 409, body: { error: "Organization is being deleted, or changed while saving" } };
+    case "subscription_mismatch":
+      return {
+        status: 409,
+        body: {
+          error: "subscription_mismatch",
+          subscriptionStatus: result.subscriptionStatus,
+          message: `The subscription is ${result.subscriptionStatus}. Send confirm: true to open the app anyway.`,
+        },
+      };
+  }
+}
