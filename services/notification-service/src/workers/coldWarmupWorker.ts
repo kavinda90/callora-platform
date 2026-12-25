@@ -151,8 +151,14 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
         dailyCapCurrent: Math.max(20, Math.floor(d.dailyCapCurrent / 2)),
       },
       "job",
-      // A cooldown extended since the read stays.
-      { where: { cooldownUntil: { lte: now }, ...(to === "WARMING" ? VERIFIED : {}) } },
+      // A cooldown extended or a cap changed since the read stays.
+      {
+        where: {
+          cooldownUntil: { lte: now },
+          dailyCapCurrent: d.dailyCapCurrent,
+          ...(to === "WARMING" ? VERIFIED : {}),
+        },
+      },
     );
     if (changed) restored++;
   }
@@ -176,6 +182,8 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
           reputationScore: { increment: -25 },
         },
         "job",
+        // The Postmaster requests take time: an end set meanwhile stays.
+        { where: { cooldownUntil: d.cooldownUntil } },
       );
       if (changed) cooledFromPostmaster++;
     } else if (action === "halve" && d.dailyCapCurrent > 20) {

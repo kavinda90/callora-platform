@@ -333,6 +333,60 @@ describe("an expired cooldown", () => {
   });
 });
 
+describe("what an operator saves while the job runs stays", () => {
+  const bad = { date: "2026-12-24", ipReputations: [], domainReputation: "BAD" };
+
+  it("a lower cap, during the ramp", async () => {
+    seedDomain("d", { status: "WARMING" });
+    afterNth(1, "findMany", () => set("d", { dailyCapCurrent: 0 }));
+    await tick();
+    expect(domain()).toMatchObject({ status: "WARMING", dailyCapCurrent: 0 });
+  });
+
+  it("a lower cap, during the restore", async () => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ago(1000) });
+    afterNth(2, "findMany", () => set("d", { dailyCapCurrent: 0 }));
+    await tick();
+    expect(domain()).toMatchObject({ status: "COOLDOWN", dailyCapCurrent: 0 });
+  });
+
+  it("a lower cap, during the halving", async () => {
+    seedDomain("d");
+    h.postmaster.mockImplementation(async () => {
+      set("d", { dailyCapCurrent: 0 });
+      return { date: "2026-12-24", ipReputations: [], dkimSuccessRatio: 0.5 };
+    });
+    await tick();
+    expect(domain().dailyCapCurrent).toBe(0);
+  });
+
+  it("a later end of the cooldown, during the Postmaster request", async () => {
+    seedDomain("d");
+    const until = ahead(30 * 24 * HOUR);
+    h.postmaster.mockImplementation(async () => {
+      set("d", { cooldownUntil: until });
+      return bad;
+    });
+    await tick();
+    expect(domain().cooldownUntil).toEqual(until);
+  });
+
+  it("a later end that was there before the job", async () => {
+    const until = ahead(30 * 24 * HOUR);
+    seedDomain("d", { cooldownUntil: until });
+    h.postmaster.mockResolvedValue(bad);
+    await tick();
+    expect(domain()).toMatchObject({ status: "COOLDOWN", cooldownUntil: until });
+  });
+
+  it("a domain that loses a DNS flag during the restore doesn't become WARMING", async () => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ago(1000) });
+    afterNth(2, "findMany", () => set("d", { dkimVerified: false }));
+    await tick();
+    expect(domain().status).toBe("COOLDOWN");
+  });
+});
+
 describe("a suspension saved while the job runs stays", () => {
   const unchanged = () => {
     expect(domain()).toMatchObject({ status: "SUSPENDED", dailyCapCurrent: 100, reputationScore: 80 });
@@ -554,6 +608,28 @@ describe("operator Patch", () => {
 
     expect(domain().status).toBe("SUSPENDED");
     expect(changes()).toEqual([change("COOLDOWN", "SUSPENDED", "operator")]);
+  });
+
+  it.each(["PENDING_DNS", "VERIFYING", "WARMING", "ACTIVE", "COOLDOWN"])("to %s never lifts a suspension saved meanwhile", async (to) => {
+    seedDomain("d", { status: to === "COOLDOWN" ? "ACTIVE" : "COOLDOWN" });
+    afterNth(1, "findUnique", suspend());
+    expect(await patch({ status: to })).toMatchObject({ status: 409, body: { error: "status_changed" } });
+    expect(domain().status).toBe("SUSPENDED");
+    expect(changes()).toEqual([]);
+  });
+
+  it("without a status is saved after the status changed, and leaves it alone", async () => {
+    seedDomain("d");
+    afterNth(1, "findUnique", suspend());
+    expect((await patch({ notes: "n" })).status).toBe(200);
+    expect(domain()).toMatchObject({ status: "SUSPENDED", notes: "n" });
+  });
+
+  it("to ACTIVE is refused when a DNS flag is cleared meanwhile", async () => {
+    seedDomain("d", { status: "WARMING" });
+    afterNth(1, "findUnique", () => set("d", { spfVerified: false }));
+    expect((await patch({ status: "ACTIVE" })).status).toBe(409);
+    expect(domain().status).toBe("WARMING");
   });
 
   it("gives up with 409 when the status changes every time", async () => {

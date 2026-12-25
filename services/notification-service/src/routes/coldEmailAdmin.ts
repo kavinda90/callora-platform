@@ -231,8 +231,9 @@ router.patch(
       cooldownUntil === undefined || cooldownUntil === null ? cooldownUntil : new Date(cooldownUntil);
     const needsVerified = status !== undefined && NEEDS_VERIFIED.includes(status);
     try {
-      // The write applies only to the status just read. If a job or an event
-      // changed it in between, read again, so that the operator's stop wins.
+      // The write applies only to the status just read. If it changed in between,
+      // read again, so that the operator's stop wins. A Patch to any other status is
+      // not repeated: it could lift a suspension that this operator never saw.
       for (let attempt = 0; attempt < 3; attempt++) {
         const row = await prisma.coldEmailDomain.findUnique({ where: { id: req.params.id } });
         if (!row) return res.status(404).json({ error: "not_found" });
@@ -264,6 +265,7 @@ router.patch(
         if (changed) {
           return res.json(await prisma.coldEmailDomain.findUnique({ where: { id: row.id } }));
         }
+        if (status !== undefined && status !== "SUSPENDED") break;
       }
       return res.status(409).json({
         error: "status_changed",
