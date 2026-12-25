@@ -350,3 +350,4 @@ None of L1 to L8 is settled here. L1, L2, L5 and L6 use the default only where i
 ## Log
 - 2026-12-25 product-owner: spec written
 - 2026-12-25 architect: technical plan added
+- 2026-12-25 main session: approved by Kavinda (D-011); shared/ part done (9f9e0ee)
