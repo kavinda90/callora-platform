@@ -16,6 +16,7 @@ import { prisma, meterAndCharge, isOrgClosed, QuotaExceededError, logger } from 
 import { emailCampaignQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { isSuppressed } from "../lib/email.js";
+import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 
 const BATCH_SIZE = 100;
 
@@ -69,6 +70,18 @@ async function gatherRecipients(
   return allowed;
 }
 
+/** Fails a campaign that isn't sent from the organisation's own verified domain (CAL-119). */
+async function stoppedForSender(campaign: {
+  id: string;
+  organizationId: string;
+  fromEmail: string;
+}): Promise<boolean> {
+  if (await ownsSenderAddress(campaign.organizationId, campaign.fromEmail, { verified: true })) return false;
+  logger.warn({ campaignId: campaign.id }, "[email-campaign] sender domain not verified for this organisation");
+  await prisma.emailCampaign.update({ where: { id: campaign.id }, data: { status: "FAILED" } });
+  return true;
+}
+
 export async function emailCampaignDispatch(
   job: Job<DispatchJobData>
 ): Promise<void> {
@@ -96,6 +109,8 @@ export async function emailCampaignDispatch(
     );
     return;
   }
+
+  if (await stoppedForSender(campaign)) return;
 
   const recipients = await gatherRecipients(campaignId, organizationId);
   if (!recipients.length) {
@@ -130,6 +145,8 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
   // Organisation being deleted: store no addresses either (CAL-070).
   if (await isOrgClosed(organizationId)) return;
+  // Again for every batch: the domain can be removed or paused in between.
+  if (await stoppedForSender(campaign)) return;
 
   try {
     await meterAndCharge(organizationId, "EMAIL", emails.length);
@@ -196,7 +213,7 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
       });
     }
   } else {
-    const FROM = `${campaign.fromName} <${campaign.fromEmail}>`;
+    const FROM = formatFrom(campaign.fromName, campaign.fromEmail);
     const payload = emails.map((e) => {
       const contact = contactsByEmail.get(e) ?? null;
       const ctx = buildMergeContext({ email: e, contact });
