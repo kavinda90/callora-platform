@@ -69,3 +69,4 @@ like Prisma, or pagination tests prove nothing.
 ## Log
 - 2026-12-25 product-owner: spec
 - 2026-12-25 main session: technical plan (single-route change, no architect run)
+- 2026-12-25 backend-dev: GET /suppressions lists own rows only; 401 without org, org-scoped cursor lookup, id tiebreaker for createdAt ties (3379716)
