@@ -1,8 +1,8 @@
 /**
  * Global test setup for auth-service (vitest `setupFiles`).
  *
- * - @callora/shared is replaced by the in-memory fake Prisma, but the token signer
- *   and password policy are the REAL implementations from shared/src/auth, so the
+ * - @callora/shared is replaced by the in-memory fake Prisma, but the token signer,
+ *   session check and password policy are the REAL implementations from shared/src/auth, so the
  *   tests check production rules rather than copies.
  * - Global fetch (used by the routes to call notification-service) is stubbed and
  *   every outgoing email is captured in `sentEmails`.
@@ -14,7 +14,7 @@ vi.mock("@callora/shared", async () => {
   // Real token signer + password policy from shared/src/auth (depends only on jsonwebtoken).
   type SharedAuth = Pick<
     typeof import("@callora/shared"),
-    "signTenantAccessToken" | "passwordChecks" | "isStrongPassword"
+    "signTenantAccessToken" | "passwordChecks" | "isStrongPassword" | "checkTenantSession"
   >;
   const auth = await vi.importActual<SharedAuth>("../../../../../shared/src/auth/index.ts");
   const { db: fake } = await import("./fakeDb");
@@ -24,6 +24,7 @@ vi.mock("@callora/shared", async () => {
   return {
     prisma: fake.prisma,
     signTenantAccessToken: auth.signTenantAccessToken,
+    checkTenantSession: auth.checkTenantSession,
     passwordChecks: auth.passwordChecks,
     isStrongPassword: auth.isStrongPassword,
     assertSeatAvailableForLimit: vi.fn(async () => undefined),

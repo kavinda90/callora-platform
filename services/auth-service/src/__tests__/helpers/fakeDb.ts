@@ -57,10 +57,19 @@ function pick(row: Row | undefined, select?: Record<string, any>): Row | null {
   return out;
 }
 
+/** A to-one relation that `findUnique` can resolve from a nested `select`. */
+interface Relation {
+  table: () => Table;
+  foreignKey: string;
+}
+
 class Table {
   rows: Row[] = [];
   calls: { op: string; args: any }[] = [];
-  constructor(private defaults: () => Row = () => ({})) {}
+  constructor(
+    private defaults: () => Row = () => ({}),
+    private relations: Record<string, Relation> = {}
+  ) {}
 
   private log(op: string, args: any) {
     this.calls.push({ op, args });
@@ -73,7 +82,16 @@ class Table {
   }
   async findUnique({ where, select }: { where: Where; select?: Row }) {
     this.log("findUnique", { where, select });
-    return pick(this.rows.find((r) => matches(r, where)), select);
+    const row = this.rows.find((r) => matches(r, where));
+    const out = pick(row, select);
+    if (row && out && select) {
+      for (const [name, rel] of Object.entries(this.relations)) {
+        if (!select[name]) continue;
+        const parent = rel.table().rows.find((p) => p.id === row[rel.foreignKey]);
+        out[name] = pick(parent, select[name].select);
+      }
+    }
+    return out;
   }
   async findFirst({ where, select }: { where?: Where; select?: Row } = {}) {
     this.log("findFirst", { where, select });
@@ -101,9 +119,15 @@ class Table {
 }
 
 export function createFakeDb() {
+  const organization = new Table(() => ({ status: "ACTIVE" }));
   const tables = {
-    user: new Table(() => ({ tokenVersion: 0, emailVerified: false, role: "MEMBER" })),
-    organization: new Table(() => ({ status: "ACTIVE" })),
+    user: new Table(() => ({ tokenVersion: 0, emailVerified: false, role: "MEMBER" }), {
+      organization: { table: () => organization, foreignKey: "organizationId" },
+    }),
+    organization,
+    dunningState: new Table(),
+    creditLedger: new Table(),
+    tenantProvisioning: new Table(),
     plan: new Table(),
     subscription: new Table(),
     passwordResetToken: new Table(() => ({ used: false })),
