@@ -84,6 +84,7 @@ const STRIPE_SECRET_TEXT = "STRIPE-MESSAGE-MARKER owner@customer-a.test";
 interface StripeSub {
   status: string;
   comment: string | null;
+  customer?: string;
 }
 const stripeState = {
   subs: new Map<string, StripeSub>(),
@@ -119,6 +120,12 @@ const fakeStripe = http.createServer((req, res) => {
         if (status === "drop") return req.socket.destroy();
         return error(status, status === 401 ? "invalid_request_error" : "api_error");
       }
+    }
+    if (url.pathname === "/v1/subscriptions") {
+      const open = [...stripeState.subs].filter(
+        ([, s]) => s.customer === url.searchParams.get("customer") && s.status !== "canceled"
+      );
+      return send(200, { object: "list", has_more: false, data: open.map(([id, s]) => subJson(id, s)) });
     }
     const subPath = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
     if (subPath) {
@@ -367,6 +374,12 @@ describe.each([
 });
 
 describe("customer.subscription.deleted", () => {
+  it("marked, calling-service not configured: 500, so Stripe delivers it again", async () => {
+    seedOrg("a", true);
+    delete process.env.CALLING_SERVICE_URL;
+    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(500);
+  });
+
   it("marked: cancels the subscription row, leaves the organisation and releases its number", async () => {
     seedOrg("a", true);
     const before = db.snapshot().organization;
@@ -439,8 +452,26 @@ async function cancel(orgId?: unknown) {
 
 describe("POST /internal/deletion/cancel-subscription", () => {
   beforeEach(() => {
-    stripeState.subs.set("sub_a", { status: "active", comment: null });
-    stripeState.subs.set("sub_b", { status: "active", comment: null });
+    stripeState.subs.set("sub_a", { status: "active", comment: null, customer: "cus_a" });
+    stripeState.subs.set("sub_b", { status: "active", comment: null, customer: "cus_b" });
+  });
+
+  it("cancels every open subscription of the customer, not only the stored one", async () => {
+    seedOrg("a", true);
+    stripeState.subs.set("sub_first", { status: "past_due", comment: null, customer: "cus_a" });
+    expect((await cancel("a")).status).toBe(200);
+    expect([...stripeState.subs].map(([id, s]) => [id, s.status])).toEqual([
+      ["sub_a", "canceled"],
+      ["sub_b", "active"],
+      ["sub_first", "canceled"],
+    ]);
+  });
+
+  it("502 when the customer's subscriptions can't be listed", async () => {
+    seedOrg("a", true);
+    stripeState.fail.set("GET /v1/subscriptions", 500);
+    expect((await cancel("a")).status).toBe(502);
+    expectCleanLogs();
   });
 
   it("409 for an unmarked organisation, with no Stripe request", async () => {
@@ -467,7 +498,7 @@ describe("POST /internal/deletion/cancel-subscription", () => {
     seedOrg("b", true);
     const res = await cancel("a");
     expect(res).toEqual({ status: 200, body: { cancelled: true } });
-    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_a"]);
+    expect(stripeCalls()).toEqual(["GET /v1/subscriptions", "DELETE /v1/subscriptions/sub_a"]);
     expect(stripeState.subs.get("sub_b")!.status).toBe("active");
     expect(db.writes).toEqual([]);
   });
@@ -617,7 +648,7 @@ describe.each([
   it.each([
     ["already marked", "before"],
     ["marked after the batch was loaded", "after"],
-  ])("touches nothing when %s", async (_n, when) => {
+  ])("only closes the row when %s", async (_n, when) => {
     seedOrg("a", when === "before");
     db.seed("dunningState", dueRow("a", attempt, status));
     if (when === "after") {
@@ -630,7 +661,8 @@ describe.each([
     expect(await isOrgClosed("a")).toBe(true);
     expect(stripeState.requests).toEqual([]);
     expect(outbound).toEqual([]);
-    expect(db.snapshot().dunningState).toEqual(dunning);
+    // Closed, so that it doesn't fill later batches.
+    expect(db.snapshot().dunningState).toEqual(dunning.map((d) => ({ ...d, status: "CANCELED" })));
     expect(db.row("organization", "a")!.status).toBe("ACTIVE");
     expect(db.rows("auditLog")).toEqual([]);
     expectCleanLogs();
@@ -653,7 +685,7 @@ describe.each([
 // Logs
 // ---------------------------------------------------------------------------
 describe("logs of the deleted organisation's number release", () => {
-  it("logs no error object when calling-service cannot be reached", async () => {
+  it("answers 500 without an error object in the logs, and works when Stripe delivers again", async () => {
     seedOrg("a", true);
     const stubbed = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: any, init?: any) => {
@@ -661,11 +693,12 @@ describe("logs of the deleted organisation's number release", () => {
       return realFetch(input, init);
     });
     try {
-      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
-      await vi.waitFor(() => expect(consoleSpies.some((s) => s.mock.calls.length > 0)).toBe(true));
+      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(500);
     } finally {
       vi.stubGlobal("fetch", stubbed);
     }
     expectCleanLogs();
+    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+    expect(outbound.map((o) => o.url)).toEqual(["http://calling.test/internal/numbers/release"]);
   });
 });

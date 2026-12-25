@@ -78,8 +78,16 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     return;
   }
 
-  // Organisation being deleted: store no address either (CAL-070).
-  if (await isOrgClosed(organizationId)) return;
+  // Organisation being deleted: store no address either (CAL-070). Pause the
+  // sequence, or its overdue recipients fill every tick's batch and nobody
+  // else's cold email goes out.
+  if (await isOrgClosed(organizationId)) {
+    await prisma.coldSequence.updateMany({
+      where: { id: sequenceId, organizationId, status: "RUNNING" },
+      data: { status: "PAUSED" },
+    });
+    return;
+  }
 
   const seq = recipient.sequence;
   if (!seq || seq.deletedAt) return;

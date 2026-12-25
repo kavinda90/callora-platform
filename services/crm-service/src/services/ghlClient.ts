@@ -123,8 +123,9 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
       return null;
     }
     const j = (await r.json()) as { access_token: string; refresh_token?: string; expires_in: number };
-    await prisma.ghlConnection.update({
-      where: { id: connectionId },
+    // Never bring back a connection that was revoked meanwhile (CAL-070).
+    const saved = await prisma.ghlConnection.updateMany({
+      where: { id: connectionId, status: { not: "REVOKED" } },
       data: {
         accessToken: j.access_token,
         refreshToken: j.refresh_token ?? conn.refreshToken,
@@ -133,6 +134,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
         errorMessage: null,
       },
     });
+    if (!saved.count) return null;
     return j.access_token;
   } catch (err) {
     logger.warn({ err: (err as Error).message }, "[ghl] refresh failed");

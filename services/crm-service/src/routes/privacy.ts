@@ -1,50 +1,61 @@
 /**
  * GDPR data export + delete — ported from backend/src/routes/privacy.ts.
  *
+ *   GET    /api/privacy/status   Name, and whether a deletion is unfinished. ADMIN only.
  *   GET    /api/privacy/export   GDPR Article 15 (Right of access). ADMIN only.
  *   DELETE /api/privacy/delete   GDPR Article 17 (Right to erasure). ADMIN only.
  *
- * Lives in crm-service because every entity touched (Contact / Lead / Deal /
- * Task / Note / CallLog / EmailLog / Blacklist / User / Organization /
- * Subscription) is tenant-owned data and crm-service already holds the
- * tenant CRUD ownership boundary. Stripe interactions are kept local to this
- * route (single-purpose helper in `lib/stripe.ts`) rather than crossing the
- * billing-service boundary — the GDPR flow needs synchronous behaviour and
- * the small surface (list invoices + cancel subscription) doesn't justify a
- * new internal endpoint.
+ * Lives in crm-service because every entity touched is tenant-owned data and
+ * crm-service already holds the tenant CRUD ownership boundary. Deletion is in
+ * `services/orgDeletion.ts`; billing-service cancels the subscription. The
+ * export is in `services/orgExport.ts`, and still reads invoices from Stripe through `lib/stripe.ts`.
+ *
+ * These routes stay open to an ADMIN while a deletion is unfinished.
  */
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import crypto from "node:crypto";
-import { prisma, rawPrisma } from "@callora/shared";
-import { authenticate, requireRole, AuthRequest } from "../middleware/requireAuth.js";
+import { prisma } from "@callora/shared";
+import { authenticatePrivacy, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { ensureStripe } from "../lib/stripe.js";
+import { EXPORTED_ENTITIES, endExport, exportJson, startExport } from "../services/orgExport.js";
+import { deleteOrganization, DeletionError, DeletionStep } from "../services/orgDeletion.js";
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticatePrivacy);
 
-// Cap any one entity in the export to avoid runaway memory/payload size for
-// very large orgs. If hit, the entity file's metadata records `_truncated:true`.
-const EXPORT_ENTITY_CAP = 100_000;
-const TRANSCRIPT_CAP = 5_000;
+// So that a client that stops reading can't keep an export's place.
+const EXPORT_TIMEOUT_MS = 5 * 60_000;
 
-function clip<T extends { id: string }>(rows: T[]): { rows: T[]; truncated: boolean } {
-  if (rows.length > EXPORT_ENTITY_CAP) {
-    return { rows: rows.slice(0, EXPORT_ENTITY_CAP), truncated: true };
+/** Name and code only: a message can carry query values, names or numbers. */
+function errorForLog(err: unknown): { name?: unknown; code?: unknown } {
+  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+  return { name, code };
+}
+
+// =====================================================================
+// GET /api/privacy/status — works after a failed deletion, when the rest of the
+// app answers 402 and the data page still needs the organisation's name.
+// =====================================================================
+router.get("/status", requireRole("ADMIN"), async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  try {
+    const organization = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { name: true, gdprDeletedAt: true },
+    });
+    if (!organization) return res.status(404).json({ error: "Organization not found" });
+    res.json({
+      name: organization.name,
+      deletionRequestedAt: organization.gdprDeletedAt?.toISOString() ?? null,
+    });
+  } catch (err) {
+    console.error("[crm] privacy status failed:", errorForLog(err));
+    res.status(500).json({ error: "Could not read the organisation" });
   }
-  return { rows, truncated: false };
-}
-
-function entity<T extends { id: string }>(name: string, rows: T[]) {
-  const { rows: capped, truncated } = clip(rows);
-  return {
-    _entity: name,
-    _count: capped.length,
-    _truncated: truncated,
-    items: capped,
-  };
-}
+});
 
 // =====================================================================
 // GET /api/privacy/export — GDPR Article 15 (Right of access)
@@ -55,96 +66,15 @@ router.get(
   async (req: Request, res: Response) => {
     const { organizationId, userId } = (req as AuthRequest).user!;
 
+    if (!startExport(organizationId)) {
+      return res.status(429).json({ error: "An export is already running" });
+    }
     try {
-      // `_includeDeleted: true` so soft-deleted rows are still exported — the
-      // user has a right to data we kept around.
-      const includeAll = { _includeDeleted: true } as any;
-
-      const [
-        organization,
-        users,
-        contacts,
-        leads,
-        deals,
-        tasks,
-        notes,
-        campaigns,
-        callLogs,
-        subscription,
-        usage,
-        emailLogs,
-        blacklist,
-      ] = await Promise.all([
+      const [organization, subscription, usage] = await Promise.all([
         prisma.organization.findUnique({ where: { id: organizationId } }),
-        prisma.user.findMany({
-          where: { organizationId },
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            role: true,
-            emailVerified: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-          take: EXPORT_ENTITY_CAP + 1,
-        }),
-        prisma.contact.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.lead.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.deal.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.task.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.note.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.campaign.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
-        prisma.callLog.findMany({
-          where: { lead: { organizationId } },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
         prisma.subscription.findUnique({ where: { organizationId } }),
         prisma.usageRecord.findMany({ where: { organizationId } }),
-        prisma.emailLog.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-        }),
-        prisma.blacklist.findMany({
-          where: { organizationId },
-          take: EXPORT_ENTITY_CAP + 1,
-          ...includeAll,
-        }),
       ]);
-
-      // Redact CallLog transcripts to TRANSCRIPT_CAP characters.
-      const redactedCallLogs = callLogs.map((c: any) => ({
-        ...c,
-        transcript:
-          typeof c.transcript === "string" && c.transcript.length > TRANSCRIPT_CAP
-            ? c.transcript.slice(0, TRANSCRIPT_CAP) + "…[truncated]"
-            : c.transcript,
-      }));
 
       // Best-effort Stripe invoice fetch. Failures shouldn't kill the export.
       let billingHistory: any[] = [];
@@ -172,7 +102,7 @@ router.get(
         }
       }
 
-      const bundle = {
+      const head = {
         exportedAt: new Date().toISOString(),
         exportedBy: userId,
         organization,
@@ -183,21 +113,11 @@ router.get(
           _error: billingHistoryError,
           items: billingHistory,
         },
-        users: entity("users", users),
-        contacts: entity("contacts", contacts),
-        leads: entity("leads", leads),
-        deals: entity("deals", deals),
-        tasks: entity("tasks", tasks),
-        notes: entity("notes", notes),
-        campaigns: entity("campaigns", campaigns),
-        callLogs: entity("callLogs", redactedCallLogs),
-        emailLogs: entity("emailLogs", emailLogs),
-        blacklist: entity("blacklist", blacklist),
         usage,
       };
 
       await writeAuditLog(req, "GDPR_EXPORT", "Organization", organizationId, {
-        exportedEntities: Object.keys(bundle),
+        exportedEntities: [...Object.keys(head), ...EXPORTED_ENTITIES],
       });
 
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -206,11 +126,17 @@ router.get(
         "Content-Disposition",
         `attachment; filename="callora-export-${organizationId}-${stamp}.json"`
       );
-      res.json(bundle);
-    } catch (err: any) {
-      // eslint-disable-next-line no-console
-      console.error("[crm] GDPR export failed:", err);
+      // On a failure from here on this closes the connection, so that a partial
+      // file is a failed download. It also stops reading if the admin cancels.
+      await pipeline(Readable.from(exportJson(organizationId, head)), res, {
+        signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS),
+      });
+    } catch (err) {
+      console.error("[crm] GDPR export failed:", errorForLog(err));
+      if (res.headersSent || res.destroyed) return;
       res.status(500).json({ error: "GDPR export failed" });
+    } finally {
+      endExport(organizationId);
     }
   }
 );
@@ -223,11 +149,43 @@ const deleteSchema = z.object({
   reason: z.string().max(500).optional(),
 });
 
+const DELETION_FAILURES: Record<DeletionStep, { status: number; error: string; message: string }> = {
+  mark: {
+    status: 500,
+    error: "GDPR_DELETE_NOT_STARTED",
+    message: "Deletion could not be started. No data has been erased. Please try again.",
+  },
+  cancel: {
+    status: 502,
+    error: "STRIPE_CANCEL_FAILED",
+    message:
+      "Sending has stopped, but deletion is not finished: the subscription could not be cancelled. " +
+      "No data has been erased. Please try again or contact support.",
+  },
+  erase: {
+    status: 500,
+    error: "GDPR_DELETE_UNFINISHED",
+    message:
+      "Sending has stopped and the subscription is cancelled, but deletion is not finished. " +
+      "Please try again or contact support.",
+  },
+};
+
 router.delete(
   "/delete",
   requireRole("ADMIN"),
   async (req: Request, res: Response) => {
-    const { organizationId, userId } = (req as AuthRequest).user!;
+    const user = (req as AuthRequest).user!;
+    const { organizationId, userId } = user;
+
+    // A platform operator signed in as the customer carries their ADMIN role.
+    // Only the customer may delete their organisation.
+    if ("impersonatedBy" in user) {
+      return res.status(403).json({
+        error: "IMPERSONATION_NOT_ALLOWED",
+        message: "Deletion can't be requested while signed in as this customer.",
+      });
+    }
 
     const parsed = deleteSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -238,171 +196,30 @@ router.delete(
         issues: parsed.error.issues,
       });
     }
-    const { reason } = parsed.data;
-
-    // 1. Cancel Stripe subscription FIRST. If Stripe fails, abort BEFORE we
-    //    anonymise anything.
-    const subscription = await rawPrisma.subscription.findUnique({
-      where: { organizationId },
-      select: { stripeSubscriptionId: true },
-    });
-    if (subscription?.stripeSubscriptionId) {
-      try {
-        const stripe = ensureStripe();
-        await stripe.subscriptions.cancel(subscription.stripeSubscriptionId);
-      } catch (err: any) {
-        // eslint-disable-next-line no-console
-        // Not the error itself: it can hold part of the platform key (CAL-073).
-        console.error("[crm] GDPR delete: Stripe cancel failed", { type: err?.type, code: err?.code, requestId: err?.requestId });
-        return res.status(502).json({
-          error: "STRIPE_CANCEL_FAILED",
-          message:
-            "Could not cancel Stripe subscription. No data has been modified. Please retry or contact support.",
-        });
-      }
-    }
-
-    // 2. Generate stable suffix used across anonymised rows.
-    const hash = crypto
-      .createHash("sha256")
-      .update(`${organizationId}-${Date.now()}`)
-      .digest("hex");
-    const hash8 = hash.slice(0, 8);
 
     try {
-      // Use rawPrisma so soft-deleted rows in this org also get anonymised.
-      await rawPrisma.$transaction(
-        async (tx: any) => {
-          const users = await tx.user.findMany({
-            where: { organizationId },
-            select: { id: true },
-          });
-          for (const u of users) {
-            const userHash = crypto
-              .createHash("sha256")
-              .update(u.id)
-              .digest("hex")
-              .slice(0, 12);
-            await tx.user.update({
-              where: { id: u.id },
-              data: {
-                name: `DELETED_USER_${userHash.slice(0, 8)}`,
-                email: `deleted+${userHash}@callora.local`,
-                password: crypto.randomBytes(32).toString("hex"),
-                emailVerified: false,
-                verifyToken: null,
-                verifyTokenExp: null,
-                twoFASecret: null,
-                twoFAEnabled: false,
-                twoFARecoveryCodes: [],
-                tokenVersion: { increment: 1 },
-              },
-            });
-          }
-
-          await tx.contact.updateMany({
-            where: { organizationId },
-            data: {
-              businessName: "[DELETED]",
-              phone: "",
-              email: null,
-              address: null,
-            },
-          });
-
-          await tx.lead.updateMany({
-            where: { organizationId },
-            data: {
-              businessName: "[DELETED]",
-              phone: null,
-              address: null,
-              notes: null,
-            },
-          });
-          await tx.callLog.updateMany({
-            where: { lead: { organizationId } },
-            data: {
-              transcript: "[REDACTED]",
-              summary: "[REDACTED]",
-            },
-          });
-
-          const now = new Date();
-          await tx.campaign.updateMany({
-            where: { organizationId, deletedAt: null },
-            data: { deletedAt: now },
-          });
-          await tx.deal.updateMany({
-            where: { organizationId, deletedAt: null },
-            data: { deletedAt: now },
-          });
-          await tx.task.updateMany({
-            where: { organizationId, deletedAt: null },
-            data: { deletedAt: now },
-          });
-          await tx.note.updateMany({
-            where: { organizationId, deletedAt: null },
-            data: { deletedAt: now },
-          });
-          await tx.blacklist.updateMany({
-            where: { organizationId, deletedAt: null },
-            data: { deletedAt: now },
-          });
-
-          await tx.passwordResetToken.deleteMany({
-            where: { user: { organizationId } },
-          });
-          await tx.apiKey.deleteMany({ where: { organizationId } });
-
-          await tx.organization.update({
-            where: { id: organizationId },
-            data: {
-              name: `Deleted Organization ${hash8}`,
-              status: "CANCELED",
-              gdprDeletedAt: now,
-              aiCallerName: "Alex",
-              aiCallerCompany: "",
-              aiCallerPhone: "",
-              aiSystemPrompt: null,
-              vapiPhoneNumberId: null,
-              vapiPhoneNumber: null,
-            },
-          });
-        },
-        { timeout: 60_000, maxWait: 5_000 }
-      );
-
-      // Audit log AFTER tx success.
-      await rawPrisma.auditLog.create({
-        data: {
-          actorType: "TENANT_USER",
-          actorId: userId,
-          organizationId,
-          targetOrganizationId: organizationId,
-          action: "GDPR_DELETE",
-          entity: "Organization",
-          entityId: organizationId,
-          metadata: {
-            reason: reason ?? null,
-            anonymisationHash: hash8,
-            stripeCancelled: Boolean(subscription?.stripeSubscriptionId),
-          } as any,
-        },
+      const { gdprDeletedAt, anonymisationHash } = await deleteOrganization({
+        organizationId,
+        userId,
+        reason: parsed.data.reason ?? null,
       });
-
-      // eslint-disable-next-line no-console
       console.warn(
-        `[crm] GDPR data deletion completed org=${organizationId} by=${userId} hash=${hash8}`
+        `[crm] GDPR data deletion completed org=${organizationId} by=${userId} hash=${anonymisationHash}`
       );
       res.json({
         success: true,
-        gdprDeletedAt: new Date().toISOString(),
-        anonymisationHash: hash8,
+        gdprDeletedAt: gdprDeletedAt.toISOString(),
+        anonymisationHash,
       });
-    } catch (err: any) {
-      // eslint-disable-next-line no-console
-      console.error("[crm] GDPR deletion transaction failed:", err);
-      res.status(500).json({ error: "Failed to anonymise organisation data" });
+    } catch (err) {
+      const step: DeletionStep = err instanceof DeletionError ? err.step : "erase";
+      console.error("[crm] GDPR deletion failed:", {
+        organizationId,
+        step,
+        ...errorForLog(err instanceof DeletionError ? err.reason : err),
+      });
+      const { status, error, message } = DELETION_FAILURES[step];
+      res.status(status).json({ error, message });
     }
   }
 );

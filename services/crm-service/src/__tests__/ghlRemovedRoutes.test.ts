@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
 
 vi.mock("@callora/shared", () => ({
   prisma: h.prisma,
+  isOrgClosed: async () => false,
   getSecret: async (name: string) => {
     h.effects.push(`getSecret ${name}`);
     return process.env[name] ?? "";

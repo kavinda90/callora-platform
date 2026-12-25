@@ -87,3 +87,109 @@ Real Stripe, Vapi, Resend or GoHighLevel, including whether Vapi redelivers afte
 ## Summary
 PR 1 does what it promises: a marked organisation can't call, email, buy a number or be charged, opt-outs still get through, and a database failure doesn't lose a payment event, because Stripe sends it again. It is safe to merge because nothing sets the mark yet.
 Before PR 2 ships, fix the cold email blockage in finding 1 and meet the seven conditions above. The most important of those is making sure that work already in progress can't write personal data back after the erase.
+
+---
+
+# CAL-070 PR 2 — security review
+
+Branch `cal-070-part-2` at fc0c4e2 vs `origin/main`. Reviewer: security-reviewer · 2026-12-25 · Decisions: D-011 (D-012 doesn't affect this PR).
+
+**Verdict:** PASS WITH NOTES
+
+No path was found that erases or stops another organisation, or that lets anyone but that organisation's own admin start a deletion.
+Fix finding 1 before merging if possible: it is small, and it lets one member block a deletion for good. Findings 1 to 3 must be fixed before go-live.
+
+## PR 1 findings
+
+| PR 1 finding | State |
+|---|---|
+| 1. Cold email blocked for everyone | Fixed. `coldSendWorker.ts:84` pauses the sequence, `dunningWorker.ts:79` closes the row. Tests cover both |
+| 2. Mark checked only once in the Gemini jobs | Fixed. `scorecardWorker.ts:33`, `coachingDigestWorker.ts:147` and `:168`. Tests cover the scorecard loop and the organisation digest |
+| 3. Failed number release never retried | **Partly fixed.** A failed request now gives 500 and Stripe delivers again. A missing `CALLING_SERVICE_URL` still gives 200: finding 4 |
+| 5. GoHighLevel active again | Fixed. `ghlPublic.ts:136` checks the mark and `ghlClient.ts:127` won't revive a `REVOKED` connection. No test covers either: the two GHL test files mock `isOrgClosed` as always false |
+| 6. Paused campaigns loop | Fixed. `emailCampaignWorker.ts:82`, with a test and an unmarked control |
+| 7. Anomaly worker (optional) | Fixed. `anomalyWorker.ts:87` |
+
+## Findings
+
+### 1. Medium: any member can make the organisation impossible to delete
+`services/crm-service/src/services/orgDeletion.ts:263` sets each contact's phone to `deleted:<contact id>`, and `(phone, organizationId)` is unique. `services/crm-service/src/routes/contacts.ts:47` lets any signed-in user store any text as a phone.
+- **Run:** a `MEMBER` created a contact with the phone `deleted:<id of another contact>`. The admin's deletion answered 500 `GDPR_DELETE_UNFINISHED`, and so did the retry. 0 of 7 contacts were erased. The organisation was marked, so everyone
+  was locked out, and nobody in it could remove the contact. Only an operator with database access could.
+- **Fix:** use a random placeholder, as is already done for user emails (`'deleted:' || gen_random_uuid()`), and recognise an erased row by its pattern together with `businessName = '[DELETED]'`. Add this case to the deletion check.
+  Checking phone formats in `contacts.ts` alone doesn't help with rows that already exist.
+
+### 2. Medium: one admin can crash `core` for every customer by starting many exports at once
+`services/crm-service/src/routes/privacy.ts:61` has no limit on simultaneous exports. The gateway allows 120 requests a minute per user. Each export holds 250 full transcripts at a time; they are shortened only after they are read (`orgExport.ts:51`).
+- **Run:** 8,000 calls with transcripts of about 20,000 characters, crm-service alone, with the 384 MB heap `core` uses in production (container limit 512 MB). 5 at once peaked at 437 MB and 10 at 472 MB, and both finished. With 60 the process ended with
+  "heap out of memory" and every download failed. With a 256 MB heap, 20 took 630 MB and 40 crashed it. `core` also runs three other services and the workers, so its real limit is lower. Memory was measured on macOS.
+- This is much better than before, when a single large export crashed it.
+- **Fix:** allow one export per organisation and two or three per process, and answer 429 above that. Smaller pages for `callLogs` also help.
+
+### 3. Medium: a second Stripe subscription keeps charging after deletion (read only)
+`services/billing-service/src/routes/internal.ts:118-124` cancels only the subscription id we store. Checkout doesn't refuse an organisation that already has a subscription (`routes/billing.ts:85-90`), and the webhook replaces the stored id with the new one (`:367`).
+- **Scenario:** a customer on Starter buys Pro through checkout, then deletes the organisation. Pro is cancelled and the page says the subscription is cancelled. Starter stays active at Stripe and the saved card is charged at the next renewal.
+  Only then does the "updated" event cancel it (`:434`). Stripe's behaviour is from memory; not run.
+- **Fix:** in the cancel route, list the customer's subscriptions and cancel every one that isn't over. Separately, refuse checkout, or change the plan, when one is active.
+
+### 4. Low: in production the phone number is never released, and nothing retries it
+`services/billing-service/src/routes/billing.ts:596` returns normally if `CALLING_SERVICE_URL` is missing, and `docker-compose.compact.yml` doesn't set it for `io` (CAL-069).
+- **Run:** a signed `customer.subscription.deleted` event for a marked organisation without that setting: 200, number still `ACTIVE`, one warning. We keep paying for the number, and Stripe never sends the event again.
+- **Fix:** throw instead of returning, and set the variable (production setting, CAL-069). A deleted organisation that has a number but no live subscription gets no event at all, so its number stays too (plan, Part 2).
+
+### 5. Low: the cancel route doesn't check the internal token
+`services/billing-service/src/routes/internal.ts:104`. crm-service sends `x-internal-token`, but billing-service never reads it.
+- **Run:** with `INTERNAL_SERVICE_TOKEN` set and no header sent, a marked organisation got 200 `{"cancelled":true}`.
+- The harm is small. An unmarked organisation gets 409, so a live customer can't be cancelled, and the gateway bundle doesn't expose `/internal`. It matters only if an operator is about to call off a deletion.
+- **Fix:** covered by CAL-082, which requires the token on every internal route. Add this route to its table.
+
+### 6. Low: the data page leaves out two things
+`frontend/src/app/(dashboard)/settings/data/data-page-client.tsx`
+- `:52` (`NOT_YET_ERASED`): the customer's own sending domains and sender names and addresses stay, and so does the record of their Callora phone number. Neither is listed.
+- `:142`: an export stops at 100,000 rows of each kind. The file says `_truncated: true`, but the page doesn't, and it tells people to export before they delete. An admin with 150,000 leads could erase 50,000 they never received.
+- **Fix:** add both. The rest of the wording matches what the code erases and keeps.
+
+### 7. Low: the deletion check can empty a local database that is in use
+`tests/integration/org-deletion.check.mjs:731` accepts any `localhost` database without organisations and truncates every table.
+- **Scenario:** a developer who has run `seed:plans` and `seed:admin` but hasn't registered an organisation loses the plans, admin logins and stored platform keys. The same goes for a remote database reached through a tunnel. CI isn't affected.
+- **Fix:** also refuse if `Plan`, `PlatformUser` or `PlatformSecret` has rows, or require a database name kept for tests.
+
+## Already known or already there
+- **Late writes:** the second erase pass is lost if the process restarts within 15 minutes. Filed as CAL-106; needed before go-live.
+- **The export holds the organisation's Zapier token** (seen in the run). The plan leaves this to Part 2.
+- **Support staff signed in as a customer can export everything,** and the audit row names the customer's admin (`lib/audit.ts:27`). They can't delete. Add `impersonatedBy` to the audit row.
+- `lib/audit.ts:38` logs the whole error if the export's audit row can't be written. The row holds only ids. The export's own code logs name and code only.
+
+## What I ran
+A scratch Postgres 17 with the committed migrations, the built services and the real Prisma client. No request left the machine, and everything was removed afterwards.
+
+| Check | Result |
+|---|---|
+| Member of a marked organisation, export | 402 |
+| Operator signed in as the customer, delete on a marked organisation; also with an empty `impersonatedBy` | 403 both times |
+| API key on the privacy routes | 401 |
+| Export through the real `edge` bundle, two organisations in the database | complete, no foreign rows |
+| crm-service killed halfway, download through `edge` | the client gets a connection error, not a complete-looking file |
+| Delete through `edge` with a wrong confirmation | 400, so the request body gets through |
+
+## What I only read
+- **`orgDeletion.ts`:** every statement filters on the organisation from the login token, directly or through its parent. Nothing is erased unless billing answers 200 with `cancelled: true`. Only the erase transaction writes `GDPR_DELETE`. A retry repeats each
+  step safely. Blacklist, do-not-call, suppression, invoice and usage tables are never written, and leads with a consent or an opt-out keep their phone.
+- **`authenticatePrivacy`:** used only by the privacy router. It lets in only an `ADMIN` of a marked organisation, after the shared check of signature, token version, organisation and role. Unmarked blocked organisations still get 402.
+- **Export:** every entity filters on the organisation, on every page. Soft-deleted rows are included for each model that has them.
+- **Export route in the frontend:** POST only, and the session cookie is `SameSite=Lax`, so another site can't start one. All redirect targets are fixed text. The token goes only to the API, never into a URL, header or error for the browser.
+- **Delete action:** the typed name is compared with the API's name, not one from the browser. Only the route's own messages are shown.
+- **CI:** the database is the job's own `localhost` service. The check refuses other hosts, and `deploy.yml` isn't touched.
+- **Off-limits files:** no migration, deploy workflow or generated client in the diff.
+
+## Not checked
+Real Stripe, including finding 3; Caddy and the production containers, including Linux memory use; the frontend in a browser; a real Redis; the CI result on GitHub. I didn't repeat the full build, the test suite, the deletion check or the 400,000-row export,
+which the main session reports as passing.
+
+## Summary
+Deletion does what it promises for the organisation that asks for it, and touches nobody else's data. Two problems showed up when run: any member can block their organisation's deletion with one oddly numbered contact, and one admin can crash the shared server
+by starting dozens of exports at once. A third, found by reading, is that a customer who bought two plans could be charged once more after deleting. The first is a small fix and best made in this PR; all three should be done before real customers use this.
+
+### After the PR 2 review (main session)
+
+Fixed before merge, each with a test: 1 (random placeholders; the blocking contact is in the real-database check), 2 (one export per organisation, three per process, 5 minutes at most, calls read 50 at a time), 3 (every open subscription of the customer is cancelled), 4 (a missing `CALLING_SERVICE_URL` now fails the event; the setting itself is CAL-069), 6 and 7. The GoHighLevel webhook test for PR 1's finding 5 is added. Finding 5 is in CAL-082.
