@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { listCoachingDigests } from "@/app/actions/coaching";
 import GenerateButton from "./GenerateButton";
@@ -24,6 +25,7 @@ export default async function CoachingPage() {
  const r = await listCoachingDigests();
  items = r.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
 

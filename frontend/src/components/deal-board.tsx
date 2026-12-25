@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { createDeal, updateDeal, deleteDeal } from "@/app/actions/deals";
@@ -133,6 +133,7 @@ export function DealBoard(props: Props) {
  router.refresh();
  router.push(`/pipeline/${deal.id}`);
  } catch (err: unknown) {
+ unstable_rethrow(err);
  alert(err instanceof Error ? err.message : "Failed to create deal");
  } finally {
  setLoading(false);

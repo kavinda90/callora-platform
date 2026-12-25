@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { format, formatDistanceToNow } from "date-fns";
 import Link from "next/link";
@@ -23,6 +24,7 @@ export default async function FollowUpsPage() {
  fetchWithAuth("/leads"),
  ]);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">

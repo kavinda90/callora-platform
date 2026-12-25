@@ -1,6 +1,6 @@
 "use client";
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import {
  launchColdSequence,
  pauseColdSequence,
@@ -24,6 +24,7 @@ export default function SequenceControls({
  await fn();
  router.refresh();
  } catch (err) {
+ unstable_rethrow(err);
  alert((err as Error).message);
  }
  });

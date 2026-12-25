@@ -1,6 +1,6 @@
 "use client";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import {
  launchOutreach,
  pauseOutreach,
@@ -26,6 +26,7 @@ export default function OutreachControls({
  await fn();
  router.refresh();
  } catch (err) {
+ unstable_rethrow(err);
  alert((err as Error).message);
  }
  });

@@ -1,7 +1,9 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -32,6 +34,7 @@ export async function exportMyData(): Promise<{
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     const text = await res.text();
     if (!res.ok) {
       let msg = `Export failed: ${res.status}`;
@@ -44,6 +47,7 @@ export async function exportMyData(): Promise<{
     }
     return { success: true, bundle: JSON.parse(text) };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { success: false, error: err?.message ?? "Export failed" };
   }
 }
@@ -74,6 +78,7 @@ export async function deleteMyOrganization(input: {
       }),
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     const text = await res.text();
     if (!res.ok) {
       let msg = `Delete failed: ${res.status}`;
@@ -86,6 +91,7 @@ export async function deleteMyOrganization(input: {
     }
     return { success: true };
   } catch (err: any) {
+    unstable_rethrow(err);
     return { success: false, error: err?.message ?? "Delete failed" };
   }
 }

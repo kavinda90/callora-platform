@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import {
  getGhlConnection,
  listGhlCalendars,
@@ -25,10 +26,22 @@ export default async function GhlIntegrationPage() {
  connection = c.connection;
  if (connection) {
  const [cals, evs, pls, cfs] = await Promise.all([
- listGhlCalendars().catch(() => ({ items: [] })),
- listGhlSyncEvents().catch(() => ({ items: [] })),
- listGhlPipelines().catch(() => ({ items: [] })),
- listGhlCustomFields().catch(() => ({ items: [] })),
+ listGhlCalendars().catch((err) => {
+   unstable_rethrow(err);
+   return { items: [] };
+ }),
+ listGhlSyncEvents().catch((err) => {
+   unstable_rethrow(err);
+   return { items: [] };
+ }),
+ listGhlPipelines().catch((err) => {
+   unstable_rethrow(err);
+   return { items: [] };
+ }),
+ listGhlCustomFields().catch((err) => {
+   unstable_rethrow(err);
+   return { items: [] };
+ }),
  ]);
  calendars = cals.items ?? [];
  events = evs.items ?? [];
@@ -36,6 +49,7 @@ export default async function GhlIntegrationPage() {
  customFields = cfs.items ?? [];
  }
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
  const fm = (connection?.fieldMapJson ?? {}) as { defaultPipelineId?: string | null; stageMap?: Record<string, string>; reverseStageMap?: Record<string, string>; contactFields?: Record<string, string> };

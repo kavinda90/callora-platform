@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { listCampaigns } from "@/app/actions/email-marketing";
@@ -11,6 +12,7 @@ export default async function EmailMarketingOverviewPage() {
  const res = await listCampaigns({ limit: 200 });
  items = res.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  console.error("Email marketing overview:", err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">

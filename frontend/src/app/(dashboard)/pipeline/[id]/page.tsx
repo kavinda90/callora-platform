@@ -1,5 +1,5 @@
 import { fetchWithAuth } from "@/lib/api";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { DealBoard } from "@/components/deal-board";
@@ -21,7 +21,8 @@ export default async function DealDetailPage({ params }: { params: { id: string 
  let deal: any;
  try {
  deal = await fetchWithAuth(`/deals/${params.id}`);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  notFound();
  }
  if (!deal) notFound();
@@ -29,7 +30,8 @@ export default async function DealDetailPage({ params }: { params: { id: string 
  let timeline: any = { events: [] };
  try {
  timeline = await getDealTimeline(params.id);
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  timeline = { events: [] };
  }
 

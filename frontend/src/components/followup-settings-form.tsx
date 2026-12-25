@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { updateFollowUpSettings } from "@/app/actions/campaign";
@@ -46,6 +47,7 @@ export function FollowUpSettingsForm({ campaign }: FollowUpSettingsFormProps) {
  toast.success(`Saved settings for "${campaign.name}"`);
  setTimeout(() => setSaved(false), 2000);
  } catch (error: unknown) {
+ unstable_rethrow(error);
  toast.error("Failed to save: " + (error instanceof Error ? error.message : "Unknown error"));
  } finally {
  setSaving(false);

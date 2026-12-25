@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
@@ -40,6 +41,7 @@ export default async function AuditLogPage({
  try {
  data = await fetchWithAuth(`/audit-log?${qs.toString()}`);
  } catch (err: any) {
+  unstable_rethrow(err);
  error = err?.message ?? "Failed to load audit log";
  }
 

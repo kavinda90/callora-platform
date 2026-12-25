@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import {
  getColdSequence,
  listColdRecipients,
@@ -23,6 +24,7 @@ export default async function SequenceDetail({ params }: { params: { id: string 
  recipients = r.items ?? [];
  replies = rep.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">
  {(err as Error).message}

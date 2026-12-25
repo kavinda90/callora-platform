@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { CallVolumeChart } from "./CallVolumeChart";
 import { OutcomeDonut } from "./OutcomeDonut";
@@ -22,6 +23,7 @@ export default async function AnalyticsPage({
  try {
  data = await fetchWithAuth(path);
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Analytics Fetch Error:", error);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">

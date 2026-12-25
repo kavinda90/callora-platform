@@ -1,6 +1,8 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 
 const API = process.env.API_URL || "http://localhost:4000/api";
 
@@ -19,9 +21,11 @@ export default async function TrialBanner() {
  headers: { Authorization: `Bearer ${session.user.accessToken}` },
  cache: "no-store",
  });
+ await endSessionIfDead(res);
  if (!res.ok) return null;
  me = await res.json();
- } catch {
+ } catch (err) {
+  unstable_rethrow(err);
  return null;
  }
 
