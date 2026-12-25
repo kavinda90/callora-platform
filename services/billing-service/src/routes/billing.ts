@@ -9,6 +9,7 @@ import {
   ensureMeteredItems,
   ensureStripe,
   publicStripeMessage,
+  stripeErrorForLog,
   clearMeterItemCacheForOrg,
 } from "../services/stripe.js";
 
@@ -200,7 +201,7 @@ router.post(
 
       res.json({ clientSecret: setupIntent.client_secret });
     } catch (err: any) {
-      console.error("[billing] setup-intent failed:", err);
+      console.error("[billing] setup-intent failed:", stripeErrorForLog(err));
       res.status(500).json({ error: publicStripeMessage(err) });
     }
   }
@@ -243,7 +244,7 @@ router.post(
 
       res.json({ ok: true });
     } catch (err: any) {
-      console.error("[billing] payment-method attach failed:", err);
+      console.error("[billing] payment-method attach failed:", stripeErrorForLog(err));
       res.status(500).json({ error: publicStripeMessage(err) });
     }
   }
@@ -312,10 +313,16 @@ router.post(
 
       res.json({ paymentIntentId: intent.id, status: intent.status });
     } catch (err: any) {
-      console.error("[billing] topup failed:", err);
-      res
-        .status(500)
-        .json({ error: publicStripeMessage(err), code: err?.type === "StripeCardError" ? err.code : undefined });
+      console.error("[billing] topup failed:", stripeErrorForLog(err));
+      // Only a card error proves that nothing was charged. After any other failure
+      // the charge may have gone through, so never invite another try (CAL-091).
+      const declined = err?.type === "StripeCardError";
+      res.status(500).json({
+        error: declined
+          ? publicStripeMessage(err)
+          : "We couldn't confirm this payment. Check your balance, or contact support, before you try again.",
+        code: declined ? err.code : undefined,
+      });
     }
   }
 );
@@ -335,7 +342,7 @@ export const webhookHandler = async (req: Request, res: Response) => {
     await handleStripeEvent(event);
     res.json({ received: true });
   } catch (err: any) {
-    console.error("stripe webhook handler failed:", err);
+    console.error("stripe webhook handler failed:", stripeErrorForLog(err));
     res.status(500).json({ error: "Webhook handler failed" });
   }
 };

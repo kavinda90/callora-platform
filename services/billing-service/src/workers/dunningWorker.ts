@@ -1,6 +1,6 @@
 import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
-import { ensureStripe } from "../services/stripe.js";
+import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
 import {
   decideTransition,
   shouldRetryCharge,
@@ -159,7 +159,7 @@ async function tryStripeInvoicePay(invoiceId: string): Promise<RetryOutcome> {
     if (inv.status === "paid") return "SUCCEEDED";
     return "FAILED";
   } catch (err) {
-    logger.warn({ err, invoiceId }, "[dunning] stripe.invoices.pay failed");
+    logger.warn({ err: stripeErrorForLog(err), invoiceId }, "[dunning] stripe.invoices.pay failed");
     return "FAILED";
   }
 }
