@@ -4,14 +4,19 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { inspect } from "node:util";
 
 const h = vi.hoisted(() => {
-  const row = async () => ({});
+  // Every write "changes one row", so the event is claimed and saved.
+  const row = async () => ({ count: 1 });
   const model = () => new Proxy({}, { get: () => row });
-  return {
-    fail: vi.fn(),
-    event: null as unknown,
-    lines: [] as unknown[],
-    prisma: new Proxy({}, { get: (_t, name) => (name === "then" ? undefined : model()) }),
-  };
+  const prisma: unknown = new Proxy(
+    {},
+    {
+      get: (_t, name) => {
+        if (name === "then") return undefined;
+        return name === "$transaction" ? (fn: (tx: unknown) => unknown) => fn(prisma) : model();
+      },
+    },
+  );
+  return { fail: vi.fn(), event: null as unknown, lines: [] as unknown[], prisma };
 });
 vi.mock("@callora/shared", async () => {
   const log = (...a: unknown[]) => void h.lines.push(a);
@@ -25,7 +30,12 @@ vi.mock("@callora/shared", async () => {
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("stripe", () => ({
   default: class {
-    subscriptions = { retrieve: h.fail, cancel: h.fail };
+    // The webhook's own read works; the one that expands the metered items fails.
+    subscriptions = {
+      retrieve: (id: string, params?: { expand?: string[] }) =>
+        params?.expand || !h.event ? h.fail(id) : Promise.resolve({ id, status: "past_due", current_period_end: 1 }),
+      cancel: h.fail,
+    };
     invoices = { pay: h.fail };
     webhooks = { constructEvent: () => h.event };
   },

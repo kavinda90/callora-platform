@@ -76,6 +76,26 @@ interface FakeDb {
 }
 const db = prisma as unknown as FakeDb;
 
+// The shared fake ignores `skipDuplicates`, which the claim on an event relies on (CAL-026).
+const claims = prisma as unknown as { stripeWebhookEvent: Record<string, (args: Row) => Promise<unknown>> };
+const events = claims.stripeWebhookEvent;
+claims.stripeWebhookEvent = {
+  createMany: async ({ data: [row] }) => {
+    if (db.row("stripeWebhookEvent", row.id)) return { count: 0 };
+    db.seed("stripeWebhookEvent", { processedAt: null, ...row });
+    return { count: 1 };
+  },
+  updateMany: (args: Row) => events.updateMany(args),
+  findUnique: (args: Row) => events.findUnique(args),
+  deleteMany: (args: Row) => events.deleteMany(args),
+};
+/** Everything but the claims on events. */
+const business = () => {
+  const { stripeWebhookEvent: _claims, ...tables } = db.snapshot();
+  return tables;
+};
+const businessWrites = () => db.writes.filter((w) => !w.startsWith("stripeWebhookEvent."));
+
 // ---------------------------------------------------------------------------
 // Fake Stripe
 // ---------------------------------------------------------------------------
@@ -95,6 +115,8 @@ const subJson = (id: string, s: StripeSub) => ({
   id,
   object: "subscription",
   status: s.status,
+  created: 1_800_000_000,
+  current_period_end: 1_900_000_000,
   cancellation_details: { comment: s.comment },
   items: { object: "list", data: [] },
 });
@@ -131,6 +153,10 @@ const fakeStripe = http.createServer((req, res) => {
         sub.comment = params.get("cancellation_details[comment]");
       }
       return send(200, subJson(id, sub));
+    }
+    const invoicePath = /^\/v1\/invoices\/([^/]+)$/.exec(url.pathname);
+    if (invoicePath) {
+      return send(200, { id: invoicePath[1], object: "invoice", status: "open", subscription: null });
     }
     if (/\/usage_records$/.test(url.pathname)) return send(200, { id: "mbur_1", object: "usage_record" });
     if (/^\/v1\/invoices\/[^/]+\/pay$/.test(url.pathname)) return send(200, { id: "in_1", object: "invoice", status: "open" });
@@ -211,8 +237,8 @@ beforeEach(() => {
 const signer = new Stripe("sk_test_dummy", { apiVersion: "2024-06-20" as any });
 let eventNo = 0;
 
-async function deliver(type: string, object: Row) {
-  const payload = JSON.stringify({ id: `evt_${++eventNo}`, object: "event", type, data: { object } });
+async function deliver(type: string, object: Row, id = `evt_${++eventNo}`) {
+  const payload = JSON.stringify({ id, object: "event", type, data: { object } });
   const signature = signer.webhooks.generateTestHeaderString({ payload, secret: WEBHOOK_SECRET });
   const res = await realFetch(`${base}/api/billing/webhook`, {
     method: "POST",
@@ -223,25 +249,38 @@ async function deliver(type: string, object: Row) {
   return res.status;
 }
 
-const checkout = (org: string, subscription = `sub_late_${org}`) =>
-  deliver("checkout.session.completed", {
-    object: "checkout.session",
-    customer: `cus_new_${org}`,
-    subscription,
-    metadata: { organizationId: org },
-  });
+const checkout = (org: string, id?: string) =>
+  deliver(
+    "checkout.session.completed",
+    {
+      object: "checkout.session",
+      customer: `cus_new_${org}`,
+      subscription: `sub_late_${org}`,
+      metadata: { organizationId: org },
+    },
+    id
+  );
 
-const subscriptionEvent = (type: "created" | "updated" | "deleted", org: string, id = `sub_late_${org}`) =>
-  deliver(`customer.subscription.${type}`, {
-    id,
-    object: "subscription",
-    status: type === "deleted" ? "canceled" : "active",
-    current_period_end: 1_900_000_000,
-    metadata: { organizationId: org },
-  });
+const subscriptionEvent = (
+  type: "created" | "updated" | "deleted",
+  org: string,
+  id = `sub_late_${org}`,
+  eventId?: string
+) =>
+  deliver(
+    `customer.subscription.${type}`,
+    {
+      id,
+      object: "subscription",
+      status: type === "deleted" ? "canceled" : "active",
+      current_period_end: 1_900_000_000,
+      metadata: { organizationId: org },
+    },
+    eventId
+  );
 
 const paymentFailed = (org: string) =>
-  deliver("invoice.payment_failed", { object: "invoice", customer: `cus_${org}` });
+  deliver("invoice.payment_failed", { id: `in_${org}`, object: "invoice", customer: `cus_${org}` });
 
 const lateAudits = () => db.rows("auditLog").filter((r) => r.action === "GDPR_LATE_SUBSCRIPTION_CANCELLED");
 const everythingLogged = () =>
@@ -262,9 +301,9 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
 // Decision 6: Stripe webhooks
 // ---------------------------------------------------------------------------
 describe.each([
-  ["checkout.session.completed", (org: string) => checkout(org)],
-  ["customer.subscription.created", (org: string) => subscriptionEvent("created", org)],
-  ["customer.subscription.updated", (org: string) => subscriptionEvent("updated", org)],
+  ["checkout.session.completed", (org: string, eventId?: string) => checkout(org, eventId)],
+  ["customer.subscription.created", (org: string, eventId?: string) => subscriptionEvent("created", org, undefined, eventId)],
+  ["customer.subscription.updated", (org: string, eventId?: string) => subscriptionEvent("updated", org, undefined, eventId)],
 ])("%s", (_name, send) => {
   beforeEach(() => {
     stripeState.subs.set("sub_late_a", { status: "active", comment: null });
@@ -274,7 +313,7 @@ describe.each([
   it("marked: cancels that subscription only, records it once, changes no status and buys no number", async () => {
     seedOrg("a", true);
     seedOrg("b", false);
-    const before = db.snapshot();
+    const before = business();
 
     expect(await send("a")).toBe(200);
     await settle();
@@ -284,10 +323,10 @@ describe.each([
     expect(stripeState.subs.get("sub_b")!.status).toBe("active");
     expect(outbound).toEqual([]);
     expect(lateAudits()).toEqual([expect.objectContaining({ organizationId: "a", target: "sub_late_a", actorType: "SYSTEM" })]);
-    const after = db.snapshot();
+    const after = business();
     expect(after.organization).toEqual(before.organization);
     expect(after.subscription).toEqual(before.subscription);
-    expect(db.writes).toEqual(["auditLog.create"]);
+    expect(businessWrites()).toEqual(["auditLog.create"]);
     expectCleanLogs();
   });
 
@@ -298,7 +337,7 @@ describe.each([
     await settle();
 
     expect(db.row("subscription", "dbsub-a")).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_late_a" });
-    expect(db.writes).toContain("organization.update");
+    expect(db.writes).toContain("organization.updateMany");
     expect(outbound.map((o) => o.url)).toContain("http://calling.test/internal/provision-number");
     expect(stripeCalls().filter((c) => c.startsWith("DELETE"))).toEqual([]);
     expect(lateAudits()).toEqual([]);
@@ -308,13 +347,13 @@ describe.each([
     seedOrg("a", true);
     stripeState.fail.set("DELETE /v1/subscriptions", 500);
 
-    expect(await send("a")).toBe(500);
+    expect(await send("a", "evt_same")).toBe(500);
     expect(stripeState.subs.get("sub_late_a")!.status).toBe("active");
     expect(lateAudits()).toEqual([]);
     expectCleanLogs();
 
     stripeState.fail.clear();
-    expect(await send("a")).toBe(200);
+    expect(await send("a", "evt_same")).toBe(200);
     expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
     expect(lateAudits()).toHaveLength(1);
   });
@@ -323,11 +362,11 @@ describe.each([
     seedOrg("a", true);
     db.failOnce("auditLog", "create");
 
-    expect(await send("a")).toBe(500);
+    expect(await send("a", "evt_same")).toBe(500);
     expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
     expect(lateAudits()).toEqual([]);
 
-    expect(await send("a")).toBe(200);
+    expect(await send("a", "evt_same")).toBe(200);
     expect(lateAudits()).toHaveLength(1);
     expect(await send("a")).toBe(200);
     expect(lateAudits()).toHaveLength(1);
@@ -344,23 +383,23 @@ describe.each([
   it("an unknown organisation's subscription is never cancelled", async () => {
     stripeState.subs.set("sub_late_ghost", { status: "active", comment: null });
     seedOrg("b", false);
-    const before = db.snapshot();
+    const before = business();
 
     expect(await send("ghost")).toBe(500);
 
     expect(stripeState.requests).toEqual([]);
     expect(stripeState.subs.get("sub_late_ghost")!.status).toBe("active");
-    expect(db.snapshot()).toEqual(before);
+    expect(business()).toEqual(before);
   });
 
   it("a failed organisation lookup answers 500 and changes nothing", async () => {
     seedOrg("a", false);
     db.failOnce("organization", "findUnique");
-    const before = db.snapshot();
+    const before = business();
 
     expect(await send("a")).toBe(500);
 
-    expect(db.snapshot()).toEqual(before);
+    expect(business()).toEqual(before);
     expect(stripeState.requests).toEqual([]);
     expect(outbound).toEqual([]);
   });
@@ -388,6 +427,7 @@ describe("customer.subscription.deleted", () => {
 
   it("control, unmarked: the organisation is cancelled and the number call is the one made before", async () => {
     seedOrg("a", false);
+    stripeState.subs.set("sub_a", { status: "canceled", comment: null });
 
     expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
     await vi.waitFor(() => expect(outbound).toHaveLength(1));
@@ -404,12 +444,12 @@ describe("customer.subscription.deleted", () => {
 describe("invoice.payment_failed", () => {
   it("marked: changes nothing and sends nothing", async () => {
     seedOrg("a", true);
-    const before = db.snapshot();
+    const before = business();
 
     expect(await paymentFailed("a")).toBe(200);
     await settle();
 
-    expect(db.snapshot()).toEqual(before);
+    expect(business()).toEqual(before);
     expect(outbound).toEqual([]);
     expectCleanLogs();
   });
@@ -662,12 +702,12 @@ describe("logs of the deleted organisation's number release", () => {
       return realFetch(input, init);
     });
     try {
-      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(500);
+      expect(await subscriptionEvent("deleted", "a", "sub_a", "evt_same")).toBe(500);
     } finally {
       vi.stubGlobal("fetch", stubbed);
     }
     expectCleanLogs();
-    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+    expect(await subscriptionEvent("deleted", "a", "sub_a", "evt_same")).toBe(200);
     expect(outbound.map((o) => o.url)).toEqual(["http://calling.test/internal/numbers/release"]);
   });
 });

@@ -288,3 +288,8 @@ In a scratch copy with Postgres 17, the real Prisma client and Stripe library, a
 
 ## Log
 - 2026-12-25 architect: spec and plan written; today's code and a prototype run in a scratch copy
+- 2026-12-25 backend-dev: task 1 (CAL-026) built in `lib/webhookEvents.ts`, `lib/subscriptionSync.ts` and `routes/billing.ts`; no top-up or refund events. Differences from section 3 and 4:
+  only event types with a handler are recorded, so PR 2's types can still be resent; a sync sets ACTIVE on a suspended or cancelled organisation only if the event itself did so before,
+  and PAST_DUE only over ACTIVE or TRIAL; a checkout or event whose subscription isn't active in Stripe activates and provisions nothing; `payment_failed` doesn't bring back a cancelled
+  subscription or change status for another subscription's invoice (it still emails), and repairs a PAST_DUE left by a failed delivery when the invoice is paid.
+  Claim and ordering cases run on Postgres 17 with a fake Stripe: all passed; without the second read the stalled-handler cases fail.
