@@ -483,7 +483,7 @@ async function handleStripeEvent(event: any) {
         // Only the deletion changes this organisation's status (CAL-070).
         clearMeterItemCacheForOrg(organizationId);
         releaseNumberOfClosedOrg(organizationId).catch((err) =>
-          console.error("[billing] release trigger failed:", err)
+          console.error("[billing] release trigger failed:", (err as Error)?.name)
         );
         break;
       }
@@ -494,7 +494,7 @@ async function handleStripeEvent(event: any) {
       clearMeterItemCacheForOrg(organizationId);
       // Release the dedicated Vapi number — fire and forget.
       triggerReleaseNumber(organizationId).catch((err) =>
-        console.error("[billing] release trigger failed:", err)
+        console.error("[billing] release trigger failed:", (err as Error)?.name)
       );
       break;
     }

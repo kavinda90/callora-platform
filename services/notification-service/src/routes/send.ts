@@ -96,7 +96,7 @@ router.post("/send-email", async (req, res) => {
     try {
       closed = await isOrgClosed(orgId);
     } catch (err) {
-      console.error("[notification-service] organisation lookup failed:", err);
+      console.error("[notification-service] organisation lookup failed:", (err as Error)?.name);
       return res.status(500).json({ error: "Failed to send email" });
     }
     if (closed) {

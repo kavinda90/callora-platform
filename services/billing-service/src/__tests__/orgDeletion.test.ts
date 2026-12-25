@@ -1,0 +1,671 @@
+/**
+ * CAL-070 — billing for an organisation that is being deleted: every webhook row
+ * of decision 6, the internal cancel route, reportUsage and dunning.
+ *
+ * Real `createApp`, real Stripe library (it signs the webhooks and talks to a
+ * fake Stripe over HTTP), real `isOrgClosed` on a fake database. Every
+ * "nothing happens" case has a control where the same input does act.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
+import Stripe from "stripe";
+import { prisma, isOrgClosed } from "@callora/shared";
+import { createApp } from "../app.js";
+import { reportUsage, setMeterItemCache, clearMeterItemCacheForOrg } from "../services/stripe.js";
+import { dunningWorker } from "../workers/dunningWorker.js";
+import { usageReporterWorker } from "../workers/usageReporterWorker.js";
+
+const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
+  process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
+  return {
+    stripePort: 0,
+    stripeKey: "sk_test_dummy",
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    redis: new Map<string, string>(),
+  };
+});
+const WEBHOOK_SECRET = "whsec_cal070_billing";
+
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
+  prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+  isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
+  getSecret: async (name: string) => {
+    if (name === "STRIPE_WEBHOOK_SECRET") return "whsec_cal070_billing";
+    return name === "STRIPE_SECRET_KEY" ? h.stripeKey : "";
+  },
+  logger: h.log,
+  timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
+}));
+// The real library, pointed at the fake Stripe below.
+vi.mock("stripe", async () => {
+  const actual = await vi.importActual<any>("stripe");
+  const Real = actual.default ?? actual;
+  return {
+    default: class extends Real {
+      constructor(key: string, config: object) {
+        super(key, { ...config, host: "127.0.0.1", port: h.stripePort, protocol: "http", maxNetworkRetries: 0 });
+      }
+    },
+  };
+});
+vi.mock("../lib/queue.js", () => ({
+  redisConnection: {
+    get: async (k: string) => h.redis.get(k) ?? null,
+    set: async (k: string, v: string) => void h.redis.set(k, v),
+  },
+}));
+
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+interface FakeDb {
+  writes: string[];
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+  snapshot(): Record<string, Row[]>;
+  failOnce(model: string, op: string): void;
+  after(model: string, op: string, fn: () => void): void;
+}
+const db = prisma as unknown as FakeDb;
+
+// ---------------------------------------------------------------------------
+// Fake Stripe
+// ---------------------------------------------------------------------------
+const STRIPE_SECRET_TEXT = "STRIPE-MESSAGE-MARKER owner@customer-a.test";
+
+interface StripeSub {
+  status: string;
+  comment: string | null;
+}
+const stripeState = {
+  subs: new Map<string, StripeSub>(),
+  requests: [] as Array<{ method: string; path: string; params: URLSearchParams }>,
+  fail: new Map<string, number | "drop">(), // "METHOD /path-prefix" -> status
+};
+
+const subJson = (id: string, s: StripeSub) => ({
+  id,
+  object: "subscription",
+  status: s.status,
+  cancellation_details: { comment: s.comment },
+  items: { object: "list", data: [] },
+});
+
+const fakeStripe = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const url = new URL(req.url ?? "/", "http://stripe");
+    const params = new URLSearchParams(body || url.search);
+    const method = req.method ?? "GET";
+    stripeState.requests.push({ method, path: url.pathname, params });
+    const send = (status: number, json: unknown) => {
+      res.writeHead(status, { "content-type": "application/json", "request-id": "req_1" });
+      res.end(JSON.stringify(json));
+    };
+    const error = (status: number, type: string, code?: string) =>
+      send(status, { error: { type, code, message: STRIPE_SECRET_TEXT } });
+
+    for (const [match, status] of stripeState.fail) {
+      if (`${method} ${url.pathname}`.startsWith(match)) {
+        if (status === "drop") return req.socket.destroy();
+        return error(status, status === 401 ? "invalid_request_error" : "api_error");
+      }
+    }
+    const subPath = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
+    if (subPath) {
+      const id = subPath[1];
+      const sub = stripeState.subs.get(id);
+      if (!sub) return error(404, "invalid_request_error", "resource_missing");
+      if (method === "DELETE") {
+        if (sub.status === "canceled") return error(404, "invalid_request_error", "resource_missing");
+        sub.status = "canceled";
+        sub.comment = params.get("cancellation_details[comment]");
+      }
+      return send(200, subJson(id, sub));
+    }
+    if (/\/usage_records$/.test(url.pathname)) return send(200, { id: "mbur_1", object: "usage_record" });
+    if (/^\/v1\/invoices\/[^/]+\/pay$/.test(url.pathname)) return send(200, { id: "in_1", object: "invoice", status: "open" });
+    return error(404, "invalid_request_error", "resource_missing");
+  });
+});
+
+const stripeCalls = () => stripeState.requests.map((r) => `${r.method} ${r.path}`);
+
+// ---------------------------------------------------------------------------
+// Sister services (calling, notification) are recorded, never reached.
+// ---------------------------------------------------------------------------
+const outbound: Array<{ url: string; headers: Record<string, string>; body: Row }> = [];
+const realFetch = globalThis.fetch;
+vi.stubGlobal("fetch", async (input: any, init?: any) => {
+  const url = String(input);
+  if (!/\.test[/:]|notification-service/.test(url)) return realFetch(input, init);
+  outbound.push({ url, headers: init?.headers ?? {}, body: JSON.parse(init?.body ?? "{}") });
+  return new Response(JSON.stringify({ phoneNumber: "+15550000000" }), { status: 200 });
+});
+
+let server: http.Server;
+let base = "";
+const consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
+
+beforeAll(async () => {
+  await new Promise<void>((r) => fakeStripe.listen(0, "127.0.0.1", () => r()));
+  h.stripePort = (fakeStripe.address() as AddressInfo).port;
+  server = createApp().listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (const m of ["log", "warn", "error", "info"] as const) {
+    consoleSpies.push(vi.spyOn(console, m).mockImplementation(() => undefined));
+  }
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+  fakeStripe.closeAllConnections();
+  fakeStripe.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const MARKED = new Date("2026-12-25T00:00:00Z");
+
+function seedOrg(id: string, marked: boolean) {
+  db.seed("organization", { id, name: `Org ${id}`, status: "ACTIVE", gdprDeletedAt: marked ? MARKED : null, vapiPhoneNumberId: null });
+  db.seed("subscription", {
+    id: `dbsub-${id}`,
+    organizationId: id,
+    status: "ACTIVE",
+    stripeCustomerId: `cus_${id}`,
+    stripeSubscriptionId: `sub_${id}`,
+  });
+  db.seed("user", { id: `u-${id}`, organizationId: id, role: "ADMIN", email: `owner@customer-${id}.test`, name: "Owner" });
+}
+
+beforeEach(() => {
+  db.reset();
+  stripeState.subs.clear();
+  stripeState.requests.length = 0;
+  stripeState.fail.clear();
+  outbound.length = 0;
+  h.redis.clear();
+  h.stripeKey = "sk_test_dummy";
+  Object.values(h.log).forEach((f) => f.mockClear());
+  consoleSpies.forEach((s) => s.mockClear());
+  process.env.CALLING_SERVICE_URL = "http://calling.test";
+  process.env.INTERNAL_SERVICE_TOKEN = "internal-test-token";
+  process.env.STRIPE_METER_CALL_MINUTES = "price_calls";
+  for (const org of ["a", "b"]) {
+    clearMeterItemCacheForOrg(org);
+    setMeterItemCache(org, "call_minutes", `si_${org}`);
+  }
+});
+
+const signer = new Stripe("sk_test_dummy", { apiVersion: "2024-06-20" as any });
+let eventNo = 0;
+
+async function deliver(type: string, object: Row) {
+  const payload = JSON.stringify({ id: `evt_${++eventNo}`, object: "event", type, data: { object } });
+  const signature = signer.webhooks.generateTestHeaderString({ payload, secret: WEBHOOK_SECRET });
+  const res = await realFetch(`${base}/api/billing/webhook`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": signature },
+    body: payload,
+  });
+  await res.text();
+  return res.status;
+}
+
+const checkout = (org: string, subscription = `sub_late_${org}`) =>
+  deliver("checkout.session.completed", {
+    object: "checkout.session",
+    customer: `cus_new_${org}`,
+    subscription,
+    metadata: { organizationId: org },
+  });
+
+const subscriptionEvent = (type: "created" | "updated" | "deleted", org: string, id = `sub_late_${org}`) =>
+  deliver(`customer.subscription.${type}`, {
+    id,
+    object: "subscription",
+    status: type === "deleted" ? "canceled" : "active",
+    current_period_end: 1_900_000_000,
+    metadata: { organizationId: org },
+  });
+
+const paymentFailed = (org: string) =>
+  deliver("invoice.payment_failed", { object: "invoice", customer: `cus_${org}` });
+
+const lateAudits = () => db.rows("auditLog").filter((r) => r.action === "GDPR_LATE_SUBSCRIPTION_CANCELLED");
+const everythingLogged = () =>
+  [...consoleSpies.flatMap((s) => s.mock.calls), ...Object.values(h.log).flatMap((f) => f.mock.calls)].flat();
+
+function expectCleanLogs() {
+  const text = everythingLogged().map((v) => inspect(v, { depth: 8 })).join("\n");
+  expect(text).not.toContain("STRIPE-MESSAGE-MARKER");
+  expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.\w+/);
+  const hasError = (v: unknown, depth = 0): boolean =>
+    v instanceof Error || (depth < 3 && typeof v === "object" && v !== null && Object.values(v).some((x) => hasError(x, depth + 1)));
+  expect(everythingLogged().some((v) => hasError(v))).toBe(false);
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+// ---------------------------------------------------------------------------
+// Decision 6: Stripe webhooks
+// ---------------------------------------------------------------------------
+describe.each([
+  ["checkout.session.completed", (org: string) => checkout(org)],
+  ["customer.subscription.created", (org: string) => subscriptionEvent("created", org)],
+  ["customer.subscription.updated", (org: string) => subscriptionEvent("updated", org)],
+])("%s", (_name, send) => {
+  beforeEach(() => {
+    stripeState.subs.set("sub_late_a", { status: "active", comment: null });
+    stripeState.subs.set("sub_b", { status: "active", comment: null });
+  });
+
+  it("marked: cancels that subscription only, records it once, changes no status and buys no number", async () => {
+    seedOrg("a", true);
+    seedOrg("b", false);
+    const before = db.snapshot();
+
+    expect(await send("a")).toBe(200);
+    await settle();
+
+    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_late_a"]);
+    expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
+    expect(stripeState.subs.get("sub_b")!.status).toBe("active");
+    expect(outbound).toEqual([]);
+    expect(lateAudits()).toEqual([expect.objectContaining({ organizationId: "a", target: "sub_late_a", actorType: "SYSTEM" })]);
+    const after = db.snapshot();
+    expect(after.organization).toEqual(before.organization);
+    expect(after.subscription).toEqual(before.subscription);
+    expect(db.writes).toEqual(["auditLog.create"]);
+    expectCleanLogs();
+  });
+
+  it("control, unmarked: the same event activates the organisation and provisions a number", async () => {
+    seedOrg("a", false);
+
+    expect(await send("a")).toBe(200);
+    await settle();
+
+    expect(db.row("subscription", "dbsub-a")).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_late_a" });
+    expect(db.writes).toContain("organization.update");
+    expect(outbound.map((o) => o.url)).toContain("http://calling.test/internal/provision-number");
+    expect(stripeCalls().filter((c) => c.startsWith("DELETE"))).toEqual([]);
+    expect(lateAudits()).toEqual([]);
+  });
+
+  it("a failed late cancel answers 500 and works when Stripe delivers again", async () => {
+    seedOrg("a", true);
+    stripeState.fail.set("DELETE /v1/subscriptions", 500);
+
+    expect(await send("a")).toBe(500);
+    expect(stripeState.subs.get("sub_late_a")!.status).toBe("active");
+    expect(lateAudits()).toEqual([]);
+    expectCleanLogs();
+
+    stripeState.fail.clear();
+    expect(await send("a")).toBe(200);
+    expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
+    expect(lateAudits()).toHaveLength(1);
+  });
+
+  it("a failed audit write answers 500 and is recorded on redelivery, once", async () => {
+    seedOrg("a", true);
+    db.failOnce("auditLog", "create");
+
+    expect(await send("a")).toBe(500);
+    expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
+    expect(lateAudits()).toEqual([]);
+
+    expect(await send("a")).toBe(200);
+    expect(lateAudits()).toHaveLength(1);
+    expect(await send("a")).toBe(200);
+    expect(lateAudits()).toHaveLength(1);
+  });
+
+  it("a subscription that someone else cancelled gets no late-cancellation record", async () => {
+    seedOrg("a", true);
+    stripeState.subs.set("sub_late_a", { status: "canceled", comment: "by the customer" });
+
+    expect(await send("a")).toBe(200);
+    expect(lateAudits()).toEqual([]);
+  });
+
+  it("an unknown organisation's subscription is never cancelled", async () => {
+    stripeState.subs.set("sub_late_ghost", { status: "active", comment: null });
+    seedOrg("b", false);
+    const before = db.snapshot();
+
+    expect(await send("ghost")).toBe(500);
+
+    expect(stripeState.requests).toEqual([]);
+    expect(stripeState.subs.get("sub_late_ghost")!.status).toBe("active");
+    expect(db.snapshot()).toEqual(before);
+  });
+
+  it("a failed organisation lookup answers 500 and changes nothing", async () => {
+    seedOrg("a", false);
+    db.failOnce("organization", "findUnique");
+    const before = db.snapshot();
+
+    expect(await send("a")).toBe(500);
+
+    expect(db.snapshot()).toEqual(before);
+    expect(stripeState.requests).toEqual([]);
+    expect(outbound).toEqual([]);
+  });
+});
+
+describe("customer.subscription.deleted", () => {
+  it("marked: cancels the subscription row, leaves the organisation and releases its number", async () => {
+    seedOrg("a", true);
+    const before = db.snapshot().organization;
+
+    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+    await vi.waitFor(() => expect(outbound).toHaveLength(1));
+    await settle();
+
+    expect(db.row("subscription", "dbsub-a")!.status).toBe("CANCELED");
+    expect(db.snapshot().organization).toEqual(before);
+    expect(outbound).toEqual([
+      {
+        url: "http://calling.test/internal/numbers/release",
+        headers: expect.objectContaining({ "x-internal-token": "internal-test-token" }),
+        body: { orgId: "a" },
+      },
+    ]);
+  });
+
+  it("control, unmarked: the organisation is cancelled and the number call is the one made before", async () => {
+    seedOrg("a", false);
+
+    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+    await vi.waitFor(() => expect(outbound).toHaveLength(1));
+    await settle();
+
+    expect(db.row("organization", "a")!.status).toBe("CANCELED");
+    expect(db.row("subscription", "dbsub-a")!.status).toBe("CANCELED");
+    expect(outbound.map((o) => [o.url, o.body])).toEqual([
+      ["http://calling.test/internal/release-number", { organizationId: "a" }],
+    ]);
+  });
+});
+
+describe("invoice.payment_failed", () => {
+  it("marked: changes nothing and sends nothing", async () => {
+    seedOrg("a", true);
+    const before = db.snapshot();
+
+    expect(await paymentFailed("a")).toBe(200);
+    await settle();
+
+    expect(db.snapshot()).toEqual(before);
+    expect(outbound).toEqual([]);
+    expectCleanLogs();
+  });
+
+  it("control, unmarked: PAST_DUE and an email", async () => {
+    seedOrg("a", false);
+
+    expect(await paymentFailed("a")).toBe(200);
+
+    expect(db.row("organization", "a")!.status).toBe("PAST_DUE");
+    expect(db.row("subscription", "dbsub-a")!.status).toBe("PAST_DUE");
+    expect(outbound.map((o) => o.url)).toEqual(["http://notification.test/internal/send-email"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /internal/deletion/cancel-subscription
+// ---------------------------------------------------------------------------
+async function cancel(orgId?: unknown) {
+  const res = await realFetch(`${base}/internal/deletion/cancel-subscription`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(orgId === undefined ? {} : { orgId }),
+  });
+  return { status: res.status, body: (await res.json()) as Row };
+}
+
+describe("POST /internal/deletion/cancel-subscription", () => {
+  beforeEach(() => {
+    stripeState.subs.set("sub_a", { status: "active", comment: null });
+    stripeState.subs.set("sub_b", { status: "active", comment: null });
+  });
+
+  it("409 for an unmarked organisation, with no Stripe request", async () => {
+    seedOrg("a", false);
+    expect((await cancel("a")).status).toBe(409);
+    expect(stripeState.requests).toEqual([]);
+    expect(stripeState.subs.get("sub_a")!.status).toBe("active");
+  });
+
+  it("409 for an unknown organisation, with no Stripe request", async () => {
+    // A stray subscription row must not be enough: the organisation decides.
+    db.seed("subscription", { id: "x", organizationId: "ghost", stripeSubscriptionId: "sub_a" });
+    expect((await cancel("ghost")).status).toBe(409);
+    expect(stripeState.requests).toEqual([]);
+  });
+
+  it("400 without an organisation id", async () => {
+    expect((await cancel()).status).toBe(400);
+    expect(stripeState.requests).toEqual([]);
+  });
+
+  it("control, marked: 200 and only that organisation's subscription is cancelled", async () => {
+    seedOrg("a", true);
+    seedOrg("b", true);
+    const res = await cancel("a");
+    expect(res).toEqual({ status: 200, body: { cancelled: true } });
+    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_a"]);
+    expect(stripeState.subs.get("sub_b")!.status).toBe("active");
+    expect(db.writes).toEqual([]);
+  });
+
+  it.each([
+    ["no subscription row", () => db.seed("organization", { id: "n", gdprDeletedAt: MARKED })],
+    [
+      "no Stripe subscription",
+      () => {
+        db.seed("organization", { id: "n", gdprDeletedAt: MARKED });
+        db.seed("subscription", { id: "s", organizationId: "n", stripeSubscriptionId: null });
+      },
+    ],
+  ])("200 with %s, and no Stripe request", async (_name, seed) => {
+    seed();
+    expect((await cancel("n")).status).toBe(200);
+    expect(stripeState.requests).toEqual([]);
+  });
+
+  it.each([
+    ["already cancelled", () => void (stripeState.subs.get("sub_a")!.status = "canceled")],
+    ["missing in Stripe", () => void stripeState.subs.delete("sub_a")],
+  ])("200 when the subscription is %s, also when asked twice", async (_name, arrange) => {
+    seedOrg("a", true);
+    arrange();
+    expect((await cancel("a")).status).toBe(200);
+    expect((await cancel("a")).status).toBe(200);
+    expectCleanLogs();
+  });
+
+  it.each<[string, () => void]>([
+    ["Stripe fails and the subscription is still active", () => void stripeState.fail.set("DELETE", 500)],
+    [
+      "Stripe fails and the lookup fails too",
+      () => {
+        stripeState.fail.set("DELETE", 500);
+        stripeState.fail.set("GET", 500);
+      },
+    ],
+    [
+      "Stripe rejects the key",
+      () => {
+        stripeState.fail.set("DELETE", 401);
+        stripeState.fail.set("GET", 401);
+      },
+    ],
+    [
+      "Stripe drops the connection",
+      () => {
+        stripeState.fail.set("DELETE", "drop");
+        stripeState.fail.set("GET", "drop");
+      },
+    ],
+    ["there is no Stripe key", () => void (h.stripeKey = "")],
+    ["the organisation lookup fails", () => db.failOnce("organization", "findUnique")],
+    ["the subscription lookup fails", () => db.failOnce("subscription", "findUnique")],
+  ])("502 when %s", async (_name, arrange) => {
+    seedOrg("a", true);
+    arrange();
+    const res = await cancel("a");
+    expect(res).toEqual({ status: 502, body: { error: "cancel_failed" } });
+    expect(stripeState.subs.get("sub_a")!.status).toBe("active");
+    // A lookup error is ours; Stripe text, addresses and error objects must not be logged.
+    expectCleanLogs();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Metered usage
+// ---------------------------------------------------------------------------
+const usageCalls = () => stripeCalls().filter((c) => c.includes("usage_records"));
+
+describe("reportUsage", () => {
+  it.each(["call_minutes", "number_rental"] as const)("reports no %s for a marked organisation", async (meter) => {
+    seedOrg("a", true);
+    setMeterItemCache("a", meter, "si_a");
+
+    await expect(reportUsage("a", meter, 3, "2026-12-25T10")).resolves.toEqual({ ok: false, reason: "organization closed" });
+    expect(stripeState.requests).toEqual([]);
+  });
+
+  it.each(["call_minutes", "number_rental"] as const)("control: reports %s for an unmarked one", async (meter) => {
+    seedOrg("a", false);
+    setMeterItemCache("a", meter, "si_a");
+
+    await expect(reportUsage("a", meter, 3, "2026-12-25T10")).resolves.toMatchObject({ ok: true });
+    expect(usageCalls()).toEqual(["POST /v1/subscription_items/si_a/usage_records"]);
+  });
+
+  it("POST /internal/usage/report accepts nothing for a marked organisation", async () => {
+    seedOrg("a", true);
+    seedOrg("b", false);
+    const report = async (orgId: string) => {
+      const res = await realFetch(`${base}/internal/usage/report`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ orgId, meter: "call_minutes", quantity: 2, hourBucket: "2026-12-25T10" }),
+      });
+      return (await res.json()) as Row;
+    };
+
+    expect(await report("a")).toMatchObject({ reason: "organization closed" });
+    expect(usageCalls()).toEqual([]);
+    expect(await report("b")).toMatchObject({ ok: true });
+    expect(usageCalls()).toEqual(["POST /v1/subscription_items/si_b/usage_records"]);
+  });
+
+  it.each([
+    [true, ["POST /v1/subscription_items/si_b/usage_records"]],
+    [false, ["POST /v1/subscription_items/si_a/usage_records", "POST /v1/subscription_items/si_b/usage_records"]],
+  ])("hourly reporter, mark landing after the batch was loaded = %s", async (mark, expected) => {
+    for (const org of ["a", "b"]) {
+      seedOrg(org, false);
+      db.seed("usageRecord", { id: `r-${org}`, organizationId: org, periodStart: new Date(), callsMade: 1, vapiSpendCents: 50, leadsScraped: 0 });
+    }
+    if (mark) {
+      db.after("usageRecord", "findMany", () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: MARKED } }));
+    }
+
+    await usageReporterWorker({} as never);
+
+    expect(usageCalls().sort()).toEqual(expected);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Dunning
+// ---------------------------------------------------------------------------
+const dueRow = (org: string, attempt: number, status: string) => ({
+  id: `dun-${org}`,
+  organizationId: org,
+  invoiceId: `in_${org}`,
+  subscriptionId: `sub_${org}`,
+  attempt,
+  status,
+  nextActionAt: new Date(Date.now() - 1000),
+});
+
+describe.each([
+  ["card retry", 1, "ACTIVE", "POST /v1/invoices/in_a/pay"],
+  ["final cancellation", 4, "SUSPENDED", "DELETE /v1/subscriptions/sub_a"],
+])("dunning, %s", (_name, attempt, status, stripeCall) => {
+  beforeEach(() => {
+    stripeState.subs.set("sub_a", { status: "active", comment: null });
+  });
+
+  it.each([
+    ["already marked", "before"],
+    ["marked after the batch was loaded", "after"],
+  ])("touches nothing when %s", async (_n, when) => {
+    seedOrg("a", when === "before");
+    db.seed("dunningState", dueRow("a", attempt, status));
+    if (when === "after") {
+      db.after("dunningState", "findMany", () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: MARKED } }));
+    }
+    const dunning = db.snapshot().dunningState;
+
+    await dunningWorker({} as never);
+
+    expect(await isOrgClosed("a")).toBe(true);
+    expect(stripeState.requests).toEqual([]);
+    expect(outbound).toEqual([]);
+    expect(db.snapshot().dunningState).toEqual(dunning);
+    expect(db.row("organization", "a")!.status).toBe("ACTIVE");
+    expect(db.rows("auditLog")).toEqual([]);
+    expectCleanLogs();
+  });
+
+  it("control, unmarked: calls Stripe, emails and advances the row", async () => {
+    seedOrg("a", false);
+    db.seed("dunningState", dueRow("a", attempt, status));
+
+    await dunningWorker({} as never);
+
+    expect(stripeCalls()).toContain(stripeCall);
+    expect(outbound).toHaveLength(1);
+    expect(db.row("dunningState", "dun-a")!.attempt).toBe(attempt + 1);
+    expect(db.rows("auditLog")).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Logs
+// ---------------------------------------------------------------------------
+describe("logs of the deleted organisation's number release", () => {
+  it("logs no error object when calling-service cannot be reached", async () => {
+    seedOrg("a", true);
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: any, init?: any) => {
+      if (String(input).startsWith("http://calling.test")) throw new TypeError("fetch failed");
+      return realFetch(input, init);
+    });
+    try {
+      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+      await vi.waitFor(() => expect(consoleSpies.some((s) => s.mock.calls.length > 0)).toBe(true));
+    } finally {
+      vi.stubGlobal("fetch", stubbed);
+    }
+    expectCleanLogs();
+  });
+});

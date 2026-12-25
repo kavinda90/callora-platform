@@ -13,9 +13,9 @@ void initSentry("api-gateway");
 import express, { type RequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import { createProxyMiddleware, type Options } from "http-proxy-middleware";
-import tenantAuth from "./middleware/tenantAuth";
+import tenantAuth, { rateLimitUser } from "./middleware/tenantAuth";
 import {
   signupIpLimiter,
   forgotPasswordIpLimiter,
@@ -57,6 +57,8 @@ const apiLimiter = rateLimit({
   limit: 120,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  // Per signed-in user; by IP for anyone else.
+  keyGenerator: (req) => rateLimitUser(req) ?? ipKeyGenerator(req.ip ?? ""),
   message: { error: "Rate limit exceeded." },
 });
 const platformLimiter = rateLimit({
@@ -99,7 +101,8 @@ app.use(
       if (!origin || allowedOrigins.has(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS: origin ${origin} not allowed`));
+      // A client error, so it is answered but not logged: it runs before any rate limit (CAL-086).
+      return callback(Object.assign(new Error("origin not allowed"), { status: 403, expose: true }));
     },
     credentials: true,
   })

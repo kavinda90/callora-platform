@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@callora/shared", () => ({
   prisma: h.db,
+  isOrgClosed: async () => false,
   meterAndCharge: vi.fn(async () => undefined),
   QuotaExceededError: class QuotaExceededError extends Error {},
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

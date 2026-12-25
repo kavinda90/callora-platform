@@ -18,9 +18,16 @@ export interface Answer {
 export function request(
   port: number,
   path: string,
-  opts: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number } = {}
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+    /** Reuse connections: thousands of one-off sockets use up the machine's ports. */
+    agent?: http.Agent;
+  } = {}
 ): Promise<Answer> {
-  const { method = "GET", headers = {}, body, timeoutMs = 3000 } = opts;
+  const { method = "GET", headers = {}, body, timeoutMs = 3000, agent = false } = opts;
   return new Promise((done, fail) => {
     const req = http.request(
       {
@@ -28,7 +35,7 @@ export function request(
         port,
         path,
         method,
-        agent: false,
+        agent,
         headers: body === undefined ? headers : { "content-length": String(Buffer.byteLength(body)), ...headers },
       },
       (res) => {
