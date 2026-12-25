@@ -12,8 +12,8 @@ const MAX_ROUNDS = 4;
 /**
  * What the event may do to the organisation's status:
  * `checkout`, a completed checkout; `active`, a subscription event that itself
- * says active; `none`, anything else. Only the first two may set ACTIVE on an
- * organisation that is suspended or cancelled, as such events did before.
+ * says active; `none`, anything else. Only the first two may set ACTIVE on a
+ * cancelled organisation. None of them changes a suspended one.
  */
 export type Activation = "checkout" | "active" | "none";
 
@@ -135,10 +135,15 @@ async function save(
     });
     if (count === 0) return false;
 
+    // No Stripe event changes the status of a SUSPENDED organisation: only an operator
+    // lifts a suspension. The condition is part of the write, so that a suspension
+    // saved meanwhile wins.
+    const notSuspended = { ...organization, status: { not: "SUSPENDED" as const } };
+
     if (status === "ACTIVE" || (status === "TRIALING" && activation === "checkout")) {
       await tx.organization.updateMany({
         where:
-          activation === "none" ? { ...organization, status: { in: ["TRIAL", "PAST_DUE"] } } : organization,
+          activation === "none" ? { ...organization, status: { in: ["TRIAL", "PAST_DUE"] } } : notSuspended,
         data: { status: "ACTIVE" },
       });
     } else if (status === "PAST_DUE") {
@@ -148,7 +153,7 @@ async function save(
         data: { status: "PAST_DUE" },
       });
     } else if (status === "CANCELED") {
-      await tx.organization.updateMany({ where: organization, data: { status: "CANCELED" } });
+      await tx.organization.updateMany({ where: notSuspended, data: { status: "CANCELED" } });
     }
 
     if (activation === "checkout" && liveness(sub) !== 0) {

@@ -13,6 +13,8 @@
  *   3. Among candidates, sort by sentToday/dailyCap ratio ascending so
  *      load is spread evenly. Tie-break by rotationWeight desc, then
  *      lastSentAt asc (the longest-idle sender wins).
+ *   A domain sends only if all its DNS flags are true. While an organisation
+ *   has a SUSPENDED domain, it gets no pool sender at all (CAL-126).
  *   4. If nothing is available, return null — caller decides whether to
  *      defer (push nextSendAt forward) or skip.
  *
@@ -21,6 +23,7 @@
  */
 
 import { prisma } from "@callora/shared";
+import { isVerified } from "./domainStatus.js";
 
 // Local structural types — we deliberately do NOT import the generated
 // Prisma model types here because @callora/shared doesn't re-export them
@@ -35,6 +38,9 @@ type DomainRow = {
   dailyCapCurrent: number;
   rotationWeight: number;
   organizationId: string | null;
+  spfVerified: boolean;
+  dkimVerified: boolean;
+  dmarcVerified: boolean;
 };
 type SenderRow = {
   id: string;
@@ -63,6 +69,7 @@ export interface AllocatedSender {
 /** Returns true if the domain is currently eligible to send. */
 function domainSendable(domain: DomainRow, today: number): boolean {
   if (domain.status !== "ACTIVE" && domain.status !== "WARMING") return false;
+  if (!isVerified(domain)) return false;
   if (domain.cooldownUntil && domain.cooldownUntil > new Date()) return false;
   const sentToday = domain.dayOfYearCounter === today ? domain.sentToday : 0;
   return sentToday < domain.dailyCapCurrent;
@@ -95,6 +102,17 @@ export async function allocateSender(
 ): Promise<AllocatedSender | null> {
   const today = utcDayOfYear();
 
+  // An organisation with a suspended domain may not send through the pool.
+  // Looked up once, and only when a pool sender would be used.
+  let poolAllowed: boolean | undefined;
+  const mayUsePool = async (): Promise<boolean> =>
+    (poolAllowed ??=
+      !forOrganizationId ||
+      (await prisma.coldEmailDomain.findFirst({
+        where: { organizationId: forOrganizationId, status: "SUSPENDED" },
+        select: { id: true },
+      })) === null);
+
   if (preferredSenderId) {
     const preferred = (await prisma.coldEmailSender.findUnique({
       where: { id: preferredSenderId },
@@ -103,7 +121,11 @@ export async function allocateSender(
     if (
       preferred &&
       senderSendable(preferred, today) &&
-      domainSendable(preferred.domain, today)
+      domainSendable(preferred.domain, today) &&
+      // Theirs, or a pool sender they may use. Never another organisation's.
+      (preferred.domain.organizationId === null
+        ? await mayUsePool()
+        : preferred.domain.organizationId === forOrganizationId)
     ) {
       return { sender: preferred, domain: preferred.domain };
     }
@@ -134,6 +156,7 @@ export async function allocateSender(
     );
     eligible = tenantOwned.length ? tenantOwned : sharedPool;
     if (!eligible.length) return null;
+    if (!tenantOwned.length && !(await mayUsePool())) return null;
   } else {
     // No org context — only use shared pool.
     eligible = eligible.filter((s) => s.domain.organizationId === null);

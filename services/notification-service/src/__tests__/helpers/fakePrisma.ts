@@ -43,6 +43,7 @@ const MODELS = [
   "coldEmailDomain",
   "outreachRecipient",
   "outreachSequence",
+  "auditLog",
 ] as const;
 
 export type Model = (typeof MODELS)[number];

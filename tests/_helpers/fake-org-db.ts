@@ -13,6 +13,7 @@ const back = (model: string, foreign: string, many = true): Rel => ({ model, man
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
   organization: { users: back("user", "organizationId"), subscription: back("subscription", "organizationId", false) },
+  user: { organization: one("organization", "organizationId") },
   subscription: { organization: one("organization", "organizationId"), plan: one("plan", "planId") },
   lead: {
     organization: one("organization", "organizationId"),

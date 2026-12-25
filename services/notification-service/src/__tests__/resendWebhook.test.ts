@@ -592,12 +592,9 @@ describe("cold-send events", () => {
       fakeDb.reset();
       seedAll(51);
       // let the decrement through, fail the follow-up cooldown write
-      const real = fakeDb.tx.coldEmailDomain.update.getMockImplementation()!;
-      fakeDb.tx.coldEmailDomain.update
-        .mockImplementationOnce(real)
-        .mockImplementationOnce(() => {
-          throw new Error("database unavailable");
-        });
+      fakeDb.tx.coldEmailDomain.updateMany.mockImplementationOnce(() => {
+        throw new Error("database unavailable");
+      });
       expect((await send(bounce())).status).toBe(500);
       expect(dom()).toMatchObject({ reputationScore: 51, status: "ACTIVE", cooldownUntil: null });
       expect(seq().totalBounced).toBe(0);

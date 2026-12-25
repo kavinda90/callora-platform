@@ -63,3 +63,30 @@ export async function requireAuthAnyOrgStatus(req: Request, res: Response, next:
   (req as AuthRequest).user = session.user;
   next();
 }
+
+const BLOCKED_STATUSES = new Set(["PAST_DUE", "SUSPENDED", "CANCELED"]);
+
+/**
+ * For `provisioning/start` and `/retry`, which can buy a phone number: refuses
+ * overdue, suspended, cancelled and being-deleted organisations, then anyone but
+ * an ADMIN. No email-verified rule (CAL-071).
+ */
+export async function requireAuthNotBlocked(req: Request, res: Response, next: NextFunction) {
+  const session = await checkTenantSession(prisma, req.headers.authorization);
+  if (session.ok !== true) {
+    return res.status(session.status).json({ error: session.error });
+  }
+  if (session.deletionRequested || BLOCKED_STATUSES.has(session.orgStatus)) {
+    return res.status(402).json({
+      error: session.deletionRequested
+        ? "This organization is being deleted."
+        : "Account suspended. Please update your billing or contact support.",
+      status: session.orgStatus,
+    });
+  }
+  if (session.user.role !== "ADMIN") {
+    return res.status(403).json({ error: "Forbidden: Insufficient permissions" });
+  }
+  (req as AuthRequest).user = session.user;
+  next();
+}
