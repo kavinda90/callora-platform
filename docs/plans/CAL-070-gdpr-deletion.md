@@ -363,3 +363,4 @@ None of L1 to L8 is settled here. L1, L2, L5 and L6 use the default only where i
 - 2026-12-25 security review of PR 1: PASS WITH NOTES. Findings 1, 2, 3, 5 and 6 must be fixed in PR 2, before anything can set the mark.
 - 2026-12-25 frontend-dev: PR 2 data page done (a91f127)
 - 2026-12-25 backend-dev: PR 2 crm-service done (282b9b4)
+- 2026-12-25 qa: PR 2 check (`tests/integration/org-deletion.check.mjs`, plan test 7 without the worker calls, tests 8 and 9). In CI, build the services before copying the Prisma client into `shared/dist`: crm and lead do not typecheck against it
