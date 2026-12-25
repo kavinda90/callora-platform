@@ -14,6 +14,7 @@ import { prisma } from "@callora/shared";
 import { emitTenantEvent } from "../lib/webhookEmit.js";
 import { planColdSendEvent, applyColdSendPlan } from "../lib/coldSendEvents.js";
 import { upsertSuppression } from "../lib/suppression.js";
+import { classifyBounce } from "../lib/bounceType.js";
 import { findOwningRows, attributeResendEvent } from "../lib/resendAttribution.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
@@ -71,6 +72,25 @@ router.post(
       });
 
       const data = isRecord(event.data) ? event.data : {};
+
+      // Only a permanent bounce has effects (D-005). Delays and other bounces
+      // are marked processed here and change nothing else.
+      const bounce = type === "email.bounced" ? classifyBounce(data) : null;
+      if (bounce?.kind === "unrecognised") {
+        console.warn("[resend-webhook] unrecognised bounce type, not suppressing:", {
+          eventId,
+          problem: bounce.problem,
+          ...(bounce.value ? { value: bounce.value } : {}),
+        });
+      }
+      if (type === "email.delivery_delayed" || (bounce && bounce.kind !== "permanent")) {
+        await prisma.resendWebhookEvent.update({
+          where: { id: eventId },
+          data: { processedAt: new Date() },
+        });
+        return res.status(200).json({ received: true });
+      }
+
       const firstTo: unknown = Array.isArray(data.to) ? data.to[0] : data.to;
       const providerMessageId =
         asString(data.email_id) ?? asString(data.id) ?? asString(data.message_id);
@@ -96,7 +116,7 @@ router.post(
         await prisma.emailLog.updateMany({ where: { id: { in: logIds } }, data: { status } });
       };
 
-      if (type === "email.bounced" || type === "email.delivery_delayed") {
+      if (type === "email.bounced") {
         if (owner.address) {
           await upsertSuppression({
             email: owner.address,
