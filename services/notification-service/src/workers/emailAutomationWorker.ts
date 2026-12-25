@@ -7,32 +7,58 @@
  *     BRANCH     → evaluate condition against run.context, jump
  *
  * Per-recipient sends use sendTenantEmail() which already handles
- * suppression + quota metering.
+ * suppression + quota metering. When a lookup before the send fails, the same
+ * job is delayed, so the run stays at its step however long that lasts.
  */
-import type { Job } from "bullmq";
+import { DelayedError, type Job } from "bullmq";
 import { prisma, logger, isOrgBlocked } from "@callora/shared";
-import { sendTenantEmail } from "../lib/email.js";
+import { sendTenantEmail, sendCheck, SendCheckError } from "../lib/email.js";
 import { emailAutomationQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
 
 interface TickJobData {
   runId: string;
+  /** The step whose email this job already handed over. */
+  sentStep?: number;
 }
 
-export async function emailAutomationTick(job: Job<TickJobData>): Promise<void> {
+const RETRY_DELAY_MS = 60_000;
+
+/** Puts this same job back, without using up an attempt. */
+async function tryLater(job: Job<TickJobData>, token?: string): Promise<never> {
+  await job.moveToDelayed(Date.now() + RETRY_DELAY_MS, token);
+  throw new DelayedError();
+}
+
+/** The run, or nothing when there is nothing to do for it. */
+async function runToTick(runId: string) {
   const run = await prisma.emailAutomationRun.findUnique({
-    where: { id: job.data.runId },
+    where: { id: runId },
     include: { automation: true },
   });
-  if (!run) return;
-  if (run.status !== "RUNNING") return;
-  // Outside the try below: a failed lookup leaves the run RUNNING for the retry,
-  // not FAILED (CAL-124).
+  if (!run) return null;
+  if (run.status !== "RUNNING") return null;
   if (await isOrgBlocked(run.organizationId)) {
     await pauseAutomationRuns(run.organizationId);
-    return;
+    return null;
   }
+  return run;
+}
+
+export async function emailAutomationTick(job: Job<TickJobData>, token?: string): Promise<void> {
+  // Outside the try below: a failed lookup leaves the run RUNNING for the retry,
+  // not FAILED (CAL-124). After the last attempt nothing would run it again.
+  let run: Awaited<ReturnType<typeof runToTick>>;
+  try {
+    run = await runToTick(job.data.runId);
+  } catch (err) {
+    if ((job.attemptsMade ?? 0) + 1 >= (job.opts?.attempts ?? Infinity)) {
+      return tryLater(job, token);
+    }
+    throw err;
+  }
+  if (!run) return;
 
   const seq = (run.automation.sequence as any[]) ?? [];
   let step = run.currentStep;
@@ -64,39 +90,48 @@ export async function emailAutomationTick(job: Job<TickJobData>): Promise<void> 
     }
 
     if (s.kind === "SEND_EMAIL") {
-      const tpl = await prisma.emailTemplate.findFirst({
-        where: {
-          id: s.templateId,
-          organizationId: run.organizationId,
-          deletedAt: null,
-        },
-      });
-      const recipient = (ctx as any).email as string | undefined;
-      if (!tpl) {
-        logger.warn(
-          { runId: run.id, templateId: s.templateId },
-          "[email-automation] missing template"
+      if (job.data.sentStep !== step) {
+        const tpl = await sendCheck(
+          prisma.emailTemplate.findFirst({
+            where: {
+              id: s.templateId,
+              organizationId: run.organizationId,
+              deletedAt: null,
+            },
+          })
         );
-      } else if (!recipient) {
-        logger.warn(
-          { runId: run.id },
-          "[email-automation] no recipient email in context"
-        );
-      } else {
-        const contact = run.contactId
-          ? await prisma.contact.findFirst({
-              where: { id: run.contactId, organizationId: run.organizationId },
-            })
-          : null;
-        const merge = buildMergeContext({ email: recipient, contact, extra: ctx });
-        const subject = s.subjectOverride
-          ? renderMergeTags(s.subjectOverride, merge)
-          : renderMergeTags(tpl.subject, merge);
-        const html = renderMergeTags(tpl.htmlBody, merge);
-        await sendTenantEmail(recipient, subject, html, {
-          organizationId: run.organizationId,
-          template: `automation:${run.automationId}`,
-        });
+        const recipient = (ctx as any).email as string | undefined;
+        if (!tpl) {
+          logger.warn(
+            { runId: run.id, templateId: s.templateId },
+            "[email-automation] missing template"
+          );
+        } else if (!recipient) {
+          logger.warn(
+            { runId: run.id },
+            "[email-automation] no recipient email in context"
+          );
+        } else {
+          const contact = run.contactId
+            ? await sendCheck(
+                prisma.contact.findFirst({
+                  where: { id: run.contactId, organizationId: run.organizationId },
+                })
+              )
+            : null;
+          const merge = buildMergeContext({ email: recipient, contact, extra: ctx });
+          const subject = s.subjectOverride
+            ? renderMergeTags(s.subjectOverride, merge)
+            : renderMergeTags(tpl.subject, merge);
+          const html = renderMergeTags(tpl.htmlBody, merge);
+          await sendTenantEmail(recipient, subject, html, {
+            organizationId: run.organizationId,
+            template: `automation:${run.automationId}`,
+          });
+          // Kept on the job, not in the database: if a write below fails, the
+          // retry must not send again.
+          await job.updateData?.({ ...job.data, sentStep: step }).catch(() => {});
+        }
       }
       const next = step + 1;
       if (next >= seq.length) {
@@ -144,6 +179,10 @@ export async function emailAutomationTick(job: Job<TickJobData>): Promise<void> 
     if (err?.blocked) {
       await pauseAutomationRuns(run.organizationId);
       return;
+    }
+    if (err instanceof SendCheckError) {
+      logger.warn({ runId: run.id }, "[email-automation] a check failed; trying later");
+      return tryLater(job, token);
     }
     logger.error({ err, runId: run.id }, "[email-automation] tick failed");
     await prisma.emailAutomationRun
