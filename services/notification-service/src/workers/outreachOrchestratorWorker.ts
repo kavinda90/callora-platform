@@ -91,7 +91,8 @@ export async function outreachTick(_job: Job): Promise<void> {
   await pauseBlockedOrgs();
   // Cold email off: pause every sequence with an email step, so none of its
   // steps runs. Sequences with only calls and waits carry on (CAL-126).
-  if (!coldSendingEnabled()) await pauseColdWork();
+  const emailOff = !coldSendingEnabled();
+  if (emailOff) await pauseColdWork();
 
   const now = new Date();
 
@@ -99,7 +100,12 @@ export async function outreachTick(_job: Job): Promise<void> {
     where: {
       status: "ACTIVE",
       nextActionAt: { lte: now },
-      sequence: { status: "RUNNING", deletedAt: null },
+      sequence: {
+        status: "RUNNING",
+        deletedAt: null,
+        // An email step may have been added since the pause above.
+        ...(emailOff ? { steps: { none: { kind: "EMAIL" as const } } } : {}),
+      },
     },
     take: SCAN_BATCH,
     orderBy: { nextActionAt: "asc" },

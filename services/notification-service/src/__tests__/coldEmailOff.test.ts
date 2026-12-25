@@ -21,6 +21,7 @@ import marketingRouter from "../routes/emailMarketing.js";
 import { coldSequenceTick } from "../workers/coldSequenceTickWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
+import { pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 
 const h = vi.hoisted(() => {
@@ -385,14 +386,12 @@ describe("off: what is paused", () => {
   it.each([
     ["with no email address", { email: null }],
     ["outside its sending window", { window: CLOSED }],
-  ])("an email step added after the pause, recipient %s: paused at the same step", async (_n, opts) => {
+  ])("an email step added after the scan, recipient %s: paused at the same step", async (_n, opts) => {
     seedOutreach("a", { kinds: ["CALL"], ...opts });
-    // The step turns into an email step after the pause has looked at the sequences.
-    db.after("outreachSequence", "findMany", () => {
-      db.after("outreachSequence", "findMany", () =>
-        void prisma.outreachStep.update({ where: { id: "ostep0-a" }, data: { kind: "EMAIL" } }),
-      );
-    });
+    // The step turns into an email step after the tick has read who is due.
+    db.after("outreachRecipient", "findMany", () =>
+      void prisma.outreachStep.update({ where: { id: "ostep0-a" }, data: { kind: "EMAIL" } }),
+    );
     const before = recipients();
 
     await outreachTick({} as never);
@@ -542,6 +541,53 @@ describe.each([undefined, "true"])("campaigns, switch %j", (value) => {
 // ---------------------------------------------------------------------------
 // A new sender can't forget the switch
 // ---------------------------------------------------------------------------
+describe("gaps found in the security review", () => {
+  it("off: an email step added right after the pause stops the calls of that tick too", async () => {
+    setSwitch(undefined);
+    seedOrg("a");
+    seedOutreach("a", { kinds: ["CALL"] });
+    // The first read belongs to the check for blocked organisations, the second to the pause.
+    db.after("outreachSequence", "findMany", () =>
+      db.after("outreachSequence", "findMany", () =>
+        db.seed("outreachStep", { id: "late", sequenceId: "out-a", order: 1, waitDays: 0, kind: "EMAIL" })));
+    await outreachTick({} as never);
+    expect(dials).toEqual([]);
+    await outreachTick({} as never);
+    expect(outStatus("a")).toBe("PAUSED");
+  });
+
+  it("off: the cold tick queues nothing, even for a sequence started during the pause", async () => {
+    setSwitch(undefined);
+    seedOrg("a");
+    seedPool();
+    seedCold("a", { status: "PAUSED" });
+    db.after("outreachSequence", "findMany", () =>
+      db.after("outreachSequence", "findMany", () =>
+        void prisma.coldSequence.update({ where: { id: "cold-a" }, data: { status: "RUNNING" } })));
+    await coldSequenceTick({} as never);
+    expect(coldStatus("a")).toBe("RUNNING");
+    expect(queued()).toEqual([]);
+  });
+
+  it("on: the cold tick never sends for a hidden outreach helper", async () => {
+    setSwitch("true");
+    seedOrg("a");
+    seedPool();
+    seedCold("a");
+    await prisma.coldSequence.update({ where: { id: "cold-a" }, data: { name: "__outreach_shadow__" } });
+    await coldSequenceTick({} as never);
+    expect(queued()).toEqual([]);
+  });
+
+  it("a pause never touches another organisation's outreach sequence", async () => {
+    seedOrg("a");
+    seedOutreach("a");
+    await pauseOutreachSequence("b", "out-a");
+    expect(outStatus("a")).toBe("RUNNING");
+    expect(audits()).toEqual([]);
+  });
+});
+
 it("every file that uses sendResendEmail asks coldSendingEnabled()", () => {
   const src = join(__dirname, "..");
   const files = (dir: string): string[] =>
