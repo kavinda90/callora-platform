@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import AppShell from "@/components/app-shell/app-shell";
 import { ToastProvider } from "@/components/ui/toast";
 import {
@@ -29,7 +29,8 @@ export default async function DashboardLayout({
   let status: OnboardingStatus | null = null;
   try {
     status = await getOnboardingStatus();
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     status = null;
   }
 

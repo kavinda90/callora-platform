@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState } from "react";
 import { syncVapiHistory } from "@/app/actions/vapi-sync";
 import toast from "react-hot-toast";
@@ -26,6 +27,7 @@ export default function VapiSyncCard() {
  toast.success("Sync complete — no new calls to import.");
  }
  } catch (err: unknown) {
+ unstable_rethrow(err);
  toast.error(err instanceof Error ? err.message : "Sync failed.");
  } finally {
  setLoading(false);

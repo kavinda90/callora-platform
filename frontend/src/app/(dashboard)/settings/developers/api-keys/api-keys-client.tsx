@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
  PublicApiKey,
@@ -40,6 +41,7 @@ export default function ApiKeysClient({
  setScopes(["read"]);
  setShowCreate(false);
  } catch (err: any) {
+ unstable_rethrow(err);
  alert(err.message);
  }
  });

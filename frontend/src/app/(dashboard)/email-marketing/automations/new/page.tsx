@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { listTemplates } from "@/app/actions/email-marketing";
 import { AutomationBuilder } from "./builder";
 
@@ -9,6 +10,7 @@ export default async function NewAutomationPage() {
     const res = await listTemplates();
     templates = res.items ?? [];
   } catch (err) {
+    unstable_rethrow(err);
     console.error(err);
   }
 

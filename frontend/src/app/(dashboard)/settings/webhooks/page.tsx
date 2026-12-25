@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { listWebhooks } from "@/app/actions/webhooks";
 import WebhooksClient from "./webhooks-client";
 
@@ -9,6 +10,7 @@ export default async function WebhooksPage() {
   try {
     webhooks = await listWebhooks();
   } catch (err: any) {
+    unstable_rethrow(err);
     error = err.message ?? "Failed to load webhooks";
   }
   return <WebhooksClient initial={webhooks} error={error} />;

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { listOutreachSequences } from "@/app/actions/outreach";
 
@@ -9,6 +10,7 @@ export default async function OutreachIndex() {
  const r = await listOutreachSequences();
  items = r.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">
  {(err as Error).message}
