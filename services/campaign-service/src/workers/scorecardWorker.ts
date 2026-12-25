@@ -6,7 +6,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { scoreCall, recomputeFlags } from "../services/callScorecard.js";
 
 export async function scorecardWorker(_job: Job): Promise<{ scored: number; flagged: number }> {
@@ -29,6 +29,8 @@ export async function scorecardWorker(_job: Job): Promise<{ scored: number; flag
     const has = await prisma.callScorecard.findUnique({ where: { callLogId: c.id }, select: { id: true } });
     if (has) continue;
     try {
+      // The mark may have been set since the list was loaded (CAL-070).
+      if (await isOrgClosed(c.lead.organizationId)) continue;
       const r = await scoreCall(c.id);
       if (r.ok) {
         scored++;

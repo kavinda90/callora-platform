@@ -4,6 +4,7 @@ import { AiCallerForm } from "@/components/ai-caller-form";
 import { Card } from "@/components/ui/card";
 import PhoneNumberCard from "@/components/phone-number-card";
 import SpendCapCard from "@/components/spend-cap-card";
+import DataSettingsCard from "./data/data-settings-card";
 
 export default async function SettingsPage() {
  const aiCaller = await getAiCallerSettings().catch((err) => {
@@ -45,6 +46,8 @@ export default async function SettingsPage() {
  <AiCallerForm initial={aiCaller} />
  </div>
  </Card>
+
+ <DataSettingsCard />
  </div>
  </div>
  );

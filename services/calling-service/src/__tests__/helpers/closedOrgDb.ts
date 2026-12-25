@@ -3,7 +3,9 @@
  *
  * Like Prisma it returns only what `select` names, so a check that forgets to
  * select `gdprDeletedAt` sees `undefined` and its test fails. `where` matches on
- * plain values only; operators (`in`, `gt`, `OR`, ...) are ignored. Every write
+ * plain values only; operators (`in`, `gt`, `OR`, ...) are ignored, except
+ * `campaign: { name: { not } }`. `$queryRaw` answers only the opt-out lookup of
+ * services/vapi.ts, the way its SQL is meant to work. Every write
  * is recorded, so "nothing was written" can be asserted.
  */
 
@@ -23,6 +25,7 @@ const RELATIONS: Record<string, [string, (row: Row) => Row]> = {
   plan: ["plan", (r) => ({ id: r.planId })],
   lead: ["lead", (r) => ({ id: r.leadId })],
   contact: ["contact", (r) => ({ id: r.contactId })],
+  campaign: ["campaign", (r) => ({ id: r.campaignId })],
 };
 
 function isPlain(v: unknown): boolean {
@@ -48,7 +51,9 @@ export function createDb() {
   }
 
   const matches = (row: Row, where?: Row) =>
-    flatten(where).every(([k, v]) => v === undefined || row[k] === v || (v instanceof Date && k in row));
+    flatten(where).every(([k, v]) => v === undefined || row[k] === v || (v instanceof Date && k in row)) &&
+    (where?.campaign?.name?.not === undefined ||
+      table("campaign").find((c) => c.id === row.campaignId)?.name !== where.campaign.name.not);
 
   function shape(row: Row | undefined, args: any): Row | null {
     if (!row) return null;
@@ -130,7 +135,18 @@ export function createDb() {
       get(_t, name: string) {
         if (name === "then") return undefined;
         if (name === "$transaction") return async (fn: any) => (typeof fn === "function" ? fn(prisma) : Promise.all(fn));
-        if (name === "$queryRaw" || name === "$queryRawUnsafe") return async () => [];
+        if (name === "$queryRaw") {
+          return async (sql: TemplateStringsArray, org?: unknown, numbers?: unknown) =>
+            sql.join("?").includes('"doNotCall"')
+              ? table("lead").filter(
+                  (r) =>
+                    r.organizationId === org &&
+                    r.doNotCall &&
+                    (numbers as string[]).includes(String(r.phone ?? "").replace(/\D/g, ""))
+                )
+              : [];
+        }
+        if (name === "$queryRawUnsafe") return async () => [];
         if (name === "$executeRaw" || name === "$executeRawUnsafe") {
           return async (...args: unknown[]) => (writes.push({ model: "$raw", op: name, args }), 0);
         }

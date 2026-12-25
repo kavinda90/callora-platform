@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
+import DeletedNotice from "./deleted-notice";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -81,6 +82,8 @@ export default function LoginPage() {
 
       <main className="relative z-10 flex min-h-[calc(100vh-72px)] items-center justify-center px-6 py-12">
         <div className="w-full max-w-[420px]">
+          <DeletedNotice />
+
           <div className="mb-8 text-center">
             <span
               className="inline-flex items-center gap-2.5 font-mono uppercase text-red-500"

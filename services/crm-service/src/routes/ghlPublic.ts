@@ -132,6 +132,10 @@ ghlWebhookRouter.post(
       select: { organizationId: true },
     });
     if (!conn) return res.status(200).json({ ok: true, ignored: "no_org" });
+    // Store nothing new for an organisation that is being deleted (CAL-070).
+    if (await isOrgClosed(conn.organizationId)) {
+      return res.status(200).json({ ok: true, ignored: "org_closed" });
+    }
 
     // Contact create/update.
     if (eventType === "ContactCreate" || eventType === "ContactUpdate" || eventType === "contact.create" || eventType === "contact.update") {

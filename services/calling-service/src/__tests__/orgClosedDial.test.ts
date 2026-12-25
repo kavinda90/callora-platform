@@ -178,7 +178,7 @@ describe("sandbox simulator, organisation marked after the dial", () => {
     sandbox(true);
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     vi.spyOn(Math, "random").mockReturnValue(0); // the sample that books a meeting
-    const { vapiCallId } = await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG);
+    const { vapiCallId } = await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1");
     db.seed("callLog", { id: "cl-1", vapiCallId, leadId: "lead-1", status: "IN_PROGRESS" });
     if (markAfterDial) mark();
     await vi.advanceTimersByTimeAsync(30_000);
@@ -238,8 +238,9 @@ describe("POST /api/demo/call", () => {
     const res = await app.post("/api/demo/call", body, auth());
     expect(res.status).toBe(402);
     expect(res.text).not.toContain("WORDS");
+    // Only the row written at the start, which holds no words (CAL-093).
     expect(db.written()).not.toContain("callLog.upsert");
-    expect(db.written()).not.toContain("callLog.create");
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "IN_PROGRESS", duration: 0 })]);
     expect(db.written()).not.toContain("lead.update");
     expect(vendor.filter((v) => v.includes("/internal/qualify"))).toEqual([]);
     expect(JSON.stringify(db.writes)).not.toContain("WORDS");
@@ -250,18 +251,96 @@ describe("POST /api/demo/call", () => {
     const res = await app.post("/api/demo/call", body, auth());
     expect(res.status).toBe(200);
     expect(res.body.transcript).toBe("WORDS-demo");
-    expect(db.table("callLog")[0].transcript).toBe("WORDS-demo");
+    expect(db.table("callLog")).toHaveLength(1);
+    expect(db.table("callLog")[0]).toMatchObject({ transcript: "WORDS-demo", status: "COMPLETED" });
     expect(db.written()).toContain("lead.update");
     expect(vendor.filter((v) => v.includes("/internal/qualify"))).toHaveLength(1);
   });
+
+  it("a poll with fewer fields doesn't overwrite what the webhook saved", async () => {
+    axiosMock.get.mockImplementation(async () => {
+      Object.assign(db.table("callLog")[0], { summary: "From webhook", cost: 0.12, duration: 61 });
+      return { data: { status: "ended", endedReason: "voicemail" } };
+    });
+    await app.post("/api/demo/call", body, auth());
+    expect(db.table("callLog")).toEqual([
+      expect.objectContaining({ status: "VOICEMAIL", summary: "From webhook", cost: 0.12, duration: 61 }),
+    ]);
+  });
+
+  it("a poll that times out leaves one record", async () => {
+    axiosMock.get.mockImplementation(async () => ({ data: { status: "in-progress" } }));
+    await app.post("/api/demo/call", body, auth());
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "FAILED", vapiCallId: "vapi-call-1" })]);
+  });
+
+  it("in sandbox mode never asks Vapi, and costs no AI tokens", async () => {
+    sandbox(true);
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+      real(fn, ms === 30_000 ? 5 : ms === 3000 || ms === 5000 ? 1 : ms)) as typeof setTimeout);
+    const res = await app.post("/api/demo/call", body, auth());
+    expect(res.status).toBe(200);
+    expect(vendor).toEqual([]);
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "COMPLETED" })]);
+  });
 });
 
-// Older than CAL-070 and only reachable unmarked: the sandbox dial logs the full
-// prospect number (services/vapi.ts, "[vapi] sandbox dial").
 it("a sandbox dial logs no prospect phone number", async () => {
   sandbox(true);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
-  await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG);
+  await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1");
   expect(logs.length).toBeGreaterThan(0);
   expect(logText()).not.toContain(LEAD_PHONE);
+});
+
+// CAL-089 / CAL-093, through the real routes.
+describe("who may be called", () => {
+  const call = (leadId = "lead-1") => app.post("/internal/call", { leadId, organizationId: ORG, aiSystemPrompt: "x" });
+  const outreach = (phone: string) =>
+    app.post("/internal/outreach-call", { organizationId: ORG, phone, source: { kind: "outreach", recipientId: "r1" } });
+  const seedLead = (row: Record<string, unknown>) =>
+    db.seed("lead", { organizationId: ORG, campaignId: "camp-1", businessName: "Other", consentGiven: true, doNotCall: false, ...row });
+  const refused = (res: { status: number }) => {
+    expect(res.status).toBe(451);
+    expect(vendor).toEqual([]);
+  };
+
+  it("another lead's consent for the same number doesn't count", async () => {
+    seedLead({ id: "lead-2", phone: LEAD_PHONE, consentGiven: false });
+    refused(await call("lead-2"));
+  });
+
+  it.each(["(415) 555-2671", "4155552671", "1 415 555 2671"])(
+    "an opt-out by the same person, typed as %s, blocks the call",
+    async (typed) => {
+      seedLead({ id: "lead-2", phone: typed, doNotCall: true });
+      refused(await call());
+      refused(await outreach(LEAD_PHONE));
+    }
+  );
+
+  it("an opt-out at another organisation or for another number doesn't block", async () => {
+    seedLead({ id: "lead-2", phone: "4155552671", doNotCall: true, organizationId: "org-b" });
+    seedLead({ id: "lead-3", phone: "4155552672", doNotCall: true });
+    expect((await call()).status).toBe(200);
+  });
+
+  it("outreach doesn't reuse the consent a demo call assumed", async () => {
+    db.seed("campaign", { id: "camp-demo", organizationId: ORG, name: "__DEMO__" });
+    seedLead({ id: "lead-demo", campaignId: "camp-demo", phone: "+14155554000" });
+    refused(await outreach("+14155554000"));
+  });
+
+  it("a follow-up call doesn't reuse it either", async () => {
+    db.seed("campaign", { id: "camp-demo", organizationId: ORG, name: "__DEMO__" });
+    seedLead({ id: "lead-demo", campaignId: "camp-demo", phone: "+14155554000" });
+    refused(await call("lead-demo"));
+  });
+
+  it("control: outreach calls a consented lead from another campaign", async () => {
+    seedLead({ id: "lead-2", phone: "+14155554000" });
+    expect((await outreach("+14155554000")).status).toBe(200);
+    expect(vendor).toContain(VAPI_DIAL);
+  });
 });

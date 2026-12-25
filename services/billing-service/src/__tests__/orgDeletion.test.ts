@@ -617,7 +617,7 @@ describe.each([
   it.each([
     ["already marked", "before"],
     ["marked after the batch was loaded", "after"],
-  ])("touches nothing when %s", async (_n, when) => {
+  ])("only closes the row when %s", async (_n, when) => {
     seedOrg("a", when === "before");
     db.seed("dunningState", dueRow("a", attempt, status));
     if (when === "after") {
@@ -630,7 +630,8 @@ describe.each([
     expect(await isOrgClosed("a")).toBe(true);
     expect(stripeState.requests).toEqual([]);
     expect(outbound).toEqual([]);
-    expect(db.snapshot().dunningState).toEqual(dunning);
+    // Closed, so that it doesn't fill later batches.
+    expect(db.snapshot().dunningState).toEqual(dunning.map((d) => ({ ...d, status: "CANCELED" })));
     expect(db.row("organization", "a")!.status).toBe("ACTIVE");
     expect(db.rows("auditLog")).toEqual([]);
     expectCleanLogs();
@@ -653,7 +654,7 @@ describe.each([
 // Logs
 // ---------------------------------------------------------------------------
 describe("logs of the deleted organisation's number release", () => {
-  it("logs no error object when calling-service cannot be reached", async () => {
+  it("answers 500 without an error object in the logs, and works when Stripe delivers again", async () => {
     seedOrg("a", true);
     const stubbed = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: any, init?: any) => {
@@ -661,11 +662,12 @@ describe("logs of the deleted organisation's number release", () => {
       return realFetch(input, init);
     });
     try {
-      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
-      await vi.waitFor(() => expect(consoleSpies.some((s) => s.mock.calls.length > 0)).toBe(true));
+      expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(500);
     } finally {
       vi.stubGlobal("fetch", stubbed);
     }
     expectCleanLogs();
+    expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
+    expect(outbound.map((o) => o.url)).toEqual(["http://calling.test/internal/numbers/release"]);
   });
 });

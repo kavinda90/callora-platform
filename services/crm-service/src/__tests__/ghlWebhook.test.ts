@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock("@callora/shared", () => ({
   prisma: { ghlConnection: { findFirst: m.findFirst } },
+  isOrgClosed: async () => false,
   getSecret: vi.fn(async (name: string) => (name === "GHL_WEBHOOK_SECRET" ? m.secret.value : "")),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
