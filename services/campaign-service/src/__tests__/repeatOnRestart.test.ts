@@ -961,6 +961,7 @@ describe("follow-up run", () => {
 
   it("leaves out other campaigns, deleted leads and the customer's own blacklist, also from the count", async () => {
     db.seed("lead", { id: "other", organizationId: "a", campaignId: "camp-2", phone: "+15550001111", status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST() });
+    db.seed("lead", { id: "foreign", organizationId: "b", campaignId: "camp-a", phone: "+15550002222", status: "PENDING_FOLLOWUP", callAttempts: 1, followUpAt: PAST() });
     await prisma.lead.update({ where: { id: "a-l1" }, data: { deletedAt: PAST() } });
     db.seed("blacklist", { id: "x", organizationId: "a", phoneNumber: db.row("lead", "a-l3")!.phone });
     db.seed("blacklist", { id: "y", organizationId: "b", phoneNumber: db.row("lead", "a-l2")!.phone });

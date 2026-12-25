@@ -30,6 +30,16 @@ describe("calling hours", () => {
     ["FL", WINTER, "13:30", false], // 7:30 in Pensacola
     ["TN", WINTER, "02:30", false], // 21:30 in Knoxville
     ["HI", WINTER, "17:59", false],
+    ["AZ", WINTER, "03:30", true],
+    ["AZ", SUMMER, "03:30", false], // 21:30 in the Navajo Nation
+    ["OR", WINTER, "04:30", false], // 21:30 in Ontario
+    ["NV", WINTER, "04:30", false], // 21:30 in West Wendover
+    ["AK", WINTER, "17:30", false], // 7:30 in Adak
+    ["GU", WINTER, "16:00", false], // 2:00 the next day
+    ["GU", WINTER, "22:00", true],
+    ["AS", WINTER, "18:59", false],
+    ["PR", WINTER, "12:00", true],
+    ["PR", WINTER, "01:00", false],
   ])("state %s on %s at %s UTC: %s", (state, day, utc, expected) => expect(open(state, day, utc)).toBe(expected));
 
   it("next: now if open, or else the exact start", () => {
@@ -46,5 +56,6 @@ describe("calling hours", () => {
 
 it.each([
   ["(424) 555-0100", "CA"], ["+1 628 555 0100", "CA"], ["16695550100", "CA"], ["983-555-0100", "CO"],
+  ["671-555-0100", "GU"], ["+1 670 555 0100", "MP"], ["684 555 0100", "AS"], ["787-555-0100", "PR"], ["340-555-0100", "VI"],
   ["+44 20 7946 0958", null], ["+33 1 23 45 67 89", null], ["+2075550100", null], ["+1 416 555 0100", null], ["", null],
 ])("%s is in %s", (phone, state) => expect(inferStateFromAreaCode(phone)).toBe(state));

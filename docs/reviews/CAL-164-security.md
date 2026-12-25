@@ -149,3 +149,6 @@ Both blocking findings are fixed. In the 50 states and DC, two small places can 
 **Tests.** 13 changes, 9 noticed. Not noticed: Arizona or Oregon removed from the two-zone list, due leads not limited to the organisation, and the late log line removed. The campaign filter, the most important gap last time, is now tested.
 
 **Ran:** campaign-service (258) and calling-service (558) tests and their type checks, all clean, in a temporary copy, since deleted. **Not run again:** root tests, the restart check, the frontend type check.
+
+### After the re-review (main session, 2026-12-25, on `cal-171-retry-settings`)
+- **1 and 2: fixed**: Nevada, Alaska and the five territories, with tests. **3 and 4:** the messages say what is true now.

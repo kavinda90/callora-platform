@@ -38,6 +38,9 @@ const STATE_TZ: Record<string, string> = {
   TN: "America/Chicago",     TX: "America/Chicago",     UT: "America/Denver",
   VT: "America/New_York",    VA: "America/New_York",    WA: "America/Los_Angeles",
   WV: "America/New_York",    WI: "America/Chicago",     WY: "America/Denver",
+  // Territories
+  AS: "Pacific/Pago_Pago",   GU: "Pacific/Guam",        MP: "Pacific/Saipan",
+  PR: "America/Puerto_Rico", VI: "America/St_Thomas",
 };
 
 // States that lie in two zones: a call must be allowed in both (CAL-164).
@@ -46,7 +49,7 @@ const SECOND_TZ: Record<string, string> = {
   IN: "America/Chicago",     KS: "America/Denver",      KY: "America/Chicago",
   MI: "America/Chicago",     ND: "America/Denver",      NE: "America/Denver",
   OR: "America/Boise",       SD: "America/Denver",      TN: "America/New_York",
-  TX: "America/Denver",
+  TX: "America/Denver",      NV: "America/Denver",      AK: "America/Adak",
 };
 
 const STRICTER = new Set(["FL", "LA", "MA", "MS"]); // 8:00–20:00
@@ -64,7 +67,8 @@ export function buildStateDefaults(): StateWindow[] {
     });
   }
   // State unknown: 8:00 on the west coast until 20:00 on the east coast, so that it
-  // is allowed wherever the person is (CAL-164). Alaska and Hawaii are always known.
+  // is allowed wherever the person is (CAL-164). Alaska, Hawaii and the territories
+  // have area codes of their own, so they are always known.
   rows.push({
     state: "DEFAULT",
     allowedFrom: "11:00",
@@ -150,6 +154,8 @@ export function nextAllowedWindow(
  * omitted (function returns null and the caller falls back to DEFAULT).
  */
 const AREA_CODE_TO_STATE: Record<string, string> = {
+  // Territories
+  "684": "AS", "671": "GU", "670": "MP", "787": "PR", "939": "PR", "340": "VI",
   // AL
   "205": "AL", "251": "AL", "256": "AL", "334": "AL", "938": "AL",
   // AK
