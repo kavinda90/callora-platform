@@ -71,3 +71,4 @@ like Prisma, or pagination tests prove nothing.
 - 2026-12-25 main session: technical plan (single-route change, no architect run)
 - 2026-12-25 backend-dev: GET /suppressions lists own rows only; 401 without org, org-scoped cursor lookup, id tiebreaker for createdAt ties (3379716)
 - 2026-12-25 qa: 40 tests for criteria 1-6 with a Prisma-like fake, 10 mutations all caught, no production bug found (9f4fd8e)
+- 2026-12-25 security-reviewer: PASS WITH NOTES (docs/reviews/CAL-055-security.md); existing findings to be filed as backlog items
