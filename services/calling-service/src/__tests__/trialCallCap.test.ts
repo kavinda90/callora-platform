@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const prisma = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
     callLog: { count: vi.fn() },
     lead: { findFirst: vi.fn() },
@@ -92,6 +93,7 @@ beforeEach(() => {
   mocks.prisma.orgVapiNumber.findUnique.mockReset();
   mocks.prisma.lead.findFirst.mockResolvedValue({
     id: "lead_1",
+    phone: "+14155552222",
     consentGiven: true,
     doNotCall: false,
   });
@@ -109,7 +111,7 @@ describe("trial-org call cap", () => {
 
     const svc = new VapiService();
     await expect(
-      svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial")
+      svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
     expect(mocks.createCall).not.toHaveBeenCalled();
   });
@@ -123,7 +125,8 @@ describe("trial-org call cap", () => {
       "+14155552222",
       "Biz",
       orgConfig,
-      "org_trial2"
+      "org_trial2",
+      "lead_1"
     );
     expect(out.vapiCallId).toBe("vapi_call_123");
   });
@@ -137,7 +140,8 @@ describe("trial-org call cap", () => {
       "+14155552222",
       "Biz",
       orgConfig,
-      "org_paid"
+      "org_paid",
+      "lead_1"
     );
     expect(out.vapiCallId).toBe("vapi_call_123");
   });

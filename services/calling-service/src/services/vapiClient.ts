@@ -132,7 +132,7 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
   const key = await getKey();
   return breaker.exec(() => timeVendorCall("vapi", "createCall", () => withSpan(
     "vapi.createCall",
-    { "vapi.phoneNumberId": input.phoneNumberId, "vapi.toNumber": input.toNumber },
+    { "vapi.phoneNumberId": input.phoneNumberId },
     async () => {
     try {
       const res = await axios.post(
