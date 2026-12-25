@@ -4,6 +4,7 @@ Branch `cal-073-vendor-keys` vs `origin/main` (712e2fe..7b7e3df; code and tests 
 Plan: `docs/plans/CAL-073-vendor-key-caching.md`. Origin: `docs/reviews/CAL-062-security.md` finding 7.
 
 **Verdict:** FAIL, until findings 1 and 4 are fixed. Both are a few lines in `billing-service`. The key handling itself works.
+**Re-review of 616b476:** still FAIL, for two missed log lines and one sentence. See the end.
 
 ## Verified independently
 I ran the built code of billing, calling and lead, and the old code beside it, with fake keys. The secret store code and vendor libraries were real. The database was faked, and all vendor requests went to a local server.
@@ -59,3 +60,31 @@ Remove it before sending; can go with finding 5.
 The main fix works: a failed key read no longer breaks billing until a restart, a new key takes effect within a minute, and Vapi errors no longer carry the key. No call, purchase or charge repeats by itself, and
 the Stripe webhook behaves as before. Two small fixes are needed before merging. The new message can tell a customer who has already been charged to try again, which charges them twice. Billing also still logs
 part of the Stripe key and card holders' details when a payment fails. The rest can go to the backlog; the top-up protection and Google's error text should be done before go-live.
+
+## Re-review, 2026-12-25 (616b476 and 5db763f)
+**Verdict:** FAIL, until R1 and R2 are fixed. They are two log lines and one sentence. Findings 1 and 4 are otherwise fixed.
+
+**R1. Medium, rest of finding 4: two Stripe errors are still logged whole.** Both logged `sk_live_****wxyz` in my run with a rejected key. Pass each error through `stripeErrorForLog`, and test both.
+- `services/billing-service/src/routes/billing.ts:444-447`: the webhook, when attaching metered items fails.
+- `services/billing-service/src/workers/dunningWorker.ts:89-92`: when cancelling a subscription fails.
+
+**R2. Medium, rest of finding 1: "check your balance" can still lead to a second charge.** `services/billing-service/src/routes/billing.ts:323`. If the charge worked but the credit wasn't saved, the balance is unchanged, so the customer would
+think nothing was charged. My first review suggested this wording, and it was wrong. Say: "We couldn't confirm this payment, and your card may have been charged. Contact support before you try again."
+
+**R3. Low: backlog rows.**
+- **CAL-081** doesn't mention finding 3; its row is unchanged. Add it: pause the campaign when the Vapi key can't be read.
+- **CAL-092:** add that `reportUsage` still throws Stripe's text when looking up the metered item (`services/billing-service/src/services/stripe.ts:198-199`, run). It isn't in our logs or the answer, but it can reach Sentry, and
+  Redis as the failed job's reason (both read, not run).
+- **CAL-091** is accurate.
+
+### Answers
+- **Does a card error prove nothing was charged?** Yes, in this route. Only the charge request can raise one, before any credit is added, and the library's own retries reuse one idempotency key. This rests on reading and on how
+  Stripe documents card errors; I didn't test against Stripe.
+- **Are setup-intent and payment-method safe to retry?** Yes, neither charges. A retry can at worst create a spare setup intent or an unused Stripe customer. In onboarding, a failed payment-method step stops before the charge.
+- **Does any caller use the old `reportUsage` reason?** No. The hourly worker only counts failures, and `coldEmailBilling.ts` reads only the status, which is still 409.
+- **Is the new test real?** Yes. It runs the real top-up route with a fake Stripe client, database and login. On the code before the fix, 4 of its 5 tests fail; the fifth checks the card-decline text, which didn't change.
+- **Tests.** billing 44 and crm 68 pass. No migration, `shared/` or protected file changed.
+
+### Summary for the human
+Nearly done. A failed top-up no longer simply says "try again", and most billing logs no longer hold key fragments or card holders' details. Two log lines were missed, and the new message should send customers to
+support rather than to their balance, which can look as if no payment was taken. After those small fixes this can merge.
