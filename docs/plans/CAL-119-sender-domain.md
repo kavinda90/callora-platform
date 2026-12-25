@@ -15,3 +15,4 @@ A customer without a registered domain can no longer save a marketing campaign. 
 ## Log
 - 2026-12-25 main session: built and tested; tests fail without the checks
 - 2026-12-25 security-reviewer: PASS WITH NOTES; findings 1 to 4 and 9 fixed, 5 to 8 and 10 filed as CAL-126 to CAL-130
+- 2026-12-25 security-reviewer: re-review PASS WITH NOTES; 11 and 12 fixed

@@ -92,14 +92,13 @@ async function stoppedForSender(campaign: {
   return true;
 }
 
-/** Resuming queues the whole list again, so leave out whoever was mailed already. */
-async function notYetMailed(campaignId: string, emails: string[]): Promise<string[]> {
+/** Who of these, or of the whole campaign, was mailed already: resuming starts from the full list. */
+async function mailedAlready(campaignId: string, emails?: string[]): Promise<Set<string>> {
   const sends = await prisma.emailSend.findMany({
-    where: { campaignId, email: { in: emails }, status: { not: "FAILED" } },
+    where: { campaignId, email: emails && { in: emails }, status: { not: "FAILED" } },
     select: { email: true },
   });
-  const mailed = new Set(sends.map((s: { email: string }) => s.email));
-  return emails.filter((e) => !mailed.has(e));
+  return new Set(sends.map((s: { email: string }) => s.email));
 }
 
 export async function emailCampaignDispatch(
@@ -132,7 +131,8 @@ export async function emailCampaignDispatch(
 
   if (await stoppedForSender(campaign)) return;
 
-  const recipients = await gatherRecipients(campaignId, organizationId);
+  const mailed = await mailedAlready(campaignId);
+  const recipients = (await gatherRecipients(campaignId, organizationId)).filter((e) => !mailed.has(e));
   if (!recipients.length) {
     await prisma.emailCampaign.update({
       where: { id: campaignId },
@@ -143,7 +143,7 @@ export async function emailCampaignDispatch(
 
   await prisma.emailCampaign.update({
     where: { id: campaignId },
-    data: { totalRecipients: recipients.length },
+    data: { totalRecipients: mailed.size + recipients.length },
   });
 
   for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
@@ -168,7 +168,8 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   // Again for every batch: the domain can be removed or paused in between.
   if (await stoppedForSender(campaign)) return;
 
-  const emails = await notYetMailed(campaignId, job.data.emails);
+  const mailed = await mailedAlready(campaignId, job.data.emails);
+  const emails = job.data.emails.filter((e) => !mailed.has(e));
   if (!emails.length) return finishIfDone(campaignId, organizationId);
 
   try {
@@ -310,6 +311,7 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   await finishIfDone(campaignId, organizationId);
 }
 
+/** Counts the stored sends, because `totalSent` misses some if a batch stops halfway. */
 async function finishIfDone(campaignId: string, organizationId: string): Promise<void> {
   const updated = await prisma.emailCampaign.findUnique({
     where: { id: campaignId },
@@ -317,7 +319,7 @@ async function finishIfDone(campaignId: string, organizationId: string): Promise
   if (
     updated &&
     updated.status === "SENDING" &&
-    updated.totalSent >= updated.totalRecipients
+    (await mailedAlready(campaignId)).size >= updated.totalRecipients
   ) {
     await prisma.emailCampaign.update({
       where: { id: campaignId },

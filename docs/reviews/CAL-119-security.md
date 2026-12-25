@@ -95,3 +95,28 @@ campaigns carry no unsubscribe link, which the law requires. Smaller points are 
 - **3:** fixed in `formatFrom`: `@`, lookalike characters, encoded words, control, invisible and text-direction characters are removed.
 - **4, 9:** fixed, with tests for both cold-email workers, resume, and a job that names another organisation.
 - **5, 6, 7, 8, 10:** filed as CAL-126 to CAL-130; the scheduled-campaign fault is noted on CAL-037.
+
+## Re-review
+Changes `15bb6fe..7f1ce16`. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES. Findings 1 to 4 and 9 are fixed. The two new findings are Low and don't block the merge.
+
+**11. Low: a campaign can stay `SENDING` for ever.** `services/notification-service/src/workers/emailCampaignWorker.ts:172` with `:313-321`. If a batch stores its `EmailSend` rows but stops before `totalSent` is raised (`:306-309`), its retry now finds everyone mailed and only calls `finishIfDone`, which sees too low a count.
+*Run:* the campaign stayed `SENDING` at 0 of 1, also after pause and resume. Nobody is mailed or charged twice. Before, the retry mailed them again and finished.
+
+**12. Low: a resumed campaign can be marked `SENT` before its last batch.** Same file, `:144-147` and `:313-321`. `totalSent` still counts people mailed earlier who have since unsubscribed or bounced, but the new `totalRecipients` doesn't.
+*Run:* with two such people, it became `SENT` with two still to mail. The last batch normally still goes out, but when the domain went into `COOLDOWN` first, those two were dropped and the campaign can't be resumed. Finishing early is older; dropping them without any sign is new, because a late batch no longer changes the status.
+Fix for both: work out "done" from the `EmailSend` rows, as no current recipient left without one, instead of from the counters.
+
+**Other answers**
+- **Charging:** only people not yet mailed are charged. *Run:* with one mailed and one new, one was charged and sent.
+- **Mailing twice:** I found no new way. Two jobs for the same people at the same moment still mail and charge twice (*run*), for example after a quick pause and resume. The old code did that too; CAL-081 covers it.
+- **Wrong organisation in a job:** ignored by dispatch and batch (the new tests cover both).
+- **`formatFrom`:** my earlier bypasses are closed. 300,000 random names gave no second address, no `@`, no line break and no start of an encoded word. Blank-looking letters (U+3164, U+2800) and names such as `billing b.test` or `x(at)b.test` still pass; they hold no address, so I don't count them as a finding.
+- **`explanation`:** on the four campaign actions it can only be our two sender texts, "Cannot edit a ... campaign", or the validator's text for a wrong field. Database and other internal errors are sent in `error`, which isn't returned this way. I found no vendor text.
+- **Dead session:** the redirect is thrown before `ApiError` is created, and `explained` passes on everything that isn't an `ApiError`, so it still works. All callers of the four actions check for the explanation.
+
+*Run:* the notification-service tests (853 pass) and my own probes with the same stand-ins as before. *Read only:* the frontend, as its packages aren't installed in this worktree. Not checked: real Postgres, Redis or Resend.
+
+## After the re-review (main session)
+- **11, 12:** fixed as suggested. A campaign is finished when its stored sends reach the number of recipients, and a resumed one counts those already mailed in that number. Both have a test.

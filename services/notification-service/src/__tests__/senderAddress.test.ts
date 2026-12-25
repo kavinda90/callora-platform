@@ -191,9 +191,28 @@ describe("the worker, whatever was stored or queued before", () => {
     expect(h.metered).toBe(1);
   });
 
+  it("resuming after someone mailed has unsubscribed still waits for the last batch", async () => {
+    campaign("ann@a.test", "Ann", "SENDING");
+    await db.prismaUpdate("emailCampaign", "c", { totalSent: 2 });
+    await db.prismaUpdate("emailRecipientListMember", "member", { unsubscribedAt: new Date() });
+    db.seed("emailRecipientListMember",
+      ...["b", "c", "d"].map((n) => ({ id: n, listId: "list", email: `${n}@c.test`, unsubscribedAt: null })));
+    db.seed("emailSend",
+      { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "UNSUBSCRIBED" },
+      { id: "s2", campaignId: "c", organizationId: "org-a", email: "b@c.test", status: "SENT" });
+    await emailCampaignDispatch({ data } as never);
+    expect(db.row("emailCampaign", "c")!.totalRecipients).toBe(4);
+
+    await emailCampaignBatch({ data: { ...data, emails: ["c@c.test"] } } as never);
+    expect(db.row("emailCampaign", "c")!.status).toBe("SENDING");
+    await emailCampaignBatch({ data: { ...data, emails: ["d@c.test"] } } as never);
+    expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
+    expect(h.sent.map((m) => m.to)).toEqual(["c@c.test", "d@c.test"]);
+  });
+
   it("everyone mailed already: sends nothing and finishes", async () => {
     campaign("ann@a.test", "Ann", "SENDING");
-    await db.prismaUpdate("emailCampaign", "c", { totalSent: 1, totalRecipients: 1 });
+    await db.prismaUpdate("emailCampaign", "c", { totalSent: 0, totalRecipients: 1 });
     db.seed("emailSend", { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "SENT" });
     await emailCampaignBatch({ data } as never);
     expect([h.sent, h.metered]).toEqual([[], 0]);
