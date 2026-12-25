@@ -124,3 +124,30 @@ All 247 calling-service tests and the typecheck pass. Of 23 breaks in a copy, 15
 ### How I checked
 - **Ran:** the scenarios above on a temporary Postgres 17 with a fake Vapi and signed webhooks, the real call-completed worker function and the real follow-up route; the tests; the breaks.
 - **Not checked:** real Vapi, Redis and queues, compact bundles, the frontend, and CAL-070.
+
+## Final check
+Commit e192fb7 only. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict: PASS WITH NOTES.** R1, R2, R4 and R5 are closed. R3 is closed except for one rare case (F1, Low). I found no new way to call someone who opted out or never consented. Ready to merge from my side.
+
+| Finding | Result (run unless marked) |
+|---|---|
+| R1 | Closed. The follow-up route made no call for a due demo lead, and `/internal/call` answers 451, also when the demo campaign was deleted |
+| R2 | Closed. An unanswered demo saved its record, queued no job, and its lead stayed `CALLED`. No push or embedding, and tools do nothing (new tests; breaking each fails them) |
+| R3 | One row after a timeout, and a late end webhook corrects it. The webhook's summary, cost and duration survive a poll with fewer fields. See F1 |
+| R4 | Closed. A stop sent before the record exists reaches the list, and a second demo is refused |
+| R5 | Closed. A sandbox demo finished with one row and no request to Vapi, and another organisation's call then went through |
+
+**F1. Low, added here: a poll timeout can overwrite a finished call.** `services/calling-service/src/services/vapi.ts:465-470`, `routes/demo.ts:168-177`.
+If the webhook has saved the result but every read from Vapi fails, the record becomes `FAILED`, 300 seconds, with "Timeout waiting for call to end." in place of the real transcript (run). Before, this made a second row and kept the first. Opt-outs are not affected.
+Fix: after a timeout, update the row only if it is still `IN_PROGRESS`. This can be a backlog row.
+
+### Questions
+- **Can anything but a signed event trigger R4?** No. `handleTranscriptTurn` has one caller, after the signature check. A wrong or missing signature gave 401, with nothing listed and no call ended (run). A signed event with a badly formed number ends the call and lists nothing.
+  Any call in our Vapi account that this database doesn't know now counts, such as one from a test system sharing the account. It lists the number for all organisations. That errs on the safe side, but use separate Vapi accounts.
+- **Can a tenant use the name `__DEMO__`?** Yes: `POST /api/campaigns` accepts any name (`services/campaign-service/src/routes/campaigns.ts:83`, run). It gains nothing. Leads in it are refused by `/internal/call` and not reused by outreach, so there are no hidden calls. The demo page then uses that campaign and still checks opt-outs. The tenant only blocks its own calls. Reserving names that start with `__` would be tidier.
+- **Rename a campaign or move leads?** No route does either (code search). If one is added, it must refuse `__DEMO__` both ways, because demo leads carry assumed consent. A flag on the lead would be safer than a campaign name; consider it in CAL-095.
+
+### How I checked
+- **Ran:** 263 calling-service tests and the typecheck pass. 12 deliberate breaks, one or more per fix, were all caught. The scenarios ran on a temporary Postgres 17 with a fake Vapi, signed webhooks and the real follow-up route.
+- **Not checked:** real Vapi, Redis and queues, compact bundles, the frontend. CAL-088, CAL-095, CAL-096 and CAL-097 remain before go-live.
