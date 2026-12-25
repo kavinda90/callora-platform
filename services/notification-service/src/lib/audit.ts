@@ -1,6 +1,7 @@
 import { prisma } from "@callora/shared";
 import type { Request } from "express";
 import type { AuthRequest } from "../middleware/requireAuth.js";
+import { describeVendorError } from "./vendorError.js";
 
 export type ActorType = "PLATFORM_USER" | "TENANT_USER" | "SYSTEM";
 
@@ -44,6 +45,6 @@ export async function writeAuditLog(
     });
   } catch (err) {
     // Audit must never break the user's request.
-    console.error("[notification-service] auditLog write failed:", err);
+    console.error("[notification-service] auditLog write failed:", describeVendorError(err));
   }
 }

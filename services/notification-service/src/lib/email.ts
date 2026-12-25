@@ -6,6 +6,7 @@ import {
   isOrgBlocked,
   QuotaExceededError,
 } from "@callora/shared";
+import { describeVendorError } from "./vendorError.js";
 
 const FROM =
   process.env.EMAIL_FROM ??
@@ -32,6 +33,10 @@ function getTransporter(): Transporter | null {
     port,
     secure: port === 465,
     auth: user && pass ? { user, pass } : undefined,
+    // Nodemailer waits up to ten minutes by default (CAL-158).
+    connectionTimeout: 5_000,
+    greetingTimeout: 5_000,
+    socketTimeout: 15_000,
   });
   return _transporter;
 }
@@ -54,7 +59,7 @@ export async function sendEmail(args: {
     return true;
   } catch (err) {
     // The error's text can hold the recipient's address.
-    console.error("[email] Send failed:", { name: (err as Error)?.name });
+    console.error("[email] Send failed:", describeVendorError(err));
     throw err;
   }
 }
@@ -142,7 +147,7 @@ export async function sendTenantEmail(
         },
       });
     } catch (err) {
-      console.error("[email] EmailLog write failed:", err);
+      console.error("[email] EmailLog write failed:", describeVendorError(err));
     }
     return;
   }
@@ -169,7 +174,7 @@ export async function sendTenantEmail(
             },
           });
         } catch (logErr) {
-          console.error("[email] EmailLog write failed:", logErr);
+          console.error("[email] EmailLog write failed:", describeVendorError(logErr));
         }
         if (required) throw err;
         return;
@@ -212,7 +217,7 @@ export async function sendTenantEmail(
         },
       });
     } catch (logErr) {
-      console.error("[email] EmailLog write failed:", logErr);
+      console.error("[email] EmailLog write failed:", describeVendorError(logErr));
     }
   }
 }

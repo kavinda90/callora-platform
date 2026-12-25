@@ -23,6 +23,7 @@
 import type { Job } from "bullmq";
 import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { classifyReply } from "../lib/coldEmailAi.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 interface ReplyJob {
   replyId: string;
@@ -146,7 +147,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
       taskId = task.id;
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, replyId },
+        { err: describeVendorError(err), replyId },
         "[cold-reply] task create failed",
       );
     }
@@ -165,7 +166,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
         dealId = deal.id;
       } catch (err) {
         logger.warn(
-          { err: (err as Error).message, replyId },
+          { err: describeVendorError(err), replyId },
           "[cold-reply] deal create failed",
         );
       }
@@ -204,7 +205,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     }
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, replyId },
+      { err: describeVendorError(err), replyId },
       "[cold-reply] outreach cross-channel update failed",
     );
   }
