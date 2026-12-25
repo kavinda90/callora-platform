@@ -185,14 +185,30 @@ router.post(
 // ---------------------------------------------------------------------------
 // Email suppressions
 // ---------------------------------------------------------------------------
+// Tenant-owned rows only. Global rows (organizationId null) can hold another
+// tenant's recipient, so they are never listed (CAL-055).
 router.get("/suppressions", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
+  // `{ organizationId: undefined }` is no filter at all in Prisma.
+  if (typeof organizationId !== "string" || !organizationId) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-  const cursor = (req.query.cursor as string | undefined) || undefined;
+  const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
   try {
+    // Prisma positions on the cursor row even when `where` excludes it, so only
+    // the caller's own rows may be used. Any other id gets an empty page.
+    if (cursor) {
+      const own = await prisma.emailSuppression.findFirst({
+        where: { id: cursor, organizationId },
+        select: { id: true },
+      });
+      if (!own) return res.json({ items: [], nextCursor: null });
+    }
     const rows = await prisma.emailSuppression.findMany({
-      where: { OR: [{ organizationId }, { organizationId: null }] },
-      orderBy: { createdAt: "desc" },
+      where: { organizationId },
+      // `id` breaks createdAt ties; without it, pages can drop rows.
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit + 1,
       ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
     });
@@ -204,7 +220,7 @@ router.get("/suppressions", async (req: Request, res: Response) => {
       email: r.reason === "COMPLAINED" ? maskEmail(r.email) : r.email,
       reason: r.reason,
       source: r.source,
-      organizationScope: r.organizationId ? "TENANT" : "PLATFORM",
+      organizationScope: "TENANT",
       createdAt: r.createdAt,
     }));
     const nextCursor = hasMore ? rows[limit - 1].id : null;
