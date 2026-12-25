@@ -57,7 +57,6 @@ export {
   DbSecretBackend,
   encryptSecret,
   decryptSecret,
-  maskSecret,
   BOOTSTRAP_SECRETS,
   _resetBackendForTesting,
   type SecretBackend,
