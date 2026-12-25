@@ -36,3 +36,4 @@ qa covers criteria 1 to 5 in each service's `__tests__/`.
 - 2026-12-25 main session: spec and plan written
 - 2026-12-25 main session: both callbacks fixed (fb44eda); full build and existing tests pass
 - 2026-12-25 qa: tests for criteria 1 to 5 on both callbacks (51); mutations and pre-fix code fail them; test:all (1374) and full build pass (ff4ee94)
+- 2026-12-25 security-reviewer: PASS WITH NOTES (docs/reviews/CAL-080-security.md); backlog wording corrected, the other two notes added to CAL-022
