@@ -7,6 +7,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import http from "node:http";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { ROOT, request } from "./_helpers/crash-guard";
@@ -64,8 +65,13 @@ async function listen(handler: http.RequestListener): Promise<number> {
 async function sentrySink(): Promise<{ dsn: string; received(): string }> {
   let received = "";
   const port = await listen((req, res) => {
-    req.on("data", (c) => (received += c));
-    req.on("end", () => res.end("{}"));
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      received += req.headers["content-encoding"] === "gzip" ? gunzipSync(body) : body;
+      res.end("{}");
+    });
   });
   return { dsn: `http://public@127.0.0.1:${port}/1`, received: () => received };
 }
@@ -154,5 +160,34 @@ describe.each([
     const code = await Promise.race([child.exited, new Promise((r) => setTimeout(() => r("still running"), 10_000))]);
 
     expect(code, child.output()).toBe(1);
+  }, 30_000);
+});
+
+describe.each(["shared", "gateway"])("Sentry gets nothing private (CAL-114): %s", (variant) => {
+  it.each([
+    ["an error", "&fail=1", '"type":"event"', "private-request failed"],
+    ["a sampled request", "", '"type":"transaction"', "/private-request"],
+  ])("%s", async (_label, query, kind, seen) => {
+    const sink = await sentrySink();
+    const child = start([variant], { SENTRY_DSN: sink.dsn, SENTRY_TRACES_SAMPLE_RATE: "1" });
+    const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
+    await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
+
+    await request(port, `/private-request/7?token=PRIVATE-query${query}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer PRIVATE-login",
+        cookie: "session=PRIVATE-cookie",
+        "x-internal-token": "PRIVATE-internal",
+        "x-forwarded-for": "203.0.113.77",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ email: "PRIVATE-email", password: "PRIVATE-password" }),
+    });
+
+    await until("Sentry to receive it", () => sink.received().includes(kind) && sink.received().includes(seen), child);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(sink.received()).toContain('"method":"POST"');
+    expect(sink.received()).not.toMatch(/PRIVATE|203\.0\.113\.77/);
   }, 30_000);
 });

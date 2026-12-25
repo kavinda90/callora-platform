@@ -10,6 +10,7 @@
  */
 
 import type { RequestHandler, ErrorRequestHandler } from "express";
+import { scrubEvent } from "./sentryScrub.js";
 
 interface InitOpts {
   serviceName: string;
@@ -35,6 +36,9 @@ export async function initSentry(opts: InitOpts): Promise<void> {
       environment: process.env.NODE_ENV ?? "development",
       serverName: opts.serviceName,
       tracesSampleRate: opts.tracesSampleRate ?? Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.05),
+      // Only a short list of fields leaves this process (CAL-114).
+      beforeSend: scrubEvent,
+      beforeSendTransaction: scrubEvent,
       // Don't auto-capture pino/prisma noise; we'll send explicit
       // captures from error handlers.
       // CAL-067: Sentry's default rejection listener prints the whole error,
