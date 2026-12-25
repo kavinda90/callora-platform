@@ -52,3 +52,6 @@ export const httpRequestDuration = { observe: () => undefined };
 export class EnvSecretBackend {}
 export class AwsSecretsManagerBackend {}
 export default prisma;
+
+// CAL-061: the REAL tenant session check, never a fake that accepts.
+export { checkTenantSession } from "../../shared/src/auth/index";

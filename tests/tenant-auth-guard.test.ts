@@ -1,0 +1,353 @@
+/**
+ * CAL-061 guard: a revoked tenant login must not work in any service.
+ *
+ * Seven services once verified the token's signature and trusted its claims, so
+ * a new or copied middleware must not be able to do that again. Both halves list
+ * `services/*` from disk:
+ *   1. source scan: only allow-listed files may handle tokens or read the
+ *      `authorization` header;
+ *   2. behaviour: every exported middleware of every `requireAuth.ts` is run
+ *      against the rejection cases, with the real shared check and a fake DB.
+ *
+ * Not covered: a route mounted with no middleware, or a JWT library hidden
+ * behind a wrapper. Both stay with review.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { inspect } from "node:util";
+import jwt from "jsonwebtoken";
+
+const fake = vi.hoisted(() => {
+  const state = {
+    user: {} as Record<string, unknown>,
+    orgStatus: "ACTIVE" as string | null,
+    lookupError: null as Error | null,
+  };
+  const findUnique = vi.fn(async ({ where, select }: any) => {
+    if (state.lookupError) throw state.lookupError;
+    if (where.id !== state.user.id) return null;
+    // Like Prisma, return only what was selected: a check that forgets a column sees undefined.
+    const row: Record<string, unknown> = {};
+    for (const key of Object.keys(select)) if (key !== "organization") row[key] = state.user[key];
+    if (select.organization) row.organization = state.orgStatus === null ? null : { status: state.orgStatus };
+    return row;
+  });
+  return { state, findUnique };
+});
+
+vi.mock("@callora/shared", async () => {
+  const auth = await vi.importActual<Record<string, unknown>>("../shared/src/auth/index.ts");
+  return { prisma: { user: { findUnique: fake.findUnique } }, checkTenantSession: auth.checkTenantSession };
+});
+
+const ROOT = join(__dirname, "..");
+const SECRET = "guard-test-secret-0123456789abcdef";
+const NOT_TENANT_FACING = new Set(["api-gateway", "platform-service"]);
+
+const services = readdirSync(join(ROOT, "services")).filter((name) =>
+  statSync(join(ROOT, "services", name)).isDirectory()
+);
+const middlewareFile = (service: string) => join(ROOT, "services", service, "src/middleware/requireAuth.ts");
+const guarded = services.filter((s) => !NOT_TENANT_FACING.has(s));
+
+// ---------------------------------------------------------------------------
+// 1. Source scan
+// ---------------------------------------------------------------------------
+
+/** Files that may import a JWT library or call `verifyTenantToken`, and why. */
+const TOKEN_HANDLERS: Record<string, string> = {
+  "services/api-gateway/src/middleware/tenantAuth.ts": "signature check only; each service checks again",
+  "services/platform-service/src/middleware/platformAuth.ts": "platform JWTs, not tenant logins",
+  "services/platform-service/src/routes/impersonate.ts": "signs impersonation tokens",
+  "services/notification-service/src/lib/coldEmailRender.ts": "signs unsubscribe links",
+  "services/notification-service/src/routes/emailCompliance.ts": "verifies unsubscribe links",
+};
+
+/** Files other than `requireAuth.ts` that may read an incoming `authorization` header, and why. */
+const HEADER_READERS: Record<string, string> = {
+  "services/api-gateway/src/middleware/tenantAuth.ts": "signature check only; each service checks again",
+  "services/lead-service/src/middleware/apiKeyAuth.ts": "cal_ API keys",
+  "services/notification-service/src/middleware/platformAdmin.ts": "shared admin token",
+  "services/platform-service/src/middleware/platformAuth.ts": "platform JWTs",
+};
+
+const HANDLES_TOKENS = /(?:from\s*|require\(\s*|import\(\s*|import\s+)["'](?:jsonwebtoken|jose)["']|\bverifyTenantToken\b/;
+const READS_AUTHORIZATION =
+  /\.headers\s*(?:\??\.\s*authorization\b|(?:\?\.)?\[\s*["'`]authorization["'`]\s*\])|\.(?:header|get)\(\s*["'`]authorization["'`]\s*\)|\{[^{}]*\bauthorization\b[^{}]*\}\s*=\s*[\w.]*headers\b/i;
+const isMiddleware = (path: string) => /^services\/[^/]+\/src\/middleware\/requireAuth\.ts$/.test(path);
+
+function scan(files: { path: string; source: string }[]) {
+  const offenders: string[] = [];
+  for (const { path, source } of files) {
+    if (HANDLES_TOKENS.test(source) && !(path in TOKEN_HANDLERS)) offenders.push(`${path}: handles tokens`);
+    if (READS_AUTHORIZATION.test(source) && !isMiddleware(path) && !(path in HEADER_READERS)) {
+      offenders.push(`${path}: reads the authorization header`);
+    }
+  }
+  return offenders;
+}
+
+function* sourceFiles(dir: string): Generator<string> {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (["node_modules", "dist", "__tests__"].includes(name)) continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) yield* sourceFiles(p);
+    else if (/\.(ts|tsx|js|mjs|cjs)$/.test(name) && !/\.test\./.test(name)) yield p;
+  }
+}
+
+function productionSources() {
+  return ["services", "bundles"].flatMap((base) =>
+    readdirSync(join(ROOT, base)).flatMap((pkg) =>
+      [...sourceFiles(join(ROOT, base, pkg, "src"))].map((file) => ({
+        path: relative(ROOT, file),
+        source: readFileSync(file, "utf8"),
+      }))
+    )
+  );
+}
+
+describe("tenant tokens are only accepted through the shared check (source scan)", () => {
+  it("every tenant-facing service has src/middleware/requireAuth.ts", () => {
+    expect(guarded.length).toBeGreaterThanOrEqual(8);
+    expect(guarded.filter((s) => !existsSync(middlewareFile(s)))).toEqual([]);
+  });
+
+  it("no file outside the allow-lists handles tokens or reads the authorization header", () => {
+    expect(scan(productionSources())).toEqual([]);
+  });
+
+  it("has no allow-list entry for a file that is gone", () => {
+    const listed = [...Object.keys(TOKEN_HANDLERS), ...Object.keys(HEADER_READERS)];
+    expect(listed.filter((p) => !existsSync(join(ROOT, p)))).toEqual([]);
+  });
+
+  it.each([
+    ['import jwt from "jsonwebtoken";\njwt.verify(t, s);'],
+    ['const jwt = require("jsonwebtoken");'],
+    ['const { jwtVerify } = await import("jose");'],
+    ['import { verifyTenantToken } from "@callora/shared";'],
+    ["const h = req.headers.authorization;"],
+    ['const h = req.headers["authorization"];'],
+    ['const h = req.header("Authorization");'],
+    ["const { authorization } = req.headers;"],
+  ])("catches a hand-rolled check: %s", (source) => {
+    expect(scan([{ path: "services/new-service/src/routes/x.ts", source }])).toHaveLength(1);
+  });
+
+  it("ignores outgoing Authorization headers", () => {
+    const source = "await fetch(url, { headers: { Authorization: `Bearer ${key}` } });";
+    expect(scan([{ path: "services/new-service/src/lib/vendor.ts", source }])).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2. Behaviour of every service's real middleware
+// ---------------------------------------------------------------------------
+
+type Middleware = (req: any, res: any, next: () => void) => Promise<unknown>;
+
+const USER = {
+  id: "user-a",
+  organizationId: "org-a",
+  role: "ADMIN",
+  tokenVersion: 0,
+  emailVerified: true,
+};
+
+function sign(
+  overrides: Record<string, unknown> = {},
+  options: { secret?: string; expiresIn?: number } = {}
+): string {
+  const claims = {
+    userId: "user-a",
+    organizationId: "org-a",
+    email: "a@acme.test",
+    role: "ADMIN",
+    tokenVersion: 0,
+    ...overrides,
+  };
+  return jwt.sign(claims, options.secret ?? SECRET, { expiresIn: options.expiresIn ?? 600 });
+}
+
+async function run(middleware: Middleware, token: string | undefined, next = vi.fn()) {
+  const req: any = { headers: token === undefined ? {} : { authorization: `Bearer ${token}` } };
+  const res: any = { statusCode: 200, body: undefined };
+  res.status = vi.fn((code: number) => ((res.statusCode = code), res));
+  res.json = vi.fn((body: unknown) => ((res.body = body), res));
+  await middleware(req, res, next);
+  return { req, res, next };
+}
+
+let logged: unknown[][] = [];
+
+beforeEach(() => {
+  process.env.NEXTAUTH_SECRET = SECRET;
+  fake.state.user = { ...USER };
+  fake.state.orgStatus = "ACTIVE";
+  fake.state.lookupError = null;
+  fake.findUnique.mockClear();
+  logged = [];
+  for (const level of ["log", "warn", "error", "info", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args));
+  }
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe.each(guarded.filter((s) => existsSync(middlewareFile(s))))("%s requireAuth.ts", (service) => {
+  let middlewares: [string, Middleware][] = [];
+
+  beforeAll(async () => {
+    const module: Record<string, unknown> = await import(/* @vite-ignore */ middlewareFile(service));
+    middlewares = Object.entries(module).filter(
+      (entry): entry is [string, Middleware] => typeof entry[1] === "function" && entry[1].length === 3
+    );
+  });
+
+  /** Runs `check` against every exported middleware, naming the one that fails. */
+  async function each(check: (middleware: Middleware, name: string) => Promise<void>) {
+    expect(middlewares.length, "no exported (req, res, next) middleware found").toBeGreaterThan(0);
+    for (const [name, middleware] of middlewares) await check(middleware, name);
+  }
+
+  async function expectAccepted(middleware: Middleware, name: string, token = sign()) {
+    const { req, res, next } = await run(middleware, token);
+    expect(next, `${name} must accept a current token`).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+    return req;
+  }
+
+  async function expectRefused(middleware: Middleware, name: string, token: string | undefined, status = 401) {
+    const { req, res, next } = await run(middleware, token);
+    expect(res.statusCode, `${name} status`).toBe(status);
+    expect(next, `${name} must not call next()`).not.toHaveBeenCalled();
+    expect(req.user, `${name} must not set req.user`).toBeUndefined();
+    return res;
+  }
+
+  it("accepts a current token and puts its claims on req.user", () =>
+    each(async (middleware, name) => {
+      const req = await expectAccepted(middleware, name);
+      expect(req.user).toMatchObject({
+        userId: "user-a",
+        organizationId: "org-a",
+        email: "a@acme.test",
+        role: "ADMIN",
+        tokenVersion: 0,
+      });
+      expect(fake.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: "user-a" } }));
+    }));
+
+  it.each([
+    ["an older tokenVersion", { tokenVersion: 1 }],
+    ["a newer tokenVersion", { tokenVersion: 3 }],
+    ["another organisation", { tokenVersion: 2, organizationId: "org-b" }],
+    ["a role the user does not have", { tokenVersion: 2, role: "MEMBER" }],
+    ["an unknown userId", { tokenVersion: 2, userId: "nobody" }],
+  ])("refuses %s", (_label, claims) =>
+    each(async (middleware, name) => {
+      fake.state.user = { ...USER, tokenVersion: 2 };
+      await expectAccepted(middleware, name, sign({ tokenVersion: 2 }));
+      const res = await expectRefused(middleware, name, sign(claims));
+      expect(res.body).toEqual({ error: "Unauthorized: Token revoked" });
+    })
+  );
+
+  // The stored version is 0 here, so "missing means 0" would be accepted.
+  it.each([
+    ["no userId", { userId: undefined }],
+    ["an empty userId", { userId: "" }],
+    ["a non-string userId", { userId: 7 }],
+    ["no organizationId", { organizationId: undefined }],
+    ["no role", { role: undefined }],
+    ["no tokenVersion", { tokenVersion: undefined }],
+    ["a string tokenVersion", { tokenVersion: "0" }],
+    ["a null tokenVersion", { tokenVersion: null }],
+    ["the shape of an unsubscribe token", {
+      userId: undefined, organizationId: undefined, role: undefined, tokenVersion: undefined,
+      orgId: "org-a", contactId: "c1", purpose: "unsubscribe",
+    }],
+  ])("refuses %s without querying", (_label, claims) =>
+    each(async (middleware, name) => {
+      await expectAccepted(middleware, name);
+      fake.findUnique.mockClear();
+      await expectRefused(middleware, name, sign(claims));
+      expect(fake.findUnique, `${name} queried before validating claims`).not.toHaveBeenCalled();
+    })
+  );
+
+  it.each([
+    ["no token", () => undefined],
+    ["a wrong signature", () => sign({}, { secret: "attacker-secret" })],
+    ["an expired token", () => sign({}, { expiresIn: -10 })],
+    ["a token that is not a JWT", () => "not.a.jwt"],
+  ])("refuses %s without querying", (_label, token) =>
+    each(async (middleware, name) => {
+      await expectAccepted(middleware, name);
+      fake.findUnique.mockClear();
+      await expectRefused(middleware, name, token());
+      expect(fake.findUnique).not.toHaveBeenCalled();
+    })
+  );
+
+  it("refuses a user whose organisation is gone", () =>
+    each(async (middleware, name) => {
+      await expectAccepted(middleware, name);
+      fake.state.orgStatus = null;
+      await expectRefused(middleware, name, sign());
+      fake.state.orgStatus = "ACTIVE";
+    }));
+
+  it("answers 503 when the lookup fails, leaking the error to neither the body nor the logs", () =>
+    each(async (middleware, name) => {
+      await expectAccepted(middleware, name);
+      fake.state.lookupError = Object.assign(new Error("pool timeout MARKER-s3cr3t"), {
+        name: "PrismaClientKnownRequestError",
+        code: "P2024",
+        meta: { detail: "MARKER-s3cr3t" },
+      });
+      logged = [];
+      const res = await expectRefused(middleware, name, sign(), 503);
+      expect(res.body).toEqual({ error: "Service temporarily unavailable" });
+      expect(inspect(logged, { depth: 6 })).not.toContain("MARKER");
+      expect(inspect(logged, { depth: 6 })).toContain("P2024");
+      fake.state.lookupError = null;
+    }));
+
+  it.each([
+    ["a login token", {}],
+    ["an impersonation token", { impersonatedBy: "platform-user-1" }],
+  ])("refuses %s on the next request after the version is bumped (no cache)", (_label, extra) =>
+    each(async (middleware, name) => {
+      fake.state.user = { ...USER };
+      const token = sign(extra);
+      const req = await expectAccepted(middleware, name, token);
+      expect(req.user).toMatchObject(extra);
+      fake.state.user = { ...USER, tokenVersion: 1 };
+      await expectRefused(middleware, name, token);
+    })
+  );
+
+  it("answers 500 without NEXTAUTH_SECRET", () =>
+    each(async (middleware, name) => {
+      const token = sign();
+      await expectAccepted(middleware, name, token);
+      delete process.env.NEXTAUTH_SECRET;
+      await expectRefused(middleware, name, token, 500);
+      process.env.NEXTAUTH_SECRET = SECRET;
+    }));
+
+  it("does not report a later handler's error as an auth failure", () =>
+    each(async (middleware, name) => {
+      const boom = new Error("handler failed");
+      const next = vi.fn(() => {
+        throw boom;
+      });
+      const res: any = { status: vi.fn(() => res), json: vi.fn(() => res) };
+      const req: any = { headers: { authorization: `Bearer ${sign()}` } };
+      await expect(middleware(req, res, next), name).rejects.toBe(boom);
+      expect(res.status).not.toHaveBeenCalled();
+    }));
+});

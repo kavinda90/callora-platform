@@ -1,6 +1,5 @@
 import express, { Request, Response } from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { z } from "zod";
 import {
@@ -406,7 +405,5 @@ router.get("/me", requireAuth, async (req: Request, res: Response) => {
     },
   });
 });
-
-void jwt;
 
 export default router;

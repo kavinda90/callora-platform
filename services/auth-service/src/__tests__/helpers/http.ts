@@ -8,12 +8,14 @@ import type { AddressInfo } from "node:net";
 import express, { type Express } from "express";
 import authRouter from "../../routes/auth.js";
 import developerKeysRouter from "../../routes/developerKeys.js";
+import meRouter from "../../routes/me.js";
 
 export function buildApp(): Express {
   const app = express();
   app.use(express.json());
   app.use("/api/auth", authRouter);
   app.use("/api/developer", developerKeysRouter);
+  app.use("/api/me", meRouter);
   return app;
 }
 
