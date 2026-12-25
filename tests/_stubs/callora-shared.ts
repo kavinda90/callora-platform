@@ -55,3 +55,17 @@ export default prisma;
 
 // CAL-061: the REAL tenant session check, never a fake that accepts.
 export { checkTenantSession } from "../../shared/src/auth/index";
+
+// CAL-067: the REAL crash guard, wiring and metrics registry, never fakes.
+export {
+  guardApp,
+  installProcessHandlers,
+  reportError,
+  watchWorker,
+  closeWithUpstream,
+  wireObservabilityFront,
+} from "../../shared/src/observability/wire";
+export { describeError } from "../../shared/src/observability/crashGuard";
+export { registry, errorsCounter, PROM_CONTENT_TYPE } from "../../shared/src/observability/metrics";
+export { requestIdMiddleware } from "../../shared/src/observability/requestId";
+export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetrics";
