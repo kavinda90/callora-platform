@@ -196,12 +196,12 @@ describe("invoice.payment_failed on each organisation", () => {
     expect(sent).toEqual(["paymentFailed"]);
   });
 
-  it.each(KEPT)("open invoice, %s: stays, the row follows, and one email", async (org) => {
+  it.each(KEPT)("open invoice, %s: stays, the row follows, and no email (CAL-143)", async (org) => {
     seed({ org });
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe(org);
     expect(subRow().status).toBe("PAST_DUE");
-    expect(sent).toEqual(["paymentFailed"]);
+    expect(sent).toEqual([]);
   });
 
   it("open invoice, marked for deletion between the two writes: the organisation isn't touched", async () => {
@@ -255,11 +255,12 @@ describe("invoice.payment_failed on each organisation", () => {
   });
 
   // Suspended or cancelled while the event is handled: the condition is part of the write.
-  it.each(KEPT)("%s saved during the first look at the invoice: stays", async (status) => {
+  it.each(KEPT)("%s saved during the first look at the invoice: stays, no email", async (status) => {
     seed();
     stripe.onRead = () => void (prisma as any).organization.update({ where: { id: "a" }, data: { status } });
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe(status);
+    expect(sent).toEqual([]);
   });
 });
 
@@ -390,15 +391,65 @@ describe("the order of events doesn't matter", () => {
     expect([orgStatus(), subRow().status]).toEqual(["CANCELED", "CANCELED"]);
   });
 
+  it("the email: one admin, the organisation, the link, and the internal token when there is one", async () => {
+    const asked: { headers: Row; body: Row }[] = [];
+    const recorder = globalThis.fetch;
+    vi.stubGlobal("fetch", async (_url: string, init: { headers: Row; body: string }) => {
+      asked.push({ headers: init.headers, body: JSON.parse(init.body) });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubEnv("TENANT_APP_ORIGIN", "https://app.test");
+    vi.stubEnv("INTERNAL_SERVICE_TOKEN", "tok");
+    try {
+      seed();
+      db.seed("user", { id: "m", organizationId: "a", role: "MEMBER", email: "member@a.test" });
+      db.seed("user", { id: "z", organizationId: "b", role: "ADMIN", email: "owner@b.test" });
+      expect(await paymentFailed()).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.stubGlobal("fetch", recorder);
+    }
+    expect(asked).toEqual([
+      {
+        headers: { "Content-Type": "application/json", "x-internal-token": "tok" },
+        body: { template: "paymentFailed", to: "owner@a.test", organizationId: "a", data: { name: "", billingUrl: "https://app.test/billing" } },
+      },
+    ]);
+  });
+
+  it.each([
+    ["fails", async () => Promise.reject(new Error("down"))],
+    ["answers 500", async () => new Response("{}", { status: 500 })],
+  ])("an email service that %s doesn't make Stripe send the event again", async (_n, answer) => {
+    const recorder = globalThis.fetch;
+    vi.stubGlobal("fetch", answer);
+    try {
+      seed();
+      expect(await paymentFailed("evt_mail")).toBe(200);
+    } finally {
+      vi.stubGlobal("fetch", recorder);
+    }
+    expect(claims()).toHaveLength(1);
+    expect(await paymentFailed("evt_mail")).toBe(200);
+    expect(sent).toEqual([]);
+  });
+
+  it("an invoice of another subscription sends nothing to an overdue organisation either", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    stripe.invoices.get("in_1")!.subscription = "sub_other";
+    expect(await paymentFailed()).toBe(200);
+    expect(sent).toEqual([]);
+  });
+
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
-  ])("an invoice of another subscription (%s) emails and changes no status", async (_n, subscription) => {
+  ])("an invoice of another subscription (%s) changes no status and sends nothing: the app can't show it", async (_n, subscription) => {
     seed();
     stripe.invoices.get("in_1")!.subscription = subscription;
     expect(await paymentFailed()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
-    expect(sent).toEqual(["paymentFailed"]);
+    expect(sent).toEqual([]);
   });
 });
 

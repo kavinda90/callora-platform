@@ -7,6 +7,7 @@ import { trialExpiryEmail } from "../emails/trialExpiry.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
+import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
@@ -48,6 +49,8 @@ const templates: Record<string, (data: any) => Rendered> = {
   verifyEmail: (data) => verifyEmail({ verifyUrl: data?.verifyUrl ?? "" }),
   // Wave F5 — weekly coaching digest. data shape matches weeklyCoachingEmail input.
   weeklyCoaching: (data) => weeklyCoachingEmail(data ?? {}),
+  // data: { name, billingUrl }
+  paymentFailed: (data) => paymentFailedEmail(data?.name ?? "", data?.billingUrl ?? ""),
   // data: { key: DunningEmailKey, name, billingUrl, amountFormatted? }
   dunning: (data) =>
     dunningEmail((data?.key ?? "DUNNING_DAY_0_FAILED") as DunningEmailKey, {
@@ -56,6 +59,12 @@ const templates: Record<string, (data: any) => Rendered> = {
       amountFormatted: data?.amountFormatted,
     }),
 };
+
+/**
+ * CAL-136: email about a payment the customer owes us. The monthly allowance
+ * neither stops it nor counts it.
+ */
+const PAYMENT_TEMPLATES = new Set(["dunning", "paymentFailed"]);
 
 router.get("/templates", (_req, res) => {
   res.json({ templates: Object.keys(templates) });
@@ -71,6 +80,7 @@ router.get("/templates", (_req, res) => {
  *   - `required: true` → quota failure → 429 with QUOTA_EXCEEDED; nothing sent.
  *   - `required: false` (default for tenant-bound) → quota failure → log
  *     a QUOTA_EXCEEDED EmailLog row and return 200 ok:true,skipped:true.
+ *   - Payment reminders → no meter (CAL-136).
  *   - No `organizationId` → platform-level email, skip the meter.
  *
  * CAL-124: sent for an overdue, suspended or cancelled organisation too.
@@ -113,7 +123,7 @@ router.post("/send-email", async (req, res) => {
   }
 
   // Quota gate (only for tenant-bound).
-  if (orgId) {
+  if (orgId && !PAYMENT_TEMPLATES.has(template)) {
     try {
       // Our own email to the customer: a blocked organisation must still get
       // its password, dunning and operator mail (CAL-124).

@@ -12,7 +12,7 @@ import {
 const BATCH_SIZE = 50;
 const NOTIFICATION_URL =
   process.env.NOTIFICATION_SERVICE_URL ?? "http://notification-service:4008";
-const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+const APP_URL = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 
 /**
  * Hourly dunning tick — advances DunningState rows whose nextActionAt is due.
