@@ -2,6 +2,7 @@ import axios from "axios";
 import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
+import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
 
 export interface Lead {
   id: string;
@@ -68,13 +69,9 @@ export class PlacesService {
           }
         );
       } catch (error) {
-        const err = error as { response?: { data?: { error?: { message?: string } } }; message?: string };
-        const msg =
-          err.response?.data?.error?.message ?? err.message ?? "unknown error";
-        // Don't log the response wholesale — it can leak the key in some
-        // failure modes. Log only the sanitized message.
-        logger.error({ err: msg }, "[lead-service] Places API error");
-        throw new Error(`Google Places API failed: ${msg}`);
+        // Neither the log nor the thrown error may carry Google's text (CAL-092).
+        logger.error({ err: describeVendorError(error) }, "[lead-service] Places API error");
+        throw vendorFailure("Google Places API failed", error);
       }
       })
     );

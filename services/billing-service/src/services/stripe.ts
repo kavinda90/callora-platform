@@ -39,6 +39,19 @@ export function stripeErrorForLog(err: unknown): Record<string, unknown> {
 }
 
 /**
+ * For a failed request whose error would otherwise leave this module: log it and
+ * return one without Stripe's text, which could reach Sentry or, as a failed
+ * job's reason, Redis (CAL-092).
+ */
+function failedStripeRequest(reason: string, err: unknown): Error {
+  const facts = stripeErrorForLog(err);
+  logger.error({ err: facts }, `[billing] ${reason}`);
+  const { type, code, statusCode, requestId } = facts;
+  const detail = [type, code, statusCode].filter((v) => v !== undefined).join(", ");
+  return Object.assign(new Error(`${reason}${detail ? ` (${detail})` : ""}`), { type, code, statusCode, requestId });
+}
+
+/**
  * Text safe to show a customer. Stripe writes card errors for the cardholder;
  * its other messages can quote part of the platform key (CAL-073).
  */
@@ -91,7 +104,9 @@ export async function createCheckoutSession(params: {
   cancelUrl: string;
 }) {
   const s = await ensureStripe();
-  return timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params));
+  return timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params)).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe checkout failed", err);
+  });
 }
 
 async function _doCreateCheckout(s: Stripe, params: {
@@ -143,7 +158,9 @@ export async function createPortalSession(
       customer: stripeCustomerId,
       return_url: returnUrl,
     })
-  );
+  ).catch((err: unknown) => {
+    throw failedStripeRequest("Stripe portal failed", err);
+  });
 }
 
 export async function verifyWebhook(rawBody: Buffer, signature: string) {
@@ -230,9 +247,11 @@ export async function resolveMeterItemId(
   if (!targetPrice) return null;
 
   const s = await ensureStripe();
-  const sub = await s.subscriptions.retrieve(stripeSubscriptionId, {
-    expand: ["items.data.price"],
-  });
+  const sub = await s.subscriptions
+    .retrieve(stripeSubscriptionId, { expand: ["items.data.price"] })
+    .catch((err: unknown) => {
+      throw failedStripeRequest("Stripe metered item lookup failed", err);
+    });
   for (const item of sub.items.data) {
     const priceId = (item.price as Stripe.Price)?.id;
     if (priceId === targetPrice) {
