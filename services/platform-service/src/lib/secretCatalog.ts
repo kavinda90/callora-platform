@@ -40,7 +40,7 @@ export const SECRET_CATALOG: SecretMeta[] = [
   // ---- SMTP ------------------------------------------------------------
   { key: "SMTP_HOST", group: "smtp", label: "SMTP Host", description: "e.g. smtp.resend.com", required: true, cleartext: true },
   { key: "SMTP_PORT", group: "smtp", label: "SMTP Port", description: "Usually 465 (TLS) or 587.", required: true, cleartext: true },
-  { key: "SMTP_USER", group: "smtp", label: "SMTP User", description: "For Resend, this is literally 'resend'.", required: true, cleartext: true },
+  { key: "SMTP_USER", group: "smtp", label: "SMTP User", description: "For Resend, this is literally 'resend'. Hidden, because some providers use a token here.", required: true },
   { key: "SMTP_PASS", group: "smtp", label: "SMTP Password / API Key", description: "For Resend, your re_… API key.", required: true },
   { key: "SMTP_FROM", group: "smtp", label: "SMTP From Address", description: 'e.g. "Callora <noreply@callora.io>"', required: true, cleartext: true },
 
