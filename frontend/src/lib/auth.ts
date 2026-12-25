@@ -102,6 +102,7 @@ export const authOptions: NextAuthOptions = {
           if (res.status === 200 && data.requires2FA && data.challengeToken) {
             throw new Error(`REQUIRES_2FA:${data.challengeToken}`);
           }
+          if (res.status === 429) throw new Error("RATE_LIMITED");
           if (res.status === 403 && data.error === "EMAIL_NOT_VERIFIED") {
             throw new Error("EMAIL_NOT_VERIFIED");
           }
@@ -109,7 +110,8 @@ export const authOptions: NextAuthOptions = {
           if (
             typeof error?.message === "string" &&
             (error.message.startsWith("REQUIRES_2FA") ||
-              error.message === "EMAIL_NOT_VERIFIED")
+              error.message === "EMAIL_NOT_VERIFIED" ||
+              error.message === "RATE_LIMITED")
           ) {
             // Re-throw so NextAuth surfaces the message in the URL/error param.
             throw error;

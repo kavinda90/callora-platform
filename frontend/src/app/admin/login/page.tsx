@@ -27,7 +27,7 @@ async function loginAction(formData: FormData) {
     cache: "no-store",
   });
   if (!res.ok) {
-    redirect("/admin/login?error=invalid");
+    redirect(`/admin/login?error=${res.status === 429 ? "limited" : "invalid"}`);
   }
   const data = await res.json();
   const c = await cookies();
@@ -103,7 +103,9 @@ export default async function AdminLoginPage({
 
             {sp.error && (
               <p className="rounded-lg border border-danger/30 bg-red-50 px-3 py-2 text-sm text-brand-700">
-                Invalid credentials. Try again.
+                {sp.error === "limited"
+                  ? "Too many attempts. Try again in 15 minutes."
+                  : "Invalid credentials. Try again."}
               </p>
             )}
 

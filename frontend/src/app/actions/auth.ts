@@ -5,6 +5,8 @@ import { fetchWithAuth } from "@/lib/api";
 import { clientIpHeader } from "@/lib/clientIp";
 import { explained } from "@/lib/explained";
 
+const TOO_MANY = "Too many requests from your network. Please try again later.";
+
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
 export async function register(data: FormData): Promise<{ success?: true; explanation?: string }> {
@@ -38,6 +40,7 @@ export async function forgotPassword(email: string) {
   });
   // The backend always returns { success: true } even when the email is unknown,
   // so there is no error to surface to the user from a successful HTTP response.
+  if (res.status === 429) return { error: TOO_MANY };
   if (!res.ok) {
     throw new Error("Something went wrong. Please try again.");
   }
@@ -95,7 +98,8 @@ export async function resendVerificationEmailPublic(email: string) {
       body: JSON.stringify({ email }),
       cache: "no-store",
     });
-    await res.json().catch(() => ({}));
+    if (res.status === 429) return { error: TOO_MANY };
+    if (!res.ok) return { error: "We couldn't send the email. Please try again." };
     return { ok: true };
   } catch (err: unknown) {
     return {
@@ -110,10 +114,13 @@ export async function resendVerificationEmailPublic(email: string) {
 // `{ ok, alreadyVerified? }` on success or `{ error }` on failure.
 export async function resendVerificationEmail() {
   try {
-    const data = await fetchWithAuth("/auth/resend-verify", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
+    const data = await explained(
+      fetchWithAuth("/auth/resend-verify", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    );
+    if (data?.explanation) return { error: data.explanation as string };
     return {
       ok: true,
       alreadyVerified: Boolean(data?.alreadyVerified),

@@ -23,7 +23,11 @@ export default function ForgotPasswordPage() {
     setError("");
     setLoading(true);
     try {
-      await forgotPassword(email);
+      const result = await forgotPassword(email);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
       setSubmitted(true);
     } catch (err: any) {
       setError(err.message || "Something went wrong. Please try again.");
