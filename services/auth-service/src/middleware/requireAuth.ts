@@ -49,12 +49,16 @@ export const requireAuthAllowUnverified = buildAuthMiddleware(false);
 
 /**
  * Session check only: no org-status or email-verified rule. For `/api/me`,
- * which tenants with a billing problem must still be able to reach.
+ * which tenants with a billing problem must still be able to reach. An
+ * organisation that is being deleted can read there but change nothing (CAL-070).
  */
 export async function requireAuthAnyOrgStatus(req: Request, res: Response, next: NextFunction) {
   const session = await checkTenantSession(prisma, req.headers.authorization);
   if (session.ok !== true) {
     return res.status(session.status).json({ error: session.error });
+  }
+  if (session.deletionRequested && req.method !== "GET" && req.method !== "HEAD") {
+    return res.status(402).json({ error: "This organization is being deleted." });
   }
   (req as AuthRequest).user = session.user;
   next();

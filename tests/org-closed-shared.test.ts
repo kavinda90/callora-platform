@@ -4,11 +4,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import jwt from "jsonwebtoken";
-import { MARKED_AT } from "./_helpers/closed-org-db";
+import { MARKED_AT } from "../services/calling-service/src/__tests__/helpers/closedOrgDb";
 
 const h = vi.hoisted(() => ({ db: undefined as any }));
 vi.mock("../shared/src/prisma/index.ts", async () => {
-  const { createDb } = await import("./_helpers/closed-org-db");
+  const { createDb } = await import("../services/calling-service/src/__tests__/helpers/closedOrgDb");
   h.db = createDb();
   return { default: h.db.prisma, prisma: h.db.prisma, rawPrisma: h.db.prisma };
 });

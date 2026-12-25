@@ -1,7 +1,7 @@
 /**
  * CAL-070: auth-service and an organisation that is being deleted. `requireAuth`
  * routes answer 402. The `/api/me` routes use `requireAuthAnyOrgStatus`, which
- * has no status rule, so their writes still go through.
+ * has no status rule, but refuses every write for a marked organisation.
  */
 import { describe, it, expect } from "vitest";
 import { buildApp, call } from "./helpers/http";
@@ -35,7 +35,7 @@ describe("POST /api/developer/keys", () => {
 });
 
 // D-011: "while a deletion is unfinished, everyone in the organisation is locked
-// out, except an admin on the data page". These two writes are still open.
+// out, except an admin on the data page".
 describe("writes under /api/me for a marked organisation", () => {
   const profile = { aiCallerName: "Sam", aiCallerCompany: "Acme", aiSystemPrompt: "q".repeat(60) };
   const send = (token: string) => call(app, "PATCH", "/api/me/business-profile", { token, body: profile });
@@ -51,15 +51,21 @@ describe("writes under /api/me for a marked organisation", () => {
     expect(provisionRequests()).toHaveLength(1);
   });
 
-  it.fails("PATCH /business-profile changes nothing", async () => {
+  it("PATCH /business-profile changes nothing", async () => {
     const { row, token } = await tenant(true);
-    await send(token);
+    expect((await send(token)).status).toBe(402);
     expect(row.aiCallerName).not.toBe("Sam");
   });
 
-  it.fails("POST /provisioning/start asks calling-service for nothing", async () => {
+  it("GET /status still answers", async () => {
     const { token } = await tenant(true);
-    await start(token);
+    expect((await call(app, "GET", "/api/me/status", { token })).status).toBe(200);
+  });
+
+  it.each(["start", "retry"])("POST /provisioning/%s asks calling-service for nothing", async (step) => {
+    const { token } = await tenant(true);
+    await db.prisma.tenantProvisioning.updateMany({ data: { status: step === "retry" ? "FAILED" : "PENDING", updatedAt: new Date() } });
+    expect((await call(app, "POST", `/api/me/provisioning/${step}`, { token, body: {} })).status).toBe(402);
     expect(provisionRequests()).toHaveLength(0);
   });
 });

@@ -258,7 +258,7 @@ describe("POST /api/demo/call", () => {
 
 // Older than CAL-070 and only reachable unmarked: the sandbox dial logs the full
 // prospect number (services/vapi.ts, "[vapi] sandbox dial").
-it.fails("a sandbox dial logs no prospect phone number", async () => {
+it("a sandbox dial logs no prospect phone number", async () => {
   sandbox(true);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG);

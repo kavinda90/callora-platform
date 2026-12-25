@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { vi } from "vitest";
 import express from "express";
-import { createDb, MARKED_AT } from "../../../../../tests/_helpers/closed-org-db";
+import { createDb, MARKED_AT } from "./closedOrgDb";
 
 export const db = createDb();
 
@@ -25,9 +25,9 @@ export const WEBHOOK_SECRET = "closed-org-webhook-secret";
 export const AUTH_SECRET = "closed-org-auth-secret-0123456789";
 
 export async function sharedMock() {
-  const quota = await import("../../../../../shared/src/quota/index");
-  const auth = await import("../../../../../shared/src/auth/index");
-  const errors = await import("../../../../../shared/src/errors");
+  const quota = await vi.importActual<any>("../../../../../shared/src/quota/index");
+  const auth = await vi.importActual<any>("../../../../../shared/src/auth/index");
+  const errors = await vi.importActual<any>("../../../../../shared/src/errors");
   const log = (...args: unknown[]) => void logs.push(args);
   const logger = { info: log, warn: log, error: log, debug: log, child: () => logger };
   return {

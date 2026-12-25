@@ -289,7 +289,7 @@ export class VapiService {
     });
     if (org?.sandboxMode) {
       const fakeId = `sandbox_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      logger.info({ orgId: organizationId, leadPhone: formattedPhone, fakeId }, "[vapi] sandbox dial");
+      logger.info({ orgId: organizationId, fakeId }, "[vapi] sandbox dial");
       // Schedule a fake "end-of-call" tick ~30s later so the caller's
       // observed flow looks real (callCompletedWorker fires, scorecard
       // / RAG / coaching pipelines all run on synthetic data).
