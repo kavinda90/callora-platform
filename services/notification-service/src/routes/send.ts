@@ -73,6 +73,8 @@ router.get("/templates", (_req, res) => {
  *     a QUOTA_EXCEEDED EmailLog row and return 200 ok:true,skipped:true.
  *   - No `organizationId` → platform-level email, skip the meter.
  *
+ * CAL-124: sent for an overdue, suspended or cancelled organisation too.
+ *
  * CAL-070: nothing is sent for an organisation that is being deleted:
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
  */
@@ -108,7 +110,9 @@ router.post("/send-email", async (req, res) => {
   // Quota gate (only for tenant-bound).
   if (orgId) {
     try {
-      await meterAndCharge(orgId, "EMAIL", 1);
+      // Our own email to the customer: a blocked organisation must still get
+      // its password, dunning and operator mail (CAL-124).
+      await meterAndCharge(orgId, "EMAIL", 1, { evenIfBlocked: true });
     } catch (err: any) {
       const isQuota =
         err instanceof QuotaExceededError || err?.name === "QuotaExceededError";

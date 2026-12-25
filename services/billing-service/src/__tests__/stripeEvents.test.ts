@@ -204,6 +204,15 @@ describe("invoice.payment_failed on each organisation", () => {
     expect(sent).toEqual(["paymentFailed"]);
   });
 
+  it("open invoice, marked for deletion between the two writes: the organisation isn't touched", async () => {
+    seed();
+    db.after("subscription", "updateMany", () =>
+      void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }));
+    expect(await paymentFailed()).toBe(200);
+    expect(orgStatus()).toBe("ACTIVE");
+    expect(sent).toEqual([]);
+  });
+
   // The trial expiry worker counts its 14 days from `updatedAt`, so a retry must
   // still match a PAST_DUE organisation.
   it("open invoice on a PAST_DUE organisation: the row is written again", async () => {

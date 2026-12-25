@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { prisma, assertWithinQuota } from "@callora/shared";
+import { prisma, assertWithinQuota, reportError } from "@callora/shared";
 import { redisConnection, publishCampaignProgress, callQueue } from "../lib/queue.js";
 import {
   isWithinAllowedWindow,
@@ -23,6 +23,8 @@ import {
  *
  * Preserved semantics from the previous polling implementation:
  *   - Quota exhaustion → campaign status PAUSED_QUOTA, return early.
+ *   - Blocked organisation (overdue, suspended, cancelled) → the same, plus
+ *     one audit row. A pause never replaces CANCELLED (CAL-124).
  *   - Cancellation flag in Redis → campaign status CANCELLED, return early.
  *   - Missing platform Vapi credentials → campaign status FAILED.
  *   - Per-lead failures are isolated; the lead is marked FAILED and the
@@ -45,6 +47,39 @@ export interface CampaignCallJobData {
 interface InitiateCallResponse {
   callLogId: string;
   vapiCallId: string;
+}
+
+/**
+ * Stops a campaign where it is: PAUSED_QUOTA, leads untouched. A cancelled
+ * campaign stays cancelled. For a blocked organisation the change is audited,
+ * once however many jobs find it blocked (CAL-124).
+ */
+export async function pauseCampaign(
+  campaignId: string,
+  organizationId: string,
+  blocked: boolean,
+): Promise<void> {
+  const { count } = await prisma.campaign.updateMany({
+    where: { id: campaignId, organizationId, status: { notIn: ["CANCELLED", "PAUSED_QUOTA"] } },
+    data: { status: "PAUSED_QUOTA" },
+  });
+  if (!blocked || count === 0) return;
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorType: "SYSTEM",
+        actorId: "campaign-worker",
+        organizationId,
+        targetOrganizationId: organizationId,
+        action: "WORK_PAUSED_ORG_BLOCKED",
+        entity: "Campaign",
+        entityId: campaignId,
+      },
+    });
+  } catch (err) {
+    // The pause stands: throwing here would end the campaign as FAILED.
+    reportError("job", "campaign-service", err);
+  }
 }
 
 export async function campaignWorker(job: Job<CampaignCallJobData>) {
@@ -80,19 +115,6 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
     for (let index = 0; index < leadIds.length; index++) {
       const leadId = leadIds[index];
 
-      try {
-        await assertWithinQuota(organizationId, "call");
-      } catch (quotaErr: any) {
-        await prisma.campaign.update({
-          where: { id: campaignId },
-          data: { status: "PAUSED_QUOTA" },
-        });
-        console.warn(
-          `Campaign ${campaignId} paused at lead ${index}: ${quotaErr.message}`
-        );
-        return { status: "PAUSED_QUOTA", processed: index };
-      }
-
       const cancelled = await redisConnection.sismember(
         "cancelled_campaigns",
         campaignId
@@ -104,6 +126,17 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
         });
         await redisConnection.srem("cancelled_campaigns", campaignId);
         return { status: "CANCELLED", processed: index };
+      }
+
+      try {
+        await assertWithinQuota(organizationId, "call");
+      } catch (quotaErr: any) {
+        const blocked = quotaErr?.blocked === true;
+        await pauseCampaign(campaignId, organizationId, blocked);
+        console.warn(
+          `Campaign ${campaignId} paused at lead ${index}: ${blocked ? "organisation blocked" : quotaErr.message}`
+        );
+        return { status: "PAUSED_QUOTA", processed: index };
       }
 
       const lead = await prisma.lead.findUnique({ where: { id: leadId } });
@@ -262,15 +295,14 @@ export async function campaignWorker(job: Job<CampaignCallJobData>) {
           continue;
         }
         if (startResp.status === 429) {
-          // Calling-service refused because the org just crossed its
-          // VAPI_CALL quota. Pause the whole campaign rather than churn
-          // through the remaining leads as FAILED.
-          await prisma.campaign.update({
-            where: { id: campaignId },
-            data: { status: "PAUSED_QUOTA" },
-          });
+          // Calling-service refused: the org just crossed its VAPI_CALL quota,
+          // or is blocked (`blocked: true`). Pause the whole campaign rather
+          // than churn through the remaining leads as FAILED.
+          const refusal = (await startResp.json().catch(() => null)) as { blocked?: unknown } | null;
+          const blocked = refusal?.blocked === true;
+          await pauseCampaign(campaignId, organizationId, blocked);
           console.warn(
-            `[campaignWorker] campaign ${campaignId} paused — calling-service returned 429`
+            `[campaignWorker] campaign ${campaignId} paused: ${blocked ? "organisation blocked" : "calling-service returned 429"}`
           );
           return { status: "PAUSED_QUOTA", processed: index };
         }

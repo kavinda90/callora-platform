@@ -1,4 +1,5 @@
 import {
+  isOrgBlocked,
   isOrgClosed,
   meterAndCharge,
   prisma,
@@ -297,9 +298,9 @@ export class VapiService {
       throw new Error(scrubBrandStrings("organizationId is required to place a call"));
     }
     // Refused as meterAndCharge would refuse it, but here so that sandbox
-    // calls are refused too (CAL-070).
-    if (await isOrgClosed(organizationId)) {
-      throw new QuotaExceededError("VAPI_CALL", 0, 0, 1);
+    // calls are refused too (CAL-070, CAL-124).
+    if (await isOrgBlocked(organizationId)) {
+      throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
     }
     const systemPrompt = buildSystemPrompt(orgConfig);
     const formattedPhone = await preflight(businessPhone, organizationId, leadId);

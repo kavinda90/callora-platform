@@ -23,6 +23,7 @@ vi.mock("@callora/shared", () => {
     },
     logger: { info: log, warn: log, error: log, debug: log },
     isOrgClosed: async () => false,
+    isOrgBlocked: async () => false,
   };
 });
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));

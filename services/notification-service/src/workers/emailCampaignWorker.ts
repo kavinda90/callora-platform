@@ -12,11 +12,12 @@
  */
 import type { Job } from "bullmq";
 import { Resend } from "resend";
-import { prisma, meterAndCharge, isOrgClosed, QuotaExceededError, logger } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, QuotaExceededError, logger } from "@callora/shared";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { isSuppressed } from "../lib/email.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
+import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 
 const BATCH_SIZE = 100;
 
@@ -112,8 +113,12 @@ export async function emailCampaignDispatch(
     logger.warn({ campaignId }, "[email-campaign] dispatch: campaign not found");
     return;
   }
-  // Organisation being deleted: a paused campaign must not requeue for ever (CAL-070).
-  if (await isOrgClosed(organizationId)) return;
+  // Organisation blocked or being deleted: a paused campaign must not requeue
+  // for ever (CAL-070, CAL-124).
+  if (await isOrgBlocked(organizationId)) {
+    await pauseEmailCampaign(organizationId, campaignId, ["SENDING", "SCHEDULED"]);
+    return;
+  }
   if (campaign.status === "PAUSED") {
     await emailCampaignQueue.add("dispatch", job.data, {
       jobId: `dispatch:${campaignId}:${Date.now()}`,
@@ -163,8 +168,11 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
   });
   if (!campaign) return;
   if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
-  // Organisation being deleted: store no addresses either (CAL-070).
-  if (await isOrgClosed(organizationId)) return;
+  // Organisation blocked or being deleted: store no addresses either (CAL-070, CAL-124).
+  if (await isOrgBlocked(organizationId)) {
+    await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
+    return;
+  }
   // Again for every batch: the domain can be removed or paused in between.
   if (await stoppedForSender(campaign)) return;
 
@@ -179,6 +187,11 @@ export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> 
       err instanceof QuotaExceededError ||
       err?.name === "QuotaExceededError"
     ) {
+      // Blocked since the check above: a failed campaign can't be resumed (CAL-124).
+      if (err.blocked) {
+        await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
+        return;
+      }
       await prisma.emailCampaign.update({
         where: { id: campaignId },
         data: { status: "FAILED" },
