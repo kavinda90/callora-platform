@@ -35,7 +35,15 @@ function payload(type: string, data: Record<string, unknown> = {}, extra: Record
   return JSON.stringify({
     type,
     created_at: "2026-11-28T10:00:00.000Z",
-    data: { email_id: "email-abc", to: ["Gone@Example.test"], from: "Acme <hi@acme.test>", subject: "Hi", ...data },
+    data: {
+      email_id: "email-abc",
+      to: ["Gone@Example.test"],
+      from: "Acme <hi@acme.test>",
+      subject: "Hi",
+      // Only a permanent bounce has effects (CAL-033); `data` can override this.
+      ...(type === "email.bounced" ? { bounce: { type: "Permanent" } } : {}),
+      ...data,
+    },
     ...extra,
   });
 }
@@ -189,7 +197,8 @@ describe("idempotency on svix-id", () => {
 
     expect(retry.status).toBe(200);
     expect(retry.body).toMatchObject({ idempotent: true });
-    expect(fakeDb.client.emailSuppression.upsert).toHaveBeenCalledTimes(1);
+    expect(fakeDb.client.emailSuppression.create).toHaveBeenCalledTimes(1);
+    expect(fakeDb.client.emailSuppression.updateMany).not.toHaveBeenCalled();
   });
 
   it("is not blocked by the same svix-id processed on the inbound route", async () => {
@@ -211,7 +220,7 @@ describe("idempotency on svix-id", () => {
   });
 
   it("leaves a failed event unprocessed, returns a generic 500, and completes it on retry", async () => {
-    fakeDb.failOnce("emailSuppression", "upsert", "connection to db-host-7 refused");
+    fakeDb.failOnce("emailSuppression", "create", "connection to db-host-7 refused");
     const first = await send(bounce());
 
     expect(first.status).toBe(500);
@@ -242,12 +251,8 @@ describe("suppression", () => {
     source: "RESEND_WEBHOOK",
   });
 
-  const expectNoNullCompoundUpsert = () => {
-    for (const [args] of fakeDb.client.emailSuppression.upsert.mock.calls) {
-      const compound = args.where?.email_organizationId as { organizationId?: unknown } | undefined;
-      expect(compound?.organizationId).not.toBeNull();
-    }
-  };
+  // The unconditional `upsert` can weaken a stored reason (CAL-033), so it is gone.
+  const expectNoUpsert = () => expect(fakeDb.client.emailSuppression.upsert).not.toHaveBeenCalled();
 
   it("writes a global row for a complaint with no EmailLog", async () => {
     const res = await send(payload("email.complained"));
@@ -260,7 +265,7 @@ describe("suppression", () => {
       data: expect.objectContaining(globalRow("COMPLAINED")),
     });
     expect(suppressions()).toEqual([globalRow("COMPLAINED")]);
-    expectNoNullCompoundUpsert();
+    expectNoUpsert();
   });
 
   it("writes a global row for a bounce with no EmailLog", async () => {
@@ -268,7 +273,7 @@ describe("suppression", () => {
 
     expect(res.status).toBe(200);
     expect(suppressions()).toEqual([globalRow("BOUNCED")]);
-    expectNoNullCompoundUpsert();
+    expectNoUpsert();
   });
 
   it("writes a global row for every complaint, even when the email belongs to an org", async () => {
@@ -278,16 +283,20 @@ describe("suppression", () => {
     expect(res.status).toBe(200);
     expect(suppressions()).toEqual([globalRow("COMPLAINED")]);
     expect(fakeDb.rows("emailLog")[0].status).toBe("COMPLAINED");
-    expectNoNullCompoundUpsert();
+    expectNoUpsert();
   });
 
-  it("updates the existing global row by id instead of adding another", async () => {
+  it("strengthens the existing global row instead of adding another", async () => {
     fakeDb.seed("emailSuppression", { id: "sup-global", ...globalRow("BOUNCED"), source: "OLD" });
     const res = await send(payload("email.complained"));
 
     expect(res.status).toBe(200);
-    expect(fakeDb.client.emailSuppression.update).toHaveBeenCalledWith({
-      where: { id: "sup-global" },
+    expect(fakeDb.client.emailSuppression.updateMany).toHaveBeenCalledWith({
+      where: {
+        email: "gone@example.test",
+        organizationId: null,
+        reason: { in: ["COMPLAINED", "UNSUBSCRIBED", "BOUNCED", "MANUAL"] },
+      },
       data: { reason: "COMPLAINED", source: "RESEND_WEBHOOK" },
     });
     expect(fakeDb.client.emailSuppression.create).not.toHaveBeenCalled();
@@ -308,10 +317,12 @@ describe("suppression", () => {
     expect(suppressions()).toEqual([orgRow, globalRow("COMPLAINED")]);
   });
 
-  it("keeps suppressing on email.delivery_delayed (policy change is follow-up F4)", async () => {
+  it("does not suppress on email.delivery_delayed, and leaves the EmailLog alone (D-005)", async () => {
     fakeDb.seed("emailLog", orgLog());
-    await send(payload("email.delivery_delayed"));
-    expect(suppressions()).toEqual([expect.objectContaining({ organizationId: "org-1", reason: "BOUNCED" })]);
+    const res = await send(payload("email.delivery_delayed"));
+    expect(res.status).toBe(200);
+    expect(suppressions()).toEqual([]);
+    expect(fakeDb.rows("emailLog")[0].status).toBe("SENT");
   });
 
   it.each(["email.sent", "email.delivered", "email.opened", "email.clicked"])(
@@ -346,7 +357,7 @@ describe("suppression", () => {
     ["org-scoped", "org-1"],
     ["global", null],
   ])("upsertSuppression() lower-cases the address for an %s row", async (_label, organizationId) => {
-    const args = { organizationId, reason: "BOUNCED", source: "RESEND_WEBHOOK" };
+    const args = { organizationId, reason: "BOUNCED" as const, source: "RESEND_WEBHOOK" };
     await upsertSuppression({ ...args, email: "Mixed@Case.Test" });
     await upsertSuppression({ ...args, email: "MIXED@case.test" });
 
@@ -381,10 +392,14 @@ describe("tenant isolation", () => {
     const res = await send(body);
 
     expect(res.status).toBe(200);
-    expect(fakeDb.client.emailSuppression.upsert).toHaveBeenCalledTimes(1);
-    expect(fakeDb.client.emailSuppression.upsert.mock.calls[0][0].where).toEqual({
-      email_organizationId: { email: "gone@example.test", organizationId: "org-1" },
+    expect(fakeDb.client.emailSuppression.create).toHaveBeenCalledTimes(1);
+    expect(fakeDb.client.emailSuppression.create.mock.calls[0][0].data).toEqual({
+      email: "gone@example.test",
+      organizationId: "org-1",
+      reason: "BOUNCED",
+      source: "RESEND_WEBHOOK",
     });
+    expect(fakeDb.client.emailSuppression.updateMany).not.toHaveBeenCalled();
     expect(fakeDb.rows("emailSuppression")).toEqual([
       otherOrgRow,
       expect.objectContaining({ organizationId: "org-1", reason: "BOUNCED" }),
@@ -931,10 +946,11 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
   afterEach(() => {
     const s = fakeDb.client.emailSuppression;
     const scopes: unknown[] = [
-      ...s.upsert.mock.calls.flatMap(([a]) => [a.where?.email_organizationId, a.create]),
+      ...s.updateMany.mock.calls.map(([a]) => a.where),
       ...s.findFirst.mock.calls.map(([a]) => a.where).filter((w) => w && !("OR" in w)),
       ...s.create.mock.calls.map(([a]) => a.data),
     ];
+    expect(s.upsert).not.toHaveBeenCalled();
     for (const scope of scopes) {
       expect(scope).toHaveProperty("organizationId");
       expect((scope as { organizationId?: unknown }).organizationId).not.toBeUndefined();
@@ -947,18 +963,19 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
       fakeDb.seed("emailLog", bystander());
     });
 
-    it.each(["email.bounced", "email.delivery_delayed"])(
-      "AC1/2: %s writes exactly one suppression, for org-b, and nothing for org-a",
-      async (type) => {
-        expect((await send(payload(type))).status).toBe(200);
+    it("AC1/2: a permanent bounce writes exactly one suppression, for org-b, and nothing for org-a", async () => {
+      expect((await send(payload("email.bounced"))).status).toBe(200);
 
-        expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
-        expect(logs()).toEqual([bystander()]);
-        expect(fakeDb.client.emailLog.updateMany).not.toHaveBeenCalled();
-        expect(fakeDb.client.emailLog.update).not.toHaveBeenCalled();
-        expect(JSON.stringify(fakeDb.client.emailSuppression.upsert.mock.calls)).not.toContain("org-a");
-      },
-    );
+      expect(suppressions()).toEqual([row("org-b", "BOUNCED")]);
+      expect(logs()).toEqual([bystander()]);
+      expect(fakeDb.client.emailLog.updateMany).not.toHaveBeenCalled();
+      expect(fakeDb.client.emailLog.update).not.toHaveBeenCalled();
+      const s = fakeDb.client.emailSuppression;
+      expect(s.create).toHaveBeenCalledTimes(1);
+      const writes = JSON.stringify([s.create.mock.calls, s.updateMany.mock.calls]);
+      expect(writes).toContain("org-b");
+      expect(writes).not.toContain("org-a");
+    });
 
     it.each(["email.bounced", "email.opened"])(
       "AC12: %s ignores an org named anywhere in the payload",
@@ -1031,7 +1048,6 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
 
     it.each([
       ["email.bounced", "BOUNCED"],
-      ["email.delivery_delayed", "BOUNCED"],
       ["email.complained", "COMPLAINED"],
       ["email.delivered", "DELIVERED"],
     ])("%s sets every matching row to %s and no other row", async (type, status) => {
@@ -1146,7 +1162,9 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
       expect((await send(payload("email.complained"))).status).toBe(200);
 
       expect(suppressions()).toEqual([row(null, "COMPLAINED")]);
-      expect(fakeDb.client.emailSuppression.upsert).not.toHaveBeenCalled();
+      const s = fakeDb.client.emailSuppression;
+      expect(s.create.mock.calls.map(([a]) => a.data?.organizationId)).toEqual([null]);
+      expect(s.updateMany).not.toHaveBeenCalled();
       expect(logRow("log-1").status).toBe(logStatus);
     });
   });
