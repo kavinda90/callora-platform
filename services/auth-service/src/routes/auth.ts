@@ -106,6 +106,13 @@ router.post("/register", async (req: Request, res: Response) => {
         .json({ error: "FREE plan not configured. Run seed-plans." });
     }
 
+    if (!takeEmailBudget(email)) {
+      return res.status(429).json({
+        error: "RATE_LIMITED",
+        message: "We've sent several emails to this address already. Check your spam folder, or try again in an hour.",
+      });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const verify = newVerifyToken();
@@ -259,13 +266,14 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
   try {
     if (email) {
       const user = await prisma.user.findUnique({ where: { email } });
-      if (user && !user.emailVerified && takeEmailBudget(user.id)) {
+      if (user && !user.emailVerified && takeEmailBudget(user.email)) {
         const v = newVerifyToken();
         await prisma.user.update({
           where: { id: user.id },
           data: { verifyToken: v.hashed, verifyTokenExp: v.exp },
         });
-        await sendNotificationEmail("verifyEmail", user.email, {
+        // Not awaited: the time taken would show that the address has an account.
+        void sendNotificationEmail("verifyEmail", user.email, {
           verifyUrl: buildVerifyUrl(v.raw),
         });
       }
@@ -289,7 +297,7 @@ router.post(
       if (user.emailVerified) {
         return res.json({ ok: true, alreadyVerified: true });
       }
-      if (!takeEmailBudget(user.id)) {
+      if (!takeEmailBudget(user.email)) {
         return res.status(429).json({
           error: "RATE_LIMITED",
           message: "We've sent you several emails already. Check your spam folder, or try again in an hour.",
@@ -327,7 +335,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   try {
     const user = await prisma.user.findUnique({ where: { email } });
     // The same answer as for an unknown address.
-    if (!user || !takeEmailBudget(user.id)) {
+    if (!user || !takeEmailBudget(user.email)) {
       return res.json({ success: true });
     }
 
@@ -339,7 +347,8 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     });
 
     const resetUrl = `${APP_URL}/reset-password?token=${token}`;
-    await sendNotificationEmail("passwordReset", user.email, {
+    // Not awaited, as above.
+    void sendNotificationEmail("passwordReset", user.email, {
       // Until the address is verified, the name may be a stranger's text (CAL-145).
       name: user.emailVerified ? (user.name ?? "") : "",
       resetUrl,

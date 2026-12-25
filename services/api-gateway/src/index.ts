@@ -218,9 +218,12 @@ const tenantProxy = (target: string): RequestHandler =>
 
 // Per-IP rate limits on signup + password-reset BEFORE the generic /api/auth proxy.
 // These only run for the specific paths/methods.
-app.post("/api/auth/register", signupIpLimiter);
-app.post("/api/auth/forgot-password", forgotPasswordIpLimiter);
-app.post("/api/auth/resend-verification", forgotPasswordIpLimiter);
+// A router, so that `//register` is matched too, as auth-service does (CAL-145).
+const accountLimits = express.Router();
+accountLimits.post("/register", signupIpLimiter);
+accountLimits.post("/forgot-password", forgotPasswordIpLimiter);
+accountLimits.post("/resend-verification", forgotPasswordIpLimiter);
+app.use("/api/auth", accountLimits);
 
 app.use("/api/auth", authLimiter, tenantProxy(AUTH_SERVICE_URL));
 

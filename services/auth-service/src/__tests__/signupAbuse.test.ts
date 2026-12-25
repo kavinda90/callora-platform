@@ -48,6 +48,26 @@ describe("verifying the address", () => {
     ]);
   });
 
+  it("sends none when another request verified it meanwhile", async () => {
+    await signUp();
+    const token = tokenOf();
+    const { updateMany } = db.prisma.user;
+    vi.spyOn(db.prisma.user, "updateMany").mockImplementationOnce(async (args) => {
+      db.tables.user.rows[0].emailVerified = true;
+      return updateMany.call(db.prisma.user, args);
+    });
+    expect((await post("verify-email", { token })).status).toBe(200);
+    await settled();
+    expect(templates()).toEqual(["verifyEmail"]);
+  });
+
+  it("a verified user's reset email holds the name; a resend sends them nothing", async () => {
+    const { user } = await seedUser();
+    await post("forgot-password", { email: user.email });
+    await post("resend-verification", { email: user.email });
+    expect(sentEmails).toEqual([expect.objectContaining({ template: "passwordReset", data: expect.objectContaining({ name: "Test User" }) })]);
+  });
+
   it("sends none for an expired or wrong link", async () => {
     await signUp();
     db.tables.user.rows[0].verifyTokenExp = new Date(0);
@@ -67,8 +87,16 @@ describe("verifying the address", () => {
   });
 });
 
+it.each(["forgot-password", "resend-verification"])("%s doesn't wait for the email, which would show that the account exists", async (path) => {
+  const { user } = await seedUser({ emailVerified: false });
+  let asked = 0;
+  vi.stubGlobal("fetch", () => (asked++, new Promise(() => undefined)));
+  expect((await post(path, { email: user.email })).status).toBe(200);
+  expect(asked).toBe(1);
+});
+
 describe("names", () => {
-  const BAD = ["x".repeat(81), "   ", "Claim at https://evil.test", "go to WWW.evil.test", "two\nlines", "tab\there"];
+  const BAD = ["x".repeat(81), "   ", "Claim at https://evil.test", "go to WWW.evil.test", "two\nlines", "tab\there", "line\u2028break"];
   it.each(BAD.flatMap((v) => [["name", v], ["orgName", v]]))("%s %j is refused", async (field, value) => {
     const res = await signUp({ [field]: value });
     expect(res.status).toBe(400);
@@ -82,7 +110,26 @@ describe("names", () => {
   });
 });
 
-describe("five emails an hour to one person", () => {
+describe("five emails an hour to one mailbox", () => {
+  it("counts the sign-up email, and every spelling of the address", async () => {
+    await signUp();
+    const spellings = ["Victim@elsewhere.test", "VICTIM@Elsewhere.test", "victim+1@elsewhere.test"];
+    for (const email of spellings) expect((await signUp({ email })).status).toBe(201);
+    await post("forgot-password", { email: VICTIM });
+    expect(sentEmails).toHaveLength(5);
+
+    await post("forgot-password", { email: VICTIM });
+    await post("resend-verification", { email: spellings[0] });
+    expect(await signUp({ email: "vIctim+2@elsewhere.test" })).toMatchObject({
+      status: 429,
+      body: { message: expect.stringMatching(/try again in an hour/) },
+    });
+    expect(sentEmails).toHaveLength(5);
+    expect(db.tables.user.rows).toHaveLength(4);
+    // Someone else at the same company isn't affected.
+    expect((await signUp({ email: "victor@elsewhere.test" })).status).toBe(201);
+  });
+
   it("counts password and verification emails together, and answers the same after that", async () => {
     const { user } = await seedUser({ emailVerified: false });
     const other = await seedUser({ emailVerified: false });

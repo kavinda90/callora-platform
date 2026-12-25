@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import express, { type Express } from "express";
 import jwt from "jsonwebtoken";
+import ts from "typescript";
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -33,7 +34,9 @@ vi.mock("ioredis", () => import("./_helpers/fake-ioredis"));
 vi.mock("@callora/shared", async () => {
   const actual = await vi.importActual<Record<string, unknown>>("@callora/shared");
   const { prisma } = await import("./_helpers/recording-prisma");
-  return { ...actual, prisma, default: prisma };
+  // Not in the stand-in for the shared package, and needed to sign up.
+  const { isStrongPassword, passwordChecks } = await vi.importActual<typeof import("../shared/src/auth/index")>("../shared/src/auth/index");
+  return { ...actual, isStrongPassword, passwordChecks, prisma, default: prisma };
 });
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -97,7 +100,9 @@ const policy = (res: Answer) => res.headers["ratelimit-policy"];
 type Send = (ip: string, path: string, opts?: { auth?: string; method?: string; xff?: string }) => Promise<Answer>;
 
 /** Serve a freshly built copy of an entry point, so its limiter counters start at zero. */
-function useApp(entry: string): Send {
+const useApp = (entry: string): Send => useServer(entry).send;
+
+function useServer(entry: string): { send: Send; port: () => number } {
   let server: Awaited<ReturnType<typeof serve>>;
   beforeAll(async () => {
     vi.resetModules();
@@ -106,12 +111,13 @@ function useApp(entry: string): Send {
   afterAll(async () => {
     await server?.close();
   });
-  return (ip, path, { auth, method = "GET", xff } = {}) =>
+  const send: Send = (ip, path, { auth, method = "GET", xff } = {}) =>
     request(server.port, path, {
       method,
       agent,
       headers: { "x-forwarded-for": xff ?? ip, ...(auth ? { authorization: auth } : {}) },
     });
+  return { send, port: () => server.port };
 }
 
 async function many(count: number, send: (i: number) => Promise<Answer>): Promise<Answer[]> {
@@ -343,12 +349,12 @@ describe("edge: one limiter for each request", () => {
 // ---- edge: requests that send an email (CAL-145) -------------------------
 
 describe("edge: requests that make us email someone", () => {
-  const send = useApp(EDGE);
+  const { send, port } = useServer(EDGE);
   const post = (ip: string, path: string) => send(ip, path, { method: "POST" });
 
   it("allows ten an hour from one address, for password reset and verification together", async () => {
     const ip = newIp();
-    const paths = ["/api/auth/forgot-password", "/api/auth/resend-verification", "/API/auth/Forgot-Password/"];
+    const paths = ["/api/auth/forgot-password", "/api/auth//resend-verification", "/API/auth/Forgot-Password/"];
     for (let i = 0; i < 10; i++) expect((await post(ip, paths[i % 3])).status).toBe(200);
     for (const path of paths) {
       const res = await post(ip, path);
@@ -361,24 +367,92 @@ describe("edge: requests that make us email someone", () => {
     expect((await post(ip, "/api/auth/login")).status).not.toBe(429);
   });
 
-  it("does not count a sign-up that failed", async () => {
-    const ip = newIp();
-    for (let i = 0; i < 8; i++) {
-      const res = await post(ip, "/api/auth/register");
-      expect(res.status).toBe(400);
-      expect(policy(res)).toBe("5;w=3600");
-      expect(remaining(res)).toBe(4);
-    }
+  describe("sign-up", () => {
+    const REGISTER = "/api/auth/register";
+    const NEW = JSON.stringify({ email: "new@customer.test", password: "Correct-Horse-9", name: "New", orgName: "Customer" });
+    const signUp = (ip: string, path = REGISTER, opts: { body?: string; timeoutMs?: number } = {}) =>
+      request(port(), path, { method: "POST", body: NEW, headers: { "x-forwarded-for": ip, "content-type": "application/json" }, ...opts });
+    let created = 0;
+    let slow = 0;
+    const before = { ...answers };
+    beforeEach(() => {
+      created = slow = 0;
+      answers["user.findUnique"] = () => null;
+      answers["plan.findUnique"] = answers["plan.findFirst"] = () => ({ id: "free", tier: "FREE", seatLimit: 1 });
+      answers["$transaction"] = async () => {
+        await new Promise((r) => setTimeout(r, slow));
+        created++;
+        return { id: `new-${created}`, email: "new@customer.test" };
+      };
+    });
+    afterAll(() => {
+      for (const key of Object.keys(answers)) delete answers[key];
+      Object.assign(answers, before);
+    });
+    // Each sign-up here has its own address, or auth-service's limit per mailbox would refuse it.
+    let n = 0;
+    const fresh = () => NEW.replace("new@", `new${++n}@`);
+
+    it.each([REGISTER, "/api/auth//register", "/API/Auth/Register/"])("ten an hour from one address (%s)", async (path) => {
+      const ip = newIp();
+      for (let i = 0; i < 10; i++) expect((await signUp(ip, path, { body: fresh() })).status).toBe(201);
+      const refused = await signUp(ip, path, { body: fresh() });
+      expect(refused.status).toBe(429);
+      expect(JSON.parse(refused.body).message).toMatch(/Try again in an hour/);
+      expect((await signUp(ip, REGISTER, { body: fresh() })).status).toBe(429);
+      expect(created).toBe(10);
+      expect((await signUp(newIp(), path, { body: fresh() })).status).toBe(201);
+    });
+
+    it("twenty at once: ten", async () => {
+      const ip = newIp();
+      const all = await Promise.all(Array.from({ length: 20 }, () => signUp(ip, REGISTER, { body: fresh() })));
+      expect(statuses(all, 201)).toBe(10);
+      expect(created).toBe(10);
+    });
+
+    it("hanging up before the answer doesn't make it free", async () => {
+      const ip = newIp();
+      slow = 150;
+      for (let i = 0; i < 10; i++) {
+        await expect(signUp(ip, REGISTER, { body: fresh(), timeoutMs: 120 })).rejects.toThrow();
+      }
+      await vi.waitFor(() => expect(created).toBe(10));
+      expect((await signUp(ip, REGISTER, { body: fresh() })).status).toBe(429);
+    });
+
+    it("a refused sign-up doesn't count", async () => {
+      const ip = newIp();
+      for (let i = 0; i < 14; i++) expect((await signUp(ip, REGISTER, { body: "{}" })).status).toBe(400);
+      const res = await signUp(ip, REGISTER, { body: fresh() });
+      expect(res.status).toBe(201);
+      expect(policy(res)).toBe("10;w=3600");
+      expect(remaining(res)).toBe(9);
+    });
+
+    it("a private address, the frontend itself, is not limited", async () => {
+      for (let i = 0; i < 12; i++) expect((await signUp("172.18.0.5", REGISTER, { body: fresh() })).status).toBe(201);
+      for (let i = 0; i < 12; i++) expect((await post("172.18.0.5", "/api/auth/forgot-password")).status).toBe(200);
+    });
   });
 });
 
-it.each([
-  ["frontend/src/app/actions/auth.ts", 5],
-  ["frontend/src/lib/auth.ts", 2],
-  ["frontend/src/app/admin/login/page.tsx", 1],
-])("%s passes the visitor's address on, without which the limits skip it", (file, count) => {
-  const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-  expect(source.match(/await clientIpHeader\(\)/g)).toHaveLength(count);
+it.each(["/register", "/forgot-password", "/resend-verification"])("the gateway limits %s through a router too", (path) => {
+  const source = readFileSync(new URL("../services/api-gateway/src/index.ts", import.meta.url), "utf8");
+  expect(source).toContain(`accountLimits.post("${path}", `);
+  expect(source.indexOf('app.use("/api/auth", accountLimits)')).toBeLessThan(source.indexOf('app.use("/api/auth", authLimiter'));
+});
+
+it("clientIpHeader passes the visitor's address on, and nothing when there is none", async () => {
+  const source = readFileSync(new URL("../frontend/src/lib/clientIp.ts", import.meta.url), "utf8");
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const run = (incoming: Record<string, string>) => {
+    const module = { exports: {} as { clientIpHeader: () => Promise<Record<string, string>> } };
+    new Function("require", "exports", js)(() => ({ headers: async () => new Headers(incoming) }), module.exports);
+    return module.exports.clientIpHeader();
+  };
+  expect(await run({ "x-forwarded-for": "203.0.113.9" })).toEqual({ "X-Forwarded-For": "203.0.113.9" });
+  expect(await run({ "x-real-ip": "203.0.113.9" })).toEqual({});
 });
 
 // ---- edge: who skips the login limiter (criterion 9) ---------------------

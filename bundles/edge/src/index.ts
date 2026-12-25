@@ -12,10 +12,10 @@
  */
 import "dotenv/config";
 
-import express, { type RequestHandler } from "express";
+import express, { type Request, type RequestHandler } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import { rateLimit, ipKeyGenerator } from "express-rate-limit";
+import { rateLimit, ipKeyGenerator, MemoryStore } from "express-rate-limit";
 import {
   createProxyMiddleware,
   fixRequestBody,
@@ -91,18 +91,29 @@ const authLimiter = rateLimit({
   skip: (req) => isPrivateIp(req.ip),
   message: { error: "Too many auth attempts. Try again in 15 minutes." },
 });
-// Requests that make us email someone (CAL-145). The frontend passes the visitor's
-// address on. Failed sign-ups don't count: they send nothing, and a mistyped
-// password must not lock a new customer out.
+// Requests that make us email someone (CAL-145). A sign-up that was refused gives
+// its place back: it sent nothing, and a mistyped password must not lock a new
+// customer out. Not `skipFailedRequests`: that also gives it back when the visitor
+// hangs up, after which the account is still created.
+const signupStore = new MemoryStore();
+const signupKey = (req: Request) => ipKeyGenerator(req.ip ?? "");
 const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  limit: Number(process.env.SIGNUP_IP_LIMIT) || 5,
+  limit: Number(process.env.SIGNUP_IP_LIMIT) || 10,
+  store: signupStore,
+  keyGenerator: signupKey,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   skip: (req) => isPrivateIp(req.ip),
-  skipFailedRequests: true,
   message: { error: "Too many sign-ups.", message: "Too many sign-ups from your network. Try again in an hour." },
 });
+const giveBackRefusedSignup: RequestHandler = (req, res, next) => {
+  const key = signupKey(req);
+  res.on("finish", () => {
+    if (res.statusCode >= 400 && !isPrivateIp(req.ip)) void signupStore.decrement(key);
+  });
+  next();
+};
 const accountEmailLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: Number(process.env.FORGOT_IP_LIMIT) || 10,
@@ -235,9 +246,12 @@ app.post(
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
 // The limiters do need their path: without one they count every request (CAL-072).
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);
-app.post("/api/auth/register", signupLimiter);
-app.post("/api/auth/forgot-password", accountEmailLimiter);
-app.post("/api/auth/resend-verification", accountEmailLimiter);
+// A router, so that a path is matched as the auth app matches it: `//register` too.
+const accountLimits = express.Router();
+accountLimits.post("/register", signupLimiter, giveBackRefusedSignup);
+accountLimits.post("/forgot-password", accountEmailLimiter);
+accountLimits.post("/resend-verification", accountEmailLimiter);
+app.use("/api/auth", accountLimits);
 // The auth app answers these too, before the mounts further down.
 app.use(["/api/developer", "/api/me", "/api/audit-log"], apiLimiter);
 app.use(createAuthApp());
