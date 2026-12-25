@@ -140,3 +140,4 @@ CAL-131's backlog row says to send the follow-up as the organisation's mail to a
 ## Log
 - 2026-12-25 product-owner: spec written from reading the code; nothing run
 - 2026-12-25 main session: PR 1 built (criteria 1-4, 9); new tests fail on the old code; follow-ups filed as CAL-138 to CAL-140
+- 2026-12-25 main session: PR 3 (CAL-054, criteria 10 to 18) built; the wizard shows the reason of a refused test send (criterion 15 still needs a look in a browser)

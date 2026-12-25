@@ -36,22 +36,25 @@ function getTransporter(): Transporter | null {
   return _transporter;
 }
 
+/** False when nothing was sent because SMTP isn't configured. */
 export async function sendEmail(args: {
   to: string;
   subject: string;
   html: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const { to, subject, html } = args;
   try {
     const transporter = getTransporter();
     if (!transporter) {
       console.warn("[email] Skipped — SMTP_HOST is not set");
-      return;
+      return false;
     }
     const info = await transporter.sendMail({ from: FROM, to, subject, html });
-    console.log(`[email] Sent to=${to} from=${FROM} subject="${subject}" id=${info.messageId}`);
+    console.log(`[email] Sent id=${info.messageId}`);
+    return true;
   } catch (err) {
-    console.error(`[email] Send failed to=${to} from=${FROM} subject="${subject}":`, err);
+    // The error's text can hold the recipient's address.
+    console.error("[email] Send failed:", { name: (err as Error)?.name });
     throw err;
   }
 }
@@ -75,6 +78,22 @@ export async function isSuppressed(
   return { suppressed: true, reason: row.reason };
 }
 
+/** A check before a send couldn't be run. Nothing was sent; try again later. */
+export class SendCheckError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "SendCheckError";
+  }
+}
+
+export async function sendCheck<T extends PromiseLike<unknown>>(check: T): Promise<Awaited<T>> {
+  try {
+    return await check;
+  } catch (err) {
+    throw new SendCheckError(err);
+  }
+}
+
 interface SendTenantEmailOptions {
   organizationId?: string;
   template?: string;
@@ -84,8 +103,9 @@ interface SendTenantEmailOptions {
 /**
  * Tenant-scoped send used by automation/campaign workers. Mirrors the
  * legacy backend `sendEmail(to, subject, html, options)` signature:
- *  - Organisation being deleted: send and store nothing (CAL-070). If that
- *    lookup fails, throw.
+ *  - Organisation being deleted: send and store nothing (CAL-070).
+ *  - A check that can't be run (deletion, suppression, meter): send nothing
+ *    and throw `SendCheckError` (CAL-054).
  *  - Pre-send suppression check; on hit, write EmailLog + return.
  *  - Pre-send EMAIL quota check; on miss, write EmailLog + return (or
  *    throw if `required`).
@@ -101,34 +121,30 @@ export async function sendTenantEmail(
 ): Promise<void> {
   const { organizationId, template, required = false } = options;
 
-  if (organizationId && (await isOrgClosed(organizationId))) {
+  if (organizationId && (await sendCheck(isOrgClosed(organizationId)))) {
     if (required) throw new QuotaExceededError("EMAIL", 0, 0, 1);
     return;
   }
 
   // Suppression gate.
-  try {
-    const sup = await isSuppressed(to, organizationId ?? null);
-    if (sup.suppressed) {
-      try {
-        await prisma.emailLog.create({
-          data: {
-            organizationId: organizationId ?? null,
-            recipient: to,
-            subject,
-            template: template ?? null,
-            status: "SUPPRESSED",
-            providerMessageId: null,
-            error: `suppressed:${sup.reason}`,
-          },
-        });
-      } catch (err) {
-        console.error("[email] EmailLog write failed:", err);
-      }
-      return;
+  const sup = await sendCheck(isSuppressed(to, organizationId ?? null));
+  if (sup.suppressed) {
+    try {
+      await prisma.emailLog.create({
+        data: {
+          organizationId: organizationId ?? null,
+          recipient: to,
+          subject,
+          template: template ?? null,
+          status: "SUPPRESSED",
+          providerMessageId: null,
+          error: `suppressed:${sup.reason}`,
+        },
+      });
+    } catch (err) {
+      console.error("[email] EmailLog write failed:", err);
     }
-  } catch (err) {
-    console.error("[email] suppression check failed (continuing):", err);
+    return;
   }
 
   // Quota gate.
@@ -158,12 +174,11 @@ export async function sendTenantEmail(
         if (required) throw err;
         return;
       }
-      if (required) throw err;
       // The meter may not have got as far as the status (CAL-124).
-      if (await isOrgBlocked(organizationId)) {
+      if (await sendCheck(isOrgBlocked(organizationId))) {
         throw new QuotaExceededError("EMAIL", 0, 0, 1, true);
       }
-      console.error("[email] meter failure (continuing):", err);
+      throw new SendCheckError(err);
     }
   }
 

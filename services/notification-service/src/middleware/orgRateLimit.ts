@@ -12,6 +12,8 @@ interface OrgRateLimitOptions {
   name: string;
   points: number;
   duration: number;
+  /** Shown to the customer. */
+  message?: string;
 }
 
 const limiterCache = new Map<string, RateLimiterAbstract>();
@@ -57,6 +59,7 @@ export function orgRateLimit(opts: OrgRateLimitOptions) {
         error: "RATE_LIMITED",
         retryAfter,
         scope: "org",
+        ...(opts.message ? { message: opts.message } : {}),
       });
     }
   };
