@@ -3,6 +3,7 @@ import type { Provider } from "next-auth/providers/index";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import AzureADProvider from "next-auth/providers/azure-ad";
+import { clientIpHeader } from "./clientIp";
 
 const API_URL = process.env.API_URL || "http://localhost:4000/api";
 
@@ -54,7 +55,7 @@ export const authOptions: NextAuthOptions = {
           if (credentials.challengeToken) {
             const res = await fetch(`${API_URL}/auth/2fa/login`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
               body: JSON.stringify({
                 challengeToken: credentials.challengeToken,
                 token: credentials.twoFAToken || undefined,
@@ -83,7 +84,7 @@ export const authOptions: NextAuthOptions = {
               email: credentials.email,
               password: credentials.password,
             }),
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
           });
           const data = await res.json();
           if (res.ok && data.token) {
@@ -101,6 +102,7 @@ export const authOptions: NextAuthOptions = {
           if (res.status === 200 && data.requires2FA && data.challengeToken) {
             throw new Error(`REQUIRES_2FA:${data.challengeToken}`);
           }
+          if (res.status === 429) throw new Error("RATE_LIMITED");
           if (res.status === 403 && data.error === "EMAIL_NOT_VERIFIED") {
             throw new Error("EMAIL_NOT_VERIFIED");
           }
@@ -108,7 +110,8 @@ export const authOptions: NextAuthOptions = {
           if (
             typeof error?.message === "string" &&
             (error.message.startsWith("REQUIRES_2FA") ||
-              error.message === "EMAIL_NOT_VERIFIED")
+              error.message === "EMAIL_NOT_VERIFIED" ||
+              error.message === "RATE_LIMITED")
           ) {
             // Re-throw so NextAuth surfaces the message in the URL/error param.
             throw error;

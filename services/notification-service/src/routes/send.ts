@@ -45,9 +45,8 @@ const templates: Record<string, (data: any) => Rendered> = {
   // data: { name, resetUrl }
   passwordReset: (data) =>
     passwordResetEmail(data?.name ?? "", data?.resetUrl ?? ""),
-  // data: { name?, verifyUrl }
-  verifyEmail: (data) =>
-    verifyEmail({ name: data?.name ?? "", verifyUrl: data?.verifyUrl ?? "" }),
+  // data: { verifyUrl }
+  verifyEmail: (data) => verifyEmail({ verifyUrl: data?.verifyUrl ?? "" }),
   // Wave F5 — weekly coaching digest. data shape matches weeklyCoachingEmail input.
   weeklyCoaching: (data) => weeklyCoachingEmail(data ?? {}),
   // data: { name, billingUrl }

@@ -2,6 +2,7 @@ import Image from "next/image";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { PLATFORM_COOKIE } from "@/lib/platformApi";
+import { clientIpHeader } from "@/lib/clientIp";
 import { Button } from "@/components/ui/button";
 
 const BASE =
@@ -21,12 +22,12 @@ async function loginAction(formData: FormData) {
   const password = String(formData.get("password") || "");
   const res = await fetch(loginUrl(), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
     body: JSON.stringify({ email, password }),
     cache: "no-store",
   });
   if (!res.ok) {
-    redirect("/admin/login?error=invalid");
+    redirect(`/admin/login?error=${res.status === 429 ? "limited" : "invalid"}`);
   }
   const data = await res.json();
   const c = await cookies();
@@ -102,7 +103,9 @@ export default async function AdminLoginPage({
 
             {sp.error && (
               <p className="rounded-lg border border-danger/30 bg-red-50 px-3 py-2 text-sm text-brand-700">
-                Invalid credentials. Try again.
+                {sp.error === "limited"
+                  ? "Too many attempts. Try again in 15 minutes."
+                  : "Invalid credentials. Try again."}
               </p>
             )}
 
