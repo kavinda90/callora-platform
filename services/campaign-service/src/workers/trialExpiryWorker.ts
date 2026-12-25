@@ -30,6 +30,7 @@ export async function trialExpiryWorker(_job: Job) {
   const now = new Date();
   const windowEnd = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000);
 
+  // Only confirmed addresses: the name in the email may be a stranger's text (CAL-145).
   const subs = await prisma.subscription.findMany({
     where: {
       status: "TRIALING",
@@ -38,7 +39,7 @@ export async function trialExpiryWorker(_job: Job) {
       organization: { gdprDeletedAt: null },
     },
     include: {
-      organization: { include: { users: { where: { role: "ADMIN" } } } },
+      organization: { include: { users: { where: { role: "ADMIN", emailVerified: true } } } },
     },
   });
 

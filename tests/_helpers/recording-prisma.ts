@@ -1,6 +1,8 @@
 /** A Prisma stand-in that records every call. `answers["user.findUnique"]` sets a result. */
-export const calls: string[] = [];
-export const answers: Record<string, () => unknown> = {};
+// Kept outside the module: after `vi.resetModules()` an app loads a second copy of
+// this file, whose calls a test would otherwise never see.
+const kept = globalThis as { recordingPrisma?: { calls: string[]; answers: Record<string, () => unknown> } };
+export const { calls, answers } = (kept.recordingPrisma ??= { calls: [], answers: {} });
 
 function method(name: string) {
   return (..._args: unknown[]) => {
