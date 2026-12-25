@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-008 — 2026-12-25 — A bounce with a missing or unknown type does not suppress
+D-005 did not cover it. Such a bounce changes nothing and logs one warning (CAL-033). A tenant can't undo a wrong suppression, and a
+bounce is not an opt-out. The risk is that a change in Resend's payload would quietly stop bounce suppression, so CAL-030 needs a check
+with real events and an alert on the warning. — Kavinda (accepted by merging PR #17)
+
 ## D-007 — 2026-12-24 — A bounce we can attribute suppresses only for the sending organisation
 When our own rows show which organisation sent a bounced email, only that organisation is suppressed from mailing the address (CAL-038).
 A bounce we can't attribute, and every complaint, suppresses for everyone. One tenant's bounce can't block another tenant's contacts;
