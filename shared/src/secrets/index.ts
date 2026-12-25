@@ -2,7 +2,9 @@
 //
 // Usage:
 //   import { getSecret, getSecretSync } from "@callora/shared";
-//   const stripeKey = await getSecret("STRIPE_SECRET_KEY");
+//   const stripeKey = await getSecret("STRIPE_SECRET_KEY", "billing-service");
+//
+// The second argument names the calling service in KeyAccessLog.
 //
 // Per-service allow-lists live in services/<name>/src/config.ts and call
 // getSecret() under the hood. Direct callers of getSecret() bypass the
@@ -11,6 +13,7 @@
 import {
   EnvSecretBackend,
   SecretBackend,
+  SecretDecryptError,
   SecretNotFoundError,
 } from "./backend.js";
 import { AwsSecretsManagerBackend } from "./aws.js";
@@ -24,7 +27,12 @@ import {
   setInflight,
   SECRET_TTL_MS,
 } from "./cache.js";
-import { logKeyAccess } from "./audit.js";
+import {
+  _resetKeyAccessRecorderForTesting,
+  recordKeyAccess,
+  KeyAccessErrorCode,
+  SecretConsumer,
+} from "./audit.js";
 
 export type SecretBackendName = "env" | "aws" | "db";
 
@@ -47,24 +55,33 @@ function selectBackend(): SecretBackend {
 // Initialised once at module load. Tests may call _resetBackendForTesting().
 let backend: SecretBackend = selectBackend();
 
-/** Internal — for tests only. Re-reads SECRETS_BACKEND and clears cache. */
+/** Internal — for tests only. Re-reads SECRETS_BACKEND, clears cache and audit state. */
 export function _resetBackendForTesting(): void {
   backend = selectBackend();
   clearSecretCache();
+  _resetKeyAccessRecorderForTesting();
 }
 
-/** Caller-supplied service identifier for audit logging. */
-function callerService(): string {
-  return process.env.SERVICE_NAME ?? "unknown";
+/** Classified by class only: exception text must never reach the audit trail. */
+function errorCodeFor(err: unknown): KeyAccessErrorCode {
+  if (err instanceof SecretNotFoundError) return "NOT_FOUND";
+  if (err instanceof SecretDecryptError) return "DECRYPT_FAILED";
+  return "BACKEND_ERROR";
 }
 
-/**
- * Fetch a secret by canonical name. Cached for 10 minutes. Concurrent reads
- * for the same key share a single in-flight Promise.
- */
-export async function getSecret(name: string): Promise<string> {
+/** `keyName` must be a constant in code, never request input (see audit.ts). */
+function audit(
+  service: SecretConsumer,
+  keyName: string,
+  errorCode: KeyAccessErrorCode | null,
+): void {
+  recordKeyAccess({ service, keyName, backend: backend.name, errorCode });
+}
+
+/** Cache, then the shared in-flight read, then the backend. */
+function readSecret(name: string): Promise<string> {
   const cached = getCached(name);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return Promise.resolve(cached);
 
   const existing = getInflight(name);
   if (existing) return existing;
@@ -73,23 +90,7 @@ export async function getSecret(name: string): Promise<string> {
     try {
       const value = await backend.getSecret(name);
       setCached(name, value);
-      logKeyAccess({
-        service: callerService(),
-        keyName: name,
-        success: true,
-        backend: backend.name,
-      });
       return value;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logKeyAccess({
-        service: callerService(),
-        keyName: name,
-        success: false,
-        backend: backend.name,
-        errorMessage: msg,
-      });
-      throw err;
     } finally {
       clearInflight(name);
     }
@@ -100,32 +101,37 @@ export async function getSecret(name: string): Promise<string> {
 }
 
 /**
+ * Fetch a secret by canonical name. Cached for 60 seconds. Concurrent reads
+ * for the same key share a single in-flight Promise. Every caller is recorded
+ * for itself, so cached and shared reads show up in the audit trail too.
+ */
+export async function getSecret(name: string, service: SecretConsumer): Promise<string> {
+  try {
+    const value = await readSecret(name);
+    audit(service, name, null);
+    return value;
+  } catch (err: unknown) {
+    audit(service, name, errorCodeFor(err));
+    throw err;
+  }
+}
+
+/**
  * Synchronous secret fetch for boot-time wiring (e.g. JWT secret needed
  * before the HTTP server starts). Only supported by backends that can serve
  * sync (env). Bypasses the cache write/read logic on miss but populates it.
  */
-export function getSecretSync(name: string): string {
-  const cached = getCached(name);
-  if (cached !== undefined) return cached;
+export function getSecretSync(name: string, service: SecretConsumer): string {
   try {
-    const value = backend.getSecretSync(name);
-    setCached(name, value);
-    logKeyAccess({
-      service: callerService(),
-      keyName: name,
-      success: true,
-      backend: backend.name,
-    });
+    let value = getCached(name);
+    if (value === undefined) {
+      value = backend.getSecretSync(name);
+      setCached(name, value);
+    }
+    audit(service, name, null);
     return value;
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logKeyAccess({
-      service: callerService(),
-      keyName: name,
-      success: false,
-      backend: backend.name,
-      errorMessage: msg,
-    });
+    audit(service, name, errorCodeFor(err));
     throw err;
   }
 }

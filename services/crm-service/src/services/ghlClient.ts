@@ -36,7 +36,7 @@ export const GHL_SCOPES = [
 // ---------------------------------------------------------------------
 
 export async function buildAuthorizeUrl(state: string): Promise<string> {
-  const clientId = await getSecret("GHL_CLIENT_ID");
+  const clientId = await getSecret("GHL_CLIENT_ID", "crm-service");
   const redirectUri = `${PUBLIC_GATEWAY_URL}${OAUTH_REDIRECT_PATH}`;
   const params = new URLSearchParams({
     response_type: "code",
@@ -60,8 +60,8 @@ export interface GhlTokenResponse {
 }
 
 export async function exchangeCodeForTokens(code: string): Promise<GhlTokenResponse> {
-  const clientId = await getSecret("GHL_CLIENT_ID");
-  const clientSecret = await getSecret("GHL_CLIENT_SECRET");
+  const clientId = await getSecret("GHL_CLIENT_ID", "crm-service");
+  const clientSecret = await getSecret("GHL_CLIENT_SECRET", "crm-service");
   const redirectUri = `${PUBLIC_GATEWAY_URL}${OAUTH_REDIRECT_PATH}`;
   const r = await fetch(`${GHL_API_BASE}/oauth/token`, {
     method: "POST",
@@ -103,8 +103,8 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
   const conn = await prisma.ghlConnection.findUnique({ where: { id: connectionId } });
   if (!conn) return null;
   try {
-    const clientId = await getSecret("GHL_CLIENT_ID");
-    const clientSecret = await getSecret("GHL_CLIENT_SECRET");
+    const clientId = await getSecret("GHL_CLIENT_ID", "crm-service");
+    const clientSecret = await getSecret("GHL_CLIENT_SECRET", "crm-service");
     const r = await fetch(`${GHL_API_BASE}/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

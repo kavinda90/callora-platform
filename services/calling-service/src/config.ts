@@ -33,10 +33,10 @@ function assertAllowed(name: string): asserts name is AllowedSecret {
 
 export async function getServiceSecret(name: AllowedSecret): Promise<string> {
   assertAllowed(name);
-  return getSecret(name);
+  return getSecret(name, SERVICE_NAME);
 }
 
 export function getServiceSecretSync(name: AllowedSecret): string {
   assertAllowed(name);
-  return getSecretSync(name);
+  return getSecretSync(name, SERVICE_NAME);
 }

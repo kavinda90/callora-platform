@@ -52,6 +52,12 @@ export const spendPerOrgGauge = new Gauge({
   registers: [registry],
 });
 
+export const keyAccessLogWriteFailuresCounter = new Counter({
+  name: "callora_key_access_log_write_failures_total",
+  help: "KeyAccessLog audit rows that could not be written",
+  registers: [registry],
+});
+
 /** Helper: time a vendor call and record the result. */
 export async function timeVendorCall<T>(
   vendor: string,

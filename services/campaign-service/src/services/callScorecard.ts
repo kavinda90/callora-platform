@@ -18,7 +18,7 @@ const TRANSCRIPT_CHAR_CAP = 3500;
 let cachedModel: GenerativeModel | null = null;
 async function getModel(): Promise<GenerativeModel> {
   if (cachedModel) return cachedModel;
-  const key = await getSecret("GEMINI_API_KEY");
+  const key = await getSecret("GEMINI_API_KEY", "campaign-service");
   cachedModel = new GoogleGenerativeAI(key).getGenerativeModel({
     model: "gemini-2.5-flash-lite",
     generationConfig: { responseMimeType: "application/json" },

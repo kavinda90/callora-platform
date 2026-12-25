@@ -76,7 +76,7 @@ export const ghlWebhookRouter = express.Router();
 
 async function verifyGhlSignature(rawBody: Buffer, signatureHeader: string | undefined): Promise<boolean> {
   if (!signatureHeader) return false;
-  const secret = await getSecret("GHL_WEBHOOK_SECRET").catch(() => "");
+  const secret = await getSecret("GHL_WEBHOOK_SECRET", "crm-service").catch(() => "");
   if (!secret) return false;
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
   const provided = signatureHeader.startsWith("sha256=") ? signatureHeader.slice(7) : signatureHeader;
@@ -202,7 +202,7 @@ ghlEmbedRouter.get("/resolve", async (req: Request, res: Response) => {
   if (!locationId) return res.status(400).json({ error: "missing_locationId" });
 
   if (token) {
-    const secret = await getSecret("GHL_EMBED_SECRET").catch(() => "");
+    const secret = await getSecret("GHL_EMBED_SECRET", "crm-service").catch(() => "");
     if (secret) {
       const expected = crypto.createHmac("sha256", secret).update(locationId).digest("hex");
       try {
@@ -281,7 +281,7 @@ ghlWorkflowRouter.post("/trigger-call", async (req: Request, res: Response) => {
   // Workflow webhooks are signed with the same shared secret. Re-serialize
   // the body for verification — best-effort; if the secret isn't set, fall
   // through to allow (Workflow URLs are obscure UUIDs, low risk).
-  const secret = await getSecret("GHL_WEBHOOK_SECRET").catch(() => "");
+  const secret = await getSecret("GHL_WEBHOOK_SECRET", "crm-service").catch(() => "");
   if (secret && sigHeader) {
     const raw = Buffer.from(JSON.stringify(req.body));
     const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
