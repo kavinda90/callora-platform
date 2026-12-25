@@ -14,6 +14,9 @@
  *      via the hourBucket dedupe key. Quiet-fails on Stripe outages — the
  *      send already happened, we just retry next time.
  *
+ * With `failClosed`, a check that can't be run throws instead of allowing the
+ * send (campaign test sends, CAL-054).
+ *
  * Cost is conservative: $0.001 (0.1¢) per send by default, well above
  * Resend's marginal cost so margin is preserved even on overage.
  */
@@ -37,12 +40,15 @@ export interface CapResult {
 
 export async function assertColdEmailSpendCap(
   orgId: string,
+  { failClosed = false }: { failClosed?: boolean } = {},
 ): Promise<CapResult> {
   try {
     const res = await fetch(`${BILLING_URL}/internal/spend-cap/check`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS }),
+      // A person is waiting for the answer.
+      signal: failClosed ? AbortSignal.timeout(10_000) : undefined,
     });
     if (res.ok) return { ok: true };
     if (res.status === 402) {
@@ -55,6 +61,7 @@ export async function assertColdEmailSpendCap(
         attemptedCents: body.attemptedCents as number | undefined,
       };
     }
+    if (failClosed) throw new Error(`spend-cap check answered ${res.status}`);
     // Treat other failures as "open" (don't block sends on billing outage).
     logger.warn(
       { orgId, status: res.status },
@@ -62,6 +69,7 @@ export async function assertColdEmailSpendCap(
     );
     return { ok: true };
   } catch (err) {
+    if (failClosed) throw err;
     logger.warn(
       { orgId, err: (err as Error).message },
       "[cold-billing] spend-cap call failed; allowing send",

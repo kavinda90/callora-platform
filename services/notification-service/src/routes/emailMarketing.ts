@@ -13,14 +13,15 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue, emailAutomationQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
-import { sendEmail } from "../lib/email.js";
+import { sendEmail, isSuppressed } from "../lib/email.js";
+import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
@@ -30,6 +31,12 @@ const emailSendLimiter = orgRateLimit({
   name: "email-marketing-send",
   points: 3,
   duration: 60,
+});
+const testSendLimiter = orgRateLimit({
+  name: "email-marketing-test-send",
+  points: 10,
+  duration: 60,
+  message: "You've sent several test emails in a row. Please try again in a minute.",
 });
 
 const router = express.Router();
@@ -388,49 +395,112 @@ router.post("/campaigns/:id/resume", campaignsUnavailable, async (req: Request, 
   }
 });
 
-router.post(
-  "/campaigns/:id/test-send",
-  validateBody(z.object({ testRecipient: z.string().email() })),
-  async (req: Request, res: Response) => {
-    const { organizationId } = (req as AuthRequest).user!;
-    try {
-      const campaign = await prisma.emailCampaign.findFirst({
-        where: { id: req.params.id, organizationId },
-      });
-      if (!campaign) return res.status(404).json({ error: "not_found" });
-      const ctx = buildMergeContext({
-        email: req.body.testRecipient,
-        contact: { businessName: "Test Recipient", email: req.body.testRecipient },
-      });
-      const subject = `[TEST] ${renderMergeTags(campaign.subject, ctx)}`;
-      const html = renderMergeTags(campaign.htmlBody, ctx);
+/** Why a test send was refused. The wizard shows `message` to the customer. */
+const TEST_SEND_REFUSALS = {
+  invalid_address: [400, "Enter a valid email address."],
+  not_found: [404, "This campaign no longer exists."],
+  recipient_not_in_organization: [400, "Test emails can only go to the email address of someone on your team."],
+  recipient_suppressed: [409, "This address has unsubscribed or is blocked from our email, so no test was sent."],
+  account_blocked: [402, "Your account can't send email right now, so check your billing page."],
+  spend_cap_reached: [402, "You've reached your spending limit, so no test was sent."],
+  email_quota_exceeded: [429, "Your plan has no emails left this month, or you have no active plan."],
+} as const;
 
-      // Best-effort EmailLog row so the test-send is visible in audit/analytics.
-      try {
-        await prisma.emailLog.create({
-          data: {
-            organizationId,
-            recipient: req.body.testRecipient,
-            subject,
-            template: "campaign_test",
-            status: "PENDING",
-            providerMessageId: null,
-          },
-        });
-      } catch (logErr) {
-        console.error("[email-marketing] EmailLog write failed:", logErr);
-      }
+function refuseTestSend(res: Response, error: keyof typeof TEST_SEND_REFUSALS): void {
+  const [status, message] = TEST_SEND_REFUSALS[error];
+  res.status(status).json({ error, message });
+}
 
-      await sendEmail({ to: req.body.testRecipient, subject, html });
-      await writeAuditLog(req, "EMAIL_CAMPAIGN_TEST_SEND", "EmailCampaign", campaign.id, {
-        testRecipient: req.body.testRecipient,
-      });
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
+const testSendSchema = z.object({ testRecipient: z.string().email() });
+
+async function logTestSend(data: {
+  organizationId: string;
+  recipient: string;
+  subject: string;
+  status: "SENT" | "FAILED" | "SUPPRESSED";
+  error?: string;
+}): Promise<void> {
+  try {
+    await prisma.emailLog.create({
+      data: { ...data, template: "campaign_test", providerMessageId: null },
+    });
+  } catch (err) {
+    // Must not change the answer: an email that left must not be sent again.
+    console.error("[email-marketing] EmailLog write failed:", { name: (err as Error)?.name });
   }
-);
+}
+
+// Goes only to the organisation's own users, so it works while campaigns are
+// switched off (CAL-126). Every check below must pass before anything is sent.
+router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  try {
+    const input = testSendSchema.safeParse(req.body);
+    if (!input.success) return refuseTestSend(res, "invalid_address");
+
+    const campaign = await prisma.emailCampaign.findFirst({
+      where: { id: req.params.id, organizationId },
+    });
+    if (!campaign) return refuseTestSend(res, "not_found");
+
+    // Compared here: a case-insensitive filter in the database treats `_` as a wildcard.
+    const typed = input.data.testRecipient.toLowerCase();
+    // Only confirmed addresses, so nobody can add a stranger to the team and mail them.
+    const users = await prisma.user.findMany({
+      where: { organizationId, emailVerified: true },
+      select: { email: true },
+    });
+    const recipient = users.find((u: { email: string }) => u.email.toLowerCase() === typed)?.email;
+    if (!recipient) return refuseTestSend(res, "recipient_not_in_organization");
+
+    const ctx = buildMergeContext({
+      email: recipient,
+      contact: { businessName: "Test Recipient", email: recipient },
+    });
+    const subject = `[TEST] ${renderMergeTags(campaign.subject, ctx)}`;
+    const html = renderMergeTags(campaign.htmlBody, ctx);
+    const log = { organizationId, recipient, subject };
+
+    const suppression = await isSuppressed(recipient, organizationId);
+    if (suppression.suppressed) {
+      // Nothing is stored for an organisation being deleted (CAL-070).
+      if (!(await isOrgClosed(organizationId))) {
+        await logTestSend({ ...log, status: "SUPPRESSED", error: `suppressed:${suppression.reason}` });
+      }
+      return refuseTestSend(res, "recipient_suppressed");
+    }
+
+    if (await isOrgBlocked(organizationId)) return refuseTestSend(res, "account_blocked");
+
+    const cap = await assertColdEmailSpendCap(organizationId, { failClosed: true });
+    if (!cap.ok) return refuseTestSend(res, "spend_cap_reached");
+
+    try {
+      await meterAndCharge(organizationId, "EMAIL", 1);
+    } catch (err) {
+      if (!(err instanceof QuotaExceededError)) throw err;
+      return refuseTestSend(res, err.blocked ? "account_blocked" : "email_quota_exceeded");
+    }
+
+    // As for campaign and automation sends, the unit stays used if the send fails.
+    try {
+      if (!(await sendEmail({ to: recipient, subject, html }))) {
+        throw new Error("SMTP is not configured");
+      }
+    } catch (err) {
+      await logTestSend({ ...log, status: "FAILED", error: (err as Error)?.message });
+      throw err;
+    }
+    await logTestSend({ ...log, status: "SENT" });
+    await writeAuditLog(req, "EMAIL_CAMPAIGN_TEST_SEND", "EmailCampaign", campaign.id, {
+      testRecipient: recipient,
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("[email-marketing] test send failed:", { name: (err as Error)?.name });
+    res.status(500).json({ error: "internal_error" });
+  }
+});
 
 router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
