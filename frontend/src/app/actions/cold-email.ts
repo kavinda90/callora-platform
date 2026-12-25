@@ -33,8 +33,13 @@ export async function createColdDomain(input: {
   return r;
 }
 
-export async function verifyColdDomain(id: string) {
-  const r = await fetchWithAuth(`${DOMAINS}/${id}/verify`, { method: "POST" });
+export type ColdDomainVerifyResult =
+  | { explanation: string }
+  | { explanation?: never; outcome: "verified" | "waiting" | "cooldown" | "suspended" };
+
+export async function verifyColdDomain(id: string): Promise<ColdDomainVerifyResult> {
+  const r = await explained(fetchWithAuth(`${DOMAINS}/${id}/verify`, { method: "POST" }));
+  if (r.explanation) return r;
   revalidatePath(`/cold-email/domains/${id}`);
   revalidatePath("/cold-email/domains");
   return r;
