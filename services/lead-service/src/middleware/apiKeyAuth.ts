@@ -152,7 +152,7 @@ export function requireApiOrJwt(
       // If apiKeyAuth populated req.user, we're done — it already metered.
       if ((req as AuthRequest).user) return next();
       // Otherwise run JWT auth, then meter once.
-      authenticate(req, res, (jwtErr?: unknown) => void (async () => {
+      await authenticate(req, res, (jwtErr?: unknown) => void (async () => {
         if (jwtErr) return next(jwtErr);
         const u = (req as AuthRequest).user;
         if (u) {

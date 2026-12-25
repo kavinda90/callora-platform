@@ -96,11 +96,9 @@ describe("requireApiOrJwt", () => {
     expect(h.handler).not.toHaveBeenCalled();
   });
 
-  // BUG (CAL-067): `authenticate(req, res, ...)` in apiKeyAuth.ts is not awaited or
-  // returned, so an async check that rejects reaches only the process handler and
-  // the request is never answered. The real `authenticate` catches its lookup
-  // errors today, so this needs a later change to it to happen. Not a bypass.
-  it.fails("answers 500 when the JWT check itself rejects", async () => {
+  // The JWT check must be awaited: otherwise a rejection reaches only the process
+  // handler and the request is never answered.
+  it("answers 500 when the JWT check itself rejects", async () => {
     // Keep the dropped rejection from being reported as a failure of the run.
     const listeners = process.listeners("unhandledRejection");
     process.removeAllListeners("unhandledRejection");
