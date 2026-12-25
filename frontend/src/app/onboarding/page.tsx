@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { getOnboardingStatus } from "@/app/actions/onboarding";
@@ -12,18 +12,19 @@ export default async function OnboardingPage(_props: PageProps) {
   const session = await getServerSession(authOptions);
   if (!session) redirect("/login");
 
-  let status: Awaited<ReturnType<typeof getOnboardingStatus>> | null = null;
+  let status: Awaited<ReturnType<typeof getOnboardingStatus>>;
   try {
     status = await getOnboardingStatus();
-  } catch {
-    // Backend hiccup — fall through to a usable default. The dashboard
-    // checklist will surface anything that's actually outstanding.
+  } catch (err) {
+    unstable_rethrow(err);
+    // No answer from the API: the dashboard handles that, the wizard doesn't open.
+    redirect("/dashboard");
   }
 
-  if (status && !status.emailVerified) {
+  if (!status.emailVerified) {
     redirect("/verify-email-pending");
   }
-  if (status?.onboardingStep === "complete") {
+  if (status.onboardingStep === "complete") {
     redirect("/dashboard");
   }
 
@@ -33,11 +34,11 @@ export default async function OnboardingPage(_props: PageProps) {
       userEmail={session.user?.email ?? null}
       userName={session.user?.name ?? null}
       initial={{
-        aiCallerName: status?.aiCallerName ?? "Alex",
-        aiCallerCompany: status?.aiCallerCompany ?? "",
-        aiSystemPrompt: status?.aiSystemPrompt ?? "",
-        provisioningStatus: status?.provisioningStatus ?? "PENDING",
-        phoneNumberE164: status?.phoneNumberE164 ?? null,
+        aiCallerName: status.aiCallerName ?? "Alex",
+        aiCallerCompany: status.aiCallerCompany ?? "",
+        aiSystemPrompt: status.aiSystemPrompt ?? "",
+        provisioningStatus: status.provisioningStatus ?? "PENDING",
+        phoneNumberE164: status.phoneNumberE164 ?? null,
       }}
     />
   );

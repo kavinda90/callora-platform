@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { listCampaigns } from "@/app/actions/email-marketing";
@@ -26,6 +27,7 @@ export default async function CampaignsListPage({
  try {
  res = await listCampaigns({ status: status || undefined, cursor, limit: 50 });
  } catch (err) {
+  unstable_rethrow(err);
  console.error("Campaigns list:", err);
  }
  const campaigns: any[] = res.items ?? [];

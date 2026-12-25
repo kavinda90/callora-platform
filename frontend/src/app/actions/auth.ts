@@ -1,5 +1,6 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
@@ -111,6 +112,7 @@ export async function resendVerificationEmail() {
       alreadyVerified: Boolean(data?.alreadyVerified),
     };
   } catch (err: unknown) {
+    unstable_rethrow(err);
     return {
       error:
         err instanceof Error

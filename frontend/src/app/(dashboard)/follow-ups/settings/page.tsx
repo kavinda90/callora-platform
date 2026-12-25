@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import Link from "next/link";
 import { FollowUpSettingsForm } from "@/components/followup-settings-form";
@@ -7,6 +8,7 @@ export default async function FollowUpSettingsPage() {
  try {
  campaigns = await fetchWithAuth("/campaigns");
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 ">

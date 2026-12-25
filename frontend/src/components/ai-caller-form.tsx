@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState, useTransition } from "react";
 import toast from "react-hot-toast";
 import {
@@ -60,6 +61,7 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  });
  toast.success("AI caller settings saved.");
  } catch (err: unknown) {
+ unstable_rethrow(err);
  toast.error(
  "Failed to save: " +
  (err instanceof Error ? err.message : "Unknown error")

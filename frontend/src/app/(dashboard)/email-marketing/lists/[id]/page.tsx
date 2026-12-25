@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { getList, listMembers } from "@/app/actions/email-marketing";
 import { ListDetailClient } from "./client";
 
@@ -12,6 +12,7 @@ export default async function ListDetailPage({ params }: { params: { id: string 
     const m = await listMembers(params.id, { limit: 100 });
     members = m.items ?? [];
   } catch (err) {
+    unstable_rethrow(err);
     console.error("List detail:", err);
   }
   if (!list) notFound();

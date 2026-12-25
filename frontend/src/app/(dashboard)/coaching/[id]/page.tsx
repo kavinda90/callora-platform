@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getCoachingDigest } from "@/app/actions/coaching";
 
@@ -22,6 +23,7 @@ export default async function CoachingDigestDetail({ params }: { params: { id: s
  const r = await getCoachingDigest(params.id);
  digest = r.digest;
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
  if (error) {

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { getScorecard } from "@/app/actions/analytics-pro";
 
@@ -9,6 +10,7 @@ export default async function ScorecardDetail({ params }: { params: { id: string
  try {
  r = await getScorecard(params.id);
  } catch (err) {
+  unstable_rethrow(err);
  error = (err as Error).message;
  }
  if (error) return <div className="text-sm text-red-500">{error}</div>;

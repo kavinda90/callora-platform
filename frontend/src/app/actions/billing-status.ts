@@ -1,7 +1,9 @@
 "use server";
 
+import { unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { endSessionIfDead } from "@/lib/deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -46,9 +48,11 @@ export async function getBillingStatus(): Promise<BillingStatus | null> {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
+    await endSessionIfDead(res);
     if (!res.ok) return null;
     return (await res.json()) as BillingStatus;
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return null;
   }
 }
@@ -68,6 +72,7 @@ export async function payDunningNow(): Promise<{ paid: boolean; error?: string }
     cache: "no-store",
     body: "{}",
   });
+  await endSessionIfDead(res);
   let data: any = null;
   try {
     data = await res.json();
@@ -95,6 +100,7 @@ export async function openBillingPortal(): Promise<{ url: string | null; error?:
     cache: "no-store",
     body: "{}",
   });
+  await endSessionIfDead(res);
   let data: any = null;
   try {
     data = await res.json();

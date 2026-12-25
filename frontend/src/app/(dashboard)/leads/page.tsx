@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { fetchWithAuth } from "@/lib/api";
 import { LeadsBulkList } from "@/components/leads-bulk-list";
@@ -9,6 +10,7 @@ export default async function LeadsPage() {
  try {
  leads = await fetchWithAuth("/leads");
  } catch (error) {
+  unstable_rethrow(error);
  console.error("Fetch Error:", error);
  return (
  <div className="p-6">

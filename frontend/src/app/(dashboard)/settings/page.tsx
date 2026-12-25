@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { getAiCallerSettings } from "@/app/actions/ai-caller";
 import { AiCallerForm } from "@/components/ai-caller-form";
 import { Card } from "@/components/ui/card";
@@ -5,12 +6,15 @@ import PhoneNumberCard from "@/components/phone-number-card";
 import SpendCapCard from "@/components/spend-cap-card";
 
 export default async function SettingsPage() {
- const aiCaller = await getAiCallerSettings().catch(() => ({
- aiCallerName: "Alex",
- aiCallerCompany: "",
- aiCallerPhone: "",
- aiSystemPrompt: null,
- }));
+ const aiCaller = await getAiCallerSettings().catch((err) => {
+   unstable_rethrow(err);
+   return {
+     aiCallerName: "Alex",
+     aiCallerCompany: "",
+     aiCallerPhone: "",
+     aiSystemPrompt: null,
+   };
+ });
 
  return (
  <div>

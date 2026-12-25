@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
 import { authOptions } from "./auth";
+import { endDeadSession, isDeadSession } from "./deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -90,6 +91,8 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   } catch {
     data = res.text;
   }
+
+  if (token && isDeadSession(res.status, data)) await endDeadSession();
 
   if (!res.ok) {
     throw new Error(data?.error || `API Error: ${res.status} ${res.statusText}`);

@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { listColdDomains } from "@/app/actions/cold-email";
 
@@ -18,6 +19,7 @@ export default async function ColdDomainsPage() {
  const r = await listColdDomains();
  items = r.items ?? [];
  } catch (err) {
+  unstable_rethrow(err);
  return (
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">
  Failed to load: {(err as Error).message}
