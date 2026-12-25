@@ -23,7 +23,7 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, isOrgClosed } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
@@ -471,6 +471,12 @@ export async function handleSendFollowup(
   const t0 = Date.now();
   const ctx = await resolveContext(vapiCallId);
   if (!ctx) return { ok: false, message: "Unable to send — context missing." };
+  // The call goes on, but a blocked organisation emails no prospect (CAL-124).
+  if (await isOrgBlocked(ctx.organizationId)) {
+    const out = { ok: false, message: "Unable to send." };
+    await logEvent(ctx, "send_followup_email", args, out, Date.now() - t0);
+    return out;
+  }
 
   const to = (args.recipientEmail || ctx.leadEmail || "").trim().toLowerCase();
   if (!to) {

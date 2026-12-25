@@ -126,7 +126,8 @@ export function CampaignControls({
  status === "DRAFT" ||
  status === "READY" ||
  status === "FAILED" ||
- status === "COMPLETED";
+ status === "COMPLETED" ||
+ status === "PAUSED_QUOTA";
 
  return (
  <>
