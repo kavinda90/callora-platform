@@ -20,12 +20,10 @@ function mailbox(email: string): string {
 /**
  * Takes one email from this address's allowance. False: send nothing.
  *
- * `verifiedUserId`: a confirmed account has its own allowance. Otherwise a
- * stranger could use up the mailbox's with sign-ups as `victim+1@`, and the
- * victim would get no password reset.
+ * `accountId`: count for this account instead of its mailbox.
  */
-export function takeEmailBudget(email: string, verifiedUserId?: string): boolean {
-  const key = verifiedUserId ? `user:${verifiedUserId}` : mailbox(email);
+export function takeEmailBudget(email: string, accountId?: string): boolean {
+  const key = accountId ? `user:${accountId}` : mailbox(email);
   const now = Date.now();
   const entry = sent.get(key);
   if (entry && entry.resetAt > now) {
@@ -36,6 +34,16 @@ export function takeEmailBudget(email: string, verifiedUserId?: string): boolean
   for (const [id, { resetAt }] of sent) if (resetAt <= now) sent.delete(id);
   sent.set(key, { count: 1, resetAt: now + WINDOW_MS });
   return true;
+}
+
+/**
+ * Takes a password reset from the account's own allowance, so that a stranger who
+ * signs up and asks for verification emails can't use up the owner's resets. Not
+ * for an unverified `+tag` address: anyone can make many of those for one mailbox.
+ */
+export function takeResetBudget(user: { id: string; email: string; emailVerified: boolean }): boolean {
+  const own = user.emailVerified || !user.email.includes("+");
+  return takeEmailBudget(user.email, own ? user.id : undefined);
 }
 
 export function resetEmailBudgets(): void {
