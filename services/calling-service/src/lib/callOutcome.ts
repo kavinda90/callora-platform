@@ -7,16 +7,20 @@
 
 // Words that may stand between "don't" and "call": "don't you ever call me".
 const BETWEEN =
-  "(?:(?:to|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with)\\s+){0,6}";
+  "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
 const CONTACT =
-  "(?:call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|ring(?:ing)?|contact(?:ed|ing)?|text(?:s|ed|ing)?|e-?mail(?:s|ed|ing)?|messag(?:e|es|ed|ing)|bother(?:ed|ing)?|harass(?:ed|ing)?|disturb(?:ed|ing)?)";
+  "(?:call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|ring(?:ing)?|contact(?:ed|ing)?|text(?:s|ed|ing)?|e-?mail(?:s|ed|ing)?|messag(?:e|es|ed|ing)|bother(?:ed|ing)?|harass(?:ed|ing)?|disturb(?:ed|ing)?|dial(?:l?ed|l?ing)?)";
 
 /** Asks not to be contacted. Errs on the side of not calling. */
 export const OPT_OUT = new RegExp(
   [
-    `\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|not|never)\\s+${BETWEEN}${CONTACT}\\b`,
+    // Not "why not call me tomorrow" or "you're not bothering me".
+    `(?<!\\bwhy\\s)(?<!\\byou're\\s)(?<!\\byou\\sare\\s)\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|not|never)\\s+${BETWEEN}${CONTACT}\\b`,
     `\\bno\\s+(?:more|further)\\s+(?:\\w+\\s+)?${CONTACT}\\b`,
-    "\\b(?:remove|take)\\s+(?:me|us)\\b(?!\\s+(?:through|to|there))",
+    "\\b(?:remove|delete)\\s+(?:me|us)\\b",
+    "\\bcan(?:'?t|not)\\s+call\\s+(?:me|us)\\b",
+    "\\bplease\\s+stop\\b(?!\\s+by\\b)|^ {0,3}(?:just )?stop(?: it)?[.!]{0,3} {0,3}$",
+    "\\btaken\\s+off\\b|\\b(?:be\\s+)?left\\s+alone\\b|\\bnumber\\s+(?:to\\s+)?(?:be\\s+)?(?:removed|deleted)\\b",
     "\\bremoved\\s+from\\b",
     "\\b(?:take|get)\\s+(?:(?:me|us)|(?:my|our|this)\\s+(?:\\w+\\s+){1,2})\\s*(?:off|out\\s+of)\\b",
     "\\b(?:remove|delete|lose|erase|forget)\\s+(?:my|our|this|the|their|his|her)\\s+(?:\\w+\\s+)?(?:numbers?|name|details|info|information|data)\\b",
@@ -26,6 +30,7 @@ export const OPT_OUT = new RegExp(
     "\\bdo-?not-?call\\b",
     "\\bgo\\s+away\\b",
   ].join("|"),
+  "m",
 );
 const NEGATION = "(?:\\b(?:not|never|nobody|no\\s+longer)|\\b(?:is|are|was|were|do|does|did|wo|would)n'?t)";
 const REFUSAL = new RegExp(

@@ -770,8 +770,9 @@ describe("postponed calls", () => {
 
   it("puts at most 500 leads in a run, the longest due first", async () => {
     seed("a", { status: "COMPLETED" }, { deletedAt: null });
+    const now = Date.now();
     for (let i = 500; i >= 0; i--) {
-      db.seed("lead", { id: `many-${i}`, organizationId: "a", campaignId: "camp-a", phone: "+15550000000", status: "PENDING_CALL_WINDOW", callAttempts: 0, deletedAt: null, nextCallAt: new Date(Date.now() - 3_600_000 + i) });
+      db.seed("lead", { id: `many-${i}`, organizationId: "a", campaignId: "camp-a", phone: "+15550000000", status: "PENDING_CALL_WINDOW", callAttempts: 0, deletedAt: null, nextCallAt: new Date(now - 3_600_000 + i) });
     }
     await sweep();
     expect(queued()[0].leadIds).toHaveLength(500);

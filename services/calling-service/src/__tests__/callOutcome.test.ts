@@ -20,17 +20,22 @@ describe("callOutcome", () => {
     "stop phoning me", "stop bothering us", "stop all calls", "No more calls please", "lose my number",
     "delete my phone number", "get me off your list", "I want to opt out", "opt me out", "don't you ever call me",
     "please don't keep calling", "stop\ncalling", "I don't want any more emails", "go away",
+    "please stop", "Stop.", "stop it", "stop trying to call me", "stop fucking calling me", "stop dialing", "you can't call me",
+    "don't send me emails", "delete me", "stop calling, I told you that you're not to call",
   ])("opt-out: %s", (text) => expect(user(text)).toBe("NOT_INTERESTED"));
 
   it.each([
     "Asked to be removed from the calling list.", "The user requested no further calls.",
     "The person asked the AI not to call again.", "Asked to stop receiving calls.",
     "The lead does not want to be contacted.", "The customer opted out.",
+    "Requested to be taken off the list.", "Asked for their number to be removed.", "Asked to be left alone.",
   ])("opt-out in the summary: %s", (summary) => expect(judge({ summary, booked: true })).toBe("NOT_INTERESTED"));
 
   it.each([
     "Let's get this going, book me in", "Yes, take me through the demo", "Can you call me back? Now is not a good time.",
     "Don't worry, a demo is fine", "Get me the details about the meeting", "I'm interested, what's your number?",
+    "I don't have your email, can you book me in", "I did not get your email, send me the details", "It'll take me a minute, but yes, book it",
+    "You're not bothering me, go ahead and book it", "why not call me back tomorrow", "why don't you call me back tomorrow", "please stop by for a meeting",
   ])("not an opt-out: %s", (text) => expect(user(text)).toBe("INTERESTED"));
 
   it.each([
@@ -51,7 +56,9 @@ describe("callOutcome", () => {
   });
   it("stays fast on a long call", () => {
     const started = Date.now();
-    for (const text of ["don't you ever please ", "stop the ", "not a, ", "take my own ", "no more x "]) user(text.repeat(10_000));
+    for (const text of ["don't you ever please ", "stop the ", "not a, ", "take my own ", "no more x ", "send me the ", "stop "]) user(text.repeat(10_000));
+    // A summary is judged as it is, blank lines included.
+    for (const text of ["\n", " ", "\n stop"]) judge({ summary: text.repeat(50_000) });
     expect(Date.now() - started).toBeLessThan(1000);
   });
 

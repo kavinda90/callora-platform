@@ -97,3 +97,43 @@ The commit fixes what it set out to fix: a "no" is no longer counted as a bookin
 - **4 and 5: fixed**, except a summary that only tells what our assistant offered.
 - **6: tests added** for all five.
 - Accepted: Vapi's 400 and 404 stop a recipient, although the cause could be a setting of ours.
+
+## Re-review
+Commit 1f2a01e only. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Findings 1 to 6 are fixed: every phrase from the review is recognised, an unread list no longer stops anyone for good, and nobody is dialled past one. The wider word list now also matches some ordinary sentences. That errs on the safe side today, but R1 must be fixed before CAL-096 uses `OPT_OUT` for the do-not-call list.
+
+**R1. Low now, Medium with CAL-096 (run): ordinary sentences count as an opt-out, even over a real booking.** `services/calling-service/src/lib/callOutcome.ts:9-29`
+- "I don't have your email, can you book me in", "I did not get your email", "I'm not getting your emails"
+- "It'll take me a minute, but yes, book it" (`take me` without "off")
+- "You're not bothering me, go ahead", "why not call me tomorrow", "forget the details, just book me"
+
+*Scenario now:* the call books a meeting, but the result is `NOT_INTERESTED`: the recipient is `STOPPED`, and the booking is missing from the count and the prompt statistics. The meeting itself stays. *With CAL-096:* the customer's own prospect would go on the do-not-call list, which `callSignals.ts` writes for the whole platform.
+*Fix:* ask for "off" or "out" after "take me/us"; drop "have", "get" and "getting" before "your"; leave out "not bothering", "why not" and "forget the details". Add these sentences as tests.
+
+**R2. Low (run): some requests to stop are still missed.** Same lines.
+- *Spoken:* "please stop", "I asked you to stop", "stop trying to call me", "stop fucking calling me", "stop dialing", "stop reaching out", "you can't / shouldn't call me", "don't send me emails", "never want to hear from you again", "take that number off the list", "delete me", "no sales calls", "I withdraw consent"
+- *In a summary:* "requested to be taken off the list", "asked for their number to be removed", "told the AI to stop", "asked to be left alone"
+
+A word list will never be complete, and the plan accepts that unclear answers go on. These aren't unclear, though, so add them here or with CAL-096, before go-live.
+
+**R3. Low (run): some interest counts as a refusal.** "Why not, I'm interested", "I don't care which day, book me in", "I don't want to miss it", "Don't hang up, I'm interested". By default the person was stopped anyway; in a sequence that doesn't stop on a booking they now are too. A real booking still wins. Can stay.
+
+**R4. Low (run): an array of plain strings loses its words** (`["User: stop calling me"]` gives `OTHER`), `callOutcome.ts:50-65`. I know of no such format from Vapi. Can stay.
+
+### Answers
+1. **Word list.** Missed: R2. Wrongly matched: R1 and R3. Speed: about 60 hostile inputs of 200,000 characters or more, as summary and transcript together, took at most 11 ms. The optional words are limited to six and can't be split in two ways, so they don't multiply.
+2. **503 `compliance_check_failed`.** It never dials: calling-service refuses before the claim and the charge. The campaign worker leaves the lead as it is, goes on, and tries the round again after 30 seconds (*run* with this answer). By reading: after 20 rounds in a row without any lead handled, the campaign is `STOPPED` with its leads untouched, and the customer starts it again. A follow-up run skips the lead. Outreach asks again after 5 minutes (tested).
+3. **`dnc_blocked` for `doNotCall`.** Nothing depended on the old answer. Campaigns now store `SKIPPED_DNC`, `BLOCKED_DNC` and `CALL_BLOCKED_DNC`, which is what happened. The demo route treats both errors alike, and the frontend reads neither. The check still comes before consent and before any dial.
+
+### What I ran
+In a copy, now deleted: calling-service 537, notification-service 1295 and campaign-service 211 tests pass, and the three type checks are clean. About 110 requests to stop and 33 ordinary sentences. Removing either 503, or the filter for our own lines, is caught. Removing the lead's own `doNotCall` check isn't, but the query beside it finds the same lead.
+One CAL-081 test failed once in several runs and passed otherwise: "puts at most 500 leads in a run" (`repeatOnRestart.test.ts:771`). It reads the clock for each of its 501 leads, so their order can change. Take the time once.
+
+Not run: the root tests, the restart harness and CI. Still open from before: what Vapi really sends.
+
+### After the re-review (main session, 2026-12-25)
+- **R1 and R2: fixed**, each sentence with a test, except "stop" followed by other words we don't know.
+- **R3 and R4:** left as they are. The unstable CAL-081 test reads the clock once now.
