@@ -47,8 +47,8 @@ function startOfUtcMonth(d: Date): Date {
 
 /**
  * Atomically check + reserve `costCents` against the org's spend cap.
- * Throws SpendCapExceededError on violation. Race-safe via a Prisma
- * transaction with row-level read inside the same tx.
+ * Throws SpendCapExceededError on violation. Checks for one org wait for each
+ * other on its row.
  */
 export async function assertSpendCap(
   orgId: string,
@@ -64,20 +64,21 @@ export async function assertSpendCap(
   const { daily, monthly } = defaultCaps();
 
   return prisma.$transaction(async (tx: any) => {
-    let cap = await tx.spendCap.findUnique({ where: { organizationId: orgId } });
-    if (!cap) {
-      cap = await tx.spendCap.create({
-        data: {
-          organizationId: orgId,
-          dailyCapCents: daily,
-          monthlyCapCents: monthly,
-          currentDayCents: 0,
-          currentMonthCents: 0,
-          lastDayResetAt: dayStart,
-          lastMonthResetAt: monthStart,
-        },
-      });
-    }
+    await tx.spendCap.createMany({
+      data: {
+        organizationId: orgId,
+        dailyCapCents: daily,
+        monthlyCapCents: monthly,
+        currentDayCents: 0,
+        currentMonthCents: 0,
+        lastDayResetAt: dayStart,
+        lastMonthResetAt: monthStart,
+      },
+      skipDuplicates: true,
+    });
+    // Without the lock, two checks at once both read the old total and one is lost.
+    await tx.$queryRaw`SELECT "id" FROM "SpendCap" WHERE "organizationId" = ${orgId} FOR UPDATE`;
+    const cap = await tx.spendCap.findUniqueOrThrow({ where: { organizationId: orgId } });
 
     let dayCents = cap.currentDayCents;
     let monthCents = cap.currentMonthCents;
