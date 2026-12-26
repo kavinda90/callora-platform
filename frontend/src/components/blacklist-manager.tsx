@@ -21,22 +21,29 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  const [phone, setPhone] = useState("");
  const [reason, setReason] = useState("");
  const [adding, setAdding] = useState(false);
+ const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
  const router = useRouter();
 
  async function handleAdd(e: React.FormEvent) {
  e.preventDefault();
  if (!phone.trim()) return;
  setAdding(true);
+ setMessage(null);
  try {
  const result = await addToBlacklist(phone.trim(), reason.trim() || undefined);
- if (result?.error) throw new Error(result.error);
+ if (result.explanation) {
+ setMessage({ ok: false, text: result.explanation });
+ return;
+ }
+ setEntries((prev) => [result, ...prev]);
+ setMessage({ ok: true, text: `Number added to blacklist. It was read as ${result.readAs}.` });
  toast.success("Number added to blacklist.");
  setPhone("");
  setReason("");
  router.refresh();
  } catch (err: unknown) {
  unstable_rethrow(err);
- toast.error(err instanceof Error ? err.message : "Failed to add number");
+ setMessage({ ok: false, text: "The number could not be added. Please try again." });
  } finally {
  setAdding(false);
  }
@@ -103,6 +110,18 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  )}
  </Button>
  </form>
+ {message && (
+ <div
+ role={message.ok ? "status" : "alert"}
+ className={`mt-4 rounded-lg border px-4 py-3 text-sm ${
+ message.ok
+ ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+ : "bg-red-50 border-red-200 text-red-700"
+ }`}
+ >
+ {message.text}
+ </div>
+ )}
  </div>
 
  {/* Table */}

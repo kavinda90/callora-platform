@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Papa from "papaparse";
 import { importLeads } from "@/app/actions/campaign";
-import { useRouter } from "next/navigation";
+import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/button";
 
@@ -24,84 +24,89 @@ const NAME_COLUMN_VARIANTS = [
 ];
 
 interface ParsedLead {
+ /** The row as a spreadsheet numbers it: the header is row 1. */
+ row: number;
  phone: string;
  name: string;
 }
 
-function normalizePhone(raw: string): string {
- let digits = raw.toString().replace(/[^\d+]/g, "");
- if (digits.startsWith("+1")) digits = digits.slice(2);
- else if (digits.startsWith("1") && digits.length === 11) digits = digits.slice(1);
- return digits;
+interface RefusedRow {
+ row: number;
+ reason: string;
+}
+
+interface ImportOutcome {
+ saved: number;
+ alreadyThere: number;
+ notSaved: RefusedRow[];
+ /** Refused rows the API counted but did not list. */
+ unlisted: number;
+}
+
+/**
+* The phone text goes to the server exactly as it is in the file: stripping it
+* here could turn an extension into a number that looks valid (CAL-097).
+*/
+function parseCSV(text: string): { leads: ParsedLead[]; leftOut: RefusedRow[] } {
+ // Empty lines are kept so that row numbers match the file. Papa can't detect
+ // the delimiter with them in, so that is a pass of its own.
+ const { delimiter } = Papa.parse<string[]>(text, { preview: 10, skipEmptyLines: "greedy" }).meta;
+ const records = Papa.parse<string[]>(text, { delimiter, skipEmptyLines: false }).data;
+ const isBlank = (cells: string[]) => cells.every((cell) => !cell.trim());
+ const headerAt = records.findIndex((cells) => !isBlank(cells));
+ const headers = (records[headerAt] ?? []).map((h) => h.trim().toLowerCase());
+
+ const column = (variants: string[]) =>
+  variants.map((v) => headers.indexOf(v)).find((i) => i >= 0) ?? -1;
+ const phoneColumn = column(PHONE_COLUMN_VARIANTS);
+ const nameColumn = column(NAME_COLUMN_VARIANTS);
+ if (phoneColumn < 0) {
+  throw new Error(
+   `Missing phone column. Expected one of: ${PHONE_COLUMN_VARIANTS.join(", ")}.`
+  );
+ }
+ if (nameColumn < 0) {
+  throw new Error(
+   `Missing name column. Expected one of: ${NAME_COLUMN_VARIANTS.join(", ")}.`
+  );
+ }
+
+ const leads: ParsedLead[] = [];
+ const leftOut: RefusedRow[] = [];
+ records.forEach((cells, index) => {
+  if (index <= headerAt || isBlank(cells)) return;
+  const row = index + 1;
+  const name = (cells[nameColumn] ?? "").trim();
+  if (!name) leftOut.push({ row, reason: "No name." });
+  else leads.push({ row, name, phone: cells[phoneColumn] ?? "" });
+ });
+ return { leads, leftOut };
 }
 
 export function CsvImport({ campaignId }: { campaignId: string }) {
  const [open, setOpen] = useState(false);
  const [preview, setPreview] = useState<ParsedLead[]>([]);
+ const [leftOut, setLeftOut] = useState<RefusedRow[]>([]);
  const [error, setError] = useState<string | null>(null);
  const [loading, setLoading] = useState(false);
- const [success, setSuccess] = useState<string | null>(null);
+ const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
  const fileRef = useRef<HTMLInputElement>(null);
  const router = useRouter();
-
- function parseCSV(text: string): ParsedLead[] {
- const result = Papa.parse<Record<string, string>>(text, {
- header: true,
- skipEmptyLines: true,
- transformHeader: (h: string) => h.trim().toLowerCase(),
- });
-
- const headers = result.meta.fields ?? [];
- const hasPhoneColumn = headers.some((h) => PHONE_COLUMN_VARIANTS.includes(h));
- const hasNameColumn = headers.some((h) => NAME_COLUMN_VARIANTS.includes(h));
- if (!hasPhoneColumn) {
- throw new Error(
- `Missing phone column. Expected one of: ${PHONE_COLUMN_VARIANTS.join(", ")}.`
- );
- }
- if (!hasNameColumn) {
- throw new Error(
- `Missing name column. Expected one of: ${NAME_COLUMN_VARIANTS.join(", ")}.`
- );
- }
-
- return (result.data as Record<string, string>[])
- .map((row) => {
- const rawPhone =
- row.phone ??
- row.number ??
- row.mobile ??
- row.tel ??
- row["phone number"] ??
- row["mobile number"] ??
- "";
- const rawName =
- row.name ??
- row["business name"] ??
- row.company ??
- row["company name"] ??
- row.business ??
- "";
- return {
- phone: normalizePhone(rawPhone),
- name: (rawName || "").trim(),
- };
- })
- .filter((lead) => lead.phone.length >= 7 && lead.name.length > 0);
- }
 
  function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
  setError(null);
  setPreview([]);
- setSuccess(null);
+ setLeftOut([]);
+ setOutcome(null);
  const file = e.target.files?.[0];
  if (!file) return;
  const reader = new FileReader();
  reader.onload = (ev) => {
  try {
- const leads = parseCSV(ev.target?.result as string);
- if (leads.length === 0) throw new Error("No valid rows found. Each row needs a name and a phone of at least 7 digits.");
- setPreview(leads);
+ const parsed = parseCSV(ev.target?.result as string);
+ if (parsed.leads.length === 0) throw new Error("No rows to import. Each row needs a name and a phone number.");
+ setPreview(parsed.leads);
+ setLeftOut(parsed.leftOut);
  } catch (err: unknown) {
  setError(err instanceof Error ? err.message : "Failed to parse CSV");
  }
@@ -114,15 +119,35 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  setLoading(true);
  setError(null);
  try {
- const result = await importLeads(campaignId, preview);
- if (result?.error) throw new Error(result.error);
- setSuccess(`${result.count} lead(s) imported.`);
- toast.success(`${result.count} leads imported.`);
+ const result = await importLeads(
+ campaignId,
+ preview.map(({ name, phone }) => ({ name, phone }))
+ );
+ if (result.explanation) {
+ setError(result.explanation);
+ return;
+ }
+ const refused: RefusedRow[] = result.refused ?? [];
+ const refusedCount: number = result.refusedCount ?? 0;
+ // The API counts rows from 1 in what was sent.
+ const notSaved = refused
+ .map(({ row, reason }) => ({ row: preview[row - 1].row, reason }))
+ .concat(leftOut)
+ .sort((a, b) => a.row - b.row);
+ setOutcome({
+ saved: result.count,
+ alreadyThere: preview.length - refusedCount - result.count,
+ notSaved,
+ unlisted: refusedCount - refused.length,
+ });
+ if (result.count > 0) toast.success(`${result.count} lead(s) imported.`);
  setPreview([]);
+ setLeftOut([]);
  if (fileRef.current) fileRef.current.value = "";
  router.refresh();
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : "Import failed");
+ unstable_rethrow(err);
+ setError("Import failed. Please try again.");
  } finally {
  setLoading(false);
  }
@@ -131,8 +156,9 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  function onClose() {
  setOpen(false);
  setPreview([]);
+ setLeftOut([]);
  setError(null);
- setSuccess(null);
+ setOutcome(null);
  if (fileRef.current) fileRef.current.value = "";
  }
 
@@ -176,7 +202,8 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  <code>{PHONE_COLUMN_VARIANTS.join(", ")}</code>
  </p>
  <p className="text-xs text-ink-400 mt-1">
- Phone numbers are normalized automatically (e.g. <code>+1 (416) 555-0100</code> and <code>4165550100</code> are treated as the same).
+ US and Canadian numbers can be written with 10 digits (<code>416-555-0100</code>). Write others with + and the
+ country code (<code>+44 20 7946 0958</code>). Numbers with an extension are not imported.
  </p>
  </div>
 
@@ -203,10 +230,36 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  </div>
  )}
 
- {/* Success */}
- {success && (
- <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 ">
- {success}
+ {/* Result */}
+ {outcome && (
+ <div className="space-y-3" role="status">
+ <div
+ className={`rounded-lg border px-4 py-3 text-sm ${
+ outcome.saved > 0
+ ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+ : "bg-red-50 border-red-200 text-red-700"
+ }`}
+ >
+ {outcome.saved > 0 ? `${outcome.saved} lead(s) imported.` : "No leads were imported."}
+ {outcome.alreadyThere > 0 && ` ${outcome.alreadyThere} row(s) were already in this campaign.`}
+ </div>
+ {outcome.notSaved.length > 0 && (
+ <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+ <p className="font-medium">{outcome.notSaved.length + outcome.unlisted} row(s) not imported</p>
+ <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs">
+ {outcome.notSaved.map(({ row, reason }) => (
+ <li key={row}>
+ <span className="font-semibold">Row {row}:</span> {reason}
+ </li>
+ ))}
+ </ul>
+ {outcome.unlisted > 0 && (
+ <p className="mt-2 text-xs">
+ {outcome.unlisted} more refused row(s) are not listed. Fix these and import the file again to see the rest.
+ </p>
+ )}
+ </div>
+ )}
  </div>
  )}
 
@@ -215,18 +268,21 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  <div>
  <p className="text-sm font-medium text-ink-700 mb-2">
  {preview.length} leads ready to import
+ {leftOut.length > 0 && `, ${leftOut.length} row(s) without a name will not be sent`}
  </p>
  <div className="overflow-auto max-h-52 rounded-lg border border-ink-200 ">
  <table className="min-w-full text-xs">
  <thead className="bg-ink-50 sticky top-0 border-b border-ink-200 ">
  <tr>
+ <th className="px-3 py-2 text-left font-semibold text-ink-500 ">Row</th>
  <th className="px-3 py-2 text-left font-semibold text-ink-500 ">Name</th>
  <th className="px-3 py-2 text-left font-semibold text-ink-500 ">Phone</th>
  </tr>
  </thead>
  <tbody className="divide-y divide-ink-100 ">
- {preview.map((row, i) => (
- <tr key={i} className="hover:bg-ink-50 ">
+ {preview.map((row) => (
+ <tr key={row.row} className="hover:bg-ink-50 ">
+ <td className="px-3 py-2 text-ink-400 ">{row.row}</td>
  <td className="px-3 py-2 text-ink-900 ">{row.name}</td>
  <td className="px-3 py-2 text-ink-500 font-mono">{row.phone}</td>
  </tr>

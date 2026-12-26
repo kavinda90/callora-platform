@@ -12,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { INVALID_PHONE_LABEL, INVALID_PHONE_STYLE } from "@/lib/leadStatus";
 
 interface Lead {
   id: string;
@@ -159,9 +160,10 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
                         lead.status === "QUALIFIED" ? "bg-emerald-50 text-emerald-700" :
                         lead.status === "PENDING_FOLLOWUP" ? "bg-violet-50 text-violet-700" :
                         lead.status === "PENDING_RETRY" ? "bg-amber-50 text-amber-700" :
+                        lead.status === "INVALID_PHONE" ? INVALID_PHONE_STYLE :
                         "bg-ink-100 text-ink-500"
                       }`}>
-                        {lead.status}
+                        {lead.status === "INVALID_PHONE" ? INVALID_PHONE_LABEL : lead.status}
                       </span>
                     </Button>
                   ))

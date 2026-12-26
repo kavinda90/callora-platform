@@ -1,6 +1,7 @@
 "use client";
 
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { callStatusText } from "@/lib/leadStatus";
 
 type DataPoint = { status: string; count: number };
 
@@ -26,9 +27,9 @@ export function OutcomeDonut({ data }: { data: DataPoint[] }) {
     <ResponsiveContainer width="100%" height={220}>
       <PieChart>
         <Pie
-          data={data}
+          data={data.map((d) => ({ ...d, label: callStatusText(d.status) }))}
           dataKey="count"
-          nameKey="status"
+          nameKey="label"
           cx="50%"
           cy="50%"
           innerRadius={55}

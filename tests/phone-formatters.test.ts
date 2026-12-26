@@ -73,10 +73,6 @@ const ALLOWED: Record<string, [lines: number, why: string]> = {
   "services/calling-service/src/services/numberProvisioner.ts": [1, "area code of a number to buy"],
   "services/campaign-service/src/lib/callWindow.ts": [1, "state from the area code, for the call window"],
 
-  // Still a formatter: goes in a later task.
-  "frontend/src/components/csv-import.tsx": [3, "TODO CAL-097 task 8: normalizePhone before the CSV is sent"],
-  "frontend/src/app/actions/demo.ts": [2, "TODO CAL-097 task 8: strips the demo number and puts +1 or +65 in front"],
-
   // Not phone numbers.
   "frontend/src/app/(auth)/login/2fa/page.tsx": [1, "digits of a sign-in code"],
   "services/platform-service/src/risk/signupRisk.ts": [1, "digits in an email address"],
