@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 
 const BASE = "/call-config";
 
@@ -173,16 +174,6 @@ export async function deleteLocalPresence(id: string) {
   return r;
 }
 
-// Wave F4 — Transcript RAG search -----------------------------------------
-export async function searchTranscripts(q: string, outcome?: "WON" | "LOST" | "OPEN" | "UNKNOWN", k = 10) {
-  const params = new URLSearchParams({ q, k: String(k) });
-  if (outcome) params.set("outcome", outcome);
-  return fetchWithAuth(`${BASE}/transcript-search?${params.toString()}`);
-}
-export async function reindexTranscript(callLogId: string) {
-  return fetchWithAuth(`${BASE}/transcript-search/reindex/${callLogId}`, { method: "POST" });
-}
-
 // Wave F6 — Real-time signals + reputation ----------------------------
 export async function listCallSignals(kind?: string) {
   const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
@@ -213,10 +204,11 @@ export async function startShadowRun(input: {
   filterPersona?: string | null;
   sampleSize?: number;
 }) {
-  const r = await fetchWithAuth(`${BASE}/shadow-runs`, {
+  const r = await explained(fetchWithAuth(`${BASE}/shadow-runs`, {
     method: "POST",
     body: JSON.stringify(input),
-  });
+  }));
+  if (r.explanation) return r;
   revalidatePath("/call-config");
   return r;
 }

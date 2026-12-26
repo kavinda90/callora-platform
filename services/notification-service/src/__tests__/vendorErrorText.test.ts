@@ -9,7 +9,11 @@ const h = vi.hoisted(() => ({ fail: vi.fn(), lines: [] as unknown[] }));
 
 vi.mock("@callora/shared", () => {
   const log = (...a: unknown[]) => void h.lines.push(a);
-  return { logger: { info: log, warn: log, error: log, debug: log }, meterAndCharge: async () => undefined };
+  return {
+    logger: { info: log, warn: log, error: log, debug: log },
+    reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
+    geminiTokens: () => 1,
+  };
 });
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("@google/generative-ai", () => ({

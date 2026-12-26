@@ -1,8 +1,8 @@
 /**
  * CAL-037 — POST /internal/qualify asks Gemini only after the token limit and the
  * spend cap have passed, records the tokens, and keeps the lead's status unless
- * qualification may set it. Real route, gate, Gemini service and `recordUsage`
- * on a fake database; billing-service is a stubbed `fetch`.
+ * qualification may set it. Real route, shared check, Gemini service and
+ * `recordUsage` on a fake database; billing-service is a stubbed `fetch`.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import express from "express";
@@ -22,7 +22,13 @@ const h = vi.hoisted(() => ({
 vi.mock("../../../../shared/src/prisma/index", async () => ({
   default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));
+// The shared check logs through this.
+vi.mock("../../../../shared/src/observability/logger", () => {
+  const log = (...a: unknown[]) => void h.lines.push(a);
+  return { logger: { info: log, warn: log, error: log, debug: log } };
+});
 vi.mock("@callora/shared", async () => {
+  const gemini = await vi.importActual<any>("../../../../shared/src/quota/gemini");
   const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
   const log = (...a: unknown[]) => void h.lines.push(a);
   return {
@@ -32,6 +38,9 @@ vi.mock("@callora/shared", async () => {
     meterAndCharge: quota.meterAndCharge,
     recordUsage: quota.recordUsage,
     QuotaExceededError: quota.QuotaExceededError,
+    reserveGemini: gemini.reserveGemini,
+    refusalAnswer: gemini.refusalAnswer,
+    geminiTokens: gemini.geminiTokens,
     logger: { info: log, warn: log, error: log, debug: log },
     getSecret: async () => "dummy",
     timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),

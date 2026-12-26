@@ -4,13 +4,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Job } from "bullmq";
-import { meterAndCharge } from "@callora/shared";
+import { reserveGemini } from "@callora/shared";
 import { fakeDb } from "./helpers/fakePrisma.js";
 import { classifyReply } from "../lib/coldEmailAi.js";
 import { coldReplyClassify } from "../workers/coldReplyWorker.js";
 import { getServiceSecret } from "../config.js";
 
 const gemini = vi.hoisted(() => ({ generateContent: vi.fn() }));
+const budget = vi.hoisted(() => ({ next: vi.fn(), record: vi.fn() }));
 
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
@@ -21,7 +22,8 @@ vi.mock("@google/generative-ai", () => ({
 }));
 vi.mock("@callora/shared", async () => ({
   prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
-  meterAndCharge: vi.fn(async () => undefined),
+  reserveGemini: vi.fn(async () => budget),
+  geminiTokens: () => 42,
   isOrgClosed: vi.fn(async () => false),
   logger: { warn: vi.fn() },
 }));
@@ -39,22 +41,23 @@ beforeEach(() => {
 });
 
 describe("classifyReply cost guard", () => {
-  it.each(["", "  \n", "\t\r\n "])("returns OTHER without calling Gemini or metering for body %j", async (body) => {
+  it.each(["", "  \n", "\t\r\n "])("returns OTHER without calling Gemini or reserving for body %j", async (body) => {
     await expect(classifyReply(body, "org-1")).resolves.toEqual({ classification: "OTHER", summary: "" });
 
     expect(getServiceSecret).not.toHaveBeenCalled();
     expect(gemini.generateContent).not.toHaveBeenCalled();
-    expect(meterAndCharge).not.toHaveBeenCalled();
+    expect(reserveGemini).not.toHaveBeenCalled();
   });
 
-  it("still classifies a non-empty body with Gemini and meters the tokens to the org", async () => {
+  it("still classifies a non-empty body with Gemini and records the tokens for the org", async () => {
     await expect(classifyReply("How much is it?", "org-1")).resolves.toEqual({
       classification: "QUESTION",
       summary: "asks about price",
     });
 
     expect(gemini.generateContent).toHaveBeenCalledTimes(1);
-    expect(meterAndCharge).toHaveBeenCalledWith("org-1", "GEMINI_TOKEN", 42);
+    expect(reserveGemini).toHaveBeenCalledWith("org-1");
+    expect(budget.record).toHaveBeenCalledWith(42);
   });
 });
 
@@ -80,7 +83,7 @@ describe("cold-reply worker with an empty-body reply", () => {
     await coldReplyClassify({ data: { replyId: "inbound:msg_1" } } as Job<{ replyId: string }>);
 
     expect(gemini.generateContent).not.toHaveBeenCalled();
-    expect(meterAndCharge).not.toHaveBeenCalled();
+    expect(reserveGemini).not.toHaveBeenCalled();
     expect(fakeDb.rows("outreachRecipient").map((r) => r.status)).toEqual(["REPLIED", "ACTIVE"]);
     expect(fakeDb.rows("coldReply")[0]).toMatchObject({ classification: "OTHER", handled: true });
   });

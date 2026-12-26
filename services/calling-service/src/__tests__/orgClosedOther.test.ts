@@ -38,6 +38,9 @@ import { startNumbersWorker } from "../workers/numbersWorker.js";
 import { runShadow } from "../services/promptShadow.js";
 import { runReputationCheck } from "../services/numberReputation.js";
 
+// CAL-174's limits are tested in geminiLimits.test.ts; this budget allows every request.
+const anyBudget = { next: async () => {}, record: async () => {} } as unknown as Parameters<typeof runShadow>[1];
+
 let app: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
   app = await serve((a) => {
@@ -141,13 +144,13 @@ describe("prompt shadow run", () => {
 
   it("marked: sends no transcript to Gemini and stores no result", async () => {
     mark();
-    await runShadow("run-1");
+    await runShadow("run-1", anyBudget);
     expect(vendor).toEqual([]);
     expect(db.table("promptShadowResult")).toEqual([]);
   });
 
   it("control: not marked, every transcript is evaluated", async () => {
-    await expect(runShadow("run-1")).resolves.toEqual({ status: "COMPLETED", total: 3 });
+    await expect(runShadow("run-1", anyBudget)).resolves.toEqual({ status: "COMPLETED", total: 3 });
     expect(vendor).toEqual(Array(3).fill("gemini.generateContent"));
     expect(db.table("promptShadowResult")).toHaveLength(3);
   });
@@ -158,13 +161,13 @@ describe("prompt shadow run", () => {
       mark();
       return { response: { text: () => '{"estOutcome":"BOOKED","reason":"r"}' } };
     });
-    await runShadow("run-1");
+    await runShadow("run-1", anyBudget);
     expect(vendor).toEqual(["gemini.generateContent"]);
   });
 
   it("a failed organisation lookup sends nothing and logs no words", async () => {
     failOrgLookup();
-    await expect(runShadow("run-1")).rejects.toThrow();
+    await expect(runShadow("run-1", anyBudget)).rejects.toThrow();
     expect(vendor).toEqual([]);
     expect(logText()).not.toContain("WORDS");
   });

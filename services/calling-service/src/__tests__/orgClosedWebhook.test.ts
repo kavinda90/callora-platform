@@ -17,6 +17,8 @@ vi.mock("../../../../shared/src/prisma/index.ts", async () => {
 });
 vi.mock("axios", async () => ({ default: (await import("./helpers/closedOrg")).axiosMock }));
 vi.mock("@google/generative-ai", async () => (await import("./helpers/closedOrg")).geminiMock());
+// Off for launch (transcriptSearch.test.ts); the code behind it stays tested.
+vi.mock("../lib/transcriptSearch.js", () => ({ TRANSCRIPT_SEARCH_ENABLED: true }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 const queueAdd = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: queueAdd }, redisConnection: {} }));

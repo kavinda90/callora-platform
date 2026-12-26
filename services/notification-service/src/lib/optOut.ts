@@ -1,0 +1,165 @@
+/**
+ * Does an email reply ask us to stop writing (CAN-SPAM, CASL)? Words decide, in
+ * two lists. A clear request stands whatever Gemini says. A loose phrase, which
+ * an interested reply may hold too, counts only when Gemini gave no answer. Only
+ * the sender's own text counts: what they quote holds our unsubscribe footer.
+ * Requests in English only; quote headers also in French and German.
+ *
+ * The text is a stranger's: it is capped, and every pattern takes linear time.
+ */
+
+export const MAX_CHARS = 50_000;
+
+// lib/coldEmailRender.ts unsubFooter, also where a client has dropped the quote marks.
+const OUR_FOOTER = /don't\s+want\s+these\?[\s>*_]*unsubscribe/gi;
+const QUOTED = "\u0000";
+// Everything below these is the earlier mail.
+const EARLIER_MAIL = [
+  /^[ \t]*-{2,}[ \t]*(?:original message|forwarded message|original-nachricht|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine|message transféré)[ \t]*-{2,}/im,
+  /(?:From|(?<![A-Za-z])(?:Von|De)) ?:\*?[^\n]{0,200}(?:\n[^\n]{0,200}){0,2}?\n?[ \t*]{0,20}(?:Sent|Date|Gesendet|Datum|Envoyé) ?:/,
+];
+// "On <date>, <name> wrote:" and its French and German forms.
+const ATTRIBUTIONS = [
+  { opens: /On\s/g, closes: /\bwrote ?:/g },
+  { opens: /\bLe\s/g, closes: /a écrit ?:/g },
+  { opens: /\bAm\s/g, closes: /\bschrieb\b[^:]{0,150}:/g },
+];
+// A client may wrap the header over lines, never over an empty one.
+const HEADER_CHARS = 300;
+
+/** Where the quote headers are. Each begins at the last "On" before its date. */
+function headers(text: string): { start: number; end: number }[] {
+  const found: { start: number; end: number }[] = [];
+  for (const { opens, closes } of ATTRIBUTIONS) {
+    for (const close of text.matchAll(closes)) {
+      const before = text.slice(Math.max(0, close.index - HEADER_CHARS), close.index);
+      const block = before.slice(Math.max(before.lastIndexOf("\n\n"), before.lastIndexOf(QUOTED)) + 1);
+      let digit = block.length - 1;
+      while (digit >= 0 && !(block[digit] >= "0" && block[digit] <= "9")) digit--;
+      let open = -1;
+      for (const m of block.matchAll(opens)) if (m.index < digit) open = m.index;
+      if (open < 0) continue;
+      found.push({ start: close.index - block.length + open, end: close.index + close[0].length });
+    }
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+function ownText(body: string): string {
+  let text = body
+    .slice(0, MAX_CHARS)
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u0000/g, "")
+    .replace(/[\u00a0\u2007\u202f]/g, " ")
+    .replace(/[\u200b\ufeff]/g, "")
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(OUR_FOOTER, "")
+    .replace(/^[ \t]*>.*$/gm, QUOTED)
+    .replace(/^[ \t]+$/gm, "");
+
+  for (const marker of EARLIER_MAIL) {
+    const found = marker.exec(text);
+    if (found) text = text.slice(0, found.index);
+  }
+
+  let kept = "";
+  let from = 0;
+  for (const { start, end } of headers(text)) {
+    if (start < from) continue;
+    kept += text.slice(from, start);
+    from = end;
+    // With marked quotes under it, the sender may have answered below them.
+    if (!text.slice(end, end + HEADER_CHARS).trimStart().startsWith(QUOTED)) {
+      from = text.length;
+      break;
+    }
+  }
+  kept += text.slice(from);
+
+  // Links and addresses: our own unsubscribe URL is one.
+  return kept.split(QUOTED).join("").replace(/https?:\/\/\S+|<(?=[^<>\s@/]*[@/])[^<>\s]*>/gi, " ");
+}
+
+// The request ends here, and the next line doesn't take it back ("stop\nby").
+const END = "(?=[.!,;]| ?$)(?!\\s*(?:until|till|before|yet|by)\\b)";
+const DONT = "(?:do not|don'?t)";
+// "You never contact us back" complains, it doesn't ask.
+const NOT_YOU = "(?<!\\byou )(?<!\\byou ever )";
+const DETAILS = "(?:e-?mail|address|name|number|details|contact|info|data)";
+const STOP = "\\b(?:stop|quit|cease)";
+const DOING = "(?:e-?mail|mail|contact|messag|spamm|bother|send|writ)ing";
+
+const CLEAR = [
+  // A line, or a paragraph, that is only the word.
+  "^ ?(?:(?:no|hi|hey)[,.!]? )?(?:please |pls )?(?:stop|remove|unsubscribe|unsuscribe|unsubcribe|unsub)(?: me| us| this| it)?(?: now| please| pls)?(?:[,.!]? (?:thanks|thank you|cheers))?[.!,]*(?: ?[-\u2013\u2014] ?\\w+)? ?$",
+  "\\b(?:remove|delete) (?:me|us)\\b(?! from (?:the )?b?cc\\b)",
+  "\\bunsubscribe (?:me|us|my (?:e-?mail|address)|this (?:e-?mail|address))\\b",
+  `\\bplease unsubscribe${END}`,
+  "\\b(?:i|we)(?: would|'d)? (?:like|want|wish|need) to (?:be )?(?:unsubscribed?|removed)\\b(?! from (?:our|my)\\b)",
+  "\\bopt (?:me|us) out\\b",
+  "\\btake (?:me|us|my (?:e-?mail(?: address)?|address|name|number)) off(?=[.!,;]| ?$| (?:please|pls|now|(?:of )?your|(?:the )?mailing)\\b)",
+  "\\b(?:me|us) off (?:of )?(?:your|the|this) (?:\\w+ )?list\\b",
+  "\\b(?:please|pls) remove [^\\n!?]{0,80}?\\bfrom (?:(?:your|this) (?:\\w+ )?(?:list|database)|(?:the )?(?:mailing|e-?mail|distribution) list)\\b",
+  "^ ?(?:please )?remove from (?:(?:your|the|this) )?(?:\\w+ )?list\\b",
+  `\\b(?:remove|delete|erase|lose) my ${DETAILS}`,
+  "\\b(?:remove|delete|erase) (?:our|this) [^\\n!?]{0,40}?\\bfrom your (?:\\w+ )?(?:list|database|records)\\b",
+  `${STOP} (?:(?:e-?mail|mail|contact|messag|spamm|bother)ing|(?:writing|sending)(?: to)?) (?:me|us)\\b`,
+  `${STOP} (?:sending )?(?:all )?(?:these|your) (?:e-?mails|messages)\\b(?! (?:from|going|being|landing|getting))`,
+  `\\bplease (?:stop|quit|cease) ${DOING}\\b`,
+  `^ ?(?:just )?(?:stop|quit) ${DOING}[.!]* ?$`,
+  `\\bplease stop${END}`,
+  `${NOT_YOU}\\b(?:${DONT}|never) (?:ever )?(?:e-?mail|mail|contact|message|write(?: to)?) (?:me|us|this (?:address|number|e-?mail))\\b(?! (?:any )?(?:confidential|sensitive|personal|private)\\b)(?!\\s*(?:until|till|before|on|during|this week|after(?! this| today| now))\\b)`,
+  `^ ?(?:please )?${DONT} (?:e-?mail|contact)(?: again)?[.!]* ?$`,
+  `\\b${DONT} send (?:(?:me|us) )?(?:any )?(?:more|further) (?:e-?mails|messages)\\b`,
+  `\\b${DONT} send (?:me|us) (?:(?:any )?(?:e-?mails|messages)|anything(?: else| more)?(?: again)?)${END}`,
+  `\\bno (?:more|further) (?:e-?mails?|messages?|contact)(?: from you)?(?:,? (?:please|thanks|thank you|ever))?(?=[.!;]| ?$)`,
+  `\\b(?:${DONT}|no longer) (?:want|wish) (?:to hear from you\\b|to (?:receive|get) (?:(?:any|more|further|of|these|your) )*(?:(?:e-?mails|messages)\\b|these(?=[.!]| ?$))|(?:(?:any|more) )*(?:more|these|your) (?:e-?mails|messages)\\b)`,
+  "\\bleave (?:me|us) alone\\b",
+];
+
+const LOOSE = [
+  "\\bun-?(?:subscri|suscri|subcri)",
+  "[,.] ?stop[.!]* ?$",
+  "\\bno e-?mails?,? (?:please|pls)\\b",
+  `\\b${DONT} send (?:any )?(?:e-?mails|messages)\\b`,
+  `\\bremove my \\w+ ${DETAILS}`,
+  "\\b(?:take|remove) [^\\n!?]{0,80}? (?:off|from) (?:your|this|the) (?:\\w+ )?(?:list|database|records)\\b",
+  "\\bunsub\\b",
+  "\\bopt(?:ed|ing)?[ -]?out\\b",
+  `\\b(?:remove (?:our|this)|(?:delete|erase|lose) our) ${DETAILS}`,
+  "\\btake (?:my|this) \\w+ off\\b",
+  "\\b(?:taken|removed?) (?:off|from) (?:(?:your|the|this) )?(?:\\w+ )?(?:list|database)\\b",
+  "\\b(?:to|please) (?:be|get) removed\\b",
+  `${STOP} (?:(?:all|these|the|your|sending|sending me|sending us) )*(?:(?:e-?mail|mail|message)(?:s|ing)?|contact(?:ing)?|writing|spamming|bothering|sending)\\b`,
+  `\\b(?:${DONT}|never) (?:ever )?(?:(?:e-?mail|mail|contact|message|write(?: to)?) (?:me|us|this)|send (?:me|us) anything)\\b`,
+  `\\b${DONT} (?:e-?mail|contact)(?: again)?[.!]*$`,
+  "\\bno (?:more|further) (?:e-?mails?|mail|messages?|contact)\\b",
+  `\\b(?:${DONT}|no longer) (?:want|wish) (?:to (?:receive|get|hear)|(?:any more|any|more|these|your) (?:of (?:these|your) )?(?:e-?mails|messages))`,
+];
+
+// "If you no longer wish to get these, unsubscribe": a condition or a footer. Up to
+// the end of its sentence or paragraph.
+const IF_SENTENCE = /(?<=^|[.!?] |\n)if\b(?:(?!\n\n)[^.!?])*/g;
+
+const CLEAR_RE = new RegExp(CLEAR.join("|"), "m");
+const LOOSE_RE = new RegExp(LOOSE.join("|"), "m");
+
+/** The own text as written, and with wrapped lines joined: plain-text mail wraps mid-sentence. */
+function forms(body: string): string[] {
+  const lines = ownText(body)
+    .toLowerCase()
+    .replace(/[*_]/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ ?\n ?/g, "\n");
+  return [lines, lines.replace(/(?<!\n)\n(?!\n)/g, " ")];
+}
+
+/** A clear request: it decides alone. */
+export function asksToOptOut(body: string): boolean {
+  return forms(body).some((text) => CLEAR_RE.test(text.replace(IF_SENTENCE, "-")));
+}
+
+/** A clear request or a loose phrase: for when nothing better can judge the reply. */
+export function mayAskToOptOut(body: string): boolean {
+  return forms(body).some((text) => CLEAR_RE.test(text) || LOOSE_RE.test(text));
+}

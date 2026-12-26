@@ -17,7 +17,6 @@ import EscalationTab from "./EscalationTab";
 import PromptLabTab from "./PromptLabTab";
 import CalendarConnectionsTab from "./CalendarConnectionsTab";
 import LocalPresenceTab from "./LocalPresenceTab";
-import TranscriptSearch from "./TranscriptSearch";
 import CallSignalsTable from "./CallSignalsTable";
 import ShadowModePanel from "./ShadowModePanel";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -233,18 +232,6 @@ export default async function CallConfigPage() {
             </CardHeader>
             <CardContent>
               <CallSignalsTable initial={signals} />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Transcript search (RAG)</CardTitle>
-              <CardDescription>
-                Search past call transcripts by meaning. Filter by outcome to learn from your best (or worst) calls. The AI uses the same index mid-call via the <code className="rounded bg-ink-100 px-1 py-0.5 text-[11px] font-mono">find_similar_calls</code> tool.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <TranscriptSearch />
             </CardContent>
           </Card>
 

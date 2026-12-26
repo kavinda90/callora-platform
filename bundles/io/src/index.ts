@@ -74,6 +74,10 @@ app.use(createNotificationApp()); // exposes /internal/send-email
 
 finishGuard();
 
+// CAL-174: the Gemini check asks billing, which is this process. Set here, after the
+// imports, so that coldEmailBilling.ts, which reads it on load, keeps its old address.
+process.env.BILLING_SERVICE_URL ||= "http://localhost:" + PORT;
+
 // CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
 // so a misconfigured container fails at deploy time instead of rejecting every request.
 for (const key of ["NEXTAUTH_SECRET"]) {

@@ -53,14 +53,16 @@ export class CircuitBreaker {
     return this.state;
   }
 
-  async exec<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.state === "OPEN") {
-      if (Date.now() - this.openedAt >= this.openMs) {
-        this.transition("HALF_OPEN");
-      } else {
-        throw new VendorUnavailableError(this.vendor);
-      }
+  /** Throws while `exec` would refuse, so that nothing is reserved for a call that can't be made. */
+  assertAvailable(): void {
+    if (this.state === "OPEN" && Date.now() - this.openedAt < this.openMs) {
+      throw new VendorUnavailableError(this.vendor);
     }
+  }
+
+  async exec<T>(fn: () => Promise<T>): Promise<T> {
+    this.assertAvailable();
+    if (this.state === "OPEN") this.transition("HALF_OPEN");
 
     try {
       const result = await fn();

@@ -24,8 +24,13 @@ vi.mock("@callora/shared", () => {
     logger: { info: log, warn: log, error: log, debug: log },
     isOrgClosed: async () => false,
     isOrgBlocked: async () => false,
+    reserveGemini: async () => ({ next: async () => {}, record: async () => {} }),
+    geminiTokens: () => 1,
+    refusalAnswer: () => null,
   };
 });
+// Off for launch (transcriptSearch.test.ts); the code behind it stays tested.
+vi.mock("../lib/transcriptSearch.js", () => ({ TRANSCRIPT_SEARCH_ENABLED: true }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
@@ -35,6 +40,9 @@ vi.mock("@google/generative-ai", () => ({
 
 import { runShadow } from "../services/promptShadow.js";
 import { findSimilarChunks } from "../services/transcriptRag.js";
+
+// CAL-174's limits are tested in geminiLimits.test.ts; this budget allows every request.
+const anyBudget = { next: async () => {}, record: async () => {} } as unknown as Parameters<typeof runShadow>[1];
 
 const url = `https://google.test/v1?key=${MARKER}`;
 const geminiError = () =>
@@ -55,7 +63,7 @@ beforeEach(() => {
 });
 
 it("prompt shadow run: logs the status only", async () => {
-  const result = await runShadow("r1");
+  const result = await runShadow("r1", anyBudget);
   expect(result).toEqual({ status: "COMPLETED", total: 0 });
   expect(h.fail).toHaveBeenCalled();
   expect(text(h.lines)).toContain("status: 429");

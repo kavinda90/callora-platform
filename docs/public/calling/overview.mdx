@@ -16,14 +16,14 @@ description: "How the AI dial loop works."
    prompt.
 5. **Number resolution (F4)** — local-presence number matching the
    lead's area code → primary number → trial pool.
-6. **Vapi call** — places the dial with your assistant config + 7
-   server-tools registered (calendar, pricing, email, escalate,
-   log_fact, find_similar_calls, book_meeting).
+6. **Vapi call** — places the dial with your assistant config + 5
+   server-tools registered (calendar, pricing, escalate, log_fact,
+   book_meeting).
 7. **Live signals (F6)** — Vapi streams transcript turns; we pattern-
    match for hard-stop / objection / sentiment / competitor mentions
    and end the call + add to DNC if a hard-stop fires.
 8. **End-of-call** — transcript + cost stamped on `CallLog`,
-   transcript indexed for RAG, prompt outcome attributed to the
+   prompt outcome attributed to the
    variant, GHL note pushed if connected.
 9. **Post-call worker** — Gemini qualification → `Lead.status` flip →
    qualified-lead email if score ≥ threshold.
