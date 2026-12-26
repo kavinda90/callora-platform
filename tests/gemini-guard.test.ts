@@ -120,8 +120,6 @@ const GAPS: string[] = [
   // Checked by lib/geminiGate.ts until part 4.
   "services/lead-service/src/services/gemini.ts: callGemini generateContent",
   "services/lead-service/src/services/leadScorer.ts: scoreLead generateContent",
-  "services/notification-service/src/lib/coldEmailAi.ts: generateOpener generateContent",
-  "services/notification-service/src/lib/coldEmailAi.ts: classifyReply generateContent",
 ];
 
 /** Files that may import a Google AI library. A new one needs a reason to be here. */

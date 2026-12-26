@@ -9,18 +9,20 @@
  *                      QUESTION | OTHER, plus a 1-sentence summary.
  *
  * Both call the same `gemini-2.5-flash-lite` model used by lead-service for
- * cost parity. Tokens are charged via `meterAndCharge('GEMINI_TOKEN', n)`.
+ * cost parity. Each request is reserved first and its tokens recorded (CAL-174).
+ * A reply that asks to opt out is decided by its words, without Gemini.
  *
- * Failures fall back gracefully:
+ * A refusal or failure falls back gracefully:
  *   - opener: if Gemini fails, returns "" so render uses the raw template
  *     (no aiOpener interpolation). Send goes through.
- *   - classifier: if Gemini fails, returns OTHER + the raw body as summary
+ *   - classifier: if Gemini fails, returns OTHER + the start of the body as summary
  *     so the reply is still recorded and surfaced for manual review.
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { meterAndCharge, logger } from "@callora/shared";
+import { geminiTokens, logger, reserveGemini } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { asksToOptOut } from "./optOut.js";
 import { describeVendorError } from "./vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
@@ -33,10 +35,6 @@ async function getModel(): Promise<GenerativeModel | null> {
   } catch {
     return null;
   }
-}
-
-function tokenEstimate(prompt: string, response: string): number {
-  return Math.max(1, Math.ceil((prompt.length + response.length) / 4));
 }
 
 // ---------------------------------------------------------------------
@@ -74,16 +72,11 @@ export async function generateOpener(
   const prompt = `${OPENER_SYSTEM}\n\nContext:\n${facts.join("\n")}\n\nOpener:`;
 
   try {
+    const budget = await reserveGemini(organizationId);
+    await budget.next();
     const result = await model.generateContent(prompt);
+    await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim().replace(/^["']|["']$/g, "");
-    const tokens =
-      result.response.usageMetadata?.totalTokenCount ??
-      tokenEstimate(prompt, text);
-    try {
-      await meterAndCharge(organizationId, "GEMINI_TOKEN", tokens);
-    } catch {
-      /* metering failure is non-fatal for the send pipeline */
-    }
     // Drop multiline outputs — opener should be one sentence.
     return text.split(/\r?\n/)[0].slice(0, 220);
   } catch (err) {
@@ -131,6 +124,10 @@ export async function classifyReply(
 ): Promise<ClassifiedReply> {
   // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
   if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
+  // An opt-out must not depend on a model, a limit or billing, and Gemini can't overrule it.
+  if (asksToOptOut(bodyText)) {
+    return { classification: "UNSUBSCRIBE", summary: bodyText.slice(0, 200) };
+  }
 
   const model = await getModel();
   if (!model) {
@@ -143,16 +140,11 @@ export async function classifyReply(
   const prompt = `${CLASSIFY_SYSTEM}\n\nReply:\n${bodyText.slice(0, 4000)}`;
 
   try {
+    const budget = await reserveGemini(organizationId);
+    await budget.next();
     const result = await model.generateContent(prompt);
+    await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim();
-    const tokens =
-      result.response.usageMetadata?.totalTokenCount ??
-      tokenEstimate(prompt, text);
-    try {
-      await meterAndCharge(organizationId, "GEMINI_TOKEN", tokens);
-    } catch {
-      /* non-fatal */
-    }
     const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
     const match = cleaned.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match ? match[0] : cleaned);

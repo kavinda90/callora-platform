@@ -893,3 +893,13 @@ describe("retry after a partial failure", () => {
     },
   );
 });
+
+describe("an HTML-only reply", () => {
+  it("keeps blocks on their own lines, so that opt-out words stay words (CAL-174)", async () => {
+    seedSequence();
+
+    await send(payload({ html: "<div>Hi</div><div>remove me</div><div>Jane</div>" }));
+
+    expect(String(replies()[0].bodyText).split("\n").filter(Boolean)).toEqual(["Hi", "remove me", "Jane"]);
+  });
+});
