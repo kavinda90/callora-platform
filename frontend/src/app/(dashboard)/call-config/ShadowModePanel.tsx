@@ -77,6 +77,7 @@ export default function ShadowModePanel({ variants, runs }: { variants: Variant[
  {latest && (
  <div className="col-span-4 text-xs text-zinc-500">
  Status: <strong>{latest.status}</strong> · runs {latest.totalRuns} · booked {latest.estBooked} · qual {latest.estQualified} · rejected {latest.estRejected} · nochange {latest.estNoChange}
+ {latest.errorMessage === "ai_limit_reached" && " · stopped: your AI limit is reached"}
  </div>
  )}
  </div>
@@ -103,7 +104,7 @@ export default function ShadowModePanel({ variants, runs }: { variants: Variant[
  <tr key={r.id} className="border-t border-zinc-200 ">
  <td className="px-3 py-2">{new Date(r.createdAt).toLocaleString()}</td>
  <td className="px-3 py-2 font-mono">{r.variantId.slice(0, 10)}…</td>
- <td className="px-3 py-2">{r.status}</td>
+ <td className="px-3 py-2">{r.status}{r.errorMessage === "ai_limit_reached" && " (AI limit reached)"}</td>
  <td className="px-3 py-2 text-right">{r.totalRuns}</td>
  <td className="px-3 py-2 text-right text-emerald-600 font-semibold">{r.estBooked}</td>
  <td className="px-3 py-2 text-right">{r.estQualified}</td>

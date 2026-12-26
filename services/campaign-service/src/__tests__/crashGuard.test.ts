@@ -52,7 +52,7 @@ vi.mock("@callora/shared", async () => {
       },
       callWindowConfig: { findUnique: anything, create: anything },
       callLog: { findMany: async () => Array.from({ length: 10 }, () => call) },
-      coachingDigest: { upsert: h.upsertDigest, update: anything },
+      coachingDigest: { findFirst: async () => null, upsert: h.upsertDigest, update: anything },
       coachingInsight: { deleteMany: anything, create: anything },
       $queryRawUnsafe: async () => [],
       campaign: { findUnique: h.findCampaign },

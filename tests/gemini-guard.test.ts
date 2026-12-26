@@ -1,10 +1,10 @@
 /**
  * CAL-174 — guard: every Gemini request is checked first and counted after.
  *
- * Reads the syntax tree. In the function that makes a request, a budget's
- * `next()` must come earlier and its `record()` must exist. A budget is told by
- * its name, which ends in "budget". Not seen: a request reached through a
- * variable, or a `next()` in a branch that doesn't run.
+ * Reads the syntax tree. Each request needs its own awaited `next()` of a budget
+ * earlier in the same loop or function, and a `record()` in the function around
+ * it. A budget is told by its name, which ends in "budget". Not seen: a request
+ * reached through a variable, or a `next()` in a branch that doesn't run.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -17,13 +17,14 @@ const ROOT = resolve(__dirname, "..");
 const REQUESTS = new Set([
   "generateContent",
   "generateContentStream",
+  "generateImages",
   "embedContent",
   "batchEmbedContents",
   "sendMessage",
   "sendMessageStream",
 ]);
 const LIBRARY = /^(@google\/generative-ai|@google\/genai|@google-ai\/|@google-cloud\/(vertexai|aiplatform)|@langchain\/google|@ai-sdk\/google)/;
-const HOST = "generativelanguage.googleapis.com";
+const HOSTS = ["generativelanguage.googleapis.com", "aiplatform.googleapis.com"];
 
 /** The function a node belongs to: the nearest with a name, else the outermost. */
 function owner(node: ts.Node): { name: string; scope: ts.Node } {
@@ -47,24 +48,34 @@ function owner(node: ts.Node): { name: string; scope: ts.Node } {
     : { name: "<module>", scope: node.getSourceFile() };
 }
 
-/** Is there a `<…budget>.<method>()` in `scope` that passes `test`? */
-function budgetCall(scope: ts.Node, method: string, test: (call: ts.CallExpression) => boolean): boolean {
-  const walk = (n: ts.Node): boolean => {
+/** The `<…budget>.<method>()` calls in `scope`. */
+function budgetCalls(scope: ts.Node, method: string): ts.CallExpression[] {
+  const calls: ts.CallExpression[] = [];
+  const walk = (n: ts.Node): void => {
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === method) {
-      const receiver = n.expression.expression.getText().replace(/[!?]+$/, "");
-      if (/budget$/i.test(receiver) && test(n)) return true;
+      if (/budget$/i.test(n.expression.expression.getText().replace(/[!?]+$/, ""))) calls.push(n);
     }
-    return ts.forEachChild(n, (child) => walk(child) || undefined) === true;
+    ts.forEachChild(n, walk);
   };
-  return walk(scope);
+  walk(scope);
+  return calls;
 }
 
-/** Runs before `request` whenever the functions around it do. */
-function comesBefore(call: ts.Node, request: ts.Node, scope: ts.Node): boolean {
-  if (call.end > request.getStart()) return false;
-  for (let n = call.parent; n !== scope; n = n.parent) {
-    // In a callback that the request isn't part of, it may never run.
-    if (ts.isFunctionLike(n) && !(n.pos <= request.pos && request.end <= n.end)) return false;
+/** The nearest function or loop around a node: what runs once per turn. */
+function turn(node: ts.Node): ts.Node {
+  let n = node.parent;
+  while (!ts.isFunctionLike(n) && !ts.isIterationStatement(n, false) && !ts.isSourceFile(n)) n = n.parent;
+  return n;
+}
+
+const contains = (outer: ts.Node, inner: ts.Node) => outer.pos <= inner.pos && inner.end <= outer.end;
+
+/** Awaited in the request's own turn, before it, and stopping it when it throws. */
+function guards(next: ts.CallExpression, request: ts.Node): boolean {
+  if (!ts.isAwaitExpression(next.parent) || turn(next) !== turn(request)) return false;
+  if (next.end > request.getStart()) return false;
+  for (let n: ts.Node = next; n !== turn(request); n = n.parent) {
+    if (ts.isTryStatement(n) && n.catchClause && contains(n.tryBlock, next) && !contains(n.tryBlock, request)) return false;
   }
   return true;
 }
@@ -72,14 +83,18 @@ function comesBefore(call: ts.Node, request: ts.Node, scope: ts.Node): boolean {
 function inspectSource(source: string, path = "f.ts"): { unchecked: string[]; imports: boolean } {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const unchecked: string[] = [];
+  const earlier: ts.Node[] = [];
   let imports = false;
 
   const request = (node: ts.Node, what: string) => {
     const { name, scope } = owner(node);
     const checked =
       name !== "<module>" &&
-      budgetCall(scope, "next", (call) => comesBefore(call, node, scope)) &&
-      budgetCall(scope, "record", () => true);
+      // One `next()` for each request of the turn so far.
+      budgetCalls(scope, "next").filter((next) => guards(next, node)).length >
+        earlier.filter((other) => turn(other) === turn(node)).length &&
+      budgetCalls(scope, "record").length > 0;
+    earlier.push(node);
     if (!checked) unchecked.push(`${name} ${what}`);
   };
 
@@ -93,8 +108,9 @@ function inspectSource(source: string, path = "f.ts"): { unchecked: string[]; im
       const key = (node.propertyName ?? node.name).getText();
       if (REQUESTS.has(key)) request(node, key);
     }
-    if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && node.text.includes(HOST)) {
-      request(node, HOST);
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
+      const host = HOSTS.find((h) => node.text.includes(h));
+      if (host) request(node, host);
     }
 
     let module: ts.Node | undefined;
@@ -141,6 +157,14 @@ describe("the check", () => {
     ["next after it", "async function f(budget, m) { await m.sendMessage(p); await budget.next(); await budget.record(1); }", "f sendMessage"],
     ["next in another function", "async function g(budget) { await budget.next(); budget.record(1); } async function f(m) { m.generateContentStream(p); }", "f generateContentStream"],
     ["next in a callback beside it", "async function f(budget, m) { const g = () => budget.next(); await m.batchEmbedContents(p); budget.record(1); }", "f batchEmbedContents"],
+    ["one next before a loop", "async function f(budget, m) { await budget.next(); for (const p of ps) { await m.embedContent(p); await budget.record(1); } }", "f embedContent"],
+    ["one next for two requests", "async function f(budget, m) { await budget.next(); await m.embedContent(p); await m.generateContent(p); await budget.record(1); }", "f generateContent"],
+    ["one next around a retry", "async function f(budget, m) { await budget.next(); await retry(() => m.embedContent(p)); await budget.record(1); }", "f embedContent"],
+    ["next not awaited", "async function f(budget, m) { budget.next(); await m.embedContent(p); await budget.record(1); }", "f embedContent"],
+    ["next's error dropped", "async function f(budget, m) { await budget.next().catch(() => {}); await m.embedContent(p); await budget.record(1); }", "f embedContent"],
+    ["next's error caught", "async function f(budget, m) { try { await budget.next(); } catch {} await m.embedContent(p); await budget.record(1); }", "f embedContent"],
+    ["images", "async function f(m) { await m.generateImages(p); }", "f generateImages"],
+    ["the Vertex address", "function f() { return fetch(`https://us-aiplatform.googleapis.com/v1`); }", "f aiplatform.googleapis.com"],
     ["an iterator's next", "async function f(it, m) { it.next(); await m.generateContent(p); it.record(1); }", "f generateContent"],
     ["a callback in an unchecked function", "const f = async (m) => wrap(() => m.sendMessageStream(p));", "f sendMessageStream"],
     ["a method", "class A { async f() { await this.m.generateContent(p); } }", "A.f generateContent"],
@@ -155,7 +179,8 @@ describe("the check", () => {
 
   it.each([
     "async function f(budget, m) { await budget.next(); const r = await m.generateContent(p); await budget.record(1); }",
-    "async function f(budget, m) { for (const p of ps) { await budget.next(); await wrap(() => m.embedContent(p)); await budget.record(1); } }",
+    "async function f(budget, m) { for (const p of ps) { await budget.next(); await m.embedContent(p); await budget.record(1); } }",
+    "async function f(budget, m) { await retry(async () => { await budget.next(); await m.embedContent(p); await budget.record(1); }); }",
     "async function f(m) { await this.budget!.next(); try { await m.generateContent(p); } finally { await this.budget.record(1); } }",
     "async function f(geminiBudget, m) { await geminiBudget?.next(); await m.generateContent(p); await geminiBudget?.record(1); }",
   ])("accepts %s", (source) => {

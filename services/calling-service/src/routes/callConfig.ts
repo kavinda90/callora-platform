@@ -452,7 +452,9 @@ router.post("/shadow-runs", validateBody(shadowSchema), async (req: Request, res
   });
   // Fire-and-forget; tenant polls.
   const { runShadow } = await import("../services/promptShadow.js");
-  runShadow(run.id, budget).catch(() => {});
+  runShadow(run.id, budget).catch((err: unknown) => {
+    logger.error({ organizationId, code: (err as { code?: unknown } | null)?.code }, "[callConfig] shadow run stopped");
+  });
   res.status(202).json({ id: run.id });
 });
 
@@ -617,7 +619,7 @@ router.get("/transcript-search", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const q = (req.query.q as string | undefined)?.trim();
   const outcome = (req.query.outcome as string | undefined)?.toUpperCase();
-  const topK = Math.max(1, Math.min(Number(req.query.k ?? 10), 20));
+  const topK = Math.max(1, Math.min(Math.trunc(Number(req.query.k)) || 10, 20));
   if (!q) return res.json({ hits: [] });
   const { searchTranscripts } = await import("../services/transcriptRag.js");
   const validOutcomes = ["WON", "LOST", "OPEN", "UNKNOWN"];

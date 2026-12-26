@@ -18,7 +18,7 @@ vi.mock("@callora/shared", () => {
   return {
     prisma: {
       callLog: { findMany: async () => Array.from({ length: 12 }, () => call), findUnique: async () => call },
-      coachingDigest: { upsert: write, update: write },
+      coachingDigest: { findFirst: async () => null, upsert: write, update: write },
       callScorecard: { upsert: write },
       $queryRawUnsafe: async () => [],
     },

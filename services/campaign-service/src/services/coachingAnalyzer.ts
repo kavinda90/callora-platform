@@ -216,6 +216,16 @@ export async function generateDigest(args: {
 }): Promise<{ digestId: string; status: "READY" | "SKIPPED" | "FAILED" }> {
   const stats = await rollupRepStats(args.organizationId, args.userId, args.weekStart);
 
+  // Made before: if this attempt fails, it stays readable as it was.
+  const before = await prisma.coachingDigest.findFirst({
+    where: { organizationId: args.organizationId, userId: args.userId, weekStartUtc: args.weekStart },
+    select: { status: true },
+  });
+  const failed = (errorMessage: string) =>
+    before?.status === "READY" || before?.status === "EMAILED"
+      ? { status: before.status }
+      : { status: "FAILED" as const, errorMessage, generatedAt: new Date() };
+
   const digest = await prisma.coachingDigest.upsert({
     where: {
       organizationId_userId_weekStartUtc: {
@@ -274,14 +284,14 @@ export async function generateDigest(args: {
     // Refused, or the check couldn't be completed (CAL-174).
     await prisma.coachingDigest.update({
       where: { id: digest.id },
-      data: { status: "FAILED", errorMessage: "ai_limit_reached", generatedAt: new Date() },
+      data: failed("ai_limit_reached"),
     });
     throw err;
   }
   if (!parsed) {
     await prisma.coachingDigest.update({
       where: { id: digest.id },
-      data: { status: "FAILED", errorMessage: "gemini_generation_failed", generatedAt: new Date() },
+      data: failed("gemini_generation_failed"),
     });
     return { digestId: digest.id, status: "FAILED" };
   }

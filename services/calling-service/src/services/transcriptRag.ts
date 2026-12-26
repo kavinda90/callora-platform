@@ -131,29 +131,32 @@ export async function indexCallTranscript(
     return { chunks: 0 };
   }
 
-  // Wipe any prior embeddings for this call (idempotent re-index).
-  await prisma.callEmbedding.deleteMany({ where: { callLogId, organizationId: orgId } });
-
-  let written = 0;
-  for (let i = 0; i < pieces.length; i++) {
-    const v = await embedOne(budget, orgId, pieces[i]);
-    if (!v) break;
-    const id = `ce_${callLogId}_${i}`;
-    try {
-      await prisma.$executeRawUnsafe(
-        `INSERT INTO "CallEmbedding"
-           ("id","organizationId","callLogId","leadId","chunkIndex","content","outcome","embedding")
-         VALUES ($1,$2,$3,$4,$5,$6,$7::"CallOutcomeBucket",$8::vector)`,
-        id, orgId, callLogId, leadId, i, pieces[i], outcome, vectorLiteral(v),
-      );
-      written++;
-    } catch (err) {
-      // Prisma's message can quote the row, which holds the transcript.
-      logger.warn({ organizationId: orgId, code: errorCode(err) }, "[transcriptRag] insert failed");
-      break;
-    }
+  // All pieces or none: a half-indexed call would count as done.
+  const vectors: string[] = [];
+  for (const piece of pieces) {
+    const v = await embedOne(budget, orgId, piece);
+    if (!v) return { chunks: 0 };
+    vectors.push(vectorLiteral(v));
   }
-  return { chunks: written };
+
+  try {
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "callEmbedding" | "$executeRawUnsafe">) => {
+      await tx.callEmbedding.deleteMany({ where: { callLogId, organizationId: orgId } });
+      for (let i = 0; i < pieces.length; i++) {
+        await tx.$executeRawUnsafe(
+          `INSERT INTO "CallEmbedding"
+             ("id","organizationId","callLogId","leadId","chunkIndex","content","outcome","embedding")
+           VALUES ($1,$2,$3,$4,$5,$6,$7::"CallOutcomeBucket",$8::vector)`,
+          `ce_${callLogId}_${i}`, orgId, callLogId, leadId, i, pieces[i], outcome, vectors[i],
+        );
+      }
+    });
+  } catch (err) {
+    // Prisma's message can quote the row, which holds the transcript.
+    logger.warn({ organizationId: orgId, code: errorCode(err) }, "[transcriptRag] insert failed");
+    return { chunks: 0 };
+  }
+  return { chunks: pieces.length };
 }
 
 export interface SimilarCallHit {

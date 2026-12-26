@@ -87,8 +87,11 @@ beforeAll(async () => {
     String(input).endsWith("/internal/spend-cap/check") ? h.billing(input, init) : realFetch(input, init),
   );
   const app = express();
+  const { guardApp } = await vi.importActual<any>("../../../../shared/src/observability/crashGuard");
+  const finish = guardApp(app, "calling-service", () => undefined);
   app.use(express.json());
   app.use("/api/call-config", callConfigRouter);
+  finish();
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/call-config`;
@@ -240,11 +243,28 @@ describe("transcript index", () => {
     expect(h.embed).toHaveBeenCalledTimes(1);
   });
 
+  it("a failure midway stores nothing, so the next report tries again", async () => {
+    seedCall("cl-1", LONG);
+    h.embed.mockImplementationOnce(async () => ({ embedding: { values: [1] } })).mockRejectedValueOnce(new Error("boom"));
+    await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 0 });
+    expect(embeddings()).toEqual([]);
+    await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 25 });
+  });
+
+  it("a reindex that Gemini fails keeps what is there", async () => {
+    seedCall("cl-1");
+    db.seed("callEmbedding", { id: "ce_old", organizationId: ORG, callLogId: "cl-1" });
+    h.embed.mockRejectedValue(new Error("boom"));
+    await fetch(`${url}/transcript-search/reindex/cl-1`, { method: "POST" });
+    expect(embeddings().map((r) => r.id)).toEqual(["ce_old"]);
+  });
+
   it("stops at the first piece that can't be stored, without logging its words", async () => {
     seedCall("cl-1", LONG);
     db.$executeRawUnsafe = async () => Promise.reject(Object.assign(new Error(`row: ${WORDS}`), { code: "P2010" }));
-    await indexCallTranscript("cl-1");
-    expect(h.embed).toHaveBeenCalledTimes(1);
+    const insert = vi.spyOn(db, "$executeRawUnsafe" as never);
+    await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 0 });
+    expect(insert).toHaveBeenCalledTimes(1);
     expect(logged()).toContain("P2010");
     expect(logged()).not.toContain("PRIVATE");
   });
@@ -253,9 +273,10 @@ describe("transcript index", () => {
     db.reset();
     seedOrg(ORG, { limit: 400 });
     seedCall("cl-1", LONG);
-    await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 2 });
+    await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 0 });
     expect(h.embed).toHaveBeenCalledTimes(2);
     expect(tokens()).toBe(600);
+    expect(embeddings()).toEqual([]);
   });
 
   it("another organisation's used-up limit changes nothing", async () => {
@@ -352,6 +373,26 @@ describe("search during a call", () => {
 
 describe("search box", () => {
   const search = () => fetch(`${url}/transcript-search?q=pricing`);
+
+  // The fake filters rows by itself, so look at the query as well.
+  it.each(["", "&outcome=WON"])("asks only for this organisation's rows (%j)", async (outcome) => {
+    await fetch(`${url}/transcript-search?q=pricing${outcome}`);
+    expect(raw).toHaveLength(1);
+    const place = /"organizationId"\s*=\s*\$(\d+)/.exec(raw[0].sql);
+    expect(raw[0].values[Number(place?.[1]) - 1]).toBe(ORG);
+  });
+
+  it("a `k` that is no number gives the usual 10", async () => {
+    expect((await fetch(`${url}/transcript-search?q=pricing&k=abc`)).status).toBe(200);
+    expect(raw[0].sql).toContain("LIMIT 10");
+  });
+
+  it("answers 500 when the limit can't be read", async () => {
+    db.failOnce("subscription", "findUnique");
+    const res = await fetch(`${url}/transcript-search?q=pricing`, { signal: AbortSignal.timeout(2000) });
+    expect(res.status).toBe(500);
+    expect(h.embed).not.toHaveBeenCalled();
+  });
 
   it("answers with the hits", async () => {
     db.seed("callEmbedding", { id: "ce_a", organizationId: ORG, callLogId: "cl-1", content: "OURS" });

@@ -330,6 +330,16 @@ describe("weekly coaching digest", () => {
     expect(h.gemini).not.toHaveBeenCalled();
   });
 
+  it("sends a digest that was made but never emailed", async () => {
+    seedCoaching("a");
+    db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "READY", emailedAt: null });
+    noOrgWideDigest();
+
+    await runDigests();
+
+    expect(emails).toEqual(["owner@customer-a.test"]);
+  });
+
   it("doesn't generate or send an emailed digest again", async () => {
     seedCoaching("a");
     const emailedAt = new Date();
@@ -368,6 +378,20 @@ describe("POST /api/coaching/generate", () => {
     expect(res.status).toBe(status);
     await expect(res.json()).resolves.toEqual({ error, explanation: expect.any(String) });
     expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["READY", "a refusal", () => h.billing.mockImplementation(async () => new Response("{}", { status: 402 }))],
+    ["EMAILED", "a refusal", () => h.billing.mockImplementation(async () => new Response("{}", { status: 402 }))],
+    ["EMAILED", "a failed request", () => h.gemini.mockRejectedValue(new Error("boom"))],
+  ] as const)("keeps a %s digest readable after %s", async (status, _what, fail) => {
+    seedCoaching("a");
+    db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status, headline: "old" });
+    fail();
+
+    await generate();
+
+    expect(digests("a")).toEqual([expect.objectContaining({ id: "d1", status, headline: "old" })]);
   });
 
   it("generates when the check passes", async () => {
