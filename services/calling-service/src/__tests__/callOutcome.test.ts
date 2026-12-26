@@ -100,6 +100,8 @@ describe("callOutcome", () => {
   it.each([
     "Please, stop", "No calls.", "Unsubscribe", "Take us off the list", "I revoke my consent", "Quíteme de la lista", "No me llame",
     "We're busy. Please stop contacting us. Bye", "don’t phone me", "cease and desist", "No more calls please",
+    "We told you not to call", "We want to opt out", "We do not want to be contacted", "We'd rather you didn't call", "Do not text this phone",
+    "Please do not contact this business", "Quit calling here every day", "He doesn't want to be called",
   ])("a clear opt-out: %s", (text) => expect(clearlyAskedToStop(text)).toBe(true));
 
   it("a weekday or a note on its own line is still ours", () => {

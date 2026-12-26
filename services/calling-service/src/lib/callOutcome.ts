@@ -113,7 +113,15 @@ export const askedToStop = (summary: string | null, transcript: string | null): 
 
 /** Words with which a sentence is about the speaker or these calls. */
 const ABOUT_THEM =
-  /\b(?:i|i'm|i'd|i'll|i've|me|us|my|our|stop|again|list|calls|desist|this\s+number)\b|llam|molest|lista|n[uú]mero/;
+  /\b(?:i|i'm|i'd|i'll|i've|me|us|my|our|stop|again|list|calls|desist|this\s+(?:number|phone|line|business|company|office|house))\b|llam|molest|lista|n[uú]mero/;
+/** Clear whoever it is about: "Quit calling here", "We told you not to call", "He doesn't want to be called". */
+const TELLS_US = new RegExp(
+  [
+    `^\\W*(?:please,?\\s+)?(?:stop|quit|never|don'?t|do\\s+not)\\s+${BETWEEN}${CONTACT}\\b`,
+    "\\bto\\s+be\\s+(?:called|contacted|phoned|texted|e-?mailed|messaged|bothered|disturbed)\\b",
+    "\\b(?:told|asked)\\s+(?:you|them|your\\s+\\w+)\\s+not\\s+to\\b|\\bwe\\s+(?:want|would\\s+like)\\s+to\\s+opt\\b|\\brather\\s+you\\b",
+  ].join("|"),
+);
 
 /**
  * Whether one sentence clearly asks us not to contact the speaker. "We don't
@@ -125,7 +133,11 @@ export const clearlyAskedToStop = (words: string): boolean =>
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
     .split(/(?<=[.!?])\s+|\n+/)
-    .some((sentence) => OPT_OUT.test(sentence) && (ABOUT_THEM.test(sentence) || sentence.trim().split(/\s+/).length <= 3));
+    .some(
+      (sentence) =>
+        OPT_OUT.test(sentence) &&
+        (ABOUT_THEM.test(sentence) || TELLS_US.test(sentence) || sentence.trim().split(/\s+/).length <= 3),
+    );
 
 export function callOutcome(call: {
   status: string;

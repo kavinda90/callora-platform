@@ -178,3 +178,58 @@ Most of the fixes hold: bookings, scores, error texts and the saved number work,
   list still marks this customer's lead from the final report. A question about robots still ends a call, as before.
 - **R4** fixed, **R5** fixed for weekdays and words such as "Note", **R6** fixed. The four phrases are added.
 - **R7** is in CAL-203. Tests added for the three gaps. The opt-out check on GitHub hung up the old way; corrected.
+
+## Second re-review
+
+Commit `fdc483a`, against `7dd417b`. Reviewer: security-reviewer · 2026-12-26
+
+**Verdict:** PASS WITH NOTES
+
+Nothing blocks the merge. S1 and S2 should be fixed before the first real call.
+
+| | State |
+|---|---|
+| R1 memory | Closed. *Run:* 60 connections with 1-byte chunks peak at 188 MB for the whole test process, and one through edge at 102 MB (773 MB before). The other floods by strangers stay under 330 MB in a process that ran them one after another |
+| R2 places for Vapi | Closed, apart from S3. *Run:* with all 40 strangers' places taken, a known address gets 200, through edge too. A wrong signature or a made-up first address doesn't make a stranger known |
+| R3 sales talk | Mostly closed, see S4 |
+| R4 message or recording | Closed for the reported sentence, see S1 |
+| R5 labels, R6 report | Closed |
+| R7 | Filed (CAL-203) |
+
+**The reader** (*run*): held-back, tiny, too large and early-closed bodies, 8 kinds of flood. All places came back each time. No crash, no unhandled rejection, no second answer. A body that doesn't arrive is dropped after 10.0 seconds and becomes 504 at edge. With both pools full the peak was 352 MB, but strangers can't fill Vapi's pool.
+
+**The final report** (*run*): with an unclear opt-out the lead is already `DO_NOT_CALL` when the follow-up job is queued. If the lead can't be marked: 500 and no job.
+
+**Slow patterns** (*run*): none; 35 kinds of 2 MB input took under 0.5 seconds each.
+
+### New
+
+**S1. Medium, legal, before the first real call: many clear opt-outs no longer end the call.** `services/calling-service/src/lib/callOutcome.ts:115`, `services/calling-service/src/services/callSignals.ts:154-156`. *Run.*
+All my 61 phrases that are recognised still count as clear. But companies say "we", which isn't in `ABOUT_THEM`. These only mark the lead after the call: "We told you not to call", "We want to opt out", "We do not want to be contacted", "We'd rather you didn't call", "Do not text this phone", "Please do not contact this business", "Quit calling here every day", "He doesn't want to be called".
+"Stop calling and don't leave a message" and "Take us off your list and don't leave a message" are still taken for recordings live.
+*Scenario:* the person says "We told you not to call", and the assistant goes on selling. This customer won't call again, but the call goes on, and other customers may still call the number.
+*Fix:* count as clear, whatever the subject: a sentence that starts with (please) stop, quit, never or don't, followed by call, contact or text; "to be called / contacted"; "told / asked you not to"; "we want to opt out"; "this phone / business / office / house". Treat nothing as a recording if it contains "stop calling", "take us off" or "remove us".
+
+**S2. Low, before the first real call: on an unknown call, an unclear sentence blocks the number for every customer.** `callSignals.ts:196-203`. *Run:* "We don't email quotes, we mail them" on a call we have no record of put the number on the shared list. The rule "only this customer" is skipped if there is no lead. A summary does the same. Blocking is the safer mistake, but it goes against the comment above the function.
+*Fix:* find the lead through `ContactAttempt` (by `vendorId`) and mark that one. If there is none, keep blocking and say so in the comment.
+
+**S3. Low, later: known addresses are forgotten at a restart.** `services/calling-service/src/lib/webhookBody.ts:54`. *Run:* after a restart during an attack, Vapi got 503, because it is a stranger again until one message gets through. The same goes for an address Vapi hasn't used before. Vapi's retries help if the attack is short. Keep the addresses in Redis for a few days if this ever happens.
+Of 100 large reports at once from a known address, 60 got 503. The retries in the setup steps cover that, so step 3 there is required, not optional.
+
+**S4. Low, for Kavinda to decide: some ordinary sentences still end a call and block the number for everybody.** *Run:* "If I don't call you back by Friday try again", "Don't call before noon, call me at 3", "We don't text our customers", "I don't email much, but go ahead", "Can I opt out later if I sign up?", "I'm going to go away for two weeks", "Do you check the do not call list?", and "Are you a robot?". These are safe mistakes legally, but each loses a possible customer. A greeting such as "You've reached Bob. Please don't text me, leave a message after the tone" also counts as clear live.
+
+**Tests:** 846 of 847 calling tests passed in my copy. The one that failed, "a body that doesn't arrive in 10 seconds", measures real time and allows only 1 second more; this computer paused processes during my runs. The time limit itself works. Allow more, or it will fail now and then on GitHub. Of 7 changes tried, 6 were caught. Not caught: recorded menus acted on live, because the two example sentences are no clear opt-out anyway. Use "This is Ann. Don't text our number again, press 2".
+
+**Not checked:** Caddy, a real call, Vapi's real retries.
+
+### Summary
+
+The memory gap is closed, Vapi has its own places, and an unclear opt-out still protects the person from this customer's next call. This can be merged. Before the first real call, "we" sentences must end the call as "I" sentences do, since most of the people called answer for a company.
+
+### After the second re-review (main session)
+
+- **S1** fixed: the phrases listed, whatever the subject, and the two that mention a message.
+- **S2** fixed: the lead is found through the attempt. With no record at all the shared list is used, and the comment says so.
+- **S3** later (CAL-203); step 3 of the setup says why retries are needed. **S4** for Kavinda.
+- The time test allows more, and the menu test uses the sentence suggested.
+- One crash case failed on GitHub because io's own timer called before the test had saved the opt-out; it now sets up later.

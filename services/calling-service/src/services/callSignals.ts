@@ -152,13 +152,27 @@ async function appendToDnc(args: {
 
 /** A recorded greeting or menu, not a person: "to opt out of recording, press 2". */
 const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b|\byou(?:'ve|\s+have)\s+reached\b|\bif\s+this\s+is\s+an\s+emergency\b/i;
-const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b/i;
+const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b|\bstop\s+calling\b|\b(?:take|remove)\s+(?:me|us)\b/i;
 const isRecording = (words: string): boolean => RECORDING.test(words) && !PERSONAL.test(words);
 
 /** Why these words clearly are an opt-out, or null. */
 function optOutReason(words: string): string | null {
   const plain = words.replace(/[\u2018\u2019]/g, "'");
   return HARD_STOP_PATTERNS.find((p) => p.rx.test(plain))?.label ?? (clearlyAskedToStop(plain) ? "opt_out" : null);
+}
+
+/** The lead of a call that has no call log yet. */
+async function attemptContext(vapiCallId: string): Promise<Omit<ContextRow, "callLogId"> | null> {
+  const attempt = await prisma.contactAttempt.findFirst({
+    where: { vendorId: vapiCallId, channel: "CALL" },
+    select: { organizationId: true, leadId: true },
+  });
+  if (!attempt?.leadId) return null;
+  const lead = await prisma.lead.findFirst({
+    where: { id: attempt.leadId, organizationId: attempt.organizationId },
+    select: { phone: true },
+  });
+  return lead && { organizationId: attempt.organizationId, leadId: attempt.leadId, phone: lead.phone };
 }
 
 /** The number that was dialled, when neither the lead nor the event has it any more. */
@@ -192,7 +206,7 @@ export async function saveFinalOptOut(ev: {
   const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) ? "opt_out" : null);
   if (!reason) return;
 
-  const ctx = await loadContext(ev.vapiCallId);
+  const ctx = (await loadContext(ev.vapiCallId)) ?? (await attemptContext(ev.vapiCallId));
   if (ctx?.leadId) {
     // One marked during the call keeps its reason and date.
     await prisma.lead.updateMany({
@@ -201,6 +215,8 @@ export async function saveFinalOptOut(ev: {
     });
     if (!spoken || ev.voicemail) return;
   }
+  // A call we have no record of at all has no lead to mark, so there an unclear
+  // one goes on the shared list too: the safer mistake.
 
   const known = optOutEntries(ctx?.phone ?? null, ev.eventPhone).length > 0;
   const saved = await appendToDnc({

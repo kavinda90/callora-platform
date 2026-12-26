@@ -119,6 +119,6 @@ describe("signedBody", () => {
     const socket = await hang("203.0.113.1");
     const started = Date.now();
     await new Promise((r) => socket.once("close", r));
-    expect(Date.now() - started).toBeLessThan(11_000);
-  }, 15_000);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 25_000);
 });

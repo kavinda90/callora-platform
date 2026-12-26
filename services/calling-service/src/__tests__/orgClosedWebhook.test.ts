@@ -296,7 +296,7 @@ describe("ending the call (CAL-096)", () => {
     expect(dnc()).toEqual([LEAD_PHONE]);
   });
 
-  it.each(["To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text"])(
+  it.each(["This is Ann. Don't text our number again, press 2", "To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text"])(
     "a recorded menu does nothing: %s",
     async (words) => {
       await say(words);
@@ -306,8 +306,10 @@ describe("ending the call (CAL-096)", () => {
     },
   );
 
-  it("a person who mentions a message is no recording", async () => {
-    await say("Please don't call me again and don't leave a message");
+  it.each([
+    "Please don't call me again and don't leave a message", "Stop calling and don't leave a message", "Take us off your list and don't leave a message",
+  ])("a person who mentions a message is no recording: %s", async (words) => {
+    await say(words);
     expect(axiosMock.post).toHaveBeenCalledTimes(1);
     expect(dnc()).toEqual([LEAD_PHONE]);
   });
@@ -355,6 +357,13 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
       expect(lead(), words).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
       expect(dnc(), words).toEqual([]);
     }
+  });
+
+  it("no call log yet: an unclear sentence marks the attempt's lead only", async () => {
+    db.seed("contactAttempt", { id: "a-2", organizationId: ORG, leadId: "lead-1", vendorId: "call-new", channel: "CALL", destination: LEAD_PHONE });
+    await report("We don't email quotes, we mail them", { call: { id: "call-new" } });
+    expect(lead().doNotCall).toBe(true);
+    expect(dnc()).toEqual([]);
   });
 
   it("a person after a menu: listed", async () => {
