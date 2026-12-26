@@ -199,6 +199,26 @@ describe("token limit", () => {
     expect(tokens()).toBe(5_000_000 + TOKENS);
   });
 
+  it("another organisation's usage doesn't count, in either direction", async () => {
+    seedOrg("b", { used: 5000 });
+    seedOrg("a", { used: 10 });
+    seedLead("a");
+    expect((await qualify()).status).toBe(200);
+    expect([tokens("a"), tokens("b")]).toEqual([10 + TOKENS, 5000]);
+  });
+
+  it("a blocked answer's tokens are recorded", async () => {
+    seedOrg("a");
+    seedLead("a");
+    const blocked = answer(0, false);
+    blocked.response.text = () => {
+      throw new Error("blocked: SAFETY");
+    };
+    h.gemini.mockResolvedValue(blocked);
+    expect((await qualify()).status).toBe(500);
+    expect(tokens()).toBe(TOKENS);
+  });
+
   it("last month's usage doesn't count", async () => {
     seedOrg("a", { used: 0 });
     db.seed("usageRecord", {

@@ -244,7 +244,7 @@ describe("bounded time and memory", () => {
     ["deflate", zlib.deflateSync],
     ["br", zlib.brotliCompressSync],
   ])("%s: a small answer is read, a huge one only at its start", async (encoding, compress) => {
-    for (const [body, expected] of [["héllo", "héllo"], ["z".repeat(50_000_000), "z".repeat(1000)]]) {
+    for (const [body, expected] of [["héllo", "héllo"], ["z".repeat(50_000_000), "z".repeat(1000)], ["y".repeat(999) + "😀".repeat(9), "y".repeat(999)]]) {
       const packed = compress(Buffer.from(body));
       const port = await serve((_req, res) => void res.writeHead(200, { "content-encoding": encoding }).end(packed));
       await expect(post(port, 5000)).resolves.toEqual({ status: 200, text: expected });

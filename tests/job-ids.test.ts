@@ -48,13 +48,26 @@ function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
-/** The ids in a source that have ":" in their fixed text. What a call returns isn't known here. */
+/**
+ * The ids in a source that have ":" in their fixed text. Not seen: an id imported
+ * from another file, and a value that has a ":" itself (a pool organisation's id).
+ */
 function idsWithColon(text: string): string[] {
   const tree = ts.createSourceFile("source.ts", text, ts.ScriptTarget.Latest, true);
   const variables = new Map<string, ts.Expression[]>();
   const add = (name: string, value: ts.Expression) => variables.set(name, [...(variables.get(name) ?? []), value]);
+  const returned = (name: string, body: ts.ConciseBody) => {
+    if (!ts.isBlock(body)) return add(`${name}()`, body);
+    walk(body, (n) => {
+      if (ts.isReturnStatement(n) && n.expression) add(`${name}()`, n.expression);
+    });
+  };
   walk(tree, (n) => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) add(n.name.text, n.initializer);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      add(n.name.text, n.initializer);
+      if (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) returned(n.name.text, n.initializer.body);
+    }
+    if (ts.isFunctionDeclaration(n) && n.name && n.body) returned(n.name.text, n.body);
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) {
       add(n.left.text, n.right);
     }
@@ -73,17 +86,38 @@ function idsWithColon(text: string): string[] {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node)) return texts(node.expression, seen);
     if (ts.isConditionalExpression(node)) return [...texts(node.whenTrue, seen), ...texts(node.whenFalse, seen)];
     if (ts.isBinaryExpression(node)) return [...texts(node.left, seen), ...texts(node.right, seen)];
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (ts.isIdentifier(callee) && !seen.includes(`${callee.text}()`)) {
+        return (variables.get(`${callee.text}()`) ?? []).flatMap((v) => texts(v, [...seen, `${callee.text}()`]));
+      }
+      if (ts.isPropertyAccessExpression(callee) && callee.name.text === "join") return node.arguments.flatMap((a) => texts(a, seen));
+    }
     return [];
   };
 
   const found: string[] = [];
-  const isDeduplicationId = (n: ts.ObjectLiteralElementLike) =>
-    n.name?.getText() === "id" && ts.isPropertyAssignment(n.parent.parent) && n.parent.parent.name.getText() === "deduplication";
+  const isDeduplicationId = (n: ts.ObjectLiteralElementLike) => {
+    const holder = n.parent.parent;
+    return (
+      n.name?.getText() === "id" &&
+      (ts.isPropertyAssignment(holder) || ts.isVariableDeclaration(holder)) &&
+      holder.name.getText() === "deduplication"
+    );
+  };
+  const keep = (values: string[]) => found.push(...values.filter((t) => t.includes(":")));
   walk(tree, (n) => {
+    // opts.jobId = …
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left)) {
+      if (n.left.name.text === "jobId") keep(texts(n.right));
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "upsertJobScheduler") {
+      if (n.arguments[0]) keep(texts(n.arguments[0]));
+    }
     if (!ts.isPropertyAssignment(n) && !ts.isShorthandPropertyAssignment(n)) return;
     const name = n.name.getText().replace(/["']/g, "");
     if (name !== "jobId" && !isDeduplicationId(n)) return;
-    found.push(...texts(ts.isPropertyAssignment(n) ? n.initializer : n.name).filter((t) => t.includes(":")));
+    keep(texts(ts.isPropertyAssignment(n) ? n.initializer : n.name));
   });
   return found;
 }
@@ -115,6 +149,12 @@ describe("job ids", () => {
     ['q.add("x", {}, { jobId: late ? "a:b" : "c" })', ["a:b"]],
     ["const p = 'a:b'; q.add('x', {}, { jobId: `${p}-${id}` })", ["a:b-${}"]],
     ["q.add('x', {}, { deduplication: { id: `a:${id}` } })", ["a:${}"]],
+    ["const f = (id) => `a:${id}`; q.add('x', {}, { jobId: f(id) })", ["a:${}"]],
+    ["function f(id) { return `a:${id}`; } q.add('x', {}, { jobId: f(id) })", ["a:${}"]],
+    ["q.add('x', {}, { jobId: ['a', id].join(':') })", [":"]],
+    ["opts.jobId = `a:${id}`", ["a:${}"]],
+    ["const deduplication = { id: `a:${id}` }; q.add('x', {}, { deduplication })", ["a:${}"]],
+    ["q.upsertJobScheduler(`a:${id}`, { every: 1 })", ["a:${}"]],
     ["q.add('x', {}, { jobId: `a-${id.replace(/:/g, '-')}` })", []],
     ["q.add('x', { id: 'a:b' }, { jobId: 'a-b' })", []],
   ])("the check reads %s", (source, ids) => expect(idsWithColon(source)).toEqual(ids));
