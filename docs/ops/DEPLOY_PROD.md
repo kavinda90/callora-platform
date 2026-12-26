@@ -119,7 +119,8 @@ nano /srv/callora/.env       # fill in real values
 Generate the secrets with:
 ```bash
 openssl rand -hex 48      # for NEXTAUTH_SECRET, PLATFORM_JWT_SECRET
-openssl rand -hex 32      # for SECRETS_ENCRYPTION_KEY, DNC_HASH_PEPPER and INTERNAL_SERVICE_TOKEN: a separate value for each
+openssl rand -base64 32   # for SECRETS_ENCRYPTION_KEY (64 hex characters work too)
+openssl rand -hex 32      # for DNC_HASH_PEPPER and INTERNAL_SERVICE_TOKEN: a separate value for each
 openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leave it empty until cold email is used)
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
@@ -128,7 +129,8 @@ Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never c
 numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
-Vendor keys: one saved in the admin page wins over the one in `.env`.
+Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). Three names are
+read only from `.env`, whatever the admin page says: `VAPI_WEBHOOK_SECRET`, `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`.
 
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).

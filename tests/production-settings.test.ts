@@ -17,7 +17,7 @@ describe.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s", (
     for (const name of ["SECRETS_ENCRYPTION_KEY", "DNC_HASH_PEPPER", "INTERNAL_SERVICE_TOKEN"]) {
       expect(env[name], name).toMatch(new RegExp(`^\\$\\{${name}:\\?`));
     }
-    expect(env.SECRETS_BACKEND).toBe("${SECRETS_BACKEND:-db}");
+    expect(env.SECRETS_BACKEND).toBe("db");
   });
 
   it("core and io know where lead-service is", () => {

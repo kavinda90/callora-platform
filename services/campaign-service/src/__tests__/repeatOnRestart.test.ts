@@ -203,7 +203,7 @@ function seed(org = "a", campaign: Row = {}, lead: Row = {}) {
   db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, obFirstCallAt: null });
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, status: "RUNNING", jobId: "run-1", updatedAt: PAST(), ...campaign });
   for (const id of LEADS) {
-    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
+    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, consentGiven: true, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
   }
 }
 

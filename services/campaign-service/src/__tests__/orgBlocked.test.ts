@@ -207,7 +207,7 @@ const leadIds = (org: string) => [1, 2, 3, 4, 5].map((n) => `${org}-lead-${n}`);
 function seedCampaign(org: string, status = "RUNNING") {
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, status, jobId: `run-${org}` });
   for (const id of leadIds(org)) {
-    db.seed("lead", { id, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${id}`, status: "NEW", callAttempts: 0, bestCallHourLocal: null, bestCallDow: null });
+    db.seed("lead", { id, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${id}`, status: "NEW", callAttempts: 0, consentGiven: true, bestCallHourLocal: null, bestCallDow: null });
   }
 }
 
@@ -587,5 +587,26 @@ describe("pauseCampaign", () => {
     db.failOnce("auditLog", "create");
     await expect(pauseCampaign("camp-a", "a", true)).resolves.toBeUndefined();
     expect(campaignStatus("a")).toBe("PAUSED_QUOTA");
+  });
+});
+
+describe("Start, with no consent on record (CAL-069)", () => {
+  it("is refused while no lead has it: every lead stays as it is", async () => {
+    seedOrg("a", "ACTIVE");
+    seedCampaign("a", "DRAFT");
+    await prisma.lead.updateMany({ where: { organizationId: "a" }, data: { consentGiven: false } });
+    const res = await start("a");
+    expect([res.status, await res.json()]).toEqual([409, { error: "no_consent", explanation: expect.any(String) }]);
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(campaignStatus("a")).toBe("DRAFT");
+    expect(leadStatuses("a")).toEqual(Array(5).fill("NEW"));
+  });
+
+  it("starts as soon as one has it", async () => {
+    seedOrg("a", "ACTIVE");
+    seedCampaign("a", "DRAFT");
+    await prisma.lead.updateMany({ where: { organizationId: "a" }, data: { consentGiven: false } });
+    await prisma.lead.update({ where: { id: leadIds("a")[0] }, data: { consentGiven: true } });
+    expect((await start("a")).status).toBe(200);
   });
 });

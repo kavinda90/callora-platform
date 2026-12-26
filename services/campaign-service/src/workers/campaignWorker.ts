@@ -346,7 +346,7 @@ export async function placeCall(
   // Refused for good (the lead is FAILED) or maybe made (CALL_UNKNOWN).
   if (resp.status === 422 && error === "call_rejected") return "handled";
   if (resp.status === 504 && error === "result_unknown") return "handled";
-  if (resp.status === 503 && error === "vendor_unavailable") return "unavailable";
+  if (resp.status === 503 && (error === "vendor_unavailable" || error === "spend_cap_check_failed")) return "unavailable";
   if (resp.status === 503 && error === "vendor_key_unavailable") return "key_unavailable";
 
   console.warn(`[campaignWorker] lead ${lead.id} left as it is: calling-service answered ${resp.status}`);

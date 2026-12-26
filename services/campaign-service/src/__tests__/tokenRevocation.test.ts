@@ -132,7 +132,7 @@ beforeEach(() => {
   h.state.rows = {
     "campaign.findUnique": { id: "camp-1", status: "DRAFT" },
     "blacklist.findMany": [],
-    "lead.findMany": [{ id: "lead-1", phone: "+14155550123", callAttempts: 0 }],
+    "lead.findMany": [{ id: "lead-1", phone: "+14155550123", callAttempts: 0, consentGiven: true }],
     "campaign.updateMany": { count: 1 },
   };
   clear();

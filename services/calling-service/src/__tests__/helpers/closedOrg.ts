@@ -37,6 +37,7 @@ export async function sharedMock() {
     ...quota,
     ...limits,
     // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.
+    reserveSpend: spend,
     reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     ...claims,
     internalHeaders: (await vi.importActual<any>("../../../../../shared/src/internal")).internalHeaders,
@@ -59,6 +60,8 @@ export const axiosMock = {
 };
 
 export const fetchMock = vi.fn();
+/** The spend cap, asked before each real call (CAL-069). */
+export const spend = vi.fn();
 export const gemini = { generateContent: vi.fn(), embedContent: vi.fn() };
 
 export function geminiMock() {
@@ -74,6 +77,7 @@ export function geminiMock() {
 export function resetWorld() {
   db.reset();
   vendor.length = 0;
+  spend.mockReset().mockResolvedValue(undefined);
   logs.length = 0;
 
   axiosMock.post.mockReset().mockImplementation(async (url: string) => {

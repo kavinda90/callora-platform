@@ -34,6 +34,7 @@ vi.mock("@callora/shared", async () => {
     ...quota,
     ...claims,
     ...errors,
+    reserveSpend: async () => undefined,
     prisma: fakeOrgDb(),
     logger,
     get giveUp() {

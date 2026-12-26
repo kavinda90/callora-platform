@@ -33,8 +33,9 @@ export function CampaignControls({
  async function executeStartCalls() {
  setLoading(true);
  try {
- await startCalls(campaignId);
- toast.success("Calls initiated.");
+ const result = await startCalls(campaignId);
+ if (result?.explanation) toast.error(result.explanation);
+ else toast.success("Calls initiated.");
  setIsConfirmOpen(false);
  router.refresh();
  } catch (error: unknown) {

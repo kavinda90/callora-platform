@@ -339,7 +339,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
         organizationId,
         ...startable(),
       },
-      select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true },
+      select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true, consentGiven: true },
       // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.
       orderBy: [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
     });
@@ -354,6 +354,14 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
         data: { status: "COMPLETED" },
       });
       return res.json({ success: true, message: "No new leads to call", totalLeads: 0 });
+    }
+
+    // Each would be refused and marked as skipped for good (CAL-095).
+    if (!leads.some((l: { consentGiven: boolean }) => l.consentGiven)) {
+      return res.status(409).json({
+        error: "no_consent",
+        explanation: "None of these leads has consent to be called on record, so nobody was called.",
+      });
     }
 
     if (!force) {
