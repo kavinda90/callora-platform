@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
 
 export async function scheduleFollowUp(
@@ -26,12 +27,18 @@ export async function createCampaign(name: string, type: "AI" | "CSV", prompt?: 
   return result;
 }
 
-export async function findLeads(campaignId: string, limit: number = 20) {
-  const result = await fetchWithAuth(`/campaigns/${campaignId}/scrape`, {
-    method: "POST",
-    body: JSON.stringify({ limit }),
-  });
-  revalidatePath(`/campaigns/${campaignId}`);
+/** One Google search, which costs money: call it only when the customer asks for it. */
+export async function findLeads(
+  campaignId: string,
+  search: { keyword: string; location: string; maxResults: number }
+): Promise<{ created?: number; skipped?: number; explanation?: string }> {
+  const result = await explained(
+    fetchWithAuth(`/campaigns/${campaignId}/scrape`, {
+      method: "POST",
+      body: JSON.stringify(search),
+    })
+  );
+  if (!result.explanation) revalidatePath(`/campaigns/${campaignId}`);
   return result;
 }
 

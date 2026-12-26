@@ -225,15 +225,19 @@ router.post("/:id/import", async (req: Request, res: Response) => {
   }
 });
 
+const MAX_SEARCH_TEXT = 100;
+
+/** The trimmed text, or null when it is missing, not a string or too long. */
+function searchText(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text && text.length <= MAX_SEARCH_TEXT ? text : null;
+}
+
 // POST /campaigns/:id/scrape — delegated to lead-service in microservices mode
 router.post("/:id/scrape", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const campaignId = req.params.id;
-  const { keyword, location, maxResults } = req.body as {
-    keyword?: string;
-    location?: string;
-    maxResults?: number;
-  };
+  const { keyword, location, maxResults } = (req.body ?? {}) as Record<string, unknown>;
 
   try {
     const campaign = await prisma.campaign.findFirst({
@@ -242,10 +246,13 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
-    if (!keyword || !location) {
-      return res
-        .status(400)
-        .json({ error: "keyword and location are required" });
+    const what = searchText(keyword);
+    const where = searchText(location);
+    if (!what || !where) {
+      return res.status(400).json({
+        error: "invalid_search",
+        explanation: `Enter a business type and a place, each at most ${MAX_SEARCH_TEXT} characters.`,
+      });
     }
 
     let upstream;
@@ -255,17 +262,19 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           organizationId,
-          keyword,
-          location,
+          keyword: what,
+          location: where,
           maxResults,
           campaignId,
         }),
       });
-    } catch (netErr: any) {
-      console.error("[campaign-service] scrape network error:", netErr);
-      return res
-        .status(500)
-        .json({ error: `lead-service unreachable: ${netErr.message}` });
+    } catch (netErr) {
+      // The error's text holds the internal address.
+      console.error("[campaign-service] scrape network error:", (netErr as Error)?.name);
+      return res.status(503).json({
+        error: "lead_search_unavailable",
+        explanation: "Lead search isn't available right now. Try again in a few minutes.",
+      });
     }
 
     const body: any = await upstream.json().catch(() => ({}));
@@ -273,9 +282,10 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
       return res.status(upstream.status).json(body);
     }
     return res.json(body);
-  } catch (error: any) {
-    console.error("[campaign-service] scrape error:", error);
-    return res.status(500).json({ error: error.message });
+  } catch (error) {
+    // The name only: a database error's text can quote the query.
+    console.error("[campaign-service] scrape error:", (error as Error)?.name);
+    return res.status(500).json({ error: "Lead search failed" });
   }
 });
 

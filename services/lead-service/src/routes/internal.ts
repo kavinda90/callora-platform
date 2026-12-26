@@ -311,6 +311,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
         error: "vendor_unavailable",
         vendor: (error as VendorUnavailableError).vendor,
         message: error.message,
+        explanation: "Lead search isn't available right now. Try again in a few minutes.",
       });
     }
     // Not the error itself: a failed query's text can quote the search or a lead.

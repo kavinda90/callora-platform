@@ -1,6 +1,8 @@
 import { fetchWithAuth } from "@/lib/api";
 import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
+import { FindLeadsForm } from "@/components/find-leads-form";
+import { canStartWork } from "@/lib/campaignStatus";
 import { LeadCallDetails } from "@/components/lead-call-details";
 import { CsvImport } from "@/components/csv-import";
 import { CampaignRefresher } from "@/components/campaign-refresh";
@@ -102,7 +104,6 @@ export default async function CampaignDetailPage({
  campaignId={campaign.id}
  status={campaign.status}
  leadsCount={campaign.leads?.length || 0}
- campaignType={campaign.type || "AI"}
  pendingFollowUps={pendingFollowUps.total}
  />
  </div>
@@ -132,6 +133,8 @@ export default async function CampaignDetailPage({
  </p>
  </div>
  )}
+
+ {!isCSV && canStartWork(campaign.status) && <FindLeadsForm campaignId={campaign.id} />}
 
  {/* Leads table */}
  <div>
@@ -165,7 +168,7 @@ export default async function CampaignDetailPage({
  </div>
  <p className="text-sm font-medium text-ink-500 ">No leads yet</p>
  <p className="text-xs text-ink-400 ">
- {isCSV ? "Upload a CSV file to add contacts." : "Click Find Leads to discover prospects."}
+ {isCSV ? "Upload a CSV file to add contacts." : "Enter a business type and a place, then click Find Leads."}
  </p>
  </div>
  </td>

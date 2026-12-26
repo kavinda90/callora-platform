@@ -66,6 +66,9 @@ export class PlacesService {
           BASE_URL,
           { textQuery: query },
           {
+            // Shorter than the web app's 15 seconds, so that a slow search isn't
+            // reported as failed, and paid for again, while it still runs.
+            timeout: 10_000,
             headers: {
               "Content-Type": "application/json",
               "X-Goog-Api-Key": apiKey,
