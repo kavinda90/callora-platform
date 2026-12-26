@@ -30,14 +30,6 @@ const CAL_037 = [
   "services/notification-service/src/lib/webhookEmit.ts delivery:${}",
 ];
 
-/** Off today. A new id is only safe together with the claims of CAL-169. */
-const CAL_169 = [
-  "services/notification-service/src/routes/emailMarketing.ts tick:${}",
-  "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
-  "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
-  "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}:${}",
-];
-
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -132,7 +124,7 @@ describe("job ids", () => {
       idsWithColon(readFileSync(file, "utf8")).map((id) => `${relative(ROOT, file)} ${id}`),
     );
     // Use "-" between the parts. Listed but no longer found? Take it off the list.
-    expect(found.sort()).toEqual([...FOR_GOOD, ...CAL_037, ...CAL_169].sort());
+    expect(found.sort()).toEqual([...FOR_GOOD, ...CAL_037].sort());
   });
 
   it.each([

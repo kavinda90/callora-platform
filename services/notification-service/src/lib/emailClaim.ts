@@ -40,6 +40,8 @@ export const outreachStepPrefix = (sequenceId: string) => `outreach:${sequenceId
 export const outreachStepKey = (sequenceId: string, order: number, address: string) =>
   `${outreachStepPrefix(sequenceId)}${order}:${sha256(address)}`;
 
+export const automationStepKey = (runId: string, step: number) => `automation:${runId}:${step}`;
+
 export async function findEmailAttempt(
   organizationId: string,
   stepKey: string,

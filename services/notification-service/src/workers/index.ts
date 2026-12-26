@@ -49,8 +49,8 @@ watchWorker(emailCampaignWorker, "notification-service");
 
 export const emailAutomationWorker = new Worker(
   "email-automation",
-  async (job: Job, token?: string) => {
-    if (job.name === "tick") return emailAutomationTick(job as any, token);
+  async (job: Job) => {
+    if (job.name === "tick") return emailAutomationTick(job as never);
     console.warn(`[email-automation-worker] unknown job: ${job.name}`);
   },
   {

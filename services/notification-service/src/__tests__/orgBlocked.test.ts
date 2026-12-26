@@ -69,7 +69,7 @@ vi.mock("@callora/shared", async () => {
   });
   return {
     ...(await vi.importActual<object>("@callora/shared")),
-    prisma,
+    prisma: (await vi.importActual<any>("./helpers/jsonPath")).withJsonPath(prisma),
     isOrgClosed: quota.isOrgClosed,
     isOrgBlocked: quota.isOrgBlocked,
     findBlockedOrgs: quota.findBlockedOrgs,
@@ -77,7 +77,7 @@ vi.mock("@callora/shared", async () => {
     QuotaExceededError: quota.QuotaExceededError,
   };
 });
-vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
+vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp, verify: async () => true }) } }));
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
   sendResendBatch: h.batch,
@@ -250,7 +250,7 @@ const dispatchJob = (org: string) =>
 
 function seedAutomation(org: string, sequence: Row[] = [{ kind: "SEND_EMAIL", templateId: `tpl-${org}` }]) {
   db.seed("emailAutomation", { id: `au-${org}`, organizationId: org, sequence });
-  db.seed("emailAutomationRun", { id: `run-${org}`, automationId: `au-${org}`, organizationId: org, status: "RUNNING", currentStep: 0, context: { email: prospect("auto", org) } });
+  db.seed("emailAutomationRun", { id: `run-${org}`, automationId: `au-${org}`, organizationId: org, status: "RUNNING", currentStep: 0, context: { email: prospect("auto", org), _next: { at: 0, tries: 0 } } });
   db.seed("emailTemplate", { id: `tpl-${org}`, organizationId: org, deletedAt: null, subject: "Hello", htmlBody: "<p>Hello</p>" });
 }
 const automationJob = (org: string) => emailAutomationTick({ data: { runId: `run-${org}` } } as never);
