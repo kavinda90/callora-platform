@@ -166,7 +166,7 @@ function bestTimeDeferral(lead: Lead): Date | null {
       timeZone: lead.timezone || "America/New_York",
       weekday: "short",
       hour: "2-digit",
-      hour12: false,
+      hourCycle: "h23", // Node 20 calls midnight 24 with `hour12: false`
     }).formatToParts(new Date());
     const dowMap: Record<string, number> = {
       Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7,

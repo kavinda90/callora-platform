@@ -121,7 +121,7 @@ export function resetWorld() {
   });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("contact", { id: "contact-1", organizationId: ORG, email: "p@prospect.test" });
-  db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1" });
+  db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1", retryDelayHours: 24 });
   db.seed("lead", {
     status: "NEW",
     callAttempts: 0,

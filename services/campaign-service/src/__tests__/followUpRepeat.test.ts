@@ -122,6 +122,10 @@ function seedAttempt(callId: string, leadId: string, extra: Row = {}) {
 beforeEach(() => {
   db.reset();
   db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
+  db.seed("organization", { id: "b", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
+  // First in the table, so that a missing filter finds them.
+  db.seed("user", { id: "u-b", organizationId: "b", role: "ADMIN", email: "owner@customer-b.test", name: "B" });
+  db.seed("user", { id: "u-m", organizationId: "a", role: "MEMBER", email: "member@customer-a.test", name: "M" });
   db.seed("user", { id: "u-a", organizationId: "a", role: "ADMIN", email: ADMIN, name: "Owner" });
   db.seed("campaign", { id: "camp-a", organizationId: "a", name: "Spring", maxRetryAttempts: 3, retryDelayHours: 24 });
   qualifies.length = 0;
@@ -151,6 +155,16 @@ describe("once per call", () => {
     expect(emails).toHaveLength(1);
   });
 
+  it("the email goes to the admin, and the milestone is set, of the lead's own organisation", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await run();
+    expect(emails.map((e) => e.to)).toEqual([ADMIN]);
+    expect(db.row("organization", "a")!.obFirstQualifiedAt).toBeInstanceOf(Date);
+    expect(db.row("organization", "b")!.obFirstQualifiedAt).toBeNull();
+    expect(timeout).toHaveBeenCalledWith(60_000);
+    timeout.mockRestore();
+  });
+
   it("the same job twice at once: one request, one email", async () => {
     await Promise.all([run(), run()]);
     expect(qualifies).toHaveLength(1);
@@ -162,7 +176,7 @@ describe("once per call", () => {
     expect(claims()).toEqual([
       expect.objectContaining({
         stepKey: "after-call:c1", organizationId: "a", leadId: "l1", channel: "EMAIL", units: 0,
-        campaignId: null, destination: ADMIN, state: "ACCEPTED", vendorId: "after-call:c1",
+        campaignId: null, destination: "", state: "ACCEPTED", vendorId: "after-call:c1",
       }),
     ]);
     expect(db.rows("usageRecord")).toEqual([]);
@@ -187,6 +201,15 @@ describe("once per call", () => {
     h.progress.mockClear();
     await expect(run()).resolves.toEqual({ ok: true, qualified: false });
     expect(h.progress).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["CLAIMED", true], ["UNKNOWN", true], ["ACCEPTED", false]])("a taken claim that is %s: logged %s", async (state, warns) => {
+    await run();
+    await prisma.contactAttempt.updateMany({ where: { stepKey: "after-call:c1" }, data: { state } });
+    spies.forEach((s) => s.mockClear());
+    await run();
+    expect(logged().includes("call c1 may have no summary")).toBe(warns);
+    expect(qualifies).toHaveLength(1);
   });
 
   it("another lead's call log is not used", async () => {
@@ -286,6 +309,7 @@ describe("after the request", () => {
     ["the milestone", () => db.failOnce("organization", "updateMany")],
     ["the summary", () => db.failOnce("callLog", "update")],
     ["the claim's settling", () => db.failOnce("contactAttempt", "updateMany")],
+    ["the admin lookup", () => db.failOnce("user", "findFirst")],
     ["the opt-out check", () => db.failOnce("lead", "findFirst")],
     ["the email", () => (mail = status(500))],
     ["the progress event", () => h.progress.mockRejectedValue(new Error("redis down"))],
@@ -332,6 +356,15 @@ describe("retries are counted per number", () => {
     noAnswer("c1", "l1");
     await run();
     expect(h.locks).toEqual([["camp-a", "a"]]);
+    expect(statusOf("l1")).toBe("PENDING_RETRY");
+  });
+
+  it("another organisation's attempt or lead neither allows nor stops a retry", async () => {
+    noAnswer("c1", "l1");
+    db.seed("contactAttempt", { ...db.row("contactAttempt", "att-c1"), id: "att-b", organizationId: "b", stepKey: "lead:l1:9", vendorId: "v-c1" });
+    seedLead("l2", { organizationId: "b", status: "PENDING_RETRY" });
+    seedAttempt("c2", "l2");
+    await run();
     expect(statusOf("l1")).toBe("PENDING_RETRY");
   });
 

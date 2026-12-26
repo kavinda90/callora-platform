@@ -120,8 +120,8 @@ async function claimLead(
 
   // One claim at a time per campaign, so that two leads with one number can't
   // both pass, and a cancel is either seen here or waits for this claim.
-  const [campaign] = await tx.$queryRaw<{ status: string; jobId: string | null }[]>`
-    SELECT "status", "jobId" FROM "Campaign"
+  const [campaign] = await tx.$queryRaw<{ status: string; jobId: string | null; retryDelayHours: number }[]>`
+    SELECT "status", "jobId", "retryDelayHours" FROM "Campaign"
     WHERE "id" = ${campaignId} AND "organizationId" = ${organizationId}
     FOR NO KEY UPDATE`;
   if (!campaign || (runId !== undefined && (campaign.status !== "RUNNING" || campaign.jobId !== runId))) {
@@ -138,11 +138,13 @@ async function claimLead(
   }
   const asRead = { id: leadId, organizationId, status: lead.status, callAttempts: attempt, deletedAt: null };
 
+  // A retry was ordered one delay before it is due; a twin called since then has
+  // been reached instead, and a call now would come too soon.
   // Not the postponed time: a twin number called before it must still count.
   // `followUpAt` outlives a postponement; without it, "ever".
   const due =
     lead.status === "PENDING_RETRY"
-      ? lead.nextCallAt
+      ? lead.nextCallAt && new Date(lead.nextCallAt.getTime() - campaign.retryDelayHours * 3_600_000)
       : lead.status === "PENDING_FOLLOWUP" || lead.status === POSTPONED
         ? lead.followUpAt
         : null;

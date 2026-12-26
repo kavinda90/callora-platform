@@ -84,11 +84,10 @@ async function claimAfterCall(
   organizationId: string,
   leadId: string,
   stepKey: string,
-  destination: string,
 ): Promise<string | null> {
   try {
     return await prisma.$transaction((tx: Tx) =>
-      claimStep(tx, { organizationId, leadId, stepKey, destination, channel: "EMAIL", units: 0 }),
+      claimStep(tx, { organizationId, leadId, stepKey, destination: "", channel: "EMAIL", units: 0 }),
     );
   } catch (err) {
     // The error can quote the arguments, and BullMQ stores its text.
@@ -103,7 +102,6 @@ async function claimAfterCall(
 async function qualifyOnce(
   lead: { id: string; organizationId: string },
   callLog: { id: string; transcript: string },
-  adminEmail: string,
 ): Promise<QualifyResponse | null> {
   const url = process.env.LEAD_SERVICE_URL;
   // Before the claim, or every call would use its claim up.
@@ -112,8 +110,15 @@ async function qualifyOnce(
     return null;
   }
   const stepKey = `after-call:${callLog.id}`;
-  const claimId = await claimAfterCall(lead.organizationId, lead.id, stepKey, adminEmail);
-  if (!claimId) return null;
+  const claimId = await claimAfterCall(lead.organizationId, lead.id, stepKey);
+  if (!claimId) {
+    const taken = await prisma.contactAttempt
+      .findFirst({ where: { stepKey, organizationId: lead.organizationId }, select: { state: true } })
+      .catch(() => null);
+    // Asked before, but the answer never came: this call has no summary.
+    if (taken?.state !== "ACCEPTED") console.warn(`[callCompletedWorker] call ${callLog.id} may have no summary`);
+    return null;
+  }
 
   const release = () => prisma.$transaction((tx: Tx) => releaseStep(tx, claimId)).catch(report);
   const notMade = async (): Promise<never> => {
@@ -147,13 +152,9 @@ async function qualifyOnce(
     if (REFUSED.includes(resp.status)) await release();
     return null;
   }
-  try {
-    await prisma.$transaction((tx: Tx) => markAccepted(tx, claimId, stepKey));
-    return (await resp.json()) as QualifyResponse;
-  } catch (err) {
-    report(err);
-    return null;
-  }
+  const answer = await resp.json().catch(report);
+  await prisma.$transaction((tx: Tx) => markAccepted(tx, claimId, stepKey)).catch(report);
+  return (answer as QualifyResponse | undefined) ?? null;
 }
 
 /**
@@ -255,10 +256,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   let isQualified = false;
 
   if (isCompleted && callLog.transcript) {
-    const adminUser = await prisma.user.findFirst({
-      where: { organizationId: lead.organizationId, role: "ADMIN" },
-    });
-    const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript }, adminUser?.email ?? "");
+    const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript });
 
     // Nothing from here on may fail the job: the request has been made.
     if (q) {
@@ -282,8 +280,11 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
       }
 
-      if (isQualified && interestScore >= 60 && adminUser?.email) {
+      if (isQualified && interestScore >= 60) {
         try {
+          const adminUser = await prisma.user.findFirst({
+            where: { organizationId: lead.organizationId, role: "ADMIN" },
+          });
           // Read again: an opt-out may have come in while the request ran.
           const mayMention = await prisma.lead.findFirst({
             where: {
@@ -294,7 +295,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
             },
             select: { id: true },
           });
-          if (mayMention) {
+          if (mayMention && adminUser?.email) {
             await sendQualifiedLeadEmail({
               to: adminUser.email,
               adminName: adminUser.name ?? "",

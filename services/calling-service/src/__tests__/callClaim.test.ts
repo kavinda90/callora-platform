@@ -152,7 +152,7 @@ beforeEach(() => {
   db.seed("plan", { id: "plan-1", monthlyCallQuota: 1000, maxCallsPerMonth: 1000 });
   db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Be helpful." });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
-  db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1" });
+  db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1", retryDelayHours: 24 });
   db.seed("orgVapiNumber", { id: "n", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
   seedLead("lead-1");
 });
@@ -319,6 +319,16 @@ describe("POST /internal/call", () => {
       await app.post("/internal/call", DIAL);
       await db.contactAttempt.update({ where: { id: attempts()[0].id }, data: { claimedAt: new Date(Date.now() - before) } });
       await setLead({ status: "PENDING_FOLLOWUP", followUpAt: new Date(Date.now() - 60_000) }, "lead-2");
+      expect((await app.post("/internal/call", second)).status).toBe(status);
+    });
+
+    it.each([
+      ["since the retry was ordered", 23, 409],
+      ["before the retry was ordered", 25, 200],
+    ])("a due retry, the other lead contacted %s", async (_what, hoursAgo, status) => {
+      await app.post("/internal/call", DIAL);
+      await db.contactAttempt.update({ where: { id: attempts()[0].id }, data: { claimedAt: new Date(Date.now() - hoursAgo * 3_600_000) } });
+      await setLead({ status: "PENDING_RETRY", nextCallAt: new Date(Date.now() - 1000) }, "lead-2");
       expect((await app.post("/internal/call", second)).status).toBe(status);
     });
 
