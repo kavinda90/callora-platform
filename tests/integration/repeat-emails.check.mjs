@@ -980,6 +980,12 @@ for (const kind of KINDS) {
     "the address opts out of everything": (ctx, t) => ctx.optOut(t.emails[0], null),
     "the organisation is suspended": (ctx, t) =>
       ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "SUSPENDED" } }),
+    "the recipient replies": (ctx, t) =>
+      ctx.db[kind.recipients].updateMany({ where: { sequenceId: t.sequence.id }, data: { status: "REPLIED", [kind.dueField]: null } }),
+    "the sequence is paused": (ctx, t) =>
+      ctx.db[kind.sequences].update({ where: { id: t.sequence.id }, data: { status: "PAUSED" } }),
+    "the sequence is deleted": (ctx, t) =>
+      ctx.db[kind.sequences].update({ where: { id: t.sequence.id }, data: { deletedAt: new Date() } }),
     "the organisation is closed": (ctx, t) =>
       ctx.db.organization.update({ where: { id: t.orgId }, data: { gdprDeletedAt: new Date() } }),
   };
@@ -1295,6 +1301,58 @@ test("outreach: two processes tick while the claim is open: one email", async (c
   await ctx.check(t, ["sent"]);
   assert.equal((await ctx.sends(t)).length, 1);
   await ctx.later(t, ["sent"]);
+});
+
+for (const [what, change] of [
+  ["reply", (ctx, t) => ctx.db.outreachRecipient.updateMany({ where: { sequenceId: t.sequence.id }, data: { status: "REPLIED" } })],
+  ["pause", (ctx, t) => ctx.db.outreachSequence.update({ where: { id: t.sequence.id }, data: { status: "PAUSED" } })],
+]) {
+  test(`outreach: a ${what} while the tick waits for someone else's answer: the others get nothing`, async (ctx) => {
+    const t = await ctx.seed(OUTREACH, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-vendor:1" });
+    await ctx.addTick(OUTREACH);
+    await io.reached();
+    await change(ctx, t);
+    io.release();
+    await ctx.idle();
+    assert.equal(ctx.vendor.requests.length, 1);
+    assert.equal(await ctx.used(t), 1);
+  });
+}
+
+test("timer: unknown sends say so, only of the attempt's own organisation, within 7 days", async (ctx) => {
+  const a = await ctx.seed(COLD, { n: 4 });
+  const b = await ctx.seed(COLD);
+  await ctx.db.coldRecipient.updateMany({ data: { nextSendAt: null } });
+  const campaign = await ctx.db.emailCampaign.create({
+    data: { organizationId: a.orgId, name: "c", subject: "s", htmlBody: BODY, fromName: "A", fromEmail: "a@a.test" },
+  });
+  const attempt = (id, claimedAt = past()) =>
+    ctx.db.contactAttempt.create({
+      data: { organizationId: a.orgId, channel: "EMAIL", stepKey: id, destination: "x@y.test", recipientId: id, state: "UNKNOWN", claimedAt },
+    });
+  const send = (id, t, i, status = "QUEUED") =>
+    ctx.db.coldSend.create({
+      data: {
+        id, status, sequenceId: t.sequence.id, recipientId: t.recipients[i].id, stepId: t.sequence.steps[0].id,
+        organizationId: t.orgId, email: t.emails[i], subject: "s", bodyHtml: BODY,
+      },
+    });
+  await send("mine", a, 0);
+  await send("sent", a, 1, "SENT");
+  await send("old", a, 2);
+  await send("no-attempt", a, 3);
+  await send("foreign", b, 0);
+  await ctx.db.emailSend.create({ data: { id: "campaign", campaignId: campaign.id, organizationId: a.orgId, email: "x@y.test" } });
+  for (const id of ["mine", "sent", "foreign", "campaign"]) await attempt(id);
+  await attempt("old", past(8 * 86_400_000));
+
+  const io = await ctx.start();
+  await io.sweptAgain();
+  const statuses = async (t) => Object.fromEntries((await ctx.sends(t)).map((s) => [s.id, s.status]));
+  assert.deepEqual(await statuses(a), { mine: "UNKNOWN", sent: "SENT", old: "QUEUED", "no-attempt": "QUEUED" });
+  assert.deepEqual(await statuses(b), { foreign: "QUEUED" });
+  assert.equal((await ctx.db.emailSend.findUnique({ where: { id: "campaign" } })).status, "UNKNOWN");
 });
 
 test("outreach: two rows with one address get one email, and both move on", async (ctx) => {

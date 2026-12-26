@@ -64,12 +64,21 @@ export async function assertEmailQuota(organizationId: string): Promise<void> {
   }
 }
 
+/** Thrown by `record` to undo a claim: the person replied, or the sequence was paused, since we looked. */
+export class StepGoneError extends Error {
+  constructor() {
+    super("not at this step any more");
+    this.name = "StepGoneError";
+  }
+}
+
 /** A `ColdSend` id that fits a reply token (lib/replyToken.ts). */
 export const newSendId = () => randomUUID().replace(/-/g, "");
 
 /**
  * One transaction: opt-outs, claims, charge, rows. Throws if the opt-outs can't
- * be read or the plan refuses (`QuotaExceededError`), and then nothing is kept.
+ * be read, the plan refuses (`QuotaExceededError`) or `record` throws, and then
+ * nothing is kept.
  */
 export async function claimEmails<T extends EmailItem>(
   organizationId: string,

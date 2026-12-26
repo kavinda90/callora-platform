@@ -180,13 +180,23 @@ export async function outreachTick(_job: Job): Promise<void> {
   let deferred = 0;
   let completed = 0;
 
-  const paused = new Set<string>(); // sequences paused during this tick
-
   for (const r of due) {
     // A shutdown starts no new step (CAL-081).
     if (stopping.aborted) break;
     const seq = r.sequence as SeqRow;
-    if (paused.has(seq.id)) continue;
+    // A tick can take long. Since the scan they may have replied, or the
+    // sequence may have been paused, here or by the customer.
+    const there = await prisma.outreachRecipient.findFirst({
+      where: {
+        id: r.id,
+        organizationId: r.organizationId,
+        status: "ACTIVE",
+        currentStep: r.currentStep,
+        sequence: { status: "RUNNING", deletedAt: null },
+      },
+      select: { id: true },
+    });
+    if (!there) continue;
     const step = await prisma.outreachStep.findUnique({
       where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
     });
@@ -206,8 +216,8 @@ export async function outreachTick(_job: Job): Promise<void> {
 
     // Window check applies to EMAIL only — calls have their own TCPA logic
     // server-side in calling-service. WAIT also bypasses.
-    if (step.kind === "EMAIL" && !isWithinWindow(now, seq, null)) {
-      const next = nextWindowStart(now, seq, null);
+    if (step.kind === "EMAIL" && !isWithinWindow(new Date(), seq, null)) {
+      const next = nextWindowStart(new Date(), seq, null);
       await updateRecipient(r, { nextActionAt: next });
       deferred++;
       continue;
@@ -283,6 +293,10 @@ export async function outreachTick(_job: Job): Promise<void> {
         } else if (result.kind === "unknown" || (result.kind === "taken" && result.state === "UNKNOWN")) {
           logger.warn({ recipientId: r.id }, "[outreach] EMAIL step result unknown; recipient held");
           await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+        } else if (result.kind === "gone") {
+          logger.info({ recipientId: r.id }, "[outreach] recipient or sequence changed; not emailed");
+        } else if (result.kind === "pause") {
+          await pauseOutreachSequence(r.organizationId, seq.id, result.action);
         } else if (result.kind === "suppressed") {
           // As cold email does. Left ACTIVE, they would be looked at again for good.
           await updateRecipient(r, { status: "UNSUBSCRIBED", nextActionAt: null });
@@ -335,7 +349,6 @@ export async function outreachTick(_job: Job): Promise<void> {
         logger.warn({ recipientId: r.id, error: result.error }, "[outreach] CALL step refused; recipient stopped");
         await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
       } else if (result.next === "pause") {
-        paused.add(seq.id);
         await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_TRIAL_CALL_CAP");
       } else {
         logger.warn(

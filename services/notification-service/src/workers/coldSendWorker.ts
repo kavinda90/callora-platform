@@ -50,6 +50,7 @@ import {
   newSendId,
   outcomeOf,
   settleEmail,
+  StepGoneError,
   CLAIMED_RECHECK_MS,
   RETRY_AFTER_MS,
   type AttemptState,
@@ -181,10 +182,27 @@ async function onQuotaError(err: unknown, at: AtStep): Promise<void> {
   await recordSkip(at, "quota_exceeded");
   // Pause the sequence — it'll resume after the next billing period or
   // an explicit POST /resume from the tenant.
-  await pauseColdSequence(at.organizationId, at.sequenceId);
+  await pauseColdSequence(at.organizationId, at.sequenceId, "WORK_PAUSED_EMAIL_QUOTA");
 }
 
 export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
+  const reached: { at?: AtStep } = {};
+  try {
+    await dispatchStep(job, reached);
+  } catch (err) {
+    // Without a later date the tick would run it, and pay for it, every minute.
+    // Someone who has moved on or is held keeps what they have.
+    if (reached.at) {
+      await prisma.coldRecipient.updateMany({
+        where: { ...stillThere(reached.at), nextSendAt: { not: null } },
+        data: { nextSendAt: new Date(Date.now() + RETRY_AFTER_MS) },
+      });
+    }
+    throw err;
+  }
+}
+
+async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Promise<void> {
   const { recipientId, stepId } = job.data;
 
   const recipient = await prisma.coldRecipient.findUnique({
@@ -250,6 +268,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     order: step.order,
     email: recipient.email,
   };
+  reached.at = at;
 
   // Late suppression check (could have been added between tick and dispatch).
   const sup = await isSuppressed(recipient.email, organizationId);
@@ -296,6 +315,14 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     return;
   }
 
+  // No spend cap reserved and no tokens for an email the plan has no room for.
+  try {
+    await assertEmailQuota(organizationId);
+  } catch (err) {
+    await onQuotaError(err, at);
+    return;
+  }
+
   // Spend-cap gate (Wave D). Reserves COLD_EMAIL_COST_CENTS BEFORE the
   // Resend call. On cap violation we mark the send SKIPPED + pause the
   // sequence so the operator/tenant can decide whether to raise the cap.
@@ -310,26 +337,18 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   let vars = (recipient.vars as Record<string, unknown>) ?? {};
 
   // AI opener — only when the step opted in. Cached on recipient.vars so a
-  // retry / second step with useAiOpener doesn't re-charge tokens.
-  if (step.useAiOpener && !vars.aiOpener) {
-    try {
-      // No tokens for an email the plan has no room for.
-      await assertEmailQuota(organizationId);
-    } catch (err) {
-      await onQuotaError(err, at);
-      return;
-    }
+  // retry / second step with useAiOpener doesn't re-charge tokens. An empty one
+  // is kept too.
+  if (step.useAiOpener && vars.aiOpener === undefined) {
     const aiOpener = await generateOpener(
       { recipientEmail: recipient.email, vars },
       organizationId,
     );
-    if (aiOpener) {
-      vars = { ...vars, aiOpener };
-      await prisma.coldRecipient.updateMany({
-        where: { id: recipient.id, organizationId },
-        data: { vars: vars as never },
-      });
-    }
+    vars = { ...vars, aiOpener };
+    await prisma.coldRecipient.updateMany({
+      where: { id: recipient.id, organizationId },
+      data: { vars: vars as never },
+    });
   }
 
   // Everything that can fail is done before the claim.
@@ -378,6 +397,11 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       organizationId,
       [{ stepKey, to: recipient.email, recipientId: sendId }],
       async (tx) => {
+        const there = await tx.coldRecipient.findFirst({
+          where: { ...stillThere(at), sequence: { status: "RUNNING", deletedAt: null } },
+          select: { id: true },
+        });
+        if (!there) throw new StepGoneError();
         await tx.coldSend.create({
           data: {
             id: sendId,
@@ -395,6 +419,10 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       },
     );
   } catch (err) {
+    if (err instanceof StepGoneError) {
+      logger.info({ recipientId }, "[cold-send] recipient or sequence changed; not emailed");
+      return;
+    }
     await onQuotaError(err, at);
     return;
   }
@@ -427,7 +455,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       });
     });
     // Hard stop — pause sequence so the tenant sees + edits before more sends.
-    await pauseColdSequence(organizationId, seq.id);
+    await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPAM_CHECK");
     return;
   }
 

@@ -67,6 +67,7 @@ const db = prisma as unknown as {
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string, error?: Error): void;
   after(model: string, op: string, fn: () => void): void;
+  onRaw(fn: (sql: string) => unknown): void;
 };
 
 const EMAIL = "Jane@Prospect.test";
@@ -120,6 +121,22 @@ const inMinutes = (date: Date) => Math.round((date.getTime() - Date.now()) / 60_
 
 const resendError = (status: number) => Object.assign(new Error(`private text about ${EMAIL}`), { name: "ResendError", status });
 
+/** What the timer's two updates do. The SQL itself runs in tests/integration/repeat-emails.check.mjs. */
+async function markUnknown(sql: string): Promise<number> {
+  const table = /UPDATE "(ColdSend|EmailSend)"/.exec(sql)?.[1];
+  if (!table) return 0;
+  const { count } = await (table === "ColdSend" ? prisma.coldSend : prisma.emailSend).updateMany({
+    where: {
+      status: "QUEUED",
+      OR: attempts()
+        .filter((a) => a.state === "UNKNOWN")
+        .map((a) => ({ id: a.recipientId, organizationId: a.organizationId })),
+    },
+    data: { status: "UNKNOWN" },
+  });
+  return count;
+}
+
 beforeEach(() => {
   vi.stubEnv("COLD_EMAIL_SENDING_ENABLED", "true");
   db.reset();
@@ -129,6 +146,7 @@ beforeEach(() => {
   h.cap.mockResolvedValue({ ok: true });
   h.opener.mockResolvedValue("Nice shop.");
   h.lint.mockReturnValue({ shouldBlock: false, score: 0, issues: [] });
+  db.onRaw(markUnknown);
   seedOrg("a");
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -313,6 +331,56 @@ describe("cold email", () => {
     expect(recipient().vars).toEqual({ aiOpener: "Nice shop." });
   });
 
+  it.each([
+    ["replied", () => prisma.coldRecipient.update({ where: { id: "r" }, data: { status: "REPLIED" } })],
+    ["moved to another step", () => prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } })],
+    ["sequence paused", () => prisma.coldSequence.update({ where: { id: "seq" }, data: { status: "PAUSED" } })],
+    ["sequence deleted", () => prisma.coldSequence.update({ where: { id: "seq" }, data: { deletedAt: new Date() } })],
+  ])("%s between the checks and the claim: nothing sent or kept", async (_what, change) => {
+    h.cap.mockImplementationOnce(async () => (await change(), { ok: true }));
+    await job();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+  });
+
+  it("quota used up: the spend cap isn't reserved", async () => {
+    db.reset();
+    seedOrg("a", 0);
+    seedCold();
+    await job();
+    expect(h.cap).not.toHaveBeenCalled();
+  });
+
+  it("an empty opener is kept, so another try doesn't pay again", async () => {
+    await prisma.coldSequenceStep.update({ where: { id: "s0" }, data: { useAiOpener: true } });
+    h.opener.mockResolvedValue("");
+    h.resend.mockRejectedValueOnce(resendError(429));
+    await job();
+    await job();
+    expect(h.resend).toHaveBeenCalledTimes(2);
+    expect(h.opener).toHaveBeenCalledTimes(1);
+  });
+
+  it("the job fails before the claim: again in 30 minutes, not every minute", async () => {
+    await prisma.coldSequenceStep.update({ where: { id: "s0" }, data: { useAiOpener: true } });
+    db.failOnce("coldRecipient", "updateMany");
+    await expect(job()).rejects.toThrow();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+  });
+
+  it.each([
+    ["sent", undefined, { currentStep: 1 }],
+    ["unknown", 500, { currentStep: 0, nextSendAt: null }],
+  ])("the job fails after a result (%s): the recipient keeps what it gave them", async (_what, status, expected) => {
+    if (status) h.resend.mockRejectedValueOnce(resendError(status));
+    h.senderUse.mockRejectedValueOnce(new Error("database unavailable"));
+    await expect(job()).rejects.toThrow();
+    expect(recipient()).toMatchObject(expected);
+    if (!status) expect(inMinutes(recipient().nextSendAt)).toBe((3 * DAY) / 60_000);
+  });
+
   it("spam lint: the claim and the unit are given back", async () => {
     h.lint.mockReturnValue({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
     await job();
@@ -471,6 +539,63 @@ describe("outreach email", () => {
     expect(h.resend).not.toHaveBeenCalled();
   });
 
+  const CHANGES: Array<[string, () => Promise<unknown>]> = [
+    ["replied", () => prisma.outreachRecipient.updateMany({ data: { status: "REPLIED", nextActionAt: null } })],
+    ["sequence paused", () => prisma.outreachSequence.update({ where: { id: "out" }, data: { status: "PAUSED" } })],
+    ["sequence deleted", () => prisma.outreachSequence.update({ where: { id: "out" }, data: { deletedAt: new Date() } })],
+  ];
+  it.each(CHANGES)("%s between the checks and the claim: nothing sent or kept", async (_what, change) => {
+    h.cap.mockImplementationOnce(async () => (await change(), { ok: true }));
+    await tick();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+  });
+
+  it.each(CHANGES)("%s while the tick is sending to someone else: not looked at", async (_what, change) => {
+    db.seed("outreachRecipient", { ...out(), id: "o2", email: "second@prospect.test" });
+    h.resend.mockImplementationOnce(async () => (await change(), { id: "re-1" }));
+    await tick();
+    expect(h.resend).toHaveBeenCalledTimes(1);
+    expect(h.cap).toHaveBeenCalledTimes(1);
+  });
+
+  it("quota used up: the sequence is paused; no spend cap, no opener", async () => {
+    db.reset();
+    seedOrg("a", 0);
+    seedOutreach();
+    await prisma.outreachStep.update({ where: { id: "os0" }, data: { useAiOpener: true } });
+    await tick();
+    expect(h.cap).not.toHaveBeenCalled();
+    expect(h.opener).not.toHaveBeenCalled();
+    expect(db.row("outreachSequence", "out")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ organizationId: "a", action: "WORK_PAUSED_EMAIL_QUOTA" })]);
+    expect(out()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+  });
+
+  it("spam check: the sequence is paused, so it is tried once", async () => {
+    h.lint.mockReturnValue({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
+    await tick();
+    await prisma.outreachRecipient.updateMany({ data: { nextActionAt: new Date(0) } });
+    await tick();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(sends()).toHaveLength(1);
+    expect(units()).toBe(0);
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPAM_CHECK" })]);
+  });
+
+  it("an empty opener is kept, so another try doesn't pay again", async () => {
+    await prisma.outreachStep.update({ where: { id: "os0" }, data: { useAiOpener: true } });
+    h.opener.mockResolvedValue("");
+    h.resend.mockRejectedValueOnce(resendError(429));
+    await tick();
+    await prisma.outreachRecipient.updateMany({ data: { nextActionAt: new Date(0) } });
+    await tick();
+    expect(h.resend).toHaveBeenCalledTimes(2);
+    expect(h.opener).toHaveBeenCalledTimes(1);
+  });
+
   it("two copies at once give one email", async () => {
     await Promise.all([adhoc(), adhoc()]);
     expect(h.resend).toHaveBeenCalledTimes(1);
@@ -580,7 +705,8 @@ describe("the timer", () => {
     const attempt = (id: string, over: Row) =>
       db.seed("contactAttempt", { id, stepKey: id, organizationId: "a", channel: "EMAIL", state: "CLAIMED", units: 1, claimedAt: old, recipientId: id, ...over });
     attempt("stale", {});
-    attempt("fresh", { claimedAt: new Date() });
+    // Longer ago than a request may take (30 s), but it may still be saving.
+    attempt("fresh", { claimedAt: new Date(Date.now() - 60_000) });
     attempt("foreign", { state: "UNKNOWN" });
     attempt("sent", { state: "UNKNOWN" });
     attempt("campaign", { state: "UNKNOWN" });

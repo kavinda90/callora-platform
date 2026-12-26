@@ -85,7 +85,8 @@ export async function generateOpener(
       /* metering failure is non-fatal for the send pipeline */
     }
     // Drop multiline outputs — opener should be one sentence.
-    return text.split(/\r?\n/)[0].slice(0, 220);
+    // By character: Postgres refuses half an emoji.
+    return [...text.split(/\r?\n/)[0]].slice(0, 220).join("");
   } catch (err) {
     logger.warn(
       { err: describeVendorError(err), organizationId },

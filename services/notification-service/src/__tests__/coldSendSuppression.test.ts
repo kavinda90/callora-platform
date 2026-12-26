@@ -56,6 +56,7 @@ function seed(sequence: Record<string, unknown> = {}) {
   db.seed("coldSequenceStep", { id: "step-1", sequenceId: "seq-1", order: 0, subjectTemplate: "Hello", bodyTemplate: "<p>Hi there</p>", textBodyTemplate: null, useAiOpener: false, threadWithPrev: false });
   db.seed("coldRecipient", { id: "rcpt-1", sequenceId: "seq-1", organizationId: ORG, status: "ACTIVE", currentStep: 0, email: EMAIL, assignedSenderId: null, vars: {} });
   db.seed("outreachSequence", { id: "out-1", organizationId: ORG, status: "RUNNING", totalSent: 0, personaFromName: "Sam", ...sequence });
+  db.seed("outreachRecipient", { id: "out-rcpt-1", sequenceId: "out-1", organizationId: ORG, email: EMAIL, status: "ACTIVE", currentStep: 0 });
 }
 // The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
 type Row = Record<string, any>;

@@ -40,7 +40,7 @@ import {
 } from "../lib/coldEmailBilling.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
-import { SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
+import { SHADOW_NAME, type PauseAction } from "../lib/pauseBlockedOrgs.js";
 import {
   assertEmailQuota,
   claimEmails,
@@ -50,6 +50,7 @@ import {
   outreachStepKey,
   outreachStepPrefix,
   settleEmail,
+  StepGoneError,
   type AttemptState,
   type Outcome,
 } from "../lib/emailClaim.js";
@@ -125,9 +126,19 @@ export type AdhocSendResult =
   | { kind: "unknown" }
   | { kind: "taken"; state: AttemptState; coldSendId: string | null }
   | { kind: "suppressed" }
+  /** Replied, or the sequence was paused, since the tick read them. */
+  | { kind: "gone" }
+  /** Everyone else in the sequence would be refused too. */
+  | { kind: "pause"; action: PauseAction }
   | { kind: "refused"; retry: "soon" | "later" | "never"; error: string };
 
 const soon = (error: string): AdhocSendResult => ({ kind: "refused", retry: "soon", error });
+
+function onQuotaError(err: unknown): AdhocSendResult {
+  if ((err as { name?: string })?.name !== "QuotaExceededError") throw err;
+  const { blocked } = err as { blocked?: boolean };
+  return { kind: "pause", action: blocked ? "WORK_PAUSED_ORG_BLOCKED" : "WORK_PAUSED_EMAIL_QUOTA" };
+}
 
 /** What an earlier run left for this step, or null if it may be sent. */
 async function earlierResult(input: AdhocSendInput, stepKey: string): Promise<AdhocSendResult | null> {
@@ -199,30 +210,29 @@ export async function dispatchAdhocColdSend(
   const allocated = await allocateSender(null, organizationId);
   if (!allocated) return soon("no_sender_capacity");
 
+  // Before the spend cap is reserved and an opener is paid for.
+  try {
+    await assertEmailQuota(organizationId);
+  } catch (err) {
+    return onQuotaError(err);
+  }
+
   // Spend cap
   const cap = await assertColdEmailSpendCap(organizationId);
   if (!cap.ok) return soon(`spend_cap:${cap.scope ?? "?"}`);
 
   // AI opener, kept on the recipient so that another try doesn't pay again.
   let vars = input.vars;
-  if (input.useAiOpener && !vars.aiOpener) {
-    try {
-      await assertEmailQuota(organizationId);
-    } catch (err) {
-      if ((err as { name?: string })?.name === "QuotaExceededError") return soon("quota_exceeded");
-      throw err;
-    }
+  if (input.useAiOpener && vars.aiOpener === undefined) {
     const aiOpener = await generateOpener(
       { recipientEmail: input.recipientEmail, vars },
       organizationId,
     );
-    if (aiOpener) {
-      vars = { ...vars, aiOpener };
-      await prisma.outreachRecipient.updateMany({
-        where: { id: input.outreachRecipientId, organizationId },
-        data: { vars: vars as never },
-      });
-    }
+    vars = { ...vars, aiOpener };
+    await prisma.outreachRecipient.updateMany({
+      where: { id: input.outreachRecipientId, organizationId },
+      data: { vars: vars as never },
+    });
   }
 
   // Shadow rows (so ColdSend FKs satisfy). The step is written with the claim.
@@ -269,6 +279,17 @@ export async function dispatchAdhocColdSend(
       organizationId,
       [{ stepKey, to: input.recipientEmail, recipientId: sendId }],
       async (tx) => {
+        const there = await tx.outreachRecipient.findFirst({
+          where: {
+            id: input.outreachRecipientId,
+            organizationId,
+            status: "ACTIVE",
+            currentStep: input.stepOrder,
+            sequence: { status: "RUNNING", deletedAt: null },
+          },
+          select: { id: true },
+        });
+        if (!there) throw new StepGoneError();
         // Each send gets a step at the next order: templates differ.
         const last = await tx.coldSequenceStep.findFirst({
           where: { sequenceId: shadowSeqId },
@@ -304,8 +325,8 @@ export async function dispatchAdhocColdSend(
       },
     );
   } catch (err) {
-    if ((err as { name?: string })?.name === "QuotaExceededError") return soon("quota_exceeded");
-    throw err;
+    if (err instanceof StepGoneError) return { kind: "gone" };
+    return onQuotaError(err);
   }
   if (claim.suppressed.length) return { kind: "suppressed" };
   if (claim.taken.length) {
@@ -331,7 +352,7 @@ export async function dispatchAdhocColdSend(
         },
       });
     });
-    return soon("spam_lint_blocked");
+    return { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" };
   }
 
   // Send

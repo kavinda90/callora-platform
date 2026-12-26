@@ -10,30 +10,26 @@ import { expireClaims, prisma, reportError, stopping } from "@callora/shared";
 const INTERVAL_MS = 60_000;
 /** Must exceed the vendor timeout. */
 const CLAIM_EXPIRY_MS = 120_000;
-/** Older unknown attempts have had their rows marked. */
-const LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const report = (err: unknown) => reportError("job", "notification-service", err);
 
-/** A send whose process died, or whose result wasn't saved, still says QUEUED. */
+/**
+ * A send whose process died, or whose result wasn't saved, still says QUEUED.
+ * Joined in the database: after an outage there can be 100,000 of them.
+ */
 async function markUnknownSends(): Promise<void> {
-  const attempts: Array<{ recipientId: string | null; organizationId: string }> =
-    await prisma.contactAttempt.findMany({
-      where: { channel: "EMAIL", state: "UNKNOWN", claimedAt: { gte: new Date(Date.now() - LOOKBACK_MS) } },
-      select: { recipientId: true, organizationId: true },
-    });
-  const rows = new Map<string, string[]>();
-  for (const { recipientId, organizationId } of attempts) {
-    if (!recipientId) continue;
-    const ids = rows.get(organizationId);
-    if (ids) ids.push(recipientId);
-    else rows.set(organizationId, [recipientId]);
-  }
-  for (const [organizationId, ids] of rows) {
-    const where = { id: { in: ids }, organizationId, status: "QUEUED" as const };
-    await prisma.coldSend.updateMany({ where, data: { status: "UNKNOWN" } });
-    await prisma.emailSend.updateMany({ where, data: { status: "UNKNOWN" } });
-  }
+  await prisma.$executeRaw`
+    UPDATE "ColdSend" s SET "status" = 'UNKNOWN'
+    FROM "ContactAttempt" a
+    WHERE a."channel" = 'EMAIL' AND a."state" = 'UNKNOWN'
+      AND a."claimedAt" >= (now() AT TIME ZONE 'UTC') - interval '7 days'
+      AND s."id" = a."recipientId" AND s."organizationId" = a."organizationId" AND s."status" = 'QUEUED'`;
+  await prisma.$executeRaw`
+    UPDATE "EmailSend" s SET "status" = 'UNKNOWN'
+    FROM "ContactAttempt" a
+    WHERE a."channel" = 'EMAIL' AND a."state" = 'UNKNOWN'
+      AND a."claimedAt" >= (now() AT TIME ZONE 'UTC') - interval '7 days'
+      AND s."id" = a."recipientId" AND s."organizationId" = a."organizationId" AND s."status" = 'QUEUED'`;
 }
 
 export async function emailSweep(): Promise<void> {
