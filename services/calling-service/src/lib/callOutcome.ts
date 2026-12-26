@@ -7,7 +7,7 @@
 
 // Words that may stand between "don't" and "call": "don't you ever call me".
 const BETWEEN =
-  "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|of|dare|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
+  "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|of|dare|accept|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
 const CONTACT =
   "(?:call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|ring(?:ing)?|contact(?:ed|ing)?|text(?:s|ed|ing)?|e-?mail(?:s|ed|ing)?|messag(?:e|es|ed|ing)|bother(?:ed|ing)?|harass(?:ed|ing)?|disturb(?:ed|ing)?|dial(?:l?ed|l?ing)?)";
 
@@ -15,24 +15,24 @@ const CONTACT =
 export const OPT_OUT = new RegExp(
   [
     // Not "why not call me tomorrow" or "you're not bothering me".
-    `(?<!\\bwhy\\s)(?<!\\byou're\\s)(?<!\\byou\\sare\\s)\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|shouldn'?t|mustn'?t|not|never)\\s+${BETWEEN}${CONTACT}\\b`,
+    `(?<!\\bwhy\\s)(?<!\\byou're\\s)(?<!\\byou\\sare\\s)(?!(?<=\\b(?:i'm|i\\sam)\\s)not\\s+(?:calling|phoning|ringing)\\b)\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|shouldn'?t|mustn'?t|not|never)\\s+${BETWEEN}${CONTACT}\\b(?!\\s+(?:it|that|the\\s+shots)\\b)`,
     `\\bno\\s+(?:more|further)\\s+(?:\\w+\\s+)?${CONTACT}\\b`,
     "\\b(?:remove|delete)\\s+(?:me|us)\\b",
-    "\\bcan(?:'?t|not)\\s+call\\s+(?:me|us)\\b",
+    "\\bcan(?:'?t|not)\\s+(?:be\\s+)?call(?:ing)?\\s+(?:me|us|this|here)\\b",
     "\\bplease\\s+stop\\b(?!\\s+by\\b)|^ {0,3}(?:just )?stop(?: it)?[.!]{0,3} {0,3}$",
     "\\btaken\\s+off\\b|\\b(?:be\\s+)?left\\s+alone\\b|\\bnumber\\s+(?:to\\s+)?(?:be\\s+)?(?:removed|deleted)\\b",
     "\\bremoved\\s+from\\b",
     "\\b(?:take|get)\\s+(?:(?:me|us)|(?:my|our|this)\\s+(?:\\w+\\s+){1,2})\\s*(?:off|out\\s+of)\\b",
-    "\\b(?:remove|delete|lose|erase|forget)\\s+(?:my|our|this|the|their|his|her)\\s+(?:\\w+\\s+)?(?:numbers?|name|details|info|information|data)\\b",
+    "\\b(?:remove|delete|lose|erase|scrub|forget)\\s+(?:my|our|this|the|their|his|her)\\s+(?:\\w+\\s+)?(?:numbers?|name|details|info|information|data)\\b",
     "\\bleave\\s+(?:me|us)\\s+alone\\b",
     "\\bopt(?:s|ed|ing)?[\\s-]+(?:me\\s+|us\\s+)?out\\b",
     "\\bunsubscribe\\b",
     "\\bdo-?not-?call\\b",
     "\\bgo\\s+away\\b",
     // CAL-088: "Please, stop", "Uh, stop", "I said stop".
-    "\\bplease,\\s+stop\\b(?!\\s+by\\b)|\\bstop,?\\s+please\\b|\\bi\\s+(?:said|asked\\s+you\\s+to|told\\s+you\\s+to|want\\s+you\\s+to|need\\s+you\\s+to)\\s+stop\\b",
+    "\\bplease,\\s+stop\\b(?!\\s+by\\b)|\\bstop,?\\s+please\\b|\\bi\\s+(?:said|asked\\s+you\\s+to|told\\s+you\\s+to|want\\s+you\\s+to|need\\s+you\\s+to)\\s+stop\\b(?!\\s+by\\b)|\\bend\\s+(?:these|all|your)\\s+calls\\b",
     "^ {0,3}(?:(?:uh|um|no|ok|okay|hey|just|yeah|well|oh|please)[,.]? ){1,3}stop(?: it| now| this)?[.!]{0,3} {0,3}$",
-    "(?:^|[.,!?]) {0,3}no\\s+calls?\\b",
+    "(?:^|[.,!?]) {0,3}no\\s+(?:calls\\b|call(?=\\s*(?:[.,!?]|$)))",
     "\\b(?:want|wanna|like|get|come)\\s+(?:to\\s+(?:be|get|come)\\s+)?off\\s+(?:of\\s+)?(?:your|this|the|that)\\s+(?:\\w+\\s+){0,2}list\\b",
     `\\brather\\s+(?:you|they)\\s+(?:didn'?t|did\\s+not|don'?t)\\s+${CONTACT}\\b`,
     "\\b(?:don'?t|do\\s+not|didn'?t|did\\s+not|never)\\s+(?:give\\s+|gave\\s+)?(?:you\\s+)?(?:my\\s+)?consent\\b",
@@ -42,7 +42,7 @@ export const OPT_OUT = new RegExp(
     `\\bdiscontinue\\s+(?:\\w+\\s+){0,3}${CONTACT}\\b`,
     "\\b(?:stop|quit|don'?t|do\\s+not|not\\s+to|never)\\s+reach(?:ing)?\\s+out\\b",
     // Spanish. No word boundary next to an accent: JavaScript has none there.
-    "\\bno\\s+(?:me|nos)\\s+(?:vuelvan?\\s+a\\s+)?(?:llam|molest|contact)\\w*|\\bno\\s+(?:vuelvan?\\s+a\\s+llamar|llamen?\\s+m[aá]s|m[aá]s\\s+llamadas|quier\\w+\\s+(?:m[aá]s\\s+)?llamadas)",
+    "\\bno\\s+(?:me|nos)\\s+(?:vuelvan?\\s+a\\s+)?(?:llam(?!o\\b)|molest|contact)\\w*|\\bno\\s+llam(?:e|es|en)\\b|\\bno\\s+(?:vuelvan?\\s+a\\s+llamar|llamen?\\s+m[aá]s|m[aá]s\\s+llamadas|quier\\w+\\s+(?:m[aá]s\\s+)?llamadas)",
     "\\bdej[ea]n?\\s+de\\s+(?:llamar|molestar)|\\b(?:qu[ií]t|b[oó]rr|elim[ií]n|s[aá]qu)\\w*\\s+(?:de\\s+(?:la|su)\\s+lista|mi\\s+n[uú]mero)",
   ].join("|"),
   "m",
@@ -68,7 +68,7 @@ const LINES = /\n+/;
 /** Only for a transcript on one line: inside a sentence, "your agent: stop" is no label. */
 const INLINE = new RegExp(`(?=\\b${LABEL})`);
 /** A label we don't know, "John:", is the person: a missed opt-out is worse. */
-const UNKNOWN_SPEAKER = /^\s*[A-Z][a-z]+(?: [A-Z][a-z]+)?:/;
+const UNKNOWN_SPEAKER = /^\s*(?!(?:\w+day|Note|Important|Price|Option|Step|Example|Question|Answer|Summary)\b)[A-Z][A-Za-z]*(?: (?:[A-Z][a-z]+|\d+))?:/;
 const SPEAKER = new RegExp(`^\\s*(?:(${OURS})|${THEIRS})(?:\\s*\\([^)\\n]{0,40}\\))?:`, "i");
 
 /** A transcript stored as a list of turns, as labelled lines. */
@@ -110,6 +110,22 @@ const said = (summary: string | null, transcript: string | null): string =>
 /** Whether the person asked, anywhere in the finished call, not to be contacted (CAL-096). */
 export const askedToStop = (summary: string | null, transcript: string | null): boolean =>
   OPT_OUT.test(said(summary, transcript));
+
+/** Words with which a sentence is about the speaker or these calls. */
+const ABOUT_THEM =
+  /\b(?:i|i'm|i'd|i'll|i've|me|us|my|our|stop|again|list|calls|desist|this\s+number)\b|llam|molest|lista|n[uú]mero/;
+
+/**
+ * Whether one sentence clearly asks us not to contact the speaker. "We don't
+ * email quotes" and "Can customers opt out?" don't: they must not end a call or
+ * block a number for everybody.
+ */
+export const clearlyAskedToStop = (words: string): boolean =>
+  words
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .some((sentence) => OPT_OUT.test(sentence) && (ABOUT_THEM.test(sentence) || sentence.trim().split(/\s+/).length <= 3));
 
 export function callOutcome(call: {
   status: string;

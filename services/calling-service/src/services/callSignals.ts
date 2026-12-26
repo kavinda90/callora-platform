@@ -25,7 +25,7 @@
 import { prisma, logger, isOrgClosed, phonesToBlock, reportError } from "@callora/shared";
 import axios from "axios";
 import { getCall } from "./vapiClient.js";
-import { askedToStop, personsWords } from "../lib/callOutcome.js";
+import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
 import { controlUrl } from "../lib/vapiEvent.js";
 
 // ---------------------------------------------------------------------
@@ -33,7 +33,7 @@ import { controlUrl } from "../lib/vapiEvent.js";
 // ---------------------------------------------------------------------
 
 const HARD_STOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
-  { rx: /\b(stop calling( me)?|don'?t call( me)?( again)?|remove me|take me off)\b/i, label: "stop_calling" },
+  { rx: /\b(stop calling( me)?|don'?t call( me)?( again)?(?! (it|that|the shots)\b)|remove me|take me off)\b/i, label: "stop_calling" },
   { rx: /\b(this is a robot|are you (a )?(bot|robot|ai|machine)|fake voice)\b/i, label: "ai_disclosure_demand" },
   { rx: /\bfuck (off|you)\b|\bgo away\b/i, label: "hostile" },
   { rx: /\b(do not call|put me on the dnc|do-?not-?call list)\b/i, label: "dnc_request" },
@@ -151,12 +151,14 @@ async function appendToDnc(args: {
 }
 
 /** A recorded greeting or menu, not a person: "to opt out of recording, press 2". */
-const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b/i;
+const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b|\byou(?:'ve|\s+have)\s+reached\b|\bif\s+this\s+is\s+an\s+emergency\b/i;
+const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b/i;
+const isRecording = (words: string): boolean => RECORDING.test(words) && !PERSONAL.test(words);
 
-/** Why these words are an opt-out, or null. */
+/** Why these words clearly are an opt-out, or null. */
 function optOutReason(words: string): string | null {
   const plain = words.replace(/[\u2018\u2019]/g, "'");
-  return HARD_STOP_PATTERNS.find((p) => p.rx.test(plain))?.label ?? (askedToStop(null, plain) ? "opt_out" : null);
+  return HARD_STOP_PATTERNS.find((p) => p.rx.test(plain))?.label ?? (clearlyAskedToStop(plain) ? "opt_out" : null);
 }
 
 /** The number that was dialled, when neither the lead nor the event has it any more. */
@@ -174,9 +176,9 @@ async function dialledNumber(vapiCallId: string): Promise<string | undefined> {
  * be lost (CAL-096). Throws if one can't be saved, so that nothing else happens
  * and Vapi sends the report again.
  *
- * The person's own words block the number for every customer. A summary is the
- * model's words, and a voicemail greeting a menu ("to opt out, press 2"): those
- * block it for this customer only.
+ * The person's own clear words block the number for every customer. A summary is
+ * the model's words, a voicemail greeting a menu ("to opt out, press 2"), and some
+ * sentences are only maybe meant so: those block it for this customer only.
  */
 export async function saveFinalOptOut(ev: {
   vapiCallId: string;
@@ -186,8 +188,8 @@ export async function saveFinalOptOut(ev: {
   voicemail: boolean;
 }): Promise<void> {
   const words = personsWords(ev.transcript ?? "");
-  const spoken = optOutReason(words.split("\n").filter((line) => !RECORDING.test(line)).join("\n"));
-  const reason = spoken ?? optOutReason(words) ?? (askedToStop(ev.summary, null) ? "opt_out" : null);
+  const spoken = optOutReason(words.split("\n").filter((line) => !isRecording(line)).join("\n"));
+  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) ? "opt_out" : null);
   if (!reason) return;
 
   const ctx = await loadContext(ev.vapiCallId);
@@ -204,7 +206,8 @@ export async function saveFinalOptOut(ev: {
   const saved = await appendToDnc({
     organizationId: ctx?.organizationId,
     leadPhone: ctx?.phone,
-    eventPhone: known ? ev.eventPhone : await dialledNumber(ev.vapiCallId),
+    // If it can't be looked up, there is no number: reported below.
+    eventPhone: known ? ev.eventPhone : await dialledNumber(ev.vapiCallId).catch(() => undefined),
     reason,
   });
   if (!saved) {
@@ -256,7 +259,7 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   // patterns but they're (hopefully) the AI's own offers, not the prospect's
   // refusals.
   if (ev.role !== "user") return { ended: false, signals: 0 };
-  if (RECORDING.test(ev.text)) return { ended: false, signals: 0 };
+  if (isRecording(ev.text)) return { ended: false, signals: 0 };
 
   const ctx = await loadContext(ev.vapiCallId);
   if (!ctx) {

@@ -18,8 +18,8 @@ Vapi's documentation (read 2026-12-26) also differs from what our code read:
 - A call is ended at its own address, which must be `https` at `*.vapi.ai`. If the event has none, Vapi is asked for it.
 - **The final report is searched for an opt-out before anything else**, whatever the call's status, also for demo calls,
   unknown calls and closed organisations. If it can't be saved, the answer is 500 and nothing else happens.
-- The person's own words block the number for every customer. A summary, a voicemail call or a recorded menu blocks it only
-  for the customer who called.
+- The person's own clear words block the number for every customer and end the call. A summary, a voicemail call, a recorded
+  menu or an unclear sentence blocks it only for the customer who called.
 - A stranger can't fill the memory of `io`: see `lib/webhookBody.ts`.
 - The booking tool accepts only an open slot and books once for each call.
 - A call summary stays on the call and no longer replaces the customer's notes (part of CAL-177).

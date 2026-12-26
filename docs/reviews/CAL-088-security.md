@@ -107,3 +107,74 @@ The webhook lets only Vapi's one path through, and a recognised opt-out is saved
 - **7, 8, 9, 11, 13, 14** fixed. Also found: a noted fact had the author "system", who doesn't exist, so the database
   refused every one. The author is now the organisation's first user.
 - **10** is in CAL-199 and CAL-202, **12** in CAL-203.
+
+## Re-review
+
+Commit `7dd417b`, against `a6fb4b7`. Reviewer: security-reviewer · 2026-12-26
+
+**Verdict:** FAIL
+
+Only R1 has to be fixed before merging; it is a small change. All other earlier findings are closed or filed, apart from what is left as R2 to R7.
+
+### Earlier findings
+
+| | State |
+|---|---|
+| 1 memory | **Partly.** *Run:* 300 connections with held-back bodies, plain or chunked, with none, one or many addresses, peak at 235 MB; gzip gets 415. Places always come back, also when connections close early. Tiny chunks still get through: R1. Shutting Vapi out: R2 |
+| 2 score | Closed. 80 becomes 10; no number is refused, and isn't asked for again |
+| 3 phrases | Closed for the phrases I listed. Of my 61, 8 are still missed: "You can't be calling this number", "End these calls", "Scrub my number", "I don't accept calls like this", "cancel my subscription to these calls", "Knock it off", "no more", "No llames". Add the first four |
+| 4 number | Closed. Without any number: 500 and nothing else. One gap: R6 |
+| 5 shared list | Closed for the final report, still for the lawyer to confirm. Live turns: R4 |
+| 6 booking | Closed. *Run on a private Postgres:* the same request 20 times at once made one booking, and 29 calls for one slot made one. Another organisation isn't held up |
+| 7 error texts | Closed |
+| 8 what a caller can write | Closed |
+| 9, 13, 14 | Closed |
+| 10, 12 | Filed (CAL-199, CAL-202, CAL-203) |
+| 11 labels | Closed for what I reported; side effect in R5 |
+
+**Through edge** (*run*): 401 and 503 arrive as they are. A body dropped after 10 seconds becomes 504, a packed one 500. If the sender is still sending, it may see a closed connection instead of 413 or 503. Vapi can send again after a 503 or 504 with the retries from the setup steps.
+**Slow patterns** (*run*): none. 34 kinds of 2 MB input each took under 0.4 seconds.
+
+### New
+
+**R1. High, before merging: one connection can still fill `io`'s memory.** `services/calling-service/src/lib/webhookBody.ts:13,52`.
+The parser keeps every piece of the body as its own object until the end, so many tiny pieces cost far more than the 2 MB that is counted.
+*Run through edge:* one connection sent a body in 1-byte chunks, 11 MB in all, and `io` reached 773 MB (limit 512 MB). Straight to `io`: 16-byte chunks on 10 connections 547 MB, 100-byte chunks on 60 connections 631 MB.
+Caddy stands in front in production and probably joins small chunks, but I couldn't run it, and the protection shouldn't depend on it.
+*Fix:* copy each piece into one growing buffer instead of `express.raw`. I tried this in a copy: the same four floods peaked at 88 to 230 MB. Add a test with tiny chunks.
+
+**R2. Medium, before the first real call: a few addresses can keep Vapi out.** `webhookBody.ts:34`. *Run.*
+Six addresses holding 10 slow bodies each take all 60 places, and Vapi gets 503. Renewed every 10 seconds, this stays far below the rate limit, and one IPv6 network has addresses enough. If it lasts longer than Vapi's retries, opt-outs are lost. Vapi can also hit the limit itself: of 100 reports of 1.5 MB sent at once from one address, 68 got 503. Bursts of small messages passed.
+*Fix:* remember addresses that have sent a valid signature, and give them their own places, for example 40, without the limit of 10.
+
+**R3. Medium, before the first real call: ordinary sales talk now ends the call and blocks the number for every customer.** `services/calling-service/src/services/callSignals.ts:282`, `lib/callOutcome.ts:35-45`. *Run with the patterns.*
+The wide list was made to judge finished calls and now also acts live. These count as opt-outs: "We don't email quotes, we mail them", "Can customers opt out?", "Do your emails let people unsubscribe?", "Does it block your number?", "I'm not calling to complain, go on", "No call me back tomorrow", "I said stop by on Tuesday", "I shouldn't call it a problem", and "No me llamo Juan" (my name isn't Juan).
+"We don't call it a CRM" and "Are you a robot?" already did so before this branch.
+*Fix:* exclude "call it / this / that / the shots", questions with "customers" or "people", "stop by", and "me llamo". Let the wide list end a live call only if the sentence is about the speaker ("me", "us", "my number", "this number") or is just "stop". The final report still catches the rest. Which mistakes are acceptable is for Kavinda to decide.
+
+**R4. Medium, legal, before the first real call: a real opt-out is ignored live if it mentions a message.** `callSignals.ts:154,259`. *Run with the patterns.*
+"Please don't call me again and don't leave a message" is taken for a recording. The call goes on, and the final report marks only this customer's lead, not the shared list. The other way round, a greeting in a turn without such words ("this is an emergency line, don't text") still reaches the shared list live.
+*Fix:* take a turn as a recording only if it has "press" with a digit, "after the tone", or a greeting such as "you've reached", and never if it says "call me", "calling me" or "my number".
+
+**R5. Low, later: a line of our assistant can count as the person's.** `callOutcome.ts:71,99`. *Run.* "AI: We have two options.\nMonday: call at three, or you can unsubscribe" is an opt-out by the person. The other way round, "JOHN:", "Speaker 1:" and lower-case labels on one line are still read as ours. We don't set speaker names, so neither should happen often. Treat an unknown label as the person only if it isn't a weekday or a word such as "Note" or "Important".
+
+**R6. Low, before the first real call: one failure isn't reported.** `callSignals.ts:163-170,207`. *Read.* If the attempt can't be read or Vapi doesn't answer, `dialledNumber` throws before `reportError`. Vapi still gets 500, but after its last try nobody is alerted. Catch the error and go on without a number.
+
+**R7. Low, later: a fact sent twice at the same moment is noted twice.** `services/calling-service/src/services/callTools.ts:608`. *Run on Postgres.* One after the other makes one note.
+
+**Tests:** 13 changes tried, 8 caught. Three gaps matter: the booking lock removed, the first instead of the last `x-forwarded-for` address (which a stranger could choose without Caddy), and menus acted on live. The other two change nothing, because the body parser does the same.
+
+**Not checked:** Caddy, a real call, and Vapi's real retry timing.
+
+### Summary
+
+Most of the fixes hold: bookings, scores, error texts and the saved number work, on a real database where it matters. One gap in the memory protection remains and should be closed before merging, since a single connection could still stop `io` unless Caddy happens to prevent it. Before the first real call, Vapi needs its own places, and the rules for ending a live call need tuning both ways: they now react to normal sales talk, and miss an opt-out that mentions leaving a message.
+
+### After the re-review (main session)
+
+- **R1** fixed: each piece is copied into one growing buffer. 60 connections sending 1-byte chunks peak at 96 MB. Two tests.
+- **R2** fixed: addresses that have sent a valid signature have 40 places of their own; strangers share 40, 10 for each.
+- **R3** fixed: only a sentence that clearly asks *us* to stop ends a call and blocks the number for everybody. The wider
+  list still marks this customer's lead from the final report. A question about robots still ends a call, as before.
+- **R4** fixed, **R5** fixed for weekdays and words such as "Note", **R6** fixed. The four phrases are added.
+- **R7** is in CAL-203. Tests added for the three gaps. The opt-out check on GitHub hung up the old way; corrected.

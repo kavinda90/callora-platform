@@ -296,6 +296,22 @@ describe("ending the call (CAL-096)", () => {
     expect(dnc()).toEqual([LEAD_PHONE]);
   });
 
+  it.each(["To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text"])(
+    "a recorded menu does nothing: %s",
+    async (words) => {
+      await say(words);
+      expect(axiosMock.post).not.toHaveBeenCalled();
+      expect(dnc()).toEqual([]);
+      expect(lead().doNotCall).toBe(false);
+    },
+  );
+
+  it("a person who mentions a message is no recording", async () => {
+    await say("Please don't call me again and don't leave a message");
+    expect(axiosMock.post).toHaveBeenCalledTimes(1);
+    expect(dnc()).toEqual([LEAD_PHONE]);
+  });
+
   it("half a sentence is not acted on", async () => {
     await say(STOP, { transcriptType: "partial" });
     expect(db.writes).toEqual([]);
@@ -356,9 +372,11 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
     expect(dnc()).toContain("+14155550177");
   });
 
-  it("no number anywhere: 500 and a reported error, never a silent 200", async () => {
+  it.each(["without one", "with an error"])("no number anywhere, Vapi answers %s: 500 and a reported error", async (how) => {
     lead().phone = null;
-    axiosMock.get.mockResolvedValue({ data: {} });
+    reportError.mockClear();
+    if (how === "without one") axiosMock.get.mockResolvedValue({ data: {} });
+    else axiosMock.get.mockRejectedValue(new Error("down"));
     expect((await report("stop calling me", { customer: undefined })).status).toBe(500);
     expect(reportError).toHaveBeenCalledWith("job", "calling-service", expect.objectContaining({ name: "OptOutNotSavedError" }));
     expect(queueAdd).not.toHaveBeenCalled();
@@ -437,6 +455,8 @@ describe("a booking during the call", () => {
     expect((await book("2027-01-05T11:00:00.000Z")).result.ok).toBe(false);
     expect(db.table("calendarBooking")).toHaveLength(1);
     expect(db.table("task")).toHaveLength(1);
+    const steps = db.writes.map((w: any) => (w.model === "$raw" ? String(w.args[0]) : `${w.model}.${w.op}`));
+    expect(steps.findIndex((s: string) => s.includes("pg_advisory_xact_lock"))).toBe(steps.indexOf("calendarBooking.create") - 1);
   });
 
   it.each(["2020-01-05T10:00:00.000Z", "2027-01-05T03:11:00.000Z", "2027-01-05T10:10:00.000Z", "x"])("%s is no open slot: refused", async (startIso) => {

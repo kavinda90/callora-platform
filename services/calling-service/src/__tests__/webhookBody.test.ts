@@ -16,7 +16,7 @@ const open: net.Socket[] = [];
 beforeEach(async () => {
   read = 0;
   const app = express();
-  app.post("/w", signedBody("x-sig"), (req, res) => {
+  app.post("/w", signedBody("x-sig", (_body, signature) => !signature.startsWith("ba")), (req, res) => {
     read++;
     res.json({ bytes: Buffer.isBuffer(req.body) ? req.body.length : 0 });
   });
@@ -76,9 +76,43 @@ describe("signedBody", () => {
     expect((await post("x", { "x-forwarded-for": "203.0.113.1" })).status).toBe(200);
   });
 
-  it("never more than 60 at once", async () => {
-    for (let i = 0; i < 60; i++) await hang(`203.0.113.${10 + Math.floor(i / 10)}`);
+  it("never more than 40 strangers at once; an address that has signed correctly still gets in", async () => {
+    expect((await post("x", { "x-forwarded-for": "198.51.100.1" })).status).toBe(200);
+    expect((await post("x", { "x-forwarded-for": "198.51.100.2", "x-sig": "ba".repeat(32) })).status).toBe(401);
+    for (let i = 0; i < 40; i++) await hang(`203.0.113.${10 + Math.floor(i / 10)}`);
     expect((await post("x", { "x-forwarded-for": "203.0.113.99" })).status).toBe(503);
+    expect((await post("x", { "x-forwarded-for": "198.51.100.2" })).status).toBe(503);
+    expect((await post("x", { "x-forwarded-for": "198.51.100.1" })).status).toBe(200);
+    // Only the last address counts: the first can be made up.
+    expect((await post("x", { "x-forwarded-for": "198.51.100.1, 203.0.113.99" })).status).toBe(503);
+  });
+
+  it("tiny chunks arrive whole, and cost little more memory than they are long", async () => {
+    const socket = net.connect(port, "127.0.0.1");
+    open.push(socket);
+    const answer = new Promise<string>((r) => socket.once("data", (d) => r(d.toString())));
+    socket.write(`POST /w HTTP/1.1\r\nHost: x\r\nx-sig: ${SIGNATURE}\r\nTransfer-Encoding: chunked\r\n\r\n`);
+    const before = process.memoryUsage();
+    const used = () => { const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers - before.heapUsed - before.arrayBuffers; };
+    // The last chunk is held back, so everything read is still kept.
+    for (let i = 0; i < 50; i++) await new Promise((r) => socket.write("1\r\nx\r\n".repeat(10_000), r));
+    await new Promise((r) => setTimeout(r, 300));
+    (globalThis as { gc?: () => void }).gc?.();
+    const peak = used();
+    socket.write("0\r\n\r\n");
+    expect(await answer).toContain('{"bytes":500000}');
+    if ((globalThis as { gc?: () => void }).gc) expect(peak).toBeLessThan(20_000_000);
+  });
+
+  it("chunks beyond the limit: 413", async () => {
+    const socket = net.connect(port, "127.0.0.1");
+    open.push(socket);
+    socket.on("error", () => undefined);
+    const answer = new Promise<string>((r) => socket.once("data", (d) => r(d.toString())));
+    socket.write(`POST /w HTTP/1.1\r\nHost: x\r\nx-sig: ${SIGNATURE}\r\nTransfer-Encoding: chunked\r\n\r\n`);
+    for (let i = 0; i < 21; i++) socket.write(`186a0\r\n${"x".repeat(100_000)}\r\n`);
+    expect(await answer).toContain("413");
+    expect(read).toBe(0);
   });
 
   it("a body that doesn't arrive in 10 seconds is dropped", async () => {

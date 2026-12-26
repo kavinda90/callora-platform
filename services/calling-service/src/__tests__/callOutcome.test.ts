@@ -1,6 +1,6 @@
 /** CAL-165 — a refusal is never read as interest or a booking. */
 import { describe, expect, it } from "vitest";
-import { callOutcome } from "../lib/callOutcome.js";
+import { callOutcome, clearlyAskedToStop } from "../lib/callOutcome.js";
 
 const judge = (words: Partial<Parameters<typeof callOutcome>[0]>) =>
   callOutcome({ status: "COMPLETED", summary: null, transcript: null, booked: false, ...words });
@@ -27,6 +27,7 @@ describe("callOutcome", () => {
     "Don't you dare call me", "You shouldn't be calling me", "I'd rather you didn't call", "I don't want any more of these calls",
     "I don't consent to these calls", "I revoke my consent", "I withdraw my permission", "cease and desist", "Add me to the no call list",
     "I'm going to block this number", "Please discontinue calling", "stop reaching out",
+    "You can't be calling this number", "End these calls", "Scrub my number", "I don't accept calls like this", "No llames",
     "No me llame más", "no me vuelva a llamar", "No quiero más llamadas", "deje de llamar", "Quíteme de la lista", "borre mi número",
   ])("opt-out: %s", (text) => expect(user(text)).toBe("NOT_INTERESTED"));
 
@@ -87,6 +88,22 @@ describe("callOutcome", () => {
     expect(judge({ transcript: "User: well\nnot interested\nAI: a demo?\nor a meeting?" })).toBe("NOT_INTERESTED");
     expect(judge({ transcript: "AI: hello\na demo?\nUser: who?" })).toBe("OTHER");
     expect(judge({ transcript: "they were not interested" })).toBe("NOT_INTERESTED");
+  });
+
+  // These would end a live call and block the number for every customer.
+  it.each([
+    "We don't email quotes, we mail them", "Can customers opt out?", "Do your emails let people unsubscribe?", "Does it block your number?",
+    "I'm not calling to complain, go on", "No call me back tomorrow", "I said stop by on Tuesday", "I shouldn't call it a problem",
+    "We don't call it a CRM", "No me llamo Juan",
+  ])("ordinary talk is no clear opt-out: %s", (text) => expect(clearlyAskedToStop(text)).toBe(false));
+
+  it.each([
+    "Please, stop", "No calls.", "Unsubscribe", "Take us off the list", "I revoke my consent", "Quíteme de la lista", "No me llame",
+    "We're busy. Please stop contacting us. Bye", "don’t phone me", "cease and desist", "No more calls please",
+  ])("a clear opt-out: %s", (text) => expect(clearlyAskedToStop(text)).toBe(true));
+
+  it("a weekday or a note on its own line is still ours", () => {
+    expect(judge({ transcript: "AI: Two options.\nMonday: at three, or you can unsubscribe\nUser: ok" })).toBe("OTHER");
   });
 
   it("a name inside a sentence is no speaker, and an unknown speaker is the person", () => {

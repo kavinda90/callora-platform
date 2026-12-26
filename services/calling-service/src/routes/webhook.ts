@@ -25,8 +25,7 @@ const router = express.Router();
 
 const WEBHOOK_SECRET = requireEnv("VAPI_WEBHOOK_SECRET");
 
-function verifySignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {
-  if (!signatureHeader) return false;
+function verifySignature(rawBody: Buffer, signatureHeader: string): boolean {
   const expected = crypto
     .createHmac("sha256", WEBHOOK_SECRET!)
     .update(rawBody)
@@ -52,15 +51,10 @@ function verifySignature(rawBody: Buffer, signatureHeader: string | undefined): 
  */
 router.post(
   "/webhook",
-  signedBody("x-vapi-signature"),
+  signedBody("x-vapi-signature", verifySignature),
   async (req: Request, res: Response) => {
-    // Without a content type or body nothing is read, and this is no Buffer.
-    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    const signature = req.headers["x-vapi-signature"] as string | undefined;
-
-    if (!verifySignature(rawBody, signature)) {
-      return res.status(401).json({ error: "Invalid webhook signature" });
-    }
+    // Read and verified by signedBody.
+    const rawBody = req.body as Buffer;
 
     let event: any;
     try {
