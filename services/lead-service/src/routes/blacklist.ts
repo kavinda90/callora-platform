@@ -26,7 +26,7 @@ const MAX_LENGTH = 64;
  * per check, and this list is filled one number at a time. Only adding is
  * limited: a list that is already longer keeps blocking.
  */
-export const MAX_ENTRIES = Number(process.env.BLACKLIST_MAX_ENTRIES) || 10_000;
+export const MAX_ENTRIES = Math.max(0, Number(process.env.BLACKLIST_MAX_ENTRIES)) || 10_000;
 
 /** `error` as before; the frontend shows `explanation` to the customer. */
 function refuse(res: Response, status: number, text: string, more: Record<string, unknown> = {}) {

@@ -108,3 +108,43 @@ The refusals work: people see which number was refused and why, nothing new can 
 - **6, 8:** CAL-184.
 - **7:** fixed. Every refused line is listed.
 - **9:** tests for the organisation and for `explanation`. The frontend has no test setup (CAL-184).
+
+## Re-review
+Commit `9d91bb9`. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS
+
+Finding 1 is fixed: every number an accepted text can mean is blocked after the answer 201. Findings 2, 4 and 7 are fixed too, and 5 for an import that saves nothing. The two new notes are low and can go to the backlog.
+
+**1. Low, new: with two entries for one text, one of them blocks nothing.** `services/lead-service/src/routes/blacklist.ts:85-93`
+It needs unusual text, such as a footnote mark inside the number. US and Canadian numbers in ordinary characters get one entry.
+- *Run:* `415-555²-0101` is saved as typed and as `+14155550101`. If the customer removes the second, the first stays on the page, but the number is no longer blocked. If they remove the first, the number stays blocked.
+- *Run:* `+354 555²-1234` can mean two numbers. With `415-555-1234` already on the list, the second one gets no entry of its own, because the check accepts any entry that covers it. Once the other entry is removed, `+3545551234` is no longer blocked.
+
+Fix: if the typed text doesn't block a number by itself, save only the number, not the text too. Check the new entry itself, not the whole list.
+
+**2. Low, new: the same number can be added again and again.** `blacklist.ts:39-43`
+The query returns any one matching entry. *Run:* with `415-555-1234` on the list, `+354 555 1234` was accepted three times. Twelve requests at once for one number saved nine entries. This only blocks more, but fills the list. Fix: look at all matching entries.
+
+**Smaller points**
+- `BLACKLIST_MAX_ENTRIES` isn't in any compose file, so setting it on the server has no effect until it is added there (*read*). A negative value would make every list full.
+- Six breaks, five noticed. Saving the extra entry for another organisation isn't noticed; the code is correct, and one more check in that test would cover it.
+
+### Your questions
+- **Does the changed SQL block less anywhere?** No. Only country code + `0` + number is replaced, by country code + number, which contains the digits searched for. So any replacement leaves a match, overlaps included. *Run:* 32,984 comparisons of the old and new expression in Postgres, many with overlaps and North American numbers: none stopped blocking, 1,823 block in addition.
+- **Tenant limits:** unchanged in both queries. *Run:* organisation B's entry doesn't block or show for A.
+- **Time:** *run* with 10,000 entries: 9.6 ms for ordinary ones, 23 ms if full of replaceable digits, 31 ms with the slow character. One entry of 8 MB: 1.2 ms.
+- **Blacklist route:** *run:* 1,237 accepted random texts, none lost. If the second save fails, the answer is 500 "could not be saved", and trying again completes it. With twelve requests at once, the number is blocked.
+- **Order in `preflight`:** nothing becomes callable, because that branch always ends in a refusal. *Run:* a missing Blacklist, organisation list or platform list gives `compliance_check_failed`. An entry of another organisation doesn't change the reason.
+- **An import that saves nothing:** *run:* `RUNNING` and `CANCELLED` stay as they are.
+- **5,000 refused rows:** *run:* all listed, 0.9 MB, 18 ms. The gateway's 100 KB limit applies to the request, not to this answer (*read*).
+
+### What I ran
+- Tests: calling 660, lead 139, campaign 357, notification 1,323, and the phone tests in `tests/`: all pass.
+- `opt-outs.check.mjs` (25 cases) and `repeat-calls.check.mjs` (48 cases) with my own Postgres 17 and Redis: pass.
+- My own script against the built routes and `placeCall`, and the six breaks.
+
+**Only read:** the compose files and the gateway. **Not run:** the other root tests, a browser, Postgres 15, a real Vapi call. The frontend didn't change.
+
+### Summary
+Safe to merge. The Blacklist page no longer confirms a number that can still be called, and the changed comparison only ever blocks more. What is left concerns unusual text or duplicate entries.
