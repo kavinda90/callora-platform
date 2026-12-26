@@ -170,6 +170,11 @@ jobs:
         timeout-minutes: 8
         run: node tests/integration/repeat-calls.check.mjs
 
+      # CAL-169: the same for email. Kills and stops the built io bundle against a fake Resend.
+      - name: No person is emailed twice after a kill, a stop or a second job
+        timeout-minutes: 5
+        run: node tests/integration/repeat-emails.check.mjs
+
   frontend:
     name: Frontend — typecheck + lint
     runs-on: ubuntu-latest

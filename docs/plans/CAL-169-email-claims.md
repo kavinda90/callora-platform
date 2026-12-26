@@ -299,3 +299,4 @@ PR 1, then 2, then 3, then 4: 2 to 4 share the timer's file, 3 and 4 share the r
 
 ## Log
 - 2026-12-25 architect: plan written; today's failures run on Postgres, Redis and fake vendors
+- 2026-12-25 qa (PR 1): added `tests/integration/repeat-emails.check.mjs` (87 cases, about 53 s; 61 s with every core busy) and its `restart-safety` step. Run on the code before `a27415f` (notification-service `src` from `555791a`; the cold queue's 30 s retry wait cut to 0.2 s): 79 of 87 fail, 16 of them on an email sent twice (request held by Resend, killed after the answer, killed twice, 500, 503, cut connection, a failed save, old and new job id). The other failures are missing claims, `UNKNOWN` or a timeout; the 8 that pass are quota, suspended, closed and switched off

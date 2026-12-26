@@ -540,7 +540,7 @@ describe("claimEmails and settleEmail", () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it.each([{ status: "SUSPENDED" }, { gdprDeletedAt: new Date() }])("blocked or closed (%j): nothing kept", async (org) => {
+  it.each([{ status: "SUSPENDED" as const }, { gdprDeletedAt: new Date() }])("blocked or closed (%j): nothing kept", async (org) => {
     await prisma.organization.update({ where: { id: "a" }, data: org });
     await expect(claimEmails("a", items, record)).rejects.toMatchObject({ name: "QuotaExceededError", blocked: true });
     expect(attempts()).toEqual([]);
