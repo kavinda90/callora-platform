@@ -1,5 +1,5 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
+import { meterAndCharge, recordUsage, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
 import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
@@ -30,6 +30,19 @@ function tokensUsed(prompt: string, responseText: string, result: GenerateResult
     (meta?.promptTokenCount ?? 0) + (meta?.candidatesTokenCount ?? 0);
   if (typeof total === "number" && total > 0) return total;
   return Math.max(1, Math.ceil((prompt.length + (responseText?.length ?? 0)) / 4));
+}
+
+// No limit here, unlike meterAndCharge: the tokens are spent, and counting them
+// is what makes the next check refuse. A failed write keeps the result.
+async function recordTokens(organizationId: string, tokens: number): Promise<void> {
+  try {
+    await recordUsage(organizationId, "aiToken", tokens);
+  } catch (err) {
+    logger.error(
+      { organizationId, tokens, err: (err as Error)?.name },
+      "[lead-service] Gemini tokens not recorded"
+    );
+  }
 }
 
 const geminiBreaker = new CircuitBreaker("gemini");
@@ -180,11 +193,7 @@ export class GeminiService {
     try {
       const { text, result } = await callGemini(prompt);
       if (organizationId) {
-        await meterAndCharge(
-          organizationId,
-          "GEMINI_TOKEN",
-          tokensUsed(prompt, text, result)
-        );
+        await recordTokens(organizationId, tokensUsed(prompt, text, result));
       }
       const cleanText = text
         .replace(/```json/g, "")
