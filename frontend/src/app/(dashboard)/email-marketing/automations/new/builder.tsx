@@ -1,27 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { createAutomation } from "@/app/actions/email-marketing";
 import { Button } from "@/components/ui/button";
+import { TRIGGER_LABELS, type Trigger } from "../triggers";
 
-const TRIGGERS = [
- "LEAD_QUALIFIED",
- "DEAL_WON",
- "CONTACT_CREATED",
- "CAMPAIGN_COMPLETE",
-] as const;
+type Condition = { field: string; op: "="; value: string };
 
+/** What the server takes. A branch points at later steps by their position. */
 type Step =
  | { kind: "WAIT"; days: number }
  | { kind: "SEND_EMAIL"; templateId: string; subjectOverride?: string }
- | {
- kind: "BRANCH";
- condition: { field: string; op: "="; value: string };
- ifTrue: number;
- ifFalse: number;
- };
+ | { kind: "BRANCH"; condition: Condition; ifTrue: number; ifFalse: number };
+
+/**
+ * A step being edited. A branch points at steps by id, so it keeps pointing at
+ * the same step when others are added or removed. `null`: not chosen yet, or
+ * the chosen step was removed.
+ */
+type DraftStep = { id: number } & (
+ | Exclude<Step, { kind: "BRANCH" }>
+ | { kind: "BRANCH"; condition: Condition; ifTrue: number | null; ifFalse: number | null }
+);
+
+const KIND_LABELS: Record<Step["kind"], string> = {
+ WAIT: "Wait",
+ SEND_EMAIL: "Send email",
+ BRANCH: "Branch",
+};
+
+const MAX_STEPS = 50;
+const MAX_WAIT_DAYS = 365;
 
 interface Template {
  id: string;
@@ -31,56 +42,81 @@ interface Template {
 const inputClass =
  "block w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm";
 
-function defaultStep(kind: Step["kind"]): Step {
- if (kind === "WAIT") return { kind: "WAIT", days: 1 };
- if (kind === "SEND_EMAIL") return { kind: "SEND_EMAIL", templateId: "" };
+function defaultStep(id: number, kind: Step["kind"]): DraftStep {
+ if (kind === "WAIT") return { id, kind: "WAIT", days: 1 };
+ if (kind === "SEND_EMAIL") return { id, kind: "SEND_EMAIL", templateId: "" };
  return {
+ id,
  kind: "BRANCH",
  condition: { field: "", op: "=", value: "" },
- ifTrue: 0,
- ifFalse: 0,
+ ifTrue: null,
+ ifFalse: null,
  };
 }
 
-function validateLocally(steps: Step[]): string | null {
+function validateLocally(steps: DraftStep[]): string | null {
  if (steps.length === 0) return "Add at least one step";
+ if (steps.length > MAX_STEPS) return `Use ${MAX_STEPS} steps or fewer`;
  for (let i = 0; i < steps.length; i++) {
  const s = steps[i];
  if (s.kind === "SEND_EMAIL" && !s.templateId) return `Step ${i + 1}: pick a template`;
- if (s.kind === "WAIT" && (!Number.isFinite(s.days) || s.days < 0))
- return `Step ${i + 1}: days must be ≥ 0`;
+ if (s.kind === "WAIT" && (!Number.isFinite(s.days) || s.days < 0 || s.days > MAX_WAIT_DAYS))
+ return `Step ${i + 1}: days must be between 0 and ${MAX_WAIT_DAYS}`;
  if (s.kind === "BRANCH") {
- if (s.ifTrue < 0 || s.ifTrue >= steps.length || s.ifFalse < 0 || s.ifFalse >= steps.length)
- return `Step ${i + 1}: branch targets out of range`;
- if (s.ifTrue === i || s.ifFalse === i) return `Step ${i + 1}: branch cannot point to itself`;
+ if (i === steps.length - 1)
+ return `Step ${i + 1}: a branch can't be the last step. Add a step after it, or remove it.`;
+ const later = steps.slice(i + 1).map((x) => x.id);
+ if (s.ifTrue === null || !later.includes(s.ifTrue) || s.ifFalse === null || !later.includes(s.ifFalse))
+ return `Step ${i + 1}: choose a later step for both "If true" and "If false"`;
  }
  }
  return null;
+}
+
+/** Only for steps that passed `validateLocally`. */
+function toSequence(steps: DraftStep[]): Step[] {
+ const position = (id: number | null) => steps.findIndex((s) => s.id === id);
+ return steps.map((s): Step => {
+ if (s.kind === "WAIT") return { kind: s.kind, days: s.days };
+ if (s.kind === "SEND_EMAIL")
+ return { kind: s.kind, templateId: s.templateId, subjectOverride: s.subjectOverride };
+ return { kind: s.kind, condition: s.condition, ifTrue: position(s.ifTrue), ifFalse: position(s.ifFalse) };
+ });
 }
 
 export function AutomationBuilder({ templates }: { templates: Template[] }) {
  const router = useRouter();
  const { showToast } = useToast();
  const [name, setName] = useState("");
- const [trigger, setTrigger] = useState<(typeof TRIGGERS)[number]>("LEAD_QUALIFIED");
- const [steps, setSteps] = useState<Step[]>([{ kind: "WAIT", days: 1 }]);
+ const [trigger, setTrigger] = useState<Trigger>("LEAD_QUALIFIED");
+ const [steps, setSteps] = useState<DraftStep[]>([{ id: 0, kind: "WAIT", days: 1 }]);
  const [active, setActive] = useState(false);
  const [saving, setSaving] = useState(false);
+ const nextId = useRef(1);
 
  function addStep(at: number, kind: Step["kind"]) {
- const next = [...steps];
- next.splice(at, 0, defaultStep(kind));
- setSteps(next);
+ const step = defaultStep(nextId.current++, kind);
+ setSteps((prev) => [...prev.slice(0, at), step, ...prev.slice(at)]);
  }
 
- function removeStep(idx: number) {
- setSteps((prev) => prev.filter((_, i) => i !== idx));
- }
-
- function updateStep(idx: number, patch: Partial<Step>) {
+ function removeStep(id: number) {
  setSteps((prev) =>
- prev.map((s, i) => (i === idx ? ({ ...s, ...patch } as Step) : s))
+ prev
+ .filter((s) => s.id !== id)
+ .map((s) =>
+ s.kind === "BRANCH"
+ ? {
+ ...s,
+ ifTrue: s.ifTrue === id ? null : s.ifTrue,
+ ifFalse: s.ifFalse === id ? null : s.ifFalse,
+ }
+ : s
+ )
  );
+ }
+
+ function updateStep(next: DraftStep) {
+ setSteps((prev) => prev.map((s) => (s.id === next.id ? next : s)));
  }
 
  async function onSave() {
@@ -99,7 +135,7 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  name: name.trim(),
  trigger,
  active,
- sequence: steps,
+ sequence: toSequence(steps),
  });
  if (result.explanation) {
  showToast("error", result.explanation);
@@ -107,13 +143,8 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  }
  showToast("success", "Automation created");
  router.push("/email-marketing/automations");
- } catch (err: any) {
- const msg = err?.message || "Failed to save";
- if (msg.includes("invalid_sequence")) {
- showToast("error", "Sequence is invalid (server check)");
- } else {
- showToast("error", msg);
- }
+ } catch {
+ showToast("error", "We couldn't save the automation. Check your steps and try again.");
  } finally {
  setSaving(false);
  }
@@ -141,12 +172,12 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  </label>
  <select
  value={trigger}
- onChange={(e) => setTrigger(e.target.value as any)}
+ onChange={(e) => setTrigger(e.target.value as Trigger)}
  className={inputClass}
  >
- {TRIGGERS.map((t) => (
- <option key={t} value={t}>
- {t}
+ {Object.entries(TRIGGER_LABELS).map(([value, label]) => (
+ <option key={value} value={value}>
+ {label}
  </option>
  ))}
  </select>
@@ -166,14 +197,14 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  <h2 className="text-sm font-semibold text-ink-900 ">Sequence</h2>
  </div>
  {steps.map((s, idx) => (
- <div key={idx} className="space-y-2">
+ <div key={s.id} className="space-y-2">
  <StepCard
  index={idx}
  step={s}
  templates={templates}
- totalSteps={steps.length}
- onChange={(patch) => updateStep(idx, patch)}
- onRemove={() => removeStep(idx)}
+ steps={steps}
+ onChange={updateStep}
+ onRemove={() => removeStep(s.id)}
  />
  <AddStepBetween onAdd={(k) => addStep(idx + 1, k)} />
  </div>
@@ -213,15 +244,15 @@ function StepCard({
  index,
  step,
  templates,
- totalSteps,
+ steps,
  onChange,
  onRemove,
 }: {
  index: number;
- step: Step;
+ step: DraftStep;
  templates: Template[];
- totalSteps: number;
- onChange: (patch: Partial<Step>) => void;
+ steps: DraftStep[];
+ onChange: (next: DraftStep) => void;
  onRemove: () => void;
 }) {
  return (
@@ -229,7 +260,7 @@ function StepCard({
  <div className="flex items-center justify-between mb-3">
  <h3 className="text-sm font-semibold text-ink-900 ">
  Step {index + 1} ·{" "}
- <span className="font-normal text-ink-500 ">{step.kind}</span>
+ <span className="font-normal text-ink-500 ">{KIND_LABELS[step.kind]}</span>
  </h3>
  <Button
  onClick={onRemove}
@@ -249,7 +280,8 @@ function StepCard({
  type="number"
  min={0}
  value={step.days}
- onChange={(e) => onChange({ days: Number(e.target.value) } as Partial<Step>)}
+ max={MAX_WAIT_DAYS}
+ onChange={(e) => onChange({ ...step, days: Number(e.target.value) })}
  className={`${inputClass} max-w-[160px]`}
  />
  </div>
@@ -262,7 +294,7 @@ function StepCard({
  </label>
  <select
  value={step.templateId}
- onChange={(e) => onChange({ templateId: e.target.value } as Partial<Step>)}
+ onChange={(e) => onChange({ ...step, templateId: e.target.value })}
  className={inputClass}
  >
  <option value="">— Select —</option>
@@ -280,7 +312,7 @@ function StepCard({
  <input
  value={step.subjectOverride ?? ""}
  onChange={(e) =>
- onChange({ subjectOverride: e.target.value || undefined } as Partial<Step>)
+ onChange({ ...step, subjectOverride: e.target.value || undefined })
  }
  className={inputClass}
  />
@@ -298,18 +330,19 @@ function StepCard({
  value={step.condition.field}
  onChange={(e) =>
  onChange({
+ ...step,
  condition: { ...step.condition, field: e.target.value },
- } as Partial<Step>)
+ })
  }
  className={inputClass}
- placeholder="e.g. lead.industry"
+ placeholder="e.g. email"
  />
  </div>
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1">
- Op
+ Comparison
  </label>
- <input value="=" disabled className={inputClass} />
+ <input value="equals" disabled className={inputClass} />
  </div>
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1">
@@ -319,49 +352,73 @@ function StepCard({
  value={step.condition.value}
  onChange={(e) =>
  onChange({
+ ...step,
  condition: { ...step.condition, value: e.target.value },
- } as Partial<Step>)
+ })
  }
  className={inputClass}
  />
  </div>
  </div>
+ {index === steps.length - 1 ? (
+ <p className="text-sm text-red-600">
+ A branch can only go to a later step, and there is none. Add a step
+ after this one or remove the branch. You can&apos;t save it like this.
+ </p>
+ ) : (
  <div className="grid grid-cols-2 gap-3">
- <div>
- <label className="block text-xs font-medium text-ink-700 mb-1">
- If true → step
- </label>
- <select
+ <TargetSelect
+ label="If true, go to"
  value={step.ifTrue}
- onChange={(e) => onChange({ ifTrue: Number(e.target.value) } as Partial<Step>)}
- className={inputClass}
- >
- {Array.from({ length: totalSteps }, (_, i) => (
- <option key={i} value={i}>
- Step {i + 1}
- </option>
- ))}
- </select>
- </div>
- <div>
- <label className="block text-xs font-medium text-ink-700 mb-1">
- If false → step
- </label>
- <select
+ index={index}
+ steps={steps}
+ onChange={(ifTrue) => onChange({ ...step, ifTrue })}
+ />
+ <TargetSelect
+ label="If false, go to"
  value={step.ifFalse}
- onChange={(e) => onChange({ ifFalse: Number(e.target.value) } as Partial<Step>)}
- className={inputClass}
- >
- {Array.from({ length: totalSteps }, (_, i) => (
- <option key={i} value={i}>
- Step {i + 1}
- </option>
- ))}
- </select>
- </div>
- </div>
+ index={index}
+ steps={steps}
+ onChange={(ifFalse) => onChange({ ...step, ifFalse })}
+ />
  </div>
  )}
+ </div>
+ )}
+ </div>
+ );
+}
+
+/** Offers only the steps after the branch. */
+function TargetSelect({
+ label,
+ value,
+ index,
+ steps,
+ onChange,
+}: {
+ label: string;
+ value: number | null;
+ index: number;
+ steps: DraftStep[];
+ onChange: (id: number | null) => void;
+}) {
+ return (
+ <div>
+ <label className="block text-xs font-medium text-ink-700 mb-1">{label}</label>
+ <select
+ aria-label={label}
+ value={value ?? ""}
+ onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
+ className={inputClass}
+ >
+ <option value="">Choose a step</option>
+ {steps.slice(index + 1).map((s, i) => (
+ <option key={s.id} value={s.id}>
+ Step {index + i + 2}: {KIND_LABELS[s.kind]}
+ </option>
+ ))}
+ </select>
  </div>
  );
 }

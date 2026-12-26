@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { activateAutomation } from "@/app/actions/email-marketing";
+import { TRIGGER_LABELS, type Trigger } from "./triggers";
+
+/** The server lists no more than this. */
+const MAX_SHOWN = 20;
 
 interface Automation {
  id: string;
@@ -10,6 +14,11 @@ interface Automation {
  trigger: string;
  active: boolean;
  sequence: any[];
+ /** Runs that ended with an email that may or may not have gone out. */
+ unknownCount?: number;
+ /** The addresses of the newest MAX_SHOWN of them, each once. */
+ unknownPeople?: string[];
+ failedCount?: number;
 }
 
 export function AutomationsList({ initial }: { initial: Automation[] }) {
@@ -51,7 +60,7 @@ export function AutomationsList({ initial }: { initial: Automation[] }) {
  {a.name}
  </h3>
  <p className="mt-1 text-xs text-ink-500 ">
- Trigger: {a.trigger}
+ Trigger: {TRIGGER_LABELS[a.trigger as Trigger] ?? a.trigger}
  </p>
  <p className="text-xs text-ink-500 ">
  {Array.isArray(a.sequence) ? a.sequence.length : 0} step
@@ -68,8 +77,45 @@ export function AutomationsList({ initial }: { initial: Automation[] }) {
  <div className="w-9 h-5 bg-ink-200 peer-focus:ring-2 peer-focus:ring-red-500 rounded-full peer peer-checked:bg-red-500 relative after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition peer-checked:after:translate-x-4" />
  </label>
  </div>
+ <Problems automation={a} />
  </div>
  ))}
+ </div>
+ );
+}
+
+function Problems({ automation }: { automation: Automation }) {
+ const unknown = automation.unknownCount ?? 0;
+ const people = automation.unknownPeople ?? [];
+ const failed = automation.failedCount ?? 0;
+ if (unknown <= 0 && failed <= 0) return null;
+
+ return (
+ <div className="mt-3 space-y-2 border-t border-ink-100 pt-3 text-sm text-ink-600">
+ {unknown > 0 && (
+ <div>
+ <p>
+ {unknown === 1
+ ? "We don't know whether 1 email went out. We stopped there and won't send it again."
+ : `We don't know whether ${unknown.toLocaleString()} emails went out. We stopped there and won't send them again.`}
+ </p>
+ {people.length > 0 && (
+ <ul className="mt-1 text-xs text-ink-500 break-all">
+ {people.map((email, i) => (
+ <li key={`${email}-${i}`}>{email}</li>
+ ))}
+ </ul>
+ )}
+ {unknown > MAX_SHOWN && <p className="mt-1 text-xs text-ink-500">Only the newest are listed.</p>}
+ </div>
+ )}
+ {failed > 0 && (
+ <p>
+ {failed === 1
+ ? "1 run stopped because of an error."
+ : `${failed.toLocaleString()} runs stopped because of an error.`}
+ </p>
+ )}
  </div>
  );
 }

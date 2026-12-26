@@ -14,16 +14,19 @@
 // Redis databases 1-4, which must be empty. It never skips. REPEAT_ONLY=<regex>
 // runs some cases; REPEAT_ROOT=<dir> runs another build of the bundle.
 //
-// Cold, outreach and marketing campaign email. A later kind of email adds an
-// entry like `COLD` or `CAMPAIGN` below and, where it behaves like the first
-// two, joins `KINDS`. Campaign cases turn the switch on in their own processes
-// (REPEAT_CAMPAIGNS, see the preload); all others run with the switches as they are.
+// Cold, outreach, marketing campaign and automation email. A later kind of email
+// adds an entry like `COLD` or `CAMPAIGN` below and, where it behaves like the
+// first two, joins `KINDS`. Campaign and automation cases turn their switch on in
+// their own processes (REPEAT_CAMPAIGNS, REPEAT_AUTOMATIONS, see the preload);
+// all others run with the switches as they are. Automations are sent over SMTP,
+// to a fake mail server.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -321,7 +324,7 @@ async function makeContext(slot, index, admin) {
   const redisDbUrl = urlFor(redisUrl, `/${slot + 1}`);
   const redis = new Redis(redisDbUrl, { maxRetriesPerRequest: null });
   const base = 21_200 + slot * 10;
-  const ports = { io: base, io2: base + 1, vendor: base + 2, billing: base + 3 };
+  const ports = { io: base, io2: base + 1, vendor: base + 2, billing: base + 3, mail: base + 4 };
   const vendor = await fakeResend(ports.vendor);
   const billing = await fakeBilling(ports.billing);
   const procs = [];
@@ -330,6 +333,9 @@ async function makeContext(slot, index, admin) {
   const addresses = new Set();
 
   const ctx = { db, redis, vendor, billing, ports };
+  /** Runs after the processes are gone. */
+  ctx.onClose = (fn) => cleanups.push(fn);
+  ctx.private = (email) => addresses.add(email);
 
   ctx.queue = (name) => {
     if (!queues.has(name)) queues.set(name, new Queue(name, { connection: redis }));
@@ -2404,6 +2410,882 @@ campaignTest("another organisation's id in a job, a list or a request changes an
   await c.queue(a);
   await c.hasStatus(a, "SENT");
   await c.check(a, spans([150, "sent"]));
+});
+
+// =====================================================================
+// Automations (CAL-157; criteria 1-3, 5-9, 11-13), over SMTP.
+// =====================================================================
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+/**
+ * A mail server that keeps what it is given. `messages` has one entry for each
+ * message received in full; `status(message)` answers it (250, 4xx, 5xx or
+ * "cut"), `rcpt(to)` answers the address before that, `login(n)` the Nth login,
+ * and `holdIf(message, n)` keeps the answer back. Its refusals quote the address,
+ * as real servers do, so that the log check would see it repeated.
+ */
+async function fakeMail(port) {
+  const mail = { messages: [], held: [], logins: 0, holdIf: () => false, status: () => 250, rcpt: () => 250, login: () => true };
+  const sockets = new Set();
+  const answer = (m) => {
+    m.code = mail.status(m);
+    if (m.code === "cut") return m.socket.destroy();
+    m.socket.write(`${m.code} <${m.to}> ${m.code === 250 ? "queued" : "refused"}\r\n`);
+  };
+  const serve = (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    socket.setEncoding("utf8");
+    const say = (line) => socket.write(`${line}\r\n`);
+    let buffer = "";
+    let to = "";
+    let data = null;
+    const command = (line) => {
+      const verb = line.slice(0, 4).toUpperCase();
+      if (verb === "EHLO") return say("250-fake\r\n250 AUTH PLAIN");
+      if (verb === "AUTH") return say(mail.login(++mail.logins) ? "235 ok" : "535 wrong login");
+      if (verb === "MAIL") return say("250 ok");
+      if (verb === "RCPT") {
+        to = /<(.*)>/.exec(line)?.[1] ?? "";
+        const code = mail.rcpt(to);
+        if (code === "cut") return socket.destroy();
+        return say(`${code} <${to}> ${code === 250 ? "ok" : "refused"}`);
+      }
+      if (verb === "DATA") {
+        data = [];
+        return say("354 go on");
+      }
+      if (verb === "QUIT") return socket.end("221 bye\r\n");
+      return say("250 ok");
+    };
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf("\r\n"); end >= 0; end = buffer.indexOf("\r\n")) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (!data) command(line);
+        else if (line !== ".") data.push(line);
+        else {
+          const subject = data.find((l) => l.startsWith("Subject: "))?.slice(9);
+          const message = { to, subject, body: data.join("\n"), socket };
+          data = null;
+          mail.messages.push(message);
+          if (mail.holdIf(message, mail.messages.length)) mail.held.push(message);
+          else answer(message);
+        }
+      }
+    });
+    say("220 fake ESMTP");
+  };
+  mail.up = () =>
+    new Promise((resolve, reject) => {
+      mail.server = net.createServer(serve);
+      mail.server.once("error", reject);
+      mail.server.listen(port, "127.0.0.1", resolve);
+    });
+  /** Connections are refused from here until `up`. */
+  mail.down = () =>
+    new Promise((resolve) => {
+      mail.server.close(() => resolve());
+      sockets.forEach((s) => s.destroy());
+    });
+  mail.release = () => {
+    mail.holdIf = () => false;
+    mail.held.splice(0).forEach(answer);
+  };
+  await mail.up();
+  return mail;
+}
+
+const send = (template) => ({ kind: "SEND_EMAIL", templateId: template });
+const wait = (days) => ({ kind: "WAIT", days });
+const branch = (ifTrue, ifFalse) => ({ kind: "BRANCH", condition: { field: "plan", op: "=", value: "pro" }, ifTrue, ifFalse });
+/** Two emails, one after the other. */
+const TWO_EMAILS = (one, two) => [send(one), send(two)];
+
+const AUTOMATION = {
+  name: "automation",
+  /** Two templates, one automation and a run for each person, due now and in this order. */
+  async seed(ctx, orgId, emails, { sequence = TWO_EMAILS, context = {} } = {}) {
+    const templates = [];
+    for (const subject of [STEP_ONE, STEP_TWO]) {
+      templates.push(
+        await ctx.db.emailTemplate.create({ data: { organizationId: orgId, name: subject, subject, htmlBody: BODY } }),
+      );
+    }
+    const automation = await ctx.db.emailAutomation.create({
+      data: {
+        organizationId: orgId,
+        name: "follow up",
+        trigger: "DEAL_WON",
+        active: true,
+        sequence: sequence(...templates.map((t) => t.id)),
+      },
+    });
+    const recipients = [];
+    for (const [i, email] of emails.entries()) {
+      recipients.push(
+        await ctx.db.emailAutomationRun.create({
+          data: {
+            organizationId: orgId,
+            automationId: automation.id,
+            status: "RUNNING",
+            triggeredAt: past((emails.length - i) * 60_000),
+            context: { email, ...context, _next: { at: Date.now() - 1_000, tries: 0 } },
+          },
+        }),
+      );
+    }
+    return { sequence: { ...automation, templates }, recipients };
+  },
+};
+
+/** Adds the automations' helpers, and their mail server, to a case. */
+async function automations(ctx) {
+  const { db } = ctx;
+  const mail = await fakeMail(ctx.ports.mail);
+  ctx.onClose(() => mail.down());
+
+  const seed = async (n = 1, options = {}) => {
+    const id = randomUUID().slice(0, 8);
+    const emails = Array.from({ length: n }, (_v, i) => `run${i + 1}-${id}@prospect.test`);
+    emails.forEach(ctx.private);
+    const kind = { ...AUTOMATION, seed: (c, orgId, to) => AUTOMATION.seed(c, orgId, to, options) };
+    return ctx.seed(kind, { emails, limit: options.limit ?? null });
+  };
+  const env = (extra = {}) => ({
+    REPEAT_AUTOMATIONS: "1",
+    SMTP_HOST: "127.0.0.1",
+    SMTP_PORT: String(ctx.ports.mail),
+    ...extra,
+  });
+  const start = (extra, port) => ctx.start(env(extra), port);
+  const queue = ctx.queue("email-automation");
+
+  const run = (t, i = 0) => db.emailAutomationRun.findUnique({ where: { id: t.recipients[i].id } });
+  const runs = async (t) => Promise.all(t.recipients.map((_r, i) => run(t, i)));
+  const next = async (t, i = 0) => (await run(t, i)).context._next;
+  const attempts = async (t, i = 0) =>
+    (await ctx.attempts(t)).filter((a) => a.stepKey.startsWith(`automation:${t.recipients[i].id}:`));
+  const logs = async (t, i = 0) =>
+    (await db.emailLog.findMany({ where: { organizationId: t.orgId, recipient: t.emails[i] }, orderBy: { createdAt: "asc" } }))
+      .map((l) => l.status);
+  /** Messages for one person that may have reached them. */
+  const got = (t, i = 0, subject = STEP_ONE) =>
+    mail.messages.filter((m) => m.to === t.emails[i] && m.subject === subject && !(m.code >= 400)).length;
+  const nobodyTwice = () => {
+    const counts = {};
+    for (const m of mail.messages) if (!(m.code >= 400)) counts[`${m.to} | ${m.subject}`] = (counts[`${m.to} | ${m.subject}`] ?? 0) + 1;
+    assert.deepEqual(Object.entries(counts).filter(([, n]) => n > 1), [], "emailed twice");
+  };
+
+  /** No run is due and no job waits or runs, also none left behind by a killed process. */
+  const quiet = () =>
+    waitFor("the automations to be quiet", async () => {
+      const [{ n }] = await db.$queryRaw`SELECT count(*)::int AS n FROM "EmailAutomationRun"
+        WHERE "status" = 'RUNNING' AND ("context"#>>'{_next,at}')::bigint <= ${BigInt(Date.now())}`;
+      if (n) return false;
+      const counts = await queue.getJobCounts("active", "waiting", "prioritized", "delayed");
+      return Object.values(counts).every((c) => !c);
+    });
+  /** As if `ms` had passed: what is stored comes that much closer. */
+  const pass = async (ms) => {
+    await db.$executeRaw`UPDATE "ContactAttempt" SET "claimedAt" = "claimedAt" - ${ms / 1000} * interval '1 second'
+      WHERE "state" = 'CLAIMED'`;
+    await db.$executeRaw`UPDATE "EmailAutomationRun"
+      SET "context" = jsonb_set("context"::jsonb, '{_next,at}', to_jsonb(("context"#>>'{_next,at}')::bigint - ${BigInt(ms)}))
+      WHERE "status" = 'RUNNING' AND "context"#>>'{_next,at}' IS NOT NULL`;
+  };
+  /** Hours go by until no run of the case is RUNNING any more. */
+  const settle = async (t) => {
+    for (let round = 0; round < 15; round++) {
+      await quiet();
+      if ((await runs(t)).every((r) => r.status !== "RUNNING")) return;
+      await pass(61 * MINUTE);
+    }
+    assert.fail("a run is still RUNNING after 15 hours");
+  };
+
+  /**
+   * Each run's end:
+   *   sent     every email once, COMPLETED
+   *   unknown  one message, result not known: UNKNOWN, nothing later
+   *   missed   claimed, never sent: UNKNOWN, nothing later
+   *   refused  refused for good: FAILED, unit back, nothing later
+   * Then a month goes by and nothing more is sent.
+   */
+  const check = async (t, expected, { emails: steps = 2 } = {}) => {
+    nobodyTwice();
+    const subjects = [STEP_ONE, STEP_TWO].slice(0, steps);
+    for (const [i, outcome] of expected.entries()) {
+      const r = await run(t, i);
+      const all = (one) => Array(steps).fill(one);
+      const first = (one) => [one, ...Array(steps - 1).fill(0)];
+      assert.deepEqual(
+        {
+          run: r.status,
+          messages: subjects.map((s) => got(t, i, s)),
+          claims: (await attempts(t, i)).map((a) => a.state),
+          log: await logs(t, i),
+        },
+        {
+          sent: { run: "COMPLETED", messages: all(1), claims: all("ACCEPTED"), log: all("SENT") },
+          unknown: { run: "UNKNOWN", messages: first(1), claims: ["UNKNOWN"], log: ["UNKNOWN"] },
+          missed: { run: "UNKNOWN", messages: first(0), claims: ["UNKNOWN"], log: ["UNKNOWN"] },
+          refused: { run: "FAILED", messages: first(0), claims: ["RELEASED"], log: ["FAILED"] },
+        }[outcome],
+        `run ${i + 1} (${outcome})`,
+      );
+    }
+    const all = await ctx.attempts(t);
+    const counted = all.filter((a) => a.state === "ACCEPTED" || a.state === "UNKNOWN").length;
+    assert.equal(await ctx.used(t), counted, "emailsSent and accepted plus unknown attempts");
+    assert.equal(all.reduce((n, a) => n + a.units, 0), counted, "units on the attempts");
+    assert.equal(all.filter((a) => a.state === "CLAIMED").length, 0, "claims left open");
+    const before = mail.messages.length;
+    await pass(30 * DAY);
+    await quiet();
+    assert.equal(mail.messages.length, before, "sent again a month later");
+  };
+  /** Nothing is claimed, charged or logged, and nothing reached anyone. */
+  const untouched = async (t) => {
+    assert.deepEqual(
+      [(await ctx.attempts(t)).filter((a) => a.state !== "RELEASED").length, await ctx.used(t), (await logs(t)).length],
+      [0, 0, 0],
+      "claims, units, log rows",
+    );
+    assert.equal(mail.messages.filter((m) => !(m.code >= 400)).length, 0, "a message got through");
+  };
+  /** How often this process reported a job's error. */
+  const reported = async () => {
+    const text = await (await fetch(`http://127.0.0.1:${ctx.ports.io}/metrics`)).text();
+    return text
+      .split("\n")
+      .filter((l) => l.startsWith("callora_errors_total{") && l.includes('service="notification-service"') && l.includes('kind="job"'))
+      .reduce((n, l) => n + Number(l.split(" ").at(-1)), 0);
+  };
+
+  return {
+    mail, seed, start, env, queue, run, runs, next, attempts, logs, got, quiet, pass, settle, check, untouched,
+    nobodyTwice, reported,
+  };
+}
+
+const automationTest = (name, body) =>
+  test(`automation: ${name}`, async (ctx) => body(ctx, await automations(ctx)));
+
+const RUNS3 = ["sent", "sent", "sent"];
+
+// ---- SIGKILL at each point (criteria 1, 2, 3, 7, 9) ---------------------
+
+automationTest("SIGKILL before the take", async (ctx, a) => {
+  const t = await a.seed(3);
+  const unlock = await ctx.lockRows("EmailAutomationRun", t.recipients[1].id);
+  const io = await a.start();
+  await ctx.someoneWaits();
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  assert.equal((await a.next(t, 1)).tries, 0, "taken");
+  await a.start();
+  await a.settle(t);
+  await a.check(t, RUNS3);
+});
+
+for (const [what, hold, outcome, flush] of [
+  ["after the take", "after-take:2", "sent"],
+  ["after the claim, before the send", "before-vendor:2", "missed"],
+  ["after the claim, then Redis is emptied", "before-vendor:2", "missed", true],
+  ["after the answer, before it is saved", "after-answer:2", "unknown"],
+]) {
+  automationTest(`SIGKILL ${what}`, async (ctx, a) => {
+    const t = await a.seed(3);
+    const io = await a.start({ REPEAT_HOLD: hold });
+    await io.reached();
+    await io.kill();
+    if (flush) await ctx.redis.flushdb();
+    const { at, tries } = await a.next(t, 1);
+    assert.equal(tries, 1);
+    assert.ok(at - Date.now() > MINUTE && at - Date.now() <= 2 * MINUTE, `due again in ${at - Date.now()} ms`);
+    await a.start();
+    // The others go on; the killed one is left alone until its time.
+    await a.quiet();
+    assert.deepEqual([(await a.run(t, 0)).status, (await a.run(t, 2)).status], ["COMPLETED", "COMPLETED"]);
+    assert.equal((await a.run(t, 1)).status, "RUNNING");
+    assert.equal(a.got(t, 1), outcome === "unknown" ? 1 : 0, "sent before its time");
+    await a.settle(t);
+    await a.check(t, ["sent", outcome, "sent"]);
+  });
+}
+
+automationTest("SIGKILL while the claim's transaction is open", async (ctx, a) => {
+  const t = await a.seed(3);
+  const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+  const io = await a.start();
+  await ctx.someoneWaits();
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  assert.deepEqual([(await ctx.attempts(t)).length, a.mail.messages.length], [0, 0], "half a claim, or a message");
+  await a.start();
+  await a.settle(t);
+  await a.check(t, RUNS3);
+});
+
+automationTest("SIGKILL while the mail server holds the message", async (ctx, a) => {
+  const t = await a.seed(3);
+  a.mail.holdIf = (_m, n) => n === 2;
+  const io = await a.start();
+  await waitFor("the held message", () => a.mail.held.length === 1);
+  await io.kill();
+  a.mail.release();
+  await a.start();
+  await a.settle(t);
+  await a.check(t, ["sent", "unknown", "sent"]);
+});
+
+automationTest("SIGKILL after the result is saved, before the job is done", async (ctx, a) => {
+  const t = await a.seed(3);
+  const io = await a.start({ REPEAT_HOLD: "after-save:2" });
+  await io.reached();
+  assert.deepEqual([(await a.run(t, 1)).currentStep, (await a.attempts(t, 1)).map((x) => x.state)], [1, ["ACCEPTED"]]);
+  await io.kill();
+  await a.start();
+  await a.settle(t);
+  await a.check(t, RUNS3);
+});
+
+automationTest("killed twice, at the send and again after the answer", async (ctx, a) => {
+  const t = await a.seed(3);
+  const first = await a.start({ REPEAT_HOLD: "before-vendor:1" });
+  await first.reached();
+  await first.kill();
+  const second = await a.start({ REPEAT_HOLD: "after-answer:1" });
+  await second.reached();
+  await second.kill();
+  await a.start();
+  await a.settle(t);
+  await a.check(t, ["missed", "unknown", "sent"]);
+});
+
+automationTest("killed twice in the same job, before the claim: still picked up, sent once", async (ctx, a) => {
+  const t = await a.seed(1);
+  for (let kill = 1; kill <= 2; kill++) {
+    const io = await a.start({ REPEAT_HOLD: "after-take:1" });
+    await io.reached();
+    assert.equal((await a.next(t)).tries, kill);
+    await io.kill();
+    await a.pass(61 * MINUTE);
+  }
+  await a.start();
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+// ---- Waits and Redis (criterion 7) --------------------------------------
+
+const WAITS = { sequence: (one, two) => [send(one), wait(3), send(two)] };
+
+/** The second email goes out when three days are over, and not five minutes before. */
+async function waitsOut(a, t, at) {
+  await a.quiet();
+  assert.equal((await a.next(t)).at, at, "the wait was changed");
+  await a.pass(at - Date.now() - 5 * MINUTE);
+  await a.quiet();
+  assert.equal(a.got(t, 0, STEP_TWO), 0, "sent before the wait was over");
+  await a.pass(10 * MINUTE);
+  await a.quiet();
+  assert.deepEqual([a.got(t), a.got(t, 0, STEP_TWO)], [1, 1]);
+  await a.check(t, ["sent"]);
+}
+
+automationTest("Redis emptied during a wait: it goes on, and the wait isn't shortened", async (ctx, a) => {
+  const t = await a.seed(1, WAITS);
+  const io = await a.start();
+  await waitFor("the wait", async () => (await a.run(t)).currentStep === 2);
+  const { at } = await a.next(t);
+  assert.ok(at - Date.now() > 3 * DAY - MINUTE, "shorter than three days");
+  await io.kill();
+  await ctx.redis.flushdb();
+  await a.start();
+  await waitsOut(a, t, at);
+});
+
+automationTest("SIGKILL before a wait is saved: it waits its full time from the next try", async (ctx, a) => {
+  const t = await a.seed(1, WAITS);
+  await ctx.db.$executeRawUnsafe(`CREATE FUNCTION hold_wait() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW."currentStep" = 2 AND OLD."currentStep" = 1 THEN PERFORM pg_advisory_xact_lock(157); END IF;
+      RETURN NEW;
+    END $$`);
+  await ctx.db.$executeRawUnsafe(
+    `CREATE TRIGGER hold_wait BEFORE UPDATE ON "EmailAutomationRun" FOR EACH ROW EXECUTE FUNCTION hold_wait()`,
+  );
+  const unlock = await ctx.lockWith((tx) => tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(157)::text"));
+  const io = await a.start();
+  await ctx.someoneWaits();
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  assert.equal((await a.run(t)).currentStep, 1);
+  await a.pass(3 * MINUTE);
+  const from = Date.now();
+  await a.start();
+  await waitFor("the wait", async () => (await a.run(t)).currentStep === 2);
+  const { at } = await a.next(t);
+  assert.ok(at >= from + 3 * DAY, "shorter than three days");
+  await waitsOut(a, t, at);
+});
+
+automationTest("Redis emptied between two steps: the next is sent once", async (ctx, a) => {
+  const t = await a.seed(2);
+  const io = await a.start({ REPEAT_HOLD: "after-save:1" });
+  await io.reached();
+  await io.kill();
+  await ctx.redis.flushdb();
+  await a.start();
+  await a.settle(t);
+  await a.check(t, ["sent", "sent"]);
+});
+
+// ---- Copies and old jobs (criterion 4) ----------------------------------
+
+automationTest("two processes take one run at once: one of them works on it, one email a step", async (ctx, a) => {
+  const t = await a.seed(1);
+  const unlock = await ctx.lockRows("EmailAutomationRun", t.recipients[0].id);
+  const hold = { REPEAT_HOLD: "after-take:1" };
+  const procs = [await a.start(hold), await a.start(hold, ctx.ports.io2)];
+  await ctx.someoneWaits(1);
+  // The first worker is busy, so the second process takes this one.
+  await a.queue.add("tick", { runId: t.recipients[0].id }, { removeOnComplete: true });
+  await ctx.someoneWaits(2);
+  await unlock();
+  // One goes on to the mail server; the other's job ends without doing anything.
+  await waitFor("one of the two jobs to end", async () => procs.some((p) => p.held) && (await a.queue.getActiveCount()) === 1);
+  assert.equal(procs.filter((p) => p.held).length, 1, "both took the run");
+  assert.equal((await a.next(t)).tries, 1);
+  procs.forEach((p) => p.release());
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+automationTest("old and repeated tick jobs add nothing; a run without a time is never touched", async (ctx, a) => {
+  const t = await a.seed(3, { sequence: (one, two) => [send(one), wait(3), send(two)] });
+  const [plain, waiting, old] = t.recipients.map((r) => r.id);
+  await ctx.db.emailAutomationRun.update({ where: { id: old }, data: { context: { email: t.emails[2] } } });
+  await ctx.db.emailAutomationRun.update({
+    where: { id: waiting },
+    data: { currentStep: 2, context: { email: t.emails[1], _next: { at: Date.now() + 3 * DAY, tries: 0 } } },
+  });
+  const before = [await a.run(t, 1), await a.run(t, 2)];
+  const io = await a.start({ REPEAT_AUTOMATION_CONCURRENCY: "8" });
+  const add = () =>
+    Promise.all(
+      [plain, waiting, old].flatMap((runId) =>
+        [undefined, 0, 1, 2].map((sentStep) => a.queue.add("tick", { runId, sentStep }, { removeOnComplete: true })),
+      ),
+    );
+  await add();
+  await waitFor("the wait", async () => (await a.run(t)).currentStep === 2);
+  await add();
+  await io.sweptAgain();
+  await a.quiet();
+  assert.deepEqual([await a.run(t, 1), await a.run(t, 2)], before);
+  assert.deepEqual(a.mail.messages.map((m) => m.to), [t.emails[0]]);
+  assert.equal(await ctx.used(t), 1);
+});
+
+// ---- What the mail server answers (criteria 3, 5, 9) --------------------
+
+for (const [what, { env, arrange, messages = 1 }] of Object.entries({
+  "a cut connection after the message": { arrange: (a) => (a.mail.status = () => "cut") },
+  "a cut connection before the message": { arrange: (a) => (a.mail.rcpt = () => "cut"), messages: 0 },
+  "no answer within the time limit": {
+    env: { REPEAT_SMTP_TIMEOUT_MS: "800" },
+    arrange: (a) => (a.mail.holdIf = () => true),
+  },
+})) {
+  automationTest(`${what}: unknown, nothing later`, async (ctx, a) => {
+    const t = await a.seed(1);
+    arrange(a);
+    await a.start(env);
+    await a.settle(t);
+    assert.equal(a.mail.messages.length, messages);
+    // Before the message nothing can have arrived, but it isn't known either way.
+    await a.check(t, [messages ? "unknown" : "missed"]);
+  });
+}
+
+for (const [what, at, code] of [
+  ["a 550 for the address", "rcpt", 550],
+  ["a 554 for the message", "status", 554],
+]) {
+  automationTest(`${what}: FAILED, unit back, no later email`, async (ctx, a) => {
+    const t = await a.seed(1);
+    a.mail[at] = () => code;
+    await a.start();
+    await a.settle(t);
+    a.mail[at] = () => 250;
+    await a.check(t, ["refused"]);
+    assert.equal(a.mail.messages.filter((m) => m.code === code).length, at === "status" ? 1 : 0);
+  });
+}
+
+/**
+ * One try that certainly sent nothing: the run stays, no claim or unit is left,
+ * it is due again in 2 minutes; once put right, sent once.
+ */
+async function triedLater(ctx, a, t) {
+  await waitFor("the try", async () => (await a.next(t)).tries === 1);
+  await a.quiet();
+  const { at, tries } = await a.next(t);
+  const run = await a.run(t);
+  assert.deepEqual([run.status, run.currentStep, tries], ["RUNNING", 0, 1]);
+  assert.ok(at - Date.now() > MINUTE && at - Date.now() <= 2 * MINUTE, `due again in ${at - Date.now()} ms`);
+  assert.ok((await a.attempts(t)).every((x) => x.state === "RELEASED" && x.units === 0), "a claim is held");
+  await a.untouched(t);
+}
+
+for (const [what, at, code] of [
+  ["a 451 for the address", "rcpt", 451],
+  ["a 452 for the message", "status", 452],
+]) {
+  automationTest(`${what}: nothing kept, then sent once`, async (ctx, a) => {
+    const t = await a.seed(1);
+    a.mail[at] = () => code;
+    await a.start();
+    await triedLater(ctx, a, t);
+    a.mail[at] = () => 250;
+    await a.settle(t);
+    await a.check(t, ["sent"]);
+  });
+}
+
+automationTest("a mail server that is down: nothing claimed, then sent once", async (ctx, a) => {
+  const t = await a.seed(1);
+  await a.mail.down();
+  await a.start();
+  await triedLater(ctx, a, t);
+  assert.deepEqual(await ctx.attempts(t), [], "claimed while the server was down");
+  await a.mail.up();
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+automationTest("a connection refused after the claim: released, then sent once", async (ctx, a) => {
+  const t = await a.seed(1);
+  const io = await a.start({ REPEAT_HOLD: "before-vendor:1" });
+  await io.reached();
+  await a.mail.down();
+  io.release();
+  await triedLater(ctx, a, t);
+  assert.deepEqual((await a.attempts(t)).map((x) => x.state), ["RELEASED"]);
+  await a.mail.up();
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+automationTest("a wrong login: nothing claimed, then sent once", async (ctx, a) => {
+  const t = await a.seed(1);
+  a.mail.login = () => false;
+  await a.start({ SMTP_USER: "u", SMTP_PASS: "wrong" });
+  await triedLater(ctx, a, t);
+  assert.deepEqual(await ctx.attempts(t), []);
+  a.mail.login = () => true;
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+automationTest("the login is refused at the send, after the claim: released, then sent once", async (ctx, a) => {
+  const t = await a.seed(1);
+  // The first login is the check before the claim, the second the send.
+  a.mail.login = (n) => n !== 2;
+  await a.start({ SMTP_USER: "u", SMTP_PASS: "p" });
+  await triedLater(ctx, a, t);
+  assert.deepEqual((await a.attempts(t)).map((x) => x.state), ["RELEASED"]);
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+});
+
+// ---- Between the job and the send (criterion 6) -------------------------
+
+for (const [what, change, status, log] of [
+  ["the allowance is used up", (ctx, a, t) => ctx.db.plan.update({ where: { id: t.planId }, data: { maxEmailsPerMonth: 0 } }), "COMPLETED", ["QUOTA_EXCEEDED", "QUOTA_EXCEEDED"]],
+  ["the address opts out", (ctx, a, t) => ctx.optOut(t.emails[0], t.orgId), "COMPLETED", ["SUPPRESSED", "SUPPRESSED"]],
+  ["the address opts out of everything", (ctx, a, t) => ctx.optOut(t.emails[0], null), "COMPLETED", ["SUPPRESSED", "SUPPRESSED"]],
+  ["the organisation is suspended", (ctx, a, t) => ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "SUSPENDED" } }), "PAUSED", []],
+  ["the organisation is closed", (ctx, a, t) => ctx.db.organization.update({ where: { id: t.orgId }, data: { gdprDeletedAt: new Date() } }), "PAUSED", []],
+  ["the run is paused", (ctx, a, t) => ctx.db.emailAutomationRun.update({ where: { id: t.recipients[0].id }, data: { status: "PAUSED" } }), "PAUSED", []],
+]) {
+  automationTest(`${what} between the job and the send`, async (ctx, a) => {
+    const t = await a.seed(1);
+    const io = await a.start({ REPEAT_HOLD: "after-take:1" });
+    await io.reached();
+    await change(ctx, a, t);
+    io.release();
+    await a.settle(t);
+    assert.deepEqual([(await a.run(t)).status, await a.logs(t)], [status, log]);
+    assert.deepEqual([(await ctx.attempts(t)).length, await ctx.used(t), a.mail.messages.length], [0, 0, 0]);
+  });
+}
+
+automationTest("switched off while a run was taken, then restarted: paused, nothing sent", async (ctx, a) => {
+  const t = await a.seed(3);
+  const io = await a.start({ REPEAT_HOLD: "after-take:1" });
+  await io.reached();
+  await io.kill();
+  const off = await ctx.start(a.env({ REPEAT_AUTOMATIONS: "0" }));
+  await waitFor("the runs to be paused", async () => (await a.runs(t)).every((r) => r.status === "PAUSED"));
+  await off.sweptAgain();
+  assert.equal((await ctx.db.emailAutomation.findUnique({ where: { id: t.sequence.id } })).active, false);
+  await off.kill();
+  // Switched on again: paused runs stay.
+  const on = await a.start();
+  await a.pass(DAY);
+  await on.sweptAgain();
+  await a.quiet();
+  assert.deepEqual((await a.runs(t)).map((r) => r.status), ["PAUSED", "PAUSED", "PAUSED"]);
+  await a.untouched(t);
+});
+
+automationTest("an opt-out saved while the process was down", async (ctx, a) => {
+  const t = await a.seed(1);
+  const io = await a.start({ REPEAT_HOLD: "after-take:1" });
+  await io.reached();
+  await io.kill();
+  await ctx.optOut(t.emails[0], t.orgId);
+  await a.start();
+  await a.settle(t);
+  assert.deepEqual(await a.logs(t), ["SUPPRESSED", "SUPPRESSED"]);
+  assert.deepEqual([(await ctx.attempts(t)).length, await ctx.used(t), a.mail.messages.length], [0, 0, 0]);
+});
+
+// ---- Tries (criterion 8) ------------------------------------------------
+
+automationTest("a check that always fails: backs off, FAILED after 12 tries, one report", async (ctx, a) => {
+  const t = await a.seed(1);
+  await a.mail.down();
+  const io = await a.start();
+  const waits = [];
+  for (let tries = 1; tries <= 11; tries++) {
+    await waitFor(`try ${tries}`, async () => (await a.next(t)).tries === tries);
+    await a.quiet();
+    waits.push(Math.round(((await a.next(t)).at - Date.now()) / MINUTE));
+    assert.equal((await a.run(t)).status, "RUNNING");
+    await a.pass(61 * MINUTE);
+  }
+  await waitFor("the run to fail", async () => (await a.run(t)).status === "FAILED");
+  assert.deepEqual(waits, [2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60]);
+  assert.equal((await a.next(t)).tries, 12);
+  await a.mail.up();
+  await a.pass(30 * DAY);
+  await io.sweptAgain();
+  await a.quiet();
+  assert.equal(await a.reported(), 1, "reports");
+  assert.equal(io.log.split("[email-automation] run failed").length - 1, 1, "failures logged");
+  assert.deepEqual(await ctx.attempts(t), []);
+  await a.untouched(t);
+});
+
+automationTest("an unreadable suppression list: nothing sent until it can be read, then once", async (ctx, a) => {
+  const t = await a.seed(1);
+  await ctx.db.$executeRawUnsafe(`ALTER TABLE "EmailSuppression" RENAME TO "EmailSuppressionAway"`);
+  await a.start();
+  for (let tries = 1; tries <= 3; tries++) {
+    await waitFor(`try ${tries}`, async () => (await a.next(t)).tries === tries);
+    await a.quiet();
+    assert.deepEqual([(await ctx.attempts(t)).length, await ctx.used(t), a.mail.messages.length], [0, 0, 0]);
+    if (tries < 3) await a.pass(61 * MINUTE);
+  }
+  await ctx.db.$executeRawUnsafe(`ALTER TABLE "EmailSuppressionAway" RENAME TO "EmailSuppression"`);
+  await a.settle(t);
+  await a.check(t, ["sent"]);
+  assert.equal(await a.reported(), 0);
+});
+
+// ---- Branches -----------------------------------------------------------
+
+for (const [what, sequence, sent] of [
+  ["back to an earlier email", (one) => [send(one), branch(0, 0)], 1],
+  ["to itself", (one) => [branch(0, 1), send(one)], 0],
+  ["back on one side only", (one) => [branch(1, 0), send(one)], 0],
+]) {
+  automationTest(`a stored branch ${what}: FAILED, no email from it`, async (ctx, a) => {
+    const t = await a.seed(1, { sequence, context: { plan: "free" } });
+    const io = await a.start();
+    await a.settle(t);
+    await a.pass(30 * DAY);
+    await a.quiet();
+    assert.equal((await a.run(t)).status, "FAILED");
+    assert.deepEqual([a.mail.messages.length, await ctx.used(t)], [sent, sent]);
+    assert.equal(io.log.split("[email-automation] run failed").length - 1, 1);
+    assert.equal(await a.reported(), 1);
+  });
+}
+
+automationTest("a forward branch picks the email, and internal keys don't reach it", async (ctx, a) => {
+  const t = await a.seed(1, { sequence: (one, two) => [branch(1, 2), send(one), send(two)], context: { plan: "free" } });
+  await ctx.db.emailTemplate.update({ where: { id: t.sequence.templates[1].id }, data: { htmlBody: "[{{_next.at}}{{_next}}]{{plan}}" } });
+  await a.start();
+  await a.settle(t);
+  assert.deepEqual(a.mail.messages.map((m) => m.subject), [STEP_TWO]);
+  assert.match(a.mail.messages[0].body, /\[\]free/);
+});
+
+// ---- A write that fails after the send ----------------------------------
+
+async function failWriting(ctx, table, event, when, times) {
+  await ctx.db.$executeRawUnsafe(`CREATE SEQUENCE injected_failures`);
+  await ctx.db.$executeRawUnsafe(`CREATE FUNCTION inject_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF ${when} THEN
+        IF nextval('injected_failures') <= ${times} THEN RAISE EXCEPTION 'injected'; END IF;
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await ctx.db.$executeRawUnsafe(
+    `CREATE TRIGGER inject_failure BEFORE ${event} ON "${table}" FOR EACH ROW EXECUTE FUNCTION inject_failure()`,
+  );
+}
+
+for (const [what, table, event, when] of [
+  ["the log row", "EmailLog", "INSERT", `NEW.status = 'SENT'`],
+  ["the run's next step", "EmailAutomationRun", "UPDATE", `NEW."currentStep" > OLD."currentStep"`],
+]) {
+  automationTest(`writing ${what} fails twice after the send, then works`, async (ctx, a) => {
+    const t = await a.seed(1);
+    await failWriting(ctx, table, event, when, 2);
+    await a.start();
+    await a.settle(t);
+    await a.check(t, ["sent"]);
+  });
+
+  automationTest(`writing ${what} always fails after the send: nothing half saved, then unknown`, async (ctx, a) => {
+    const t = await a.seed(1);
+    await failWriting(ctx, table, event, when, 1_000_000);
+    await a.start();
+    await waitFor("the send", () => a.mail.messages.length === 1);
+    await a.quiet();
+    assert.deepEqual(
+      [(await a.attempts(t)).map((x) => x.state), (await a.run(t)).currentStep, await a.logs(t)],
+      [["CLAIMED"], 0, []],
+      "a part of the result was kept",
+    );
+    await a.settle(t);
+    await a.check(t, ["unknown"]);
+  });
+}
+
+// ---- SIGTERM ------------------------------------------------------------
+
+for (const [what, answerAfter, outcome, limit] of [
+  ["answered two seconds later", 2_000, "sent", 12_000],
+  ["never answered", null, "unknown", 25_000],
+]) {
+  automationTest(`SIGTERM with a send ${what}: saved as ${outcome}, the others sent once`, async (ctx, a) => {
+    const t = await a.seed(3);
+    a.mail.holdIf = (_m, n) => n === 1;
+    // The socket's own limit is out of the way: only the shutdown can cut this send.
+    const io = await a.start(answerAfter ? {} : { REPEAT_SMTP_TIMEOUT_MS: "60000" });
+    await waitFor("the held message", () => a.mail.held.length === 1);
+    const ending = io.terminate();
+    if (answerAfter) {
+      await sleep(answerAfter);
+      a.mail.release();
+    }
+    const end = await ending;
+    assert.deepEqual([end.code, end.signal], [0, null], "exit");
+    assert.ok(end.ms < limit, `took ${end.ms} ms to exit`);
+    assert.equal((await a.attempts(t))[0].state, outcome === "sent" ? "ACCEPTED" : "UNKNOWN", "saved before exit");
+    assert.equal((await a.run(t)).status, outcome === "sent" ? "RUNNING" : "UNKNOWN");
+    assert.equal(await a.queue.getActiveCount(), 0, "a job was left to stall");
+    assert.equal(a.mail.messages.length, 1, "a send was started while stopping");
+    a.mail.release();
+    await a.start();
+    await a.settle(t);
+    await a.check(t, [outcome, "sent", "sent"]);
+  });
+}
+
+// ---- The trigger and other organisations (criteria 13, 14) --------------
+
+automationTest("a finished campaign triggers a run, which the timer walks to the end", async (ctx, a) => {
+  const c = campaigns(ctx);
+  const campaign = await c.seed(1);
+  const automation = await ctx.db.emailAutomation.create({
+    data: { organizationId: campaign.orgId, name: "after", trigger: "CAMPAIGN_COMPLETE", active: true, sequence: [wait(0)] },
+  });
+  await a.start({ REPEAT_CAMPAIGNS: "1" });
+  await c.act(campaign, "send");
+  const runs = await waitFor("the run to complete", async () => {
+    const all = await ctx.db.emailAutomationRun.findMany({ where: { automationId: automation.id } });
+    return all.length && all.every((r) => r.status === "COMPLETED") && all;
+  });
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].organizationId, campaign.orgId);
+  assert.equal(a.mail.messages.length, 0);
+});
+
+automationTest("another organisation's template, contact, opt-out and requests change and show nothing", async (ctx, a) => {
+  const one = await a.seed(3);
+  const two = await a.seed(1);
+  // A's second step points at B's template, its runs at B's contact; B opts A's person out.
+  const contact = await ctx.db.contact.create({ data: { organizationId: two.orgId, businessName: "Other Co", phone: "+12025550199" } });
+  await ctx.db.emailAutomation.update({
+    where: { id: one.sequence.id },
+    data: { sequence: [send(one.sequence.templates[0].id), send(two.sequence.templates[1].id)] },
+  });
+  await ctx.db.emailTemplate.update({ where: { id: one.sequence.templates[0].id }, data: { htmlBody: "[{{company}}]" } });
+  await ctx.db.emailAutomationRun.updateMany({ where: { organizationId: one.orgId }, data: { contactId: contact.id } });
+  await ctx.db.emailAutomationRun.update({ where: { id: two.recipients[0].id }, data: { status: "PAUSED" } });
+  await ctx.optOut(one.emails[0], two.orgId);
+  a.mail.status = (m) => (m.to === one.emails[1] ? "cut" : 250);
+  a.mail.rcpt = (to) => (to === one.emails[2] ? 550 : 250);
+  const beforeB = [await a.run(two), await ctx.used(two)];
+  await a.start();
+  await a.settle(one);
+  assert.deepEqual((await a.runs(one)).map((r) => r.status), ["COMPLETED", "UNKNOWN", "FAILED"]);
+  assert.deepEqual(a.mail.messages.map((m) => m.subject), [STEP_ONE, STEP_ONE], "B's template was sent");
+  assert.ok(a.mail.messages.every((m) => m.body.includes("[]")), "B's contact was read");
+  assert.deepEqual([await a.run(two), await ctx.used(two)], beforeB);
+
+  const list = async (t) => {
+    const res = await ctx.api(t, "/api/email-marketing/automations");
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body.items.map((i) => [i.id, i.unknownCount, i.unknownPeople, i.failedCount]);
+  };
+  assert.deepEqual(await list(one), [[one.sequence.id, 1, [one.emails[1]], 1]]);
+  assert.deepEqual(await list(two), [[two.sequence.id, 0, [], 0]]);
+
+  const patch = (t, path, body) => ctx.api(t, `/api/email-marketing/automations/${path}`, { method: "PATCH", body });
+  assert.equal((await patch(two, `${one.sequence.id}/activate`, { active: false })).status, 404);
+  assert.equal((await patch(two, one.sequence.id, { name: "mine" })).status, 404);
+  const own = await ctx.db.emailAutomation.findUnique({ where: { id: one.sequence.id } });
+  assert.deepEqual([own.active, own.name], [true, "follow up"]);
+  const back = await patch(two, two.sequence.id, { sequence: [send(two.sequence.templates[0].id), branch(0, 0)] });
+  assert.equal(back.status, 400, "a branch pointing back was saved");
+});
+
+// Steps are told apart by their place in the sequence, so a saved change that
+// moves them would repeat an email. It is refused while a run is under way.
+test("automation: steps added in front while a run waits: refused, no email is repeated", async (ctx) => {
+  const a = await automations(ctx);
+  const t = await a.seed(1, WAITS);
+  const [one, two] = t.sequence.templates.map((x) => x.id);
+  await a.start();
+  await waitFor("the wait", async () => (await a.run(t)).currentStep === 2);
+  // A welcome email and a wait are put in front of what is there.
+  const res = await ctx.api(t, `/api/email-marketing/automations/${t.sequence.id}`, {
+    method: "PATCH",
+    body: { sequence: [send(two), wait(1), send(one), wait(3), send(two)] },
+  });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  await a.pass(3 * DAY + MINUTE);
+  await a.quiet();
+  a.nobodyTwice();
 });
 
 // =====================================================================

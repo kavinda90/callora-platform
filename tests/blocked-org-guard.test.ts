@@ -51,7 +51,8 @@ const FILES: Record<string, Entry> = {
   "lead-service/src/services/leadScorer.ts": goesOn("signed-in routes, or leads just found"),
   "lead-service/src/services/places.ts": goesOn("/internal/scrape checks first with assertWithinQuota"),
   "notification-service/src/lib/coldEmailAi.ts": goesOn("openers: the senders check first; replies: how an opt-out is recognised"),
-  "notification-service/src/lib/email.ts": by("meterAndCharge"),
+  // claimEmails charges with chargeInTx, which refuses (CAL-169).
+  "notification-service/src/lib/email.ts": by("claimEmails"),
   "notification-service/src/lib/postmaster.ts": NO_CUSTOMER,
   "notification-service/src/lib/resendClient.ts": CLIENT,
   "notification-service/src/lib/snds.ts": NO_CUSTOMER,
