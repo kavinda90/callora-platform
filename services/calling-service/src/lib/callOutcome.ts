@@ -69,7 +69,7 @@ function asLines(transcript: string): string {
 }
 
 /** The person's own lines of an "AI: … / User: …" transcript; all of it if unlabelled. */
-function personsWords(transcript: string): string {
+export function personsWords(transcript: string): string {
   let theirs = true;
   return asLines(transcript)
     .split(TURNS)
@@ -82,6 +82,14 @@ function personsWords(transcript: string): string {
     .join("\n");
 }
 
+/** Lower case, with plain apostrophes: what the patterns above expect. */
+const said = (summary: string | null, transcript: string | null): string =>
+  `${summary ?? ""}\n${personsWords(transcript ?? "")}`.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+
+/** Whether the person asked, anywhere in the finished call, not to be contacted (CAL-096). */
+export const askedToStop = (summary: string | null, transcript: string | null): boolean =>
+  OPT_OUT.test(said(summary, transcript));
+
 export function callOutcome(call: {
   status: string;
   summary: string | null;
@@ -90,12 +98,10 @@ export function callOutcome(call: {
   booked: boolean;
 }): CallOutcome {
   if (call.status === "NO_ANSWER" || call.status === "VOICEMAIL") return "NO_ANSWER";
-  const said = `${call.summary ?? ""}\n${personsWords(call.transcript ?? "")}`
-    .toLowerCase()
-    .replace(/[\u2018\u2019]/g, "'");
-  if (OPT_OUT.test(said)) return "NOT_INTERESTED";
+  const words = said(call.summary, call.transcript);
+  if (OPT_OUT.test(words)) return "NOT_INTERESTED";
   if (call.booked) return "BOOKED";
-  if (REFUSAL.test(said)) return "NOT_INTERESTED";
-  if (INTEREST.test(said)) return "INTERESTED";
-  return SOFT_REFUSAL.test(said) ? "NOT_INTERESTED" : "OTHER";
+  if (REFUSAL.test(words)) return "NOT_INTERESTED";
+  if (INTEREST.test(words)) return "INTERESTED";
+  return SOFT_REFUSAL.test(words) ? "NOT_INTERESTED" : "OTHER";
 }

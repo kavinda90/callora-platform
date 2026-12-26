@@ -131,6 +131,15 @@ const apiLimiter = rateLimit({
   keyGenerator: (req) => rateLimitUser(req) ?? ipKeyGenerator(req.ip ?? ""),
   message: { error: "Rate limit exceeded." },
 });
+// Vapi reports every turn of every customer's calls from a few addresses, and a
+// refused one can be an opt-out. This only stops a flood (CAL-088).
+const vapiWebhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Rate limit exceeded." },
+});
 const platformLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 60,
@@ -227,15 +236,22 @@ app.get("/api/status", async (_req, res) => {
   res.json(report);
 });
 
-// ---- Stripe webhook proxy (RAW body, BEFORE any json parser) ------------
-const stripeWebhookProxy: Options = {
+// ---- Webhook proxies to io (RAW body, BEFORE any json parser) -----------
+const rawWebhookProxy: Options = {
   target: IO_URL,
   changeOrigin: true,
   on: { proxyRes: closeWithUpstream },
 };
 app.post(
   "/api/billing/webhook",
-  createProxyMiddleware(stripeWebhookProxy) as unknown as RequestHandler
+  createProxyMiddleware(rawWebhookProxy) as unknown as RequestHandler
+);
+
+// The same for Vapi: signed, so no login, and only this one path (CAL-088).
+app.post(
+  "/api/vapi/webhook",
+  vapiWebhookLimiter,
+  createProxyMiddleware(rawWebhookProxy) as unknown as RequestHandler
 );
 
 // ---- In-process apps (auth + platform) -----------------------------------

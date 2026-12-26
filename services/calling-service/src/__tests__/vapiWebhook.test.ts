@@ -42,10 +42,12 @@ vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(asyn
 vi.mock("../services/callSignals.js", () => ({
   handleTranscriptTurn: vi.fn(async () => undefined),
   rollupTalkRatio: vi.fn(async () => undefined),
+  saveFinalOptOut: vi.fn(async () => undefined),
 }));
 
 import webhookRouter from "../routes/webhook.js";
 
+const fetchReal = globalThis.fetch;
 const app = express();
 app.use("/api/vapi", webhookRouter);
 
@@ -144,6 +146,14 @@ describe("POST /api/vapi/webhook — signature", () => {
     expect((await deliver(body)).status).toBe(401);
     expect(handleBookMeeting).not.toHaveBeenCalled();
   });
+});
+
+it("a request without a body or content type: 401", async () => {
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const res = await fetchReal(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/vapi/webhook`, { method: "POST", headers: { "x-vapi-signature": hmac("other") } });
+  expect(res.status).toBe(401);
+  await new Promise<void>((r) => server.close(() => r()));
 });
 
 describe("POST /api/vapi/webhook — end-of-call processing and idempotency", () => {

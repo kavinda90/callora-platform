@@ -118,7 +118,7 @@ const ORG = "org-a";
 const PHONE = "+14155552671";
 const DIAL = "post https://api.vapi.ai/call";
 const BUY = "post https://api.vapi.ai/phone-number";
-const END_CALL = "post https://api.vapi.ai/call/call-1/control";
+const END_CALL = "post https://ws.aws-us-west-2.vapi.ai/call-1/control";
 
 const setStatus = (status: string) => void db.organization.update({ where: { id: ORG }, data: { status } });
 const usage = () => db.rows("usageRecord").reduce((n, r) => n + r.callsMade, 0);
@@ -387,7 +387,7 @@ describe.each(BLOCKED)("a call in progress when the organisation is %s", (status
   });
 
   it("a spoken opt-out is recorded and ends the call", async () => {
-    await app.webhook({ type: "transcript", role: "user", transcript: "Please stop calling me", call: { id: "call-1" } });
+    await app.webhook({ type: "transcript", role: "user", transcript: "Please stop calling me", call: { id: "call-1", monitor: { controlUrl: "https://ws.aws-us-west-2.vapi.ai/call-1/control" } } });
     await settle();
     expect(h.vendor).toEqual([END_CALL]);
     expect(db.rows("dncEntry").map((r) => r.phoneE164)).toEqual([PHONE]);

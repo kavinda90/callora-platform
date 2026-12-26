@@ -17,6 +17,7 @@ import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
 import { assertNotOptedOut, UNREADABLE_PHONE } from "../compliance/optOut.js";
 import { VAPI_TOOLS } from "./callTools.js";
+import { callSeconds } from "../lib/vapiEvent.js";
 
 // --------------------------------------------------------------------------
 // Brand scrub — keep in sync with backend/src/services/provisioning/brandScrub.
@@ -419,7 +420,7 @@ export class VapiService {
 
     return {
       status,
-      durationSeconds: call.durationSeconds || 0,
+      durationSeconds: callSeconds(call) ?? 0,
       transcript: transcript
         ? typeof transcript === "string"
           ? transcript

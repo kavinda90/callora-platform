@@ -66,8 +66,13 @@ async function settle() {
 // Live-call tools
 // ---------------------------------------------------------------------------
 
-const tool = (name: string, args: unknown) =>
-  app.webhook({ type: "tool-calls", call: { id: "call-1" }, toolCalls: [{ id: "t1", function: { name, arguments: args } }] });
+const tool = async (name: string, args: unknown) => {
+  const res = await app.webhook({ type: "tool-calls", call: { id: "call-1" }, toolCallList: [{ id: "t1", function: { name, arguments: args } }] });
+  // Vapi matches the answer by id and takes it as text.
+  const answer = res.body.results?.[0];
+  if (answer) expect(answer).toMatchObject({ name, toolCallId: "t1", result: expect.any(String) });
+  return { status: res.status, result: answer && JSON.parse(answer.result) };
+};
 
 function seedToolData() {
   for (let weekday = 1; weekday <= 7; weekday++) {
@@ -98,7 +103,7 @@ describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
     const res = await tool(name, args);
     await settle();
     expect(res.status).toBe(200);
-    const result = res.body.result;
+    const result = res.result;
     expect(result.ok === false || result.slots?.length === 0 || result.items?.length === 0 || result.snippets?.length === 0).toBe(true);
     expect(result.transferTo).toBeUndefined();
     expect(db.writes).toEqual([]);
@@ -108,12 +113,12 @@ describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
   it("control: not marked, the tool acts", async () => {
     const res = await tool(name, args);
     await settle();
-    expect(res.body.result.ok).not.toBe(false);
+    expect(res.result.ok).not.toBe(false);
     expect(db.written()).toEqual(expect.arrayContaining(writes));
     for (const request of requests) expect(vendor.join("\n")).toContain(request);
-    if (name === "escalate_to_human") expect(res.body.result.transferTo).toBe("+14155550777");
-    if (name === "lookup_pricing") expect(res.body.result.items).toHaveLength(1);
-    if (name === "check_calendar_availability") expect(res.body.result.slots.length).toBeGreaterThan(0);
+    if (name === "escalate_to_human") expect(res.result.transferTo).toBe("+14155550777");
+    if (name === "lookup_pricing") expect(res.result.items).toHaveLength(1);
+    if (name === "check_calendar_availability") expect(res.result.slots.length).toBeGreaterThan(0);
   });
 
   it("a failed organisation lookup: the tool does not act", async () => {
@@ -132,11 +137,15 @@ describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
 // ---------------------------------------------------------------------------
 
 const EVENT_PHONE = "+14155558888";
+const CONTROL = "https://ws.aws-us-west-2.vapi.ai/call-1/control";
 const STOP = "Please stop calling me WORDS-stop";
-const END_CALL = "axios.post https://api.vapi.ai/call/call-1/control";
+const END_CALL = `axios.post ${CONTROL}`;
 
-async function say(text: string, extra: Record<string, unknown> = {}) {
-  const res = await app.webhook({ type: "transcript", role: "user", transcript: text, call: { id: "call-1" }, ...extra });
+async function say(text: string, { call, ...extra }: Record<string, any> = {}) {
+  const res = await app.webhook({
+    type: 'transcript[transcriptType="final"]', transcriptType: "final", role: "user", transcript: text,
+    call: { id: "call-1", monitor: { controlUrl: CONTROL }, ...call }, ...extra,
+  });
   await settle();
   return res;
 }
@@ -263,6 +272,34 @@ describe("spoken opt-out controls and failures", () => {
   });
 });
 
+describe("ending the call (CAL-096)", () => {
+  it("sends no key and follows no redirect", async () => {
+    await say(STOP);
+    expect(axiosMock.post).toHaveBeenCalledWith(CONTROL, { type: "end-call" }, { timeout: 5000, maxRedirects: 0 });
+  });
+
+  it.each([
+    undefined, 5, "nonsense", "http://ws.vapi.ai/x/control", "https://vapi.ai.evil.test/control",
+    "https://evilvapi.ai/control", "https://ws.vapi.ai:8443/control", "https://u:p@ws.vapi.ai/control", "https://10.0.0.1/control",
+  ])("an event with the address %s: asks Vapi for the call's own", async (controlUrl) => {
+    axiosMock.get.mockResolvedValue({ data: { monitor: { controlUrl: CONTROL } } });
+    await say(STOP, { call: { monitor: { controlUrl } } });
+    expect(axiosMock.get.mock.calls[0][0]).toBe("https://api.vapi.ai/call/call-1");
+    expect(axiosMock.post.mock.calls.map((c: unknown[]) => c[0])).toEqual([CONTROL]);
+  });
+
+  it("no address anywhere: the opt-out is still saved", async () => {
+    await say(STOP, { call: { monitor: {} } });
+    expect(axiosMock.post).not.toHaveBeenCalled();
+    expect(dnc()).toEqual([LEAD_PHONE]);
+  });
+
+  it("half a sentence is not acted on", async () => {
+    await say(STOP, { transcriptType: "partial" });
+    expect(db.writes).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // End of call
 // ---------------------------------------------------------------------------
@@ -280,6 +317,86 @@ const endOfCall = () =>
     cost: 0.12,
     costBreakdown: { llmPromptTokens: 11, llmCompletionTokens: 7 },
   });
+
+describe("an opt-out in the final transcript (CAL-096)", () => {
+  const report = (words: string, extra: Record<string, unknown> = {}) =>
+    app.webhook({
+      type: "end-of-call-report", call: { id: "call-1" }, endedReason: "customer-ended-call",
+      startedAt: "2026-12-26T10:00:00.000Z", endedAt: "2026-12-26T10:01:30.400Z",
+      artifact: { transcript: `AI: Hello\nUser: ${words}` }, customer: { number: EVENT_PHONE }, ...extra,
+    });
+
+  it.each(["customer-ended-call", "voicemail", "customer-did-not-answer"])("%s: listed and marked", async (endedReason) => {
+    expect((await report("take my number off your list", { endedReason })).status).toBe(200);
+    await settle();
+    expect(dnc().sort()).toEqual([LEAD_PHONE, EVENT_PHONE].sort());
+    expect(lead()).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL", doNotCallReason: "hard_stop:opt_out" });
+  });
+
+  it("before the follow-up is queued; if it can't be saved: 500 and nothing else", async () => {
+    db.failures.set("dncEntry.upsert", new Error("down"));
+    expect((await report("don't call me again")).status).toBe(500);
+    await settle();
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(vendor).toEqual([]);
+    expect(db.row("callLog", "cl-1").status).toBe("IN_PROGRESS");
+    expect(lead().doNotCall).toBe(true);
+  });
+
+  it("the lead can't be marked: 500, nothing queued", async () => {
+    db.failures.set("lead.updateMany", new Error("down"));
+    expect((await report("don't call me again")).status).toBe(500);
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("one marked during the call keeps its reason", async () => {
+    Object.assign(lead(), { doNotCall: true, status: "DO_NOT_CALL", doNotCallReason: "hard_stop:hostile" });
+    await report("remove me");
+    expect(lead().doNotCallReason).toBe("hard_stop:hostile");
+  });
+
+  it("a closed organisation, and a call we don't know: listed too, no words kept", async () => {
+    mark();
+    await report("WORDS-x please stop calling me");
+    expect(dnc()).toContain(LEAD_PHONE);
+    expect(JSON.stringify(db.writes)).not.toContain("WORDS");
+    db.table("dncEntry").length = 0;
+    await report("please stop calling me", { call: { id: "call-unknown" } });
+    expect(dnc()).toEqual([EVENT_PHONE]);
+  });
+
+  it("our assistant's own words, and any other call: nothing listed", async () => {
+    await report("Sure", { artifact: { transcript: "AI: I can remove me from the list, stop calling me\nUser: Sure" } });
+    await report("I'm interested, call me tomorrow");
+    expect(dnc()).toEqual([]);
+    expect(lead().doNotCall).toBe(false);
+  });
+
+  it("the length comes from the start and the end", async () => {
+    await report("Hello");
+    expect(db.row("callLog", "cl-1")).toMatchObject({ duration: 90, status: "COMPLETED" });
+  });
+
+  it("a report of 2 MB is read", async () => {
+    expect((await report("Hello", { artifact: { transcript: "User: hi", messages: "x".repeat(2_000_000) } })).status).toBe(200);
+  });
+});
+
+describe("a booking during the call", () => {
+  it("puts the address in the notes, and emails nobody an invitation (CAL-088)", async () => {
+    seedToolData();
+    db.seed("calendarConnection", { id: "cal-1", organizationId: ORG, status: "ACTIVE", provider: "GOOGLE", calendarId: "primary", accessToken: "x", refreshToken: "x", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() });
+    const res = await tool("book_meeting", { startIso: "2027-01-05T10:00:00.000Z", email: "jo@prospect.test" });
+    await settle();
+    expect(res.result.message).toContain("No confirmation is emailed");
+    const events = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/events"));
+    for (const [, init] of events) {
+      expect(JSON.parse(String(init?.body)).attendees).toBeUndefined();
+      expect(String(init?.body)).toContain("Email: jo@prospect.test");
+    }
+    expect(events).toHaveLength(1);
+  });
+});
 
 describe("end-of-call report", () => {
   beforeEach(() => {
@@ -400,13 +517,13 @@ describe("a demo call", () => {
 
 describe("a spoken opt-out on a call that isn't saved yet", () => {
   const say = (text: string) =>
-    app.webhook({ type: "transcript", role: "user", transcript: text, call: { id: "call-new", customer: { number: "+14155550188" } } });
+    app.webhook({ type: "transcript", role: "user", transcript: text, call: { id: "call-new", monitor: { controlUrl: CONTROL }, customer: { number: "+14155550188" } } });
 
   it("reaches the list from the signed event and ends the call", async () => {
     await say("please stop calling me");
     await settle();
     expect(await findOptOut(db.prisma, "+14155550188", ORG)).not.toBeNull();
-    expect(vendor).toEqual([expect.stringContaining("/call/call-new/control")]);
+    expect(vendor).toEqual([END_CALL]);
     expect(logText()).not.toContain("+14155550188");
   });
 

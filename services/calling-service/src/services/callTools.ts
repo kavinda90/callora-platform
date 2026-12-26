@@ -360,8 +360,9 @@ export async function handleBookMeeting(
       startAt: start,
       endAt: end,
       summary: `Meeting — ${args.name ?? "prospect"}`,
-      description: args.notes,
-      attendeeEmail: args.email ?? ctx.leadEmail ?? null,
+      // Not as an attendee: Google or Outlook would then email them an
+      // invitation, which hasn't been approved (CAL-088).
+      description: [args.notes, args.email && `Email: ${args.email}`].filter(Boolean).join("\n") || undefined,
     });
   } catch (err) {
     logger.warn(
@@ -386,7 +387,7 @@ export async function handleBookMeeting(
   const result = {
     ok: true,
     bookingId: booking.id,
-    message: `Booked for ${start.toISOString()}. A confirmation will be emailed shortly.`,
+    message: `Booked for ${start.toISOString()}. No confirmation is emailed, so don't promise one.`,
   };
   await logEvent(ctx, "book_meeting", args, result, Date.now() - t0);
   return result;

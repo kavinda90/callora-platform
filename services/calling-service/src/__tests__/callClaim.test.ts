@@ -72,6 +72,7 @@ vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(asyn
 vi.mock("../services/callSignals.js", () => ({
   handleTranscriptTurn: vi.fn(async () => undefined),
   rollupTalkRatio: vi.fn(async () => undefined),
+  saveFinalOptOut: vi.fn(async () => undefined),
 }));
 
 import { prisma } from "@callora/shared";
@@ -185,7 +186,11 @@ describe("POST /internal/call", () => {
       organizationId: ORG, stepKey: "lead:lead-1:1", destination: PHONE, campaignId: "camp-1",
       leadId: "lead-1", units: 1, state: "ACCEPTED", vendorId: "vapi-call-1",
     });
-    expect(h.post.mock.calls[0][1]).toMatchObject({ name: row.id });
+    // Vapi's own list has no transcripts, so no spoken opt-out would arrive (CAL-096).
+    expect(h.post.mock.calls[0][1]).toMatchObject({
+      name: row.id,
+      assistant: { serverMessages: ['transcript[transcriptType="final"]', "tool-calls", "status-update", "end-of-call-report"] },
+    });
     expect(h.post.mock.calls[0][2]).toMatchObject({ maxRedirects: 0, signal: h.giveUp.controller.signal });
     expect(row.id.length).toBeLessThanOrEqual(40);
     expect(lead()).toMatchObject({ status: "CALLED", callAttempts: 1 });
@@ -624,7 +629,7 @@ describe("webhook: a call whose answer was lost", () => {
     expect(used()).toBe(1);
   });
 
-  it.each(["transcript", "tool-calls", "status-update"])("matches on a %s event too", async (type) => {
+  it.each(["transcript", 'transcript[transcriptType="final"]', "tool-calls", "status-update"])("matches on a %s event too", async (type) => {
     const id = await unknownCall();
     await app.webhook({ type, call: { id: "vapi-late", name: id }, toolCalls: [] });
     expect(attempts()[0].state).toBe("ACCEPTED");

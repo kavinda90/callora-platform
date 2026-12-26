@@ -120,7 +120,7 @@ describe("POST /internal/qualify", () => {
     expect((await qualify("b")).status).toBe(200);
 
     expect(h.gemini).toHaveBeenCalledTimes(1);
-    expect(db.row("lead", "lead-b")).toMatchObject({ status: "QUALIFIED", interestScore: 90, notes: "keen" });
+    expect(db.row("lead", "lead-b")).toMatchObject({ status: "QUALIFIED", interestScore: 90 });
   });
 
   it("a failed lookup: 503, no Gemini request and no write", async () => {

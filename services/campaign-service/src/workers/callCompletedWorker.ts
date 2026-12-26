@@ -273,9 +273,8 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
           .catch(report);
       }
 
-      // lead-service /internal/qualify already updates Lead.status,
-      // interestScore, and notes. Mirror its summary onto the CallLog so
-      // call detail views show the AI summary inline.
+      // lead-service /internal/qualify already updates Lead.status and
+      // interestScore. Its summary is kept here, on the call.
       if (q.summary) {
         await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
       }

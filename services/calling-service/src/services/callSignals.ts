@@ -24,9 +24,9 @@
 
 import { prisma, logger, isOrgClosed, phonesToBlock } from "@callora/shared";
 import axios from "axios";
-import { getServiceSecret } from "../config.js";
-
-const VAPI_BASE = "https://api.vapi.ai";
+import { getCall } from "./vapiClient.js";
+import { askedToStop, personsWords } from "../lib/callOutcome.js";
+import { controlUrl } from "../lib/vapiEvent.js";
 
 // ---------------------------------------------------------------------
 // Tunable detectors
@@ -71,15 +71,15 @@ function scoreSentiment(text: string): number {
 // Vapi end-call control
 // ---------------------------------------------------------------------
 
-async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
+/**
+ * Each call has its own address for this. It is on the event, or on the call
+ * itself. It takes no key, so ours is not sent.
+ */
+async function endVapiCall(vapiCallId: string, eventUrl: string | null | undefined): Promise<void> {
   try {
-    const key = await getServiceSecret("VAPI_PRIVATE_KEY");
-    // Vapi exposes POST /call/{id}/control with type=end-call.
-    await axios.post(
-      `${VAPI_BASE}/call/${vapiCallId}/control`,
-      { type: "end-call", reason },
-      { headers: { Authorization: `Bearer ${key}` }, timeout: 5000 },
-    );
+    const url = eventUrl ?? controlUrl(await getCall(vapiCallId));
+    if (!url) throw new Error("no control address");
+    await axios.post(url, { type: "end-call" }, { timeout: 5000, maxRedirects: 0 });
   } catch (err) {
     logger.warn(
       { err: (err as Error).message, vapiCallId },
@@ -115,7 +115,8 @@ async function appendToDnc(args: {
   leadPhone?: string | null;
   eventPhone?: string;
   reason: string;
-}): Promise<void> {
+}): Promise<boolean> {
+  let saved = true;
   const source = `${SPOKEN}${args.reason}`;
   // No phone number and no error text: Prisma's can repeat the arguments.
   const failed = (err: unknown, message: string) =>
@@ -131,6 +132,7 @@ async function appendToDnc(args: {
       });
     } catch (err) {
       failed(err, "[callSignals] appendToDnc failed");
+      saved = false;
       continue;
     }
     try {
@@ -144,6 +146,40 @@ async function appendToDnc(args: {
       failed(err, "[callSignals] opt-out saved, but not its source");
     }
   }
+  return saved;
+}
+
+/**
+ * Looks for an opt-out in a finished call, whatever its result: a live turn can
+ * be lost (CAL-096). Throws if one can't be saved, so that nothing else happens
+ * and Vapi sends the report again.
+ */
+export async function saveFinalOptOut(ev: {
+  vapiCallId: string;
+  transcript: string | null;
+  summary: string | null;
+  eventPhone?: string;
+}): Promise<void> {
+  const words = personsWords(ev.transcript ?? "").replace(/[\u2018\u2019]/g, "'");
+  const reason =
+    HARD_STOP_PATTERNS.find((p) => p.rx.test(words))?.label ??
+    (askedToStop(ev.summary, ev.transcript) ? "opt_out" : null);
+  if (!reason) return;
+  const ctx = await loadContext(ev.vapiCallId);
+  const saved = await appendToDnc({
+    organizationId: ctx?.organizationId,
+    leadPhone: ctx?.phone,
+    eventPhone: ev.eventPhone,
+    reason,
+  });
+  if (ctx?.leadId) {
+    // One marked during the call keeps its reason and date.
+    await prisma.lead.updateMany({
+      where: { id: ctx.leadId, organizationId: ctx.organizationId, doNotCall: false },
+      data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${reason}`, doNotCallAt: new Date() },
+    });
+  }
+  if (!saved) throw new Error("opt-out not saved");
 }
 
 // ---------------------------------------------------------------------
@@ -156,6 +192,8 @@ interface TranscriptEvent {
   text: string;
   /** The number on the signed Vapi event, if it carries one. */
   eventPhone?: string;
+  /** Where this call can be ended, if the event says so. */
+  controlUrl?: string | null;
 }
 
 interface ContextRow {
@@ -193,7 +231,7 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
     if (!stop) return { ended: false, signals: 0 };
     logger.warn({ vapiCallId: ev.vapiCallId }, "[callSignals] opt-out on an unknown call");
     await appendToDnc({ eventPhone: ev.eventPhone, reason: stop.label });
-    await endVapiCall(ev.vapiCallId, `hard_stop:${stop.label}`);
+    await endVapiCall(ev.vapiCallId, ev.controlUrl);
     return { ended: true, signals: 0 };
   }
 
@@ -230,7 +268,7 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
           )
         );
       }
-      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
+      await endVapiCall(ev.vapiCallId, ev.controlUrl);
       if (!closed) {
         await prisma.callSignal.create({
           data: {
