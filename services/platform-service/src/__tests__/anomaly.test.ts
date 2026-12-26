@@ -22,7 +22,10 @@ const mocks = vi.hoisted(() => {
 (globalThis as any).fetch = mocks.fetch;
 
 vi.mock("../lib/redis.js", () => ({ redisConnection: mocks.redisConnection }));
-vi.mock("@callora/shared", () => ({ prisma: mocks.prisma }));
+vi.mock("@callora/shared", async () => ({
+  prisma: mocks.prisma,
+  internalHeaders: (await vi.importActual<any>("../../../../shared/src/internal")).internalHeaders,
+}));
 vi.mock("bullmq", () => {
   function Queue(this: any) {
     this.add = vi.fn().mockResolvedValue(undefined);

@@ -19,7 +19,7 @@ import { z } from "zod";
 import { prisma } from "@callora/shared";
 import { authenticatePrivacy, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { ensureStripe } from "../lib/stripe.js";
+import { getStripe } from "../lib/stripe.js";
 import { EXPORTED_ENTITIES, endExport, exportJson, startExport } from "../services/orgExport.js";
 import { deleteOrganization, DeletionError, DeletionStep } from "../services/orgDeletion.js";
 
@@ -81,7 +81,7 @@ router.get(
       let billingHistoryError: string | null = null;
       if (subscription?.stripeCustomerId) {
         try {
-          const stripe = ensureStripe();
+          const stripe = await getStripe();
           const invoices = await stripe.invoices.list({
             customer: subscription.stripeCustomerId,
             limit: 100,

@@ -38,6 +38,7 @@ vi.mock("@callora/shared", async () => {
     // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.
     reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     ...claims,
+    internalHeaders: (await vi.importActual<any>("../../../../shared/src/internal")).internalHeaders,
     giveUp: new AbortController().signal,
     ...errors,
     prisma: fakeOrgDb(),

@@ -39,7 +39,7 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger, stopping, giveUp } from "@callora/shared";
+import { prisma, logger, stopping, giveUp, internalHeaders } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
@@ -97,7 +97,7 @@ async function dispatchCallStep(args: {
       `${CALLING_SERVICE_URL}/internal/outreach-call`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalHeaders(),
         signal: cut.signal,
         body: JSON.stringify({
           organizationId: args.organizationId,

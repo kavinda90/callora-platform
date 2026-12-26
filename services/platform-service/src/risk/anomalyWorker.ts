@@ -11,7 +11,7 @@
 // per-hour table in Postgres.
 
 import { Job, Queue, Worker } from "bullmq";
-import { prisma, reportError, watchWorker } from "@callora/shared";
+import { prisma, reportError, watchWorker, internalHeaders } from "@callora/shared";
 import { redisConnection } from "../lib/redis.js";
 
 const NOTIFICATION_SERVICE_URL =
@@ -64,7 +64,7 @@ async function notifyAdmin(email: string, orgId: string, metrics: Record<string,
   try {
     const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({
         template: "org_suspended_anomaly",
         to: email,

@@ -22,7 +22,7 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
@@ -345,7 +345,7 @@ export async function handleBookMeeting(
   const CRM_URL = process.env.CRM_SERVICE_URL || "http://crm-service:4005";
   fetch(`${CRM_URL}/internal/ghl/push/booking`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalHeaders(),
     body: JSON.stringify({ organizationId: ctx.organizationId, bookingId: booking.id }),
   }).catch((err) => logger.warn({ err: (err as Error).message }, "[ghl push] booking failed"));
 

@@ -1,3 +1,4 @@
+import { internalHeaders } from "@callora/shared";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 
 /**
@@ -68,7 +69,7 @@ export function spendCap(opts: SpendCapOptions): RequestHandler {
     try {
       const r = await fetch(`${BILLING_SERVICE_URL}/internal/spend-cap/check`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: internalHeaders(),
         body: JSON.stringify({ orgId, costCents, action }),
         signal: controller.signal,
       });

@@ -8,6 +8,7 @@ import {
   parsePhone,
   PHONE_NOT_CALLABLE,
   PHONE_PROBLEMS,
+  internalHeaders,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
@@ -273,7 +274,7 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
     try {
       upstream = await fetch(`${LEAD_SERVICE_URL}/internal/scrape`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalHeaders(),
         body: JSON.stringify({
           organizationId,
           keyword: what,

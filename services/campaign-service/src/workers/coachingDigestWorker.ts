@@ -17,7 +17,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked, refusalAnswer } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, refusalAnswer, internalHeaders } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -69,7 +69,7 @@ async function emailDigest(digestId: string): Promise<void> {
   try {
     const r = await fetch(`${NOTIF_URL}/internal/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({
         template: "weeklyCoaching",
         to,

@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
-import { prisma, isOrgClosed } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { callQueue } from "../lib/queue.js";
 import {
@@ -292,7 +292,7 @@ router.post(
           const CRM_URL = process.env.CRM_SERVICE_URL || "http://crm-service:4005";
           return fetch(`${CRM_URL}/internal/ghl/push/call-log`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: internalHeaders(),
             body: JSON.stringify({
               organizationId: leadRow.organizationId,
               callLogId: existing.id,
@@ -363,7 +363,7 @@ router.post(
           "http://notification-service:4008";
         fetch(`${NOTIF_URL}/internal/outreach/call-result`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             outreachRecipientId: recipientId,
             callLogId: existing.id,

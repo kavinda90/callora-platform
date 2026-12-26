@@ -1,5 +1,5 @@
 import { DelayedError, Job } from "bullmq";
-import { prisma, assertWithinQuota, reportError, stopping } from "@callora/shared";
+import { prisma, assertWithinQuota, reportError, stopping, internalHeaders } from "@callora/shared";
 import {
   CampaignCallJobData,
   NOT_CONNECTED,
@@ -31,7 +31,7 @@ import {
  *   - Blocked organisation (overdue, suspended, cancelled) → the same, plus
  *     one audit row. A pause never replaces CANCELLED (CAL-124).
  *   - Cancelled, or started again → return without writing anything.
- *   - Missing platform Vapi credentials → campaign status FAILED.
+ *   - calling-service has no Vapi key → the same pause.
  *   - No lead is ever marked FAILED because of an exception. What could not be
  *     handled is left as it is and tried again 30 s later; after 20 rounds that
  *     handled nothing the campaign is STOPPED.
@@ -39,11 +39,6 @@ import {
  */
 
 const CALLING_SERVICE_URL = process.env.CALLING_SERVICE_URL!;
-
-// Platform-owned infrastructure keys. Tenants no longer supply Vapi/Gemini/
-// Google Maps credentials — Callora is fully managed.
-const VAPI_KEY = process.env.VAPI_PRIVATE_KEY!;
-const VAPI_PHONE_ID = process.env.VAPI_PHONE_NUMBER_ID!;
 
 export type { CampaignCallJobData };
 
@@ -269,7 +264,7 @@ export async function placeCall(
     resp = await untilGiveUp((signal) =>
       fetch(`${CALLING_SERVICE_URL}/internal/call`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalHeaders(),
         signal,
         body: JSON.stringify({
           leadId: lead.id,
@@ -372,16 +367,6 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
   }
 
   const org = campaign.organization;
-
-  if (!VAPI_KEY || !VAPI_PHONE_ID) {
-    await prisma.campaign.updateMany({
-      where: { id: campaignId, organizationId, jobId: runId, status: "RUNNING" },
-      data: { status: "FAILED" },
-    });
-    throw new Error(
-      "Platform Vapi credentials are not configured (VAPI_PRIVATE_KEY / VAPI_PHONE_NUMBER_ID)"
-    );
-  }
 
   let handled = 0;
   let leftovers = 0;

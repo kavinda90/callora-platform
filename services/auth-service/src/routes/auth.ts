@@ -9,6 +9,7 @@ import {
   signTenantAccessToken,
   passwordChecks,
   isStrongPassword,
+  internalHeaders,
 } from "@callora/shared";
 import {
   requireAuth,
@@ -46,7 +47,7 @@ async function sendNotificationEmail(
   try {
     const res = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({ template, to, data }),
     });
     if (!res.ok) console.error(`[email] ${template} not sent: notification-service answered ${res.status}`);
