@@ -33,6 +33,21 @@ export class SecretNotFoundError extends Error {}
 export class QuotaExceededError extends Error {
   name = "QuotaExceededError";
 }
+// CAL-174: the Gemini check, allowing everything.
+export const reserveSpend = async (..._args: any[]) => undefined;
+export const assertPlanLimitLeft = async (..._args: any[]) => undefined;
+export const reserveGemini = async (..._args: any[]) => ({
+  next: async () => undefined,
+  record: async (_tokens: number) => undefined,
+});
+export const geminiTokens = (..._args: any[]) => 1;
+export const refusalAnswer = (_err: unknown) => null;
+export class SpendCapRefusedError extends Error {
+  name = "SpendCapRefusedError";
+}
+export class SpendCapCheckError extends Error {
+  name = "SpendCapCheckError";
+}
 export const startOtel = () => undefined;
 export const activeTraceId = () => undefined;
 export const buildHealthBody = () => ({ status: "ok" });
