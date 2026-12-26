@@ -24,6 +24,7 @@ import { authenticate, AuthRequest, requireRole } from "../middleware/requireAut
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { tenantWebhookQueue } from "../lib/queue.js";
+import { within } from "../lib/within.js";
 
 const router = express.Router();
 
@@ -157,6 +158,25 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Tenant-managed webhooks — auth required for all routes below.
 // ---------------------------------------------------------------------------
+const NOT_QUEUED = { error: "not_queued", explanation: "The webhook couldn't be sent. Try again in a few minutes." };
+
+const OFF = { error: "webhook_off", explanation: "This webhook is switched off, so nothing was sent. Switch it on first." };
+
+/** False if the queue didn't take it; the delivery then says so. */
+async function queueDelivery(deliveryId: string): Promise<boolean> {
+  try {
+    await within(tenantWebhookQueue.add("deliver", { deliveryId }, { jobId: `delivery-${deliveryId}` }), 3_000);
+    return true;
+  } catch (err) {
+    console.error("[webhooks] delivery not queued:", (err as Error)?.name);
+    await prisma.webhookDelivery.update({
+      where: { id: deliveryId },
+      data: { status: "FAILED", responseBody: "could not be queued" },
+    });
+    return false;
+  }
+}
+
 router.use(authenticate);
 
 router.post(
@@ -330,10 +350,11 @@ router.post(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const wh = await prisma.tenantWebhook.findFirst({
-      where: { id: req.params.id, organizationId },
-      select: { id: true },
+      where: { id: req.params.id, organizationId, deletedAt: null },
+      select: { id: true, active: true },
     });
     if (!wh) return res.status(404).json({ error: "not_found" });
+    if (!wh.active) return res.status(409).json(OFF);
     const old = await prisma.webhookDelivery.findFirst({
       where: { id: req.params.deliveryId, webhookId: wh.id },
     });
@@ -348,11 +369,7 @@ router.post(
         status: "PENDING",
       },
     });
-    await tenantWebhookQueue.add(
-      "deliver",
-      { deliveryId: fresh.id },
-      { jobId: `delivery:${fresh.id}` }
-    );
+    if (!(await queueDelivery(fresh.id))) return res.status(503).json(NOT_QUEUED);
     await writeAuditLog(req, "WEBHOOK_REDELIVER", "WebhookDelivery", fresh.id, {
       sourceDeliveryId: old.id,
     });
@@ -369,6 +386,7 @@ router.post(
       where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!wh) return res.status(404).json({ error: "not_found" });
+    if (!wh.active) return res.status(409).json(OFF);
     const fresh = await prisma.webhookDelivery.create({
       data: {
         webhookId: wh.id,
@@ -382,11 +400,7 @@ router.post(
         status: "PENDING",
       },
     });
-    await tenantWebhookQueue.add(
-      "deliver",
-      { deliveryId: fresh.id },
-      { jobId: `delivery:${fresh.id}` }
-    );
+    if (!(await queueDelivery(fresh.id))) return res.status(503).json(NOT_QUEUED);
     await writeAuditLog(req, "WEBHOOK_TEST", "TenantWebhook", wh.id);
     res.status(202).json({ deliveryId: fresh.id });
   }

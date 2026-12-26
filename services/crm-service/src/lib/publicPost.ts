@@ -107,8 +107,26 @@ function isPublicName(hostname: string): boolean {
   return hostname.includes(".") && !INTERNAL_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
 }
 
+/**
+ * Asks DNS itself. `dns.lookup` holds one of Node's four threads until it is
+ * answered, so four names that never answer would stop every other lookup of
+ * the process (CAL-037).
+ */
+async function resolveApart(hostname: string): Promise<dns.LookupAddress[]> {
+  const resolver = new dns.promises.Resolver({ timeout: 2_000, tries: 2 });
+  // Some servers never answer for IPv6; that must not use up the request's time.
+  const spare = new dns.promises.Resolver({ timeout: 1_000, tries: 1 });
+  const [four, six] = await Promise.allSettled([resolver.resolve4(hostname), spare.resolve6(hostname)]);
+  const addresses = [
+    ...(four.status === "fulfilled" ? four.value.map((address) => ({ address, family: 4 })) : []),
+    ...(six.status === "fulfilled" ? six.value.map((address) => ({ address, family: 6 })) : []),
+  ];
+  if (addresses.length === 0 && four.status === "rejected") throw four.reason;
+  return addresses;
+}
+
 const defaults: PublicPostDependencies = {
-  resolve: (hostname) => dns.promises.lookup(hostname, { all: true, verbatim: true }),
+  resolve: resolveApart,
   isPublic: isPublicAddress,
   isPublicName,
   timeoutMs: TIMEOUT_MS,

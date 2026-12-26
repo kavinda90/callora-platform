@@ -23,11 +23,7 @@ const CAL_037 = [
   "services/calling-service/src/routes/internal.ts provision:${}",
   "services/calling-service/src/routes/internal.ts release:${}:${}",
   "services/calling-service/src/routes/internal.ts rotate-one:${}:${}",
-  "services/calling-service/src/routes/webhook.ts callCompleted:${}",
   "services/calling-service/src/workers/numbersWorker.ts rotate-one:${}:${}",
-  "services/crm-service/src/routes/webhooks.ts delivery:${}",
-  "services/crm-service/src/routes/webhooks.ts delivery:${}",
-  "services/notification-service/src/lib/webhookEmit.ts delivery:${}",
 ];
 
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {

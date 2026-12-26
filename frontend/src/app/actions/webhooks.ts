@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
 
 export interface TenantWebhook {
@@ -75,14 +76,13 @@ export async function listDeliveries(
 }
 
 export async function redeliverWebhookDelivery(webhookId: string, deliveryId: string) {
-  return fetchWithAuth(
-    `/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`,
-    { method: "POST" }
+  return explained(
+    fetchWithAuth(`/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`, { method: "POST" })
   );
 }
 
 export async function testWebhook(id: string) {
-  return fetchWithAuth(`/webhooks/${id}/test`, { method: "POST" });
+  return explained(fetchWithAuth(`/webhooks/${id}/test`, { method: "POST" }));
 }
 
 export async function getZapierTriggerUrl() {

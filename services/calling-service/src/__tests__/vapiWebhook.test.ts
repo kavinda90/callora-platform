@@ -160,7 +160,7 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     expect(m.queueAdd).toHaveBeenCalledWith(
       "callCompleted",
       expect.objectContaining({ vapiCallId: "call-7", callLogId: "cl-1" }),
-      { jobId: "callCompleted:call-7" }
+      { jobId: "callCompleted-call-7", attempts: 3, backoff: { type: "exponential", delay: 60_000 } }
     );
   });
 
@@ -172,7 +172,28 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     const wheres = m.callLog.upsert.mock.calls.map((c: any[]) => c[0].where);
     expect(wheres).toEqual([{ vapiCallId: "call-8" }, { vapiCallId: "call-8" }]);
     const jobIds = m.queueAdd.mock.calls.map((c: any[]) => c[2].jobId);
-    expect(new Set(jobIds)).toEqual(new Set(["callCompleted:call-8"]));
+    expect(new Set(jobIds)).toEqual(new Set(["callCompleted-call-8"]));
+  });
+
+  it("\"ended\" without the report changes nothing; the report's job is one BullMQ accepts (CAL-037)", async () => {
+    const ended = JSON.stringify({ message: { type: "status-update", call: { id: "call-9", status: "ended" } } });
+    const report = endOfCall("call-9");
+    expect((await deliver(ended, hmac(ended))).body).toEqual({ ok: true, ignored: true });
+    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.attribute).not.toHaveBeenCalled();
+    await deliver(report, hmac(report));
+    await deliver(ended, hmac(ended));
+    expect(m.callLog.upsert).toHaveBeenCalledTimes(1);
+    const options = m.queueAdd.mock.calls.map((c: any[]) => c[2]);
+    expect(options.map((o) => o.jobId)).toEqual(["callCompleted-call-9"]);
+    const { acceptedByBullMQ } = await vi.importActual<any>("../../../../tests/_helpers/bullmq-accepts");
+    expect(acceptedByBullMQ(options[0])).toBe(true);
+  });
+
+  it("Redis away: Vapi gets its answer", async () => {
+    m.queueAdd.mockImplementationOnce(() => new Promise(() => undefined) as never);
+    const body = endOfCall("call-7");
+    expect((await deliver(body, hmac(body))).status).toBe(200);
   });
 
   it("a booking that can't be looked up: 500 before anything is written, so Vapi sends it again", async () => {
