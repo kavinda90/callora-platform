@@ -1,11 +1,13 @@
 /**
  * CAL-169 — every minute: email claims nobody settled become unknown, and the
- * rows of unknown sends say so. It sends nothing.
+ * rows of unknown sends say so. While marketing email is off, it also stops what
+ * is stored as running (lib/marketingReset.ts). It sends nothing.
  *
  * A plain timer like campaign-service's sweep, not a BullMQ repeat job: those
  * vanish with Redis. It works for all organisations.
  */
 import { expireClaims, prisma, reportError, stopping } from "@callora/shared";
+import { stopMarketingWhileOff } from "../lib/marketingReset.js";
 
 const INTERVAL_MS = 60_000;
 /** Must exceed the vendor timeout. */
@@ -33,9 +35,10 @@ async function markUnknownSends(): Promise<void> {
 }
 
 export async function emailSweep(): Promise<void> {
-  // Each part runs even if the other fails. `core` expires claims too; both may.
+  // Each part runs even if another fails. `core` expires claims too; both may.
   await expireClaims(CLAIM_EXPIRY_MS).catch(report);
   await markUnknownSends().catch(report);
+  await stopMarketingWhileOff().catch(report);
 }
 
 export function startEmailSweep(): void {

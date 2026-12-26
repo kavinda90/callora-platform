@@ -1320,6 +1320,35 @@ for (const [what, change] of [
   });
 }
 
+test("marketing off: old campaigns, runs and automations are stopped, and nothing is sent", async (ctx) => {
+  const { orgId } = await ctx.seed(COLD, { n: 0, emails: [] });
+  const campaigns = {};
+  for (const status of ["DRAFT", "SENDING", "SCHEDULED", "SENT"]) {
+    const c = await ctx.db.emailCampaign.create({
+      data: { organizationId: orgId, name: status, status, subject: "s", htmlBody: BODY, fromName: "A", fromEmail: "a@a.test", scheduledAt: past() },
+    });
+    campaigns[status] = c.id;
+  }
+  const automation = await ctx.db.emailAutomation.create({
+    data: { organizationId: orgId, name: "n", trigger: "DEAL_WON", active: true, sequence: [{ kind: "SEND_EMAIL", templateId: "x" }] },
+  });
+  const run = await ctx.db.emailAutomationRun.create({
+    data: { organizationId: orgId, automationId: automation.id, status: "RUNNING", context: { email: "x@y.test" } },
+  });
+  const io = await ctx.start();
+  await io.sweptAgain();
+  await ctx.idle();
+  const status = async (id) => (await ctx.db.emailCampaign.findUnique({ where: { id } })).status;
+  assert.deepEqual(
+    [await status(campaigns.DRAFT), await status(campaigns.SENDING), await status(campaigns.SCHEDULED), await status(campaigns.SENT)],
+    ["DRAFT", "PAUSED", "PAUSED", "SENT"],
+  );
+  assert.equal((await ctx.db.emailAutomation.findUnique({ where: { id: automation.id } })).active, false);
+  assert.equal((await ctx.db.emailAutomationRun.findUnique({ where: { id: run.id } })).status, "PAUSED");
+  assert.equal(await ctx.db.auditLog.count({ where: { organizationId: orgId, action: "WORK_PAUSED_EMAIL_OFF" } }), 4);
+  assert.equal(ctx.vendor.requests.length, 0);
+});
+
 for (const kind of KINDS) {
   test(`${kind.name}: one person whose data looks like spam doesn't stop the others`, async (ctx) => {
     const t = await ctx.seed(kind, { n: 3 });
