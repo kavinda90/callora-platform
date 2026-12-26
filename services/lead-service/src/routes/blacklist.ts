@@ -26,18 +26,21 @@ const MAX_LENGTH = 64;
  * per check, and this list is filled one number at a time. Only adding is
  * limited: a list that is already longer keeps blocking.
  */
-export const MAX_ENTRIES = 10_000;
+export const MAX_ENTRIES = Number(process.env.BLACKLIST_MAX_ENTRIES) || 10_000;
 
 /** `error` as before; the frontend shows `explanation` to the customer. */
 function refuse(res: Response, status: number, text: string, more: Record<string, unknown> = {}) {
   return res.status(status).json({ error: text, explanation: text, ...more });
 }
 
-async function alreadyBlocked(organizationId: string, phones: ReadPhone[]): Promise<boolean> {
-  for (const { e164 } of phones) {
-    if (!(await findBlacklisted(prisma, organizationId, e164))) return false;
-  }
-  return true;
+/**
+ * Has an entry for this very number. The comparison by digits also finds another
+ * number that ends the same; that one can be removed without a thought for this.
+ */
+async function hasOwnEntry(organizationId: string, { e164 }: ReadPhone): Promise<boolean> {
+  const entry = await findBlacklisted(prisma, organizationId, e164);
+  const read = entry && phonesToBlock(entry.phoneNumber);
+  return !!read && "phones" in read && read.phones.some((phone) => phone.e164 === e164);
 }
 
 // POST /blacklist
@@ -62,7 +65,8 @@ router.post("/", async (req: Request, res: Response) => {
   const readAs = read.phones[0].e164;
 
   try {
-    if (await alreadyBlocked(organizationId, read.phones)) {
+    const known = await Promise.all(read.phones.map((phone) => hasOwnEntry(organizationId, phone)));
+    if (known.every(Boolean)) {
       return refuse(res, 400, "Number already blacklisted", { readAs });
     }
     if ((await prisma.blacklist.count({ where: { organizationId } })) >= MAX_ENTRIES) {
@@ -71,7 +75,7 @@ router.post("/", async (req: Request, res: Response) => {
         409,
         `Your blacklist is full (${MAX_ENTRIES.toLocaleString("en-US")} numbers). ` +
           "This number was NOT added and can still be called. " +
-          "Remove entries you no longer need, or contact support.",
+          "Contact support to add more.",
         { code: "blacklist_full", limit: MAX_ENTRIES }
       );
     }
@@ -81,6 +85,12 @@ router.post("/", async (req: Request, res: Response) => {
     const entry = await prisma.blacklist.create({
       data: { phoneNumber, reason: (reason as string) || null, organizationId },
     });
+    // Never confirm what doesn't block: a number that can't be found in the text
+    // as typed gets an entry of its own.
+    for (const { e164 } of read.phones) {
+      if (await findBlacklisted(prisma, organizationId, e164)) continue;
+      await prisma.blacklist.create({ data: { phoneNumber: e164, reason: entry.reason, organizationId } });
+    }
     res.status(201).json({ ...entry, readAs });
   } catch (error: unknown) {
     // Name only: a database error's text can quote the number.

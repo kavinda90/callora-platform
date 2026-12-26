@@ -178,7 +178,10 @@ async function preflight(
   // Only a number that needs no interpreting is dialled (CAL-097).
   const number = parsePhone(businessPhone);
   if ("problem" in number || !number.callable) {
-    throw new DNCBlockedError(lead.doNotCall ? "lead_do_not_call" : UNREADABLE_PHONE, lead.id);
+    if (lead.doNotCall) throw new DNCBlockedError("lead_do_not_call", lead.id);
+    // An opt-out is the reason to show, if there is one.
+    if (!("problem" in number)) await assertNotOptedOut(prisma, number.e164, organizationId, lead.id);
+    throw new DNCBlockedError(UNREADABLE_PHONE, lead.id);
   }
   // Consent holds only for that lead's own number.
   const own = parsePhone(lead.phone);

@@ -98,9 +98,9 @@ describe("POST /outreach/sequences/:id/recipients", () => {
     expect(db().row("outreachSequence", "seq-a")!.totalRecipients).toBe(6);
   });
 
-  it("lists the first 100 refused rows and counts them all", async () => {
+  it("lists every refused row, for the page to keep", async () => {
     const res = await add(Array.from({ length: 120 }, () => ({ phone: "x" })));
-    expect(res.body.refused).toHaveLength(100);
+    expect(res.body.refused).toHaveLength(120);
     expect(res.body).toMatchObject({ inserted: 0, skipped: 120, refusedCount: 120 });
   });
 

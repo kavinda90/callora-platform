@@ -320,6 +320,16 @@ async function child() {
     await prisma.blacklist.delete({ where: { id: row.id } });
   });
 
+  check("a short number typed with a zero blocks, on a lead and on the Blacklist", async () => {
+    for (const [typed, phone] of [["+49 (0)30 1234", "+49301234"], ["+43 (0)1 12345", "+43112345"]]) {
+      for (const name of ["marked lead", "Blacklist"]) {
+        const remove = await listed[name].add(A, typed);
+        await blockedBy(phone, A, listed[name].source, `${name}, ${typed}`);
+        await remove();
+      }
+    }
+  });
+
   // normalize() takes quadratic time on a long run of accents: half a minute for this one.
   check("a huge entry doesn't slow the check down", async () => {
     const n = northAmerican();

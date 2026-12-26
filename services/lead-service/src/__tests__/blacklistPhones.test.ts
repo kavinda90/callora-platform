@@ -26,10 +26,10 @@ const h = vi.hoisted(() => {
   const digits = (text: string) => text.normalize("NFKC").replace(/[^0-9]+/g, "");
   const prisma = {
     // The digit comparison of shared/src/blacklist.ts.
-    $queryRaw: async (_sql: TemplateStringsArray, organizationId: string, wanted: string) => {
+    $queryRaw: async (_sql: TemplateStringsArray, organizationId: string, wanted: string, zero: string, plain: string) => {
       if (state.fail) throw new Error("database down");
       return state.entries.filter(
-        (e) => e.organizationId === organizationId && !e.deletedAt && digits(e.phoneNumber).includes(wanted)
+        (e) => e.organizationId === organizationId && !e.deletedAt && digits(e.phoneNumber).split(zero).join(plain).includes(wanted)
       );
     },
     blacklist: {
@@ -126,6 +126,25 @@ describe("POST /blacklist", () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ phoneNumber: typed, reason: "asked", organizationId: "org-a", readAs });
     expect(texts()).toEqual([typed]);
+  });
+
+  it("takes the organisation from the login, not from the request", async () => {
+    entry("+14155550101", "org-b");
+    const res = await post("/blacklist", { phoneNumber: "4155550101", organizationId: "org-b" });
+    expect(res.status).toBe(201);
+    expect(h.state.entries.at(-1)).toMatchObject({ organizationId: "org-a", phoneNumber: "4155550101" });
+  });
+
+  it("adds a number that only ends like another entry", async () => {
+    entry("415-555-1234");
+    expect((await add("+354 555 1234")).status).toBe(201);
+    expect(texts()).toEqual(["415-555-1234", "+354 555 1234"]);
+  });
+
+  // The digits of the text as typed don't contain the number.
+  it("adds the number itself where the typed text would not block it", async () => {
+    expect((await add("415-555\u00b2-0101")).status).toBe(201);
+    expect(texts()).toEqual(["415-555\u00b2-0101", "+14155550101"]);
   });
 
   it.each([

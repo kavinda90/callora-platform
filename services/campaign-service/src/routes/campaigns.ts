@@ -222,10 +222,13 @@ router.post("/:id/import", async (req: Request, res: Response) => {
         inserted++;
       }
 
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { status: "READY" },
-      });
+      // Nothing saved, nothing changed: this would stop a running campaign.
+      if (inserted > 0) {
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { status: "READY" },
+        });
+      }
 
       return inserted;
     });

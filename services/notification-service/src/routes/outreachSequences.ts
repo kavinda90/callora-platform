@@ -196,7 +196,8 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
 });
 
 const MAX_PHONE_LENGTH = 40;
-const MAX_REFUSED_LISTED = 100;
+// All of them: the page keeps the refused lines, to correct and send again.
+const MAX_REFUSED_LISTED = 5000;
 
 /**
  * Why a recipient's number can't be called, for the customer; null if it can.

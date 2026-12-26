@@ -12,6 +12,7 @@ import {
   optOutDigits,
   parsePhone,
   prisma,
+  withTrunkZero,
   type ReadPhone,
 } from "@callora/shared";
 import { hashPhone } from "../lib/phone.js";
@@ -29,7 +30,9 @@ const markedLead: List = async (db, phone, organizationId) => {
     SELECT "id" FROM "Lead"
     WHERE "organizationId" = ${organizationId}
       AND "doNotCall"
-      AND strpos(regexp_replace(normalize(left("phone", 256), NFKC), '[^0-9]+', '', 'g'), ${optOutDigits(phone)}) > 0
+      AND position(${optOutDigits(phone)} in replace(
+        regexp_replace(normalize(left("phone", 256), NFKC), '[^0-9]+', '', 'g'),
+        ${withTrunkZero(phone)}, ${phone.e164.slice(1)})) > 0
     LIMIT 1`;
   return rows.length > 0 ? "lead_do_not_call" : null;
 };

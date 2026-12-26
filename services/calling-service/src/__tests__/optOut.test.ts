@@ -221,7 +221,7 @@ describe("findOptOut", () => {
       expect(sql).toContain('WHERE "organizationId" = ?');
       // Unlimited, one long entry could hold up every call.
       expect(sql).toMatch(/normalize\(left\("\w+", 256\), NFKC\)/);
-      expect(values).toEqual([ORG, "4155552671"]);
+      expect(values).toEqual([ORG, "4155552671", "104155552671", "14155552671"]);
     }
     expect(raw[0].sql).toContain('AND "doNotCall"');
     expect(raw[0].sql).not.toContain("deletedAt");
@@ -362,6 +362,13 @@ describe("a number we can't call", () => {
     expectNoCall();
   });
 
+  it("is reported as an opt-out if the number is on a list", async () => {
+    await db.lead.update({ where: { id: "lead-1" }, data: { phone: "+1 415 555 2671 ext 5" } });
+    db.seed("blacklist", { id: "b", organizationId: ORG, phoneNumber: PHONE });
+    expect((await call()).body.source).toBe("blacklist");
+    expectNoCall();
+  });
+
   it("is reported as an opt-out if the lead has opted out", async () => {
     await db.lead.update({ where: { id: "lead-1" }, data: { phone: "020 7946 0958", doNotCall: true } });
     expect((await call()).body.source).toBe("lead_do_not_call");
@@ -370,6 +377,7 @@ describe("a number we can't call", () => {
   it.each(UNREADABLE)("gets no demo, and nothing is created: %s", async (typed) => {
     const res = await demo(typed);
     expect(res.status).toBe(400);
+    expect(res.body.explanation).toBe(res.body.error);
     expect(res.body.error).toMatch(/[a-z]{4}/);
     expect(db.rows("campaign")).toHaveLength(1);
     expect(db.rows("lead")).toHaveLength(1);

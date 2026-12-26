@@ -6,6 +6,7 @@ export {
   parsePhone,
   phonesToBlock,
   optOutDigits,
+  withTrunkZero,
   oldPhoneForms,
   PHONE_PROBLEMS,
   PHONE_NOT_CALLABLE,

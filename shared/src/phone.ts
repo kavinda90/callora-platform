@@ -134,6 +134,11 @@ export function optOutDigits(phone: ReadPhone): string {
   return phone.national.length < 7 ? phone.e164.slice(1) : phone.national;
 }
 
+/** The number with the zero some people leave in it: "+49 (0)30 1234". */
+export function withTrunkZero(phone: ReadPhone): string {
+  return `${phone.e164.slice(1, phone.e164.length - phone.national.length)}0${phone.national}`;
+}
+
 /**
  * Every form in which code before CAL-097 can have stored or hashed this number
  * on a do-not-call list.

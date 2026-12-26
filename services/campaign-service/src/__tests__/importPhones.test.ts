@@ -13,14 +13,14 @@ const h = vi.hoisted(() => {
   const campaign = {
     findUnique: async ({ where }: any) =>
       where.id === "camp-a" && where.organizationId === "org-a" ? { id: "camp-a" } : null,
-    update: async () => undefined,
+    update: vi.fn(async () => undefined),
   };
   const lead = {
     findFirst: async ({ where }: any) =>
       leads.find((l) => l.campaignId === where.campaignId && l.phone === where.phone) ?? null,
     create: async ({ data }: any) => void leads.push(data),
   };
-  return { leads, prisma: { campaign, lead, $transaction: async (run: any) => run({ campaign, lead }) } };
+  return { leads, campaign, prisma: { campaign, lead, $transaction: async (run: any) => run({ campaign, lead }) } };
 });
 
 vi.mock("@callora/shared", async () => ({
@@ -110,6 +110,14 @@ describe("POST /campaigns/:id/import", () => {
   it("takes a number sent as a JSON number, as before", async () => {
     await importRows([{ phone: 4155550101 }, { phone: { a: 1 } }]);
     expect(stored()).toEqual(["4155550101"]);
+  });
+
+  it("changes the campaign only if a lead was saved", async () => {
+    h.campaign.update.mockClear();
+    await importRows([{ phone: "x" }]);
+    expect(h.campaign.update).not.toHaveBeenCalled();
+    await importRows([{ phone: "4155550101" }]);
+    expect(h.campaign.update).toHaveBeenCalledTimes(1);
   });
 
   it("lists the first 100 refused rows and counts them all", async () => {
