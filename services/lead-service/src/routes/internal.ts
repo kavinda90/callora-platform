@@ -210,7 +210,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
     await reserveSpend(organizationId, SEARCH_CENTS);
 
     const query = `${keyword} in ${location}`;
-    const results = await places.findLeads(query, organizationId);
+    const results = await places.findLeads(query, organizationId, max);
     const limited = results.slice(0, max);
 
     const created: string[] = [];
