@@ -4,6 +4,7 @@ export * from "./quota/index.js";
 export * from "./claims/index.js";
 export {
   parsePhone,
+  phoneKey,
   phonesToBlock,
   optOutDigits,
   withTrunkZero,

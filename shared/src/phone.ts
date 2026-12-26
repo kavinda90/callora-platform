@@ -153,3 +153,9 @@ export function oldPhoneForms(phone: ReadPhone): string[] {
   else if (phone.national.length >= 7) forms.push(`0${phone.national}`, phone.national);
   return forms;
 }
+
+/** Equal for two texts that are read as the same number, however they are written. */
+export function phoneKey(raw: string): string {
+  const parsed = parsePhone(raw);
+  return "problem" in parsed ? raw : parsed.e164;
+}

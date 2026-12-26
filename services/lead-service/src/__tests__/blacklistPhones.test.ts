@@ -43,7 +43,12 @@ const h = vi.hoisted(() => {
       },
     },
     lead: {
-      findFirst: async () => null,
+      findMany: async ({ where }: any) =>
+        state.leads.filter(
+          (l) =>
+            l.organizationId === where.organizationId &&
+            where.OR.some(({ phone }: any) => (phone.endsWith ? l.phone?.endsWith(phone.endsWith) : l.phone === phone))
+        ),
       create: async ({ data }: any) => {
         state.leads.push(data);
         return { id: `l${state.leads.length}` };
@@ -251,6 +256,22 @@ describe("POST /internal/scrape", () => {
     const res = await scrape();
     expect(res.body).toMatchObject({ created: 1, skipped: 1 });
     expect(h.state.leads.map((l) => l.phone)).toEqual(["+1 415-555-0102"]);
+  });
+
+  it.each(["4155550101", "+14155550101", "(415) 555-0101", "415.555.01.01"])(
+    "skips a business that is a lead already, saved as %s (CAL-198)",
+    async (saved) => {
+      h.state.leads.push({ organizationId: "org-a", phone: saved }, { organizationId: "org-b", phone: "4155550102" });
+      found("+1 415-555-0101", "+1 415-555-0102", "+1 (415) 555-0102", "+1 415-555-0201");
+      expect((await scrape()).body).toMatchObject({ created: 2, skipped: 2 });
+      expect(h.state.leads.slice(2).map((l) => l.phone)).toEqual(["+1 415-555-0102", "+1 415-555-0201"]);
+    }
+  );
+
+  it("doesn't count the lead of a demo call", async () => {
+    h.state.leads.push({ organizationId: "org-a", phone: "+14155550101", campaign: { name: "__DEMO__" } });
+    found("+1 415-555-0101");
+    expect((await scrape()).body).toMatchObject({ created: 1, skipped: 0 });
   });
 
   it("skips what isn't callable", async () => {

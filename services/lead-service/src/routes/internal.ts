@@ -12,6 +12,7 @@ import {
   isOrgClosed,
   isBlacklisted,
   parsePhone,
+  phoneKey,
   type GeminiBudget,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
@@ -230,11 +231,17 @@ router.post("/scrape", async (req: Request, res: Response) => {
       // Skip blacklisted numbers, however the entry was written
       if (await isBlacklisted(prisma, organizationId, place.phone)) { skipped++; continue; }
 
-      // Skip duplicates within the org
-      const existing = await prisma.lead.findFirst({
-        where: { organizationId, phone: place.phone },
+      // Skip duplicates within the org, however their number is written
+      // (CAL-198). The last two digits only narrow down what is read.
+      const similar: { phone: string | null; campaign: { name: string } | null }[] = await prisma.lead.findMany({
+        where: { organizationId, OR: [{ phone: place.phone }, { phone: { endsWith: number.e164.slice(-2) } }] },
+        select: { phone: true, campaign: { select: { name: true } } },
       });
-      if (existing) { skipped++; continue; }
+      // A demo call's lead can't be called again, so it doesn't count.
+      const known = similar.some(
+        (l) => l.phone && l.campaign?.name !== "__DEMO__" && phoneKey(l.phone) === number.e164
+      );
+      if (known) { skipped++; continue; }
 
       const lead = await prisma.lead.create({
         data: {
