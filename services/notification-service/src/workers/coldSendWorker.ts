@@ -3,29 +3,26 @@
  *
  * Processes a single (recipient, step) job:
  *   1. Re-check guards: sequence/recipient state, suppression, window.
- *   2. Allocate a sender from the pool (sticky to recipient if possible).
- *   3. Render subject/body via coldEmailRender (merge tags + tracking +
- *      unsubscribe footer).
- *   4. Charge meterAndCharge('EMAIL', 1) — quota gate.
- *   5. Call sendResendEmail; on success record SENT, on bounce/error record
- *      FAILED/SKIPPED.
- *   6. Advance recipient.currentStep + nextSendAt for the next step (or
- *      mark COMPLETED if no more steps).
- *   7. Increment sender + domain daily counters via senderPool.recordSenderUse.
+ *   2. Look at the step's claim: a step that may have gone out is never sent
+ *      again (CAL-169, lib/emailClaim.ts).
+ *   3. Allocate a sender, check the spend cap, render.
+ *   4. In one transaction: claim, EMAIL unit and the ColdSend row in QUEUED.
+ *   5. Spam lint, then send through Resend.
+ *   6. In one transaction: the result, and what it means for the recipient —
+ *      next step or COMPLETED; held after an unclear answer or a refusal for
+ *      good; tried again later after a certain non-send.
+ *   7. Count the send against the sender's and domain's daily limits.
  *
- * Failures inside Resend (4xx/5xx) bubble up so BullMQ retries (3 attempts,
- * exponential backoff). Idempotency: ColdSend rows are written BEFORE Resend
- * is called, so retries only ever look up an existing row by (recipientId,
- * stepId, status=QUEUED) and update it in place.
+ * The job runs once. The database row says what is due, and the tick queues
+ * again, so a lost or doubled job does no harm.
  */
 
 import type { Job } from "bullmq";
 import {
   prisma,
-  meterAndCharge,
   isOrgBlocked,
-  QuotaExceededError,
   logger,
+  reportError,
 } from "@callora/shared";
 import { allocateSender, recordSenderUse } from "../lib/senderPool.js";
 import {
@@ -45,6 +42,20 @@ import {
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
+import {
+  assertEmailQuota,
+  claimEmails,
+  coldStepKey,
+  findEmailAttempt,
+  newSendId,
+  outcomeOf,
+  settleEmail,
+  CLAIMED_RECHECK_MS,
+  RETRY_AFTER_MS,
+  type AttemptState,
+  type Outcome,
+  type Tx,
+} from "../lib/emailClaim.js";
 
 interface ColdSendJob {
   recipientId: string;
@@ -53,26 +64,136 @@ interface ColdSendJob {
   stepId: string;
 }
 
+/** The recipient at the step this job read. Writes lose to a reply or an opt-out. */
+interface AtStep {
+  id: string;
+  organizationId: string;
+  sequenceId: string;
+  stepId: string;
+  order: number;
+  email: string;
+}
+
+const stillThere = (r: AtStep) => ({
+  id: r.id,
+  organizationId: r.organizationId,
+  status: "ACTIVE" as const,
+  currentStep: r.order,
+});
+
 async function deferRecipient(
-  recipientId: string,
+  recipient: { id: string; organizationId: string },
   nextSendAt: Date | null,
   reason: string,
 ): Promise<void> {
-  await prisma.coldRecipient.update({
-    where: { id: recipientId },
+  await prisma.coldRecipient.updateMany({
+    where: { id: recipient.id, organizationId: recipient.organizationId, status: "ACTIVE" },
     data: { nextSendAt },
   });
-  logger.info({ recipientId, reason, nextSendAt }, "[cold-send] deferred");
+  logger.info({ recipientId: recipient.id, reason, nextSendAt }, "[cold-send] deferred");
+}
+
+/**
+ * May have gone out: no next date and no later step. The recipient stays ACTIVE,
+ * so replies and opt-outs still work.
+ */
+async function hold(at: AtStep, sendId: string | null): Promise<void> {
+  if (sendId) {
+    await prisma.coldSend.updateMany({
+      where: { id: sendId, organizationId: at.organizationId, status: "QUEUED" },
+      data: { status: "UNKNOWN" },
+    });
+  }
+  await prisma.coldRecipient.updateMany({ where: stillThere(at), data: { nextSendAt: null } });
+  logger.info({ recipientId: at.id }, "[cold-send] held");
+}
+
+/** The step has gone out: next step, or COMPLETED. */
+async function moveOn(
+  db: Tx,
+  at: AtStep,
+  send: { senderId: string | null; providerMessageId: string | null },
+): Promise<void> {
+  const next = await db.coldSequenceStep.findFirst({
+    where: { sequenceId: at.sequenceId, order: { gt: at.order } },
+    orderBy: { order: "asc" },
+  });
+  await db.coldRecipient.updateMany({
+    where: stillThere(at),
+    data: {
+      ...(next
+        ? { currentStep: next.order, nextSendAt: new Date(Date.now() + next.waitDays * 24 * 60 * 60 * 1000) }
+        : { status: "COMPLETED" as const, currentStep: at.order + 1, nextSendAt: null }),
+      assignedSenderId: send.senderId,
+      threadId: send.providerMessageId,
+    },
+  });
+}
+
+/** Another job, or an earlier run, has claimed this step. */
+async function alreadyClaimed(at: AtStep, state: AttemptState, sendId: string | null): Promise<void> {
+  if (state === "CLAIMED") {
+    await deferRecipient(at, new Date(Date.now() + CLAIMED_RECHECK_MS), "claimed");
+    return;
+  }
+  if (state === "ACCEPTED") {
+    const send = await prisma.coldSend.findFirst({
+      where: { id: sendId ?? "", organizationId: at.organizationId },
+      select: { senderId: true, providerMessageId: true },
+    });
+    await moveOn(prisma, at, send ?? { senderId: null, providerMessageId: null });
+    return;
+  }
+  await hold(at, sendId);
+}
+
+async function recordSkip(at: AtStep, skipReason: string): Promise<void> {
+  await prisma.coldSend.create({
+    data: {
+      sequenceId: at.sequenceId,
+      recipientId: at.id,
+      stepId: at.stepId,
+      organizationId: at.organizationId,
+      email: at.email,
+      subject: "",
+      bodyHtml: "",
+      status: "SKIPPED",
+      skipReason,
+    },
+  });
+}
+
+async function unsubscribe(at: AtStep, reason: string): Promise<void> {
+  await recordSkip(at, `suppressed:${reason}`);
+  await prisma.coldRecipient.updateMany({
+    where: { id: at.id, organizationId: at.organizationId },
+    data: { status: "UNSUBSCRIBED", nextSendAt: null },
+  });
+}
+
+async function onQuotaError(err: unknown, at: AtStep): Promise<void> {
+  if ((err as { name?: string })?.name !== "QuotaExceededError") throw err;
+  // Blocked since the check above: keep the recipient at this step (CAL-124).
+  if ((err as { blocked?: boolean }).blocked) {
+    await pauseColdSequence(at.organizationId, at.sequenceId);
+    return;
+  }
+  await recordSkip(at, "quota_exceeded");
+  // Pause the sequence — it'll resume after the next billing period or
+  // an explicit POST /resume from the tenant.
+  await pauseColdSequence(at.organizationId, at.sequenceId);
 }
 
 export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
-  const { recipientId, sequenceId, organizationId, stepId } = job.data;
+  const { recipientId, stepId } = job.data;
 
   const recipient = await prisma.coldRecipient.findUnique({
     where: { id: recipientId },
     include: { sequence: true },
   });
-  if (!recipient) return;
+  // The organisation is the recipient's own; a job that names another does nothing.
+  if (!recipient || recipient.organizationId !== job.data.organizationId) return;
+  const { organizationId } = recipient;
   if (recipient.status !== "ACTIVE") {
     logger.info(
       { recipientId, status: recipient.status },
@@ -85,13 +206,13 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   // CAL-124). Pause the sequence, or its overdue recipients fill every tick's
   // batch and nobody else's cold email goes out.
   if (await isOrgBlocked(organizationId)) {
-    await pauseColdSequence(organizationId, sequenceId);
+    await pauseColdSequence(organizationId, recipient.sequenceId);
     return;
   }
 
   // Cold email off: a job queued before sends and stores nothing (CAL-126).
   if (!coldSendingEnabled()) {
-    await pauseColdSequence(organizationId, sequenceId, COLD_EMAIL_OFF_ACTION);
+    await pauseColdSequence(organizationId, recipient.sequenceId, COLD_EMAIL_OFF_ACTION);
     return;
   }
 
@@ -100,7 +221,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   if (seq.status !== "RUNNING") {
     // Push out 5 minutes; tick will retry once sequence resumes.
     await deferRecipient(
-      recipientId,
+      recipient,
       new Date(Date.now() + 5 * 60_000),
       `seq_status:${seq.status}`,
     );
@@ -110,7 +231,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   const step = await prisma.coldSequenceStep.findUnique({
     where: { id: stepId },
   });
-  if (!step) {
+  if (!step || step.sequenceId !== recipient.sequenceId) {
     logger.warn({ stepId, recipientId }, "[cold-send] step missing");
     return;
   }
@@ -121,26 +242,19 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     return;
   }
 
+  const at: AtStep = {
+    id: recipient.id,
+    organizationId,
+    sequenceId: recipient.sequenceId,
+    stepId: step.id,
+    order: step.order,
+    email: recipient.email,
+  };
+
   // Late suppression check (could have been added between tick and dispatch).
   const sup = await isSuppressed(recipient.email, organizationId);
   if (sup.suppressed) {
-    await prisma.coldSend.create({
-      data: {
-        sequenceId: seq.id,
-        recipientId: recipient.id,
-        stepId: step.id,
-        organizationId,
-        email: recipient.email,
-        subject: "",
-        bodyHtml: "",
-        status: "SKIPPED",
-        skipReason: `suppressed:${sup.reason ?? "unknown"}`,
-      },
-    });
-    await prisma.coldRecipient.update({
-      where: { id: recipient.id },
-      data: { status: "UNSUBSCRIBED", nextSendAt: null },
-    });
+    await unsubscribe(at, sup.reason ?? "unknown");
     return;
   }
 
@@ -148,7 +262,25 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   const now = new Date();
   if (!isWithinWindow(now, seq, null)) {
     const next = nextWindowStart(now, seq, null);
-    await deferRecipient(recipientId, next, "out_of_window");
+    await deferRecipient(recipient, next, "out_of_window");
+    return;
+  }
+
+  // Before anything is reserved or generated, so that a repeated job costs nothing.
+  const stepKey = coldStepKey(recipient.id, step.order);
+  const attempt = await findEmailAttempt(organizationId, stepKey);
+  if (attempt && attempt.state !== "RELEASED") {
+    await alreadyClaimed(at, attempt.state, attempt.recipientId);
+    return;
+  }
+  // A row for this step that isn't a skip: sent before there were claims, or
+  // refused for good. A send that certainly didn't go out leaves none.
+  const earlier = await prisma.coldSend.findFirst({
+    where: { recipientId: recipient.id, stepId: step.id, organizationId, status: { not: "SKIPPED" } },
+    select: { id: true },
+  });
+  if (earlier) {
+    await hold(at, earlier.id);
     return;
   }
 
@@ -157,7 +289,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   if (!allocated) {
     // No sender capacity right now — defer 30 minutes.
     await deferRecipient(
-      recipientId,
+      recipient,
       new Date(Date.now() + 30 * 60_000),
       "no_sender_capacity",
     );
@@ -169,102 +301,41 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   // sequence so the operator/tenant can decide whether to raise the cap.
   const cap = await assertColdEmailSpendCap(organizationId);
   if (!cap.ok) {
-    await prisma.coldSend.create({
-      data: {
-        sequenceId: seq.id,
-        recipientId: recipient.id,
-        stepId: step.id,
-        organizationId,
-        email: recipient.email,
-        subject: "",
-        bodyHtml: "",
-        status: "SKIPPED",
-        skipReason: `spend_cap:${cap.scope ?? "unknown"}`,
-      },
-    });
-    await prisma.coldSequence.update({
-      where: { id: seq.id },
-      data: { status: "PAUSED" },
-    });
+    await recordSkip(at, `spend_cap:${cap.scope ?? "unknown"}`);
+    await pauseColdSequence(organizationId, seq.id);
     return;
   }
 
-  // Quota gate (Wave A models cold sends as EMAIL just like marketing).
-  try {
-    await meterAndCharge(organizationId, "EMAIL", 1);
-  } catch (err) {
-    if (err instanceof QuotaExceededError || (err as { name?: string })?.name === "QuotaExceededError") {
-      // Blocked since the check above: keep the recipient at this step (CAL-124).
-      if ((err as { blocked?: boolean }).blocked) {
-        await pauseColdSequence(organizationId, seq.id);
-        return;
-      }
-      await prisma.coldSend.create({
-        data: {
-          sequenceId: seq.id,
-          recipientId: recipient.id,
-          stepId: step.id,
-          organizationId,
-          email: recipient.email,
-          subject: "",
-          bodyHtml: "",
-          status: "SKIPPED",
-          skipReason: "quota_exceeded",
-        },
-      });
-      // Pause the sequence — it'll resume after the next billing period or
-      // an explicit POST /resume from the tenant.
-      await prisma.coldSequence.update({
-        where: { id: seq.id },
-        data: { status: "PAUSED" },
-      });
-      return;
-    }
-    throw err;
-  }
-
-  // Insert ColdSend row in QUEUED, then render + send.
-  const send = await prisma.coldSend.create({
-    data: {
-      sequenceId: seq.id,
-      recipientId: recipient.id,
-      stepId: step.id,
-      organizationId,
-      senderId: allocated.sender.id,
-      email: recipient.email,
-      subject: "",
-      bodyHtml: "",
-      status: "QUEUED",
-    },
-  });
-
   const isFirstStep = step.order === 0;
-  const baseVars = (recipient.vars as Record<string, unknown>) ?? {};
+  let vars = (recipient.vars as Record<string, unknown>) ?? {};
 
   // AI opener — only when the step opted in. Cached on recipient.vars so a
   // retry / second step with useAiOpener doesn't re-charge tokens.
-  let vars = baseVars;
-  if (step.useAiOpener) {
-    let aiOpener = baseVars.aiOpener as string | undefined;
-    if (!aiOpener) {
-      aiOpener = await generateOpener(
-        { recipientEmail: recipient.email, vars: baseVars },
-        organizationId,
-      );
-      if (aiOpener) {
-        vars = { ...baseVars, aiOpener };
-        await prisma.coldRecipient.update({
-          where: { id: recipient.id },
-          data: { vars: vars as never },
-        });
-      }
-    } else {
-      vars = baseVars;
+  if (step.useAiOpener && !vars.aiOpener) {
+    try {
+      // No tokens for an email the plan has no room for.
+      await assertEmailQuota(organizationId);
+    } catch (err) {
+      await onQuotaError(err, at);
+      return;
+    }
+    const aiOpener = await generateOpener(
+      { recipientEmail: recipient.email, vars },
+      organizationId,
+    );
+    if (aiOpener) {
+      vars = { ...vars, aiOpener };
+      await prisma.coldRecipient.updateMany({
+        where: { id: recipient.id, organizationId },
+        data: { vars: vars as never },
+      });
     }
   }
 
+  // Everything that can fail is done before the claim.
+  const sendId = newSendId();
   const renderArgs: RenderArgs = {
-    sendId: send.id,
+    sendId,
     recipientId: recipient.id,
     recipientEmail: recipient.email,
     organizationId,
@@ -277,30 +348,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     isFirstStep,
   };
   const rendered = renderColdEmail(renderArgs);
-
-  // Spam linter — pre-Resend abort for high-risk content.
-  const lint = lintColdEmail({
-    subject: rendered.subject,
-    html: rendered.html,
-    isFirstStep,
+  const fromHeader = formatFrom(seq.personaFromName, allocated.sender.fromEmail);
+  const replyTo = buildReplyTo({
+    sendId,
+    configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+    fromEmail: allocated.sender.fromEmail,
   });
-  if (lint.shouldBlock) {
-    await prisma.coldSend.update({
-      where: { id: send.id },
-      data: {
-        status: "SKIPPED",
-        skipReason: `spam_lint:${lint.score}:${lint.issues.map((i) => i.code).join(",")}`,
-        subject: rendered.subject,
-        bodyHtml: rendered.html,
-      },
-    });
-    // Hard stop — pause sequence so the tenant sees + edits before more sends.
-    await prisma.coldSequence.update({
-      where: { id: seq.id },
-      data: { status: "PAUSED" },
-    });
-    return;
-  }
 
   // For step 1+ in same thread, set In-Reply-To to the first send's
   // providerMessageId.
@@ -308,7 +361,7 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
   let references: string | undefined;
   if (!isFirstStep && step.threadWithPrev) {
     const firstSend = await prisma.coldSend.findFirst({
-      where: { recipientId: recipient.id, stepId: { not: step.id } },
+      where: { recipientId: recipient.id, organizationId, stepId: { not: step.id } },
       orderBy: { createdAt: "asc" },
       select: { providerMessageId: true },
     });
@@ -319,17 +372,68 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
     }
   }
 
-  let providerMessageId: string | null = null;
-  let errorMessage: string | null = null;
-
+  let claim;
   try {
-    const fromHeader = formatFrom(seq.personaFromName, allocated.sender.fromEmail);
-    const replyTo = buildReplyTo({
-      sendId: send.id,
-      configured: seq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
-      fromEmail: allocated.sender.fromEmail,
-    });
+    claim = await claimEmails(
+      organizationId,
+      [{ stepKey, to: recipient.email, recipientId: sendId }],
+      async (tx) => {
+        await tx.coldSend.create({
+          data: {
+            id: sendId,
+            sequenceId: seq.id,
+            recipientId: recipient.id,
+            stepId: step.id,
+            organizationId,
+            senderId: allocated.sender.id,
+            email: recipient.email,
+            subject: rendered.subject,
+            bodyHtml: rendered.html,
+            status: "QUEUED",
+          },
+        });
+      },
+    );
+  } catch (err) {
+    await onQuotaError(err, at);
+    return;
+  }
+  if (claim.suppressed.length) {
+    await unsubscribe(at, claim.suppressed[0].reason);
+    return;
+  }
+  if (claim.taken.length) {
+    const other = await findEmailAttempt(organizationId, stepKey);
+    await alreadyClaimed(at, claim.taken[0].state, other?.recipientId ?? null);
+    return;
+  }
+  const { attemptId } = claim.won[0];
+  const row = { id: sendId, organizationId };
 
+  // Spam linter — pre-Resend abort for high-risk content. Gives the claim back.
+  const lint = lintColdEmail({
+    subject: rendered.subject,
+    html: rendered.html,
+    isFirstStep,
+  });
+  if (lint.shouldBlock) {
+    await settleEmail(attemptId, { kind: "refused", retry: false }, async (tx) => {
+      await tx.coldSend.updateMany({
+        where: row,
+        data: {
+          status: "SKIPPED",
+          skipReason: `spam_lint:${lint.score}:${lint.issues.map((i) => i.code).join(",")}`,
+        },
+      });
+    });
+    // Hard stop — pause sequence so the tenant sees + edits before more sends.
+    await pauseColdSequence(organizationId, seq.id);
+    return;
+  }
+
+  let outcome: Outcome;
+  let failure: unknown;
+  try {
     const out = await sendResendEmail({
       from: fromHeader,
       to: recipient.email,
@@ -346,82 +450,57 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
         { name: "callora_step", value: String(step.order) },
       ],
     });
-    providerMessageId = out.id;
+    outcome = { kind: "sent", vendorId: out.id };
   } catch (err) {
-    if (err instanceof ResendError) {
-      errorMessage = `resend_${err.status}:${typeof err.message === "string" ? err.message : "send_failed"}`;
+    failure = err;
+    outcome = outcomeOf(err);
+  }
+
+  await settleEmail(attemptId, outcome, async (tx) => {
+    if (outcome.kind === "sent") {
+      await tx.coldSend.updateMany({
+        where: row,
+        data: { status: "SENT", sentAt: new Date(), providerMessageId: outcome.vendorId, threadId: outcome.vendorId },
+      });
+      await tx.coldSequence.updateMany({
+        where: { id: seq.id, organizationId },
+        data: { totalSent: { increment: 1 } },
+      });
+      await moveOn(tx, at, { senderId: allocated.sender.id, providerMessageId: outcome.vendorId });
+    } else if (outcome.kind === "refused" && outcome.retry) {
+      await tx.coldSend.deleteMany({ where: row });
+      await tx.coldRecipient.updateMany({
+        where: stillThere(at),
+        data: { nextSendAt: new Date(Date.now() + RETRY_AFTER_MS) },
+      });
     } else {
-      errorMessage = (err as Error)?.message ?? "send_failed";
+      await tx.coldSend.updateMany({
+        where: row,
+        data:
+          outcome.kind === "unknown"
+            ? { status: "UNKNOWN", errorMessage: "result_unknown" }
+            : {
+                status: "FAILED",
+                failedAt: new Date(),
+                errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+              },
+      });
+      await tx.coldRecipient.updateMany({ where: stillThere(at), data: { nextSendAt: null } });
     }
-  }
-
-  // Persist outcome on the row we already created.
-  await prisma.coldSend.update({
-    where: { id: send.id },
-    data: errorMessage
-      ? {
-          status: "FAILED",
-          failedAt: new Date(),
-          errorMessage,
-          subject: rendered.subject,
-          bodyHtml: rendered.html,
-        }
-      : {
-          status: "SENT",
-          sentAt: new Date(),
-          providerMessageId,
-          threadId: providerMessageId,
-          subject: rendered.subject,
-          bodyHtml: rendered.html,
-        },
   });
 
-  if (errorMessage) {
-    // Failed sends: don't advance step, don't increment counters; let BullMQ
-    // retry. After max attempts the row stays as FAILED.
-    throw new Error(errorMessage);
+  if (outcome.kind !== "sent") {
+    // Name, code and place only: a vendor's text can quote the address.
+    reportError("job", "notification-service", failure);
+    logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
+    if (outcome.kind === "refused") return;
   }
 
-  // Counters + bookkeeping.
+  // Maybe sent counts against the mailbox's daily limit too.
   await recordSenderUse(allocated.sender.id);
-  await prisma.coldSequence.update({
-    where: { id: seq.id },
-    data: { totalSent: { increment: 1 } },
-  });
 
   // Wave D — report metered usage to Stripe for overage billing. Fire-and-
-  // forget; failures are logged but don't fail the send.
-  reportColdEmailSend(organizationId).catch(() => {});
-
-  // Advance to next step. If no more steps, mark COMPLETED.
-  const nextStep = await prisma.coldSequenceStep.findFirst({
-    where: { sequenceId: seq.id, order: { gt: step.order } },
-    orderBy: { order: "asc" },
-  });
-  if (!nextStep) {
-    await prisma.coldRecipient.update({
-      where: { id: recipient.id },
-      data: {
-        status: "COMPLETED",
-        currentStep: step.order + 1,
-        nextSendAt: null,
-        assignedSenderId: allocated.sender.id,
-        threadId: providerMessageId,
-      },
-    });
-    return;
-  }
-
-  const nextSendAt = new Date(
-    Date.now() + nextStep.waitDays * 24 * 60 * 60 * 1000,
-  );
-  await prisma.coldRecipient.update({
-    where: { id: recipient.id },
-    data: {
-      currentStep: nextStep.order,
-      nextSendAt,
-      assignedSenderId: allocated.sender.id,
-      threadId: providerMessageId,
-    },
-  });
+  // forget; failures are logged but don't fail the send. Not for an email we
+  // can't confirm (CAL-169).
+  if (outcome.kind === "sent") reportColdEmailSend(organizationId).catch(() => {});
 }

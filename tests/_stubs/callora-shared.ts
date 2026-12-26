@@ -79,3 +79,14 @@ export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetric
 // CAL-097: the REAL phone parser and Blacklist comparison, never fakes.
 export { parsePhone, phonesToBlock, optOutDigits, withTrunkZero, oldPhoneForms, PHONE_PROBLEMS, PHONE_NOT_CALLABLE } from "../../shared/src/phone";
 export { findBlacklisted, isBlacklisted } from "../../shared/src/blacklist";
+
+// CAL-081/CAL-169: the REAL claims and charge, never fakes. Loaded on first use:
+// they need the Prisma client, which a test has to mock first.
+const claims = () => import("../../shared/src/claims/index");
+export const claimStep = async (...args: any[]) => ((await claims()).claimStep as any)(...args);
+export const markAccepted = async (...args: any[]) => ((await claims()).markAccepted as any)(...args);
+export const markUnknown = async (...args: any[]) => ((await claims()).markUnknown as any)(...args);
+export const releaseStep = async (...args: any[]) => ((await claims()).releaseStep as any)(...args);
+export const expireClaims = async (...args: any[]) => ((await claims()).expireClaims as any)(...args);
+export const chargeInTx = async (...args: any[]) =>
+  ((await import("../../shared/src/quota/index")).chargeInTx as any)(...args);

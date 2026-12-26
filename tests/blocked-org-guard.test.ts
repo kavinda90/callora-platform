@@ -14,7 +14,7 @@ const ROOT = resolve(__dirname, "..");
 const CONTACT =
   /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|purchaseNumber|postPublic)\(|\/internal\/send-email`/;
 
-type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota";
+type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
 const by = (check: Check): Entry => ({ check });
 const goesOn = (reason: string): Entry => ({ goesOn: reason });
@@ -57,7 +57,8 @@ const FILES: Record<string, Entry> = {
   "notification-service/src/lib/postmaster.ts": NO_CUSTOMER,
   "notification-service/src/lib/resendClient.ts": CLIENT,
   "notification-service/src/lib/snds.ts": NO_CUSTOMER,
-  "notification-service/src/workers/coldSendAdhoc.ts": by("meterAndCharge"),
+  // claimEmails charges with chargeInTx, which refuses (CAL-169).
+  "notification-service/src/workers/coldSendAdhoc.ts": by("claimEmails"),
   "notification-service/src/workers/coldSendWorker.ts": by("isOrgBlocked"),
   "notification-service/src/workers/emailCampaignWorker.ts": by("isOrgBlocked"),
   "platform-service/src/risk/anomalyWorker.ts": OWN_EMAIL,

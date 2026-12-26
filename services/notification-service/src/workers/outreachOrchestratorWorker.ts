@@ -33,6 +33,9 @@
  * is safe. A call that may have been made leaves the recipient UNKNOWN: no
  * later step. Every write applies only if the recipient is still ACTIVE on the
  * step that was read, so a reply or an opt-out during a step stays.
+ *
+ * CAL-169: email steps are claimed the same way (lib/emailClaim.ts), and an
+ * unclear send also leaves the recipient UNKNOWN.
  */
 
 import type { Job } from "bullmq";
@@ -41,6 +44,7 @@ import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
+import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS } from "../lib/emailClaim.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -272,30 +276,32 @@ export async function outreachTick(_job: Job): Promise<void> {
           fromNamePersona: undefined, // resolved inside helper from outreach seq
           outreachRecipientId: r.id,
           outreachSequenceId: seq.id,
-          isFirstStep: step.order === 0,
+          stepOrder: step.order,
         });
-        if (result.ok) {
-          await updateRecipient(r, {
-            ...advanceData,
-            lastEmailSendId: result.coldSendId ?? null,
-          });
-          await prisma.outreachSequence.update({
-            where: { id: seq.id },
-            data: { totalSent: { increment: 1 } },
-          });
+        if (result.kind === "sent" || (result.kind === "taken" && result.state === "ACCEPTED")) {
+          await updateRecipient(r, { ...advanceData, lastEmailSendId: result.coldSendId });
+        } else if (result.kind === "unknown" || (result.kind === "taken" && result.state === "UNKNOWN")) {
+          logger.warn({ recipientId: r.id }, "[outreach] EMAIL step result unknown; recipient held");
+          await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+        } else if (result.kind === "refused" && result.retry === "never") {
+          logger.warn({ recipientId: r.id }, "[outreach] EMAIL step refused; recipient stopped");
+          await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+        } else if (result.kind === "refused" && result.retry === "later") {
+          await updateRecipient(r, { nextActionAt: new Date(Date.now() + RETRY_AFTER_MS) });
         } else {
           logger.warn(
-            { recipientId: r.id, error: result.error },
+            { recipientId: r.id, error: result.kind === "refused" ? result.error : "claimed" },
             "[outreach] EMAIL step dispatch failed; deferring 5m",
           );
-          await updateRecipient(r, { nextActionAt: new Date(Date.now() + 5 * 60_000) });
+          await updateRecipient(r, { nextActionAt: new Date(Date.now() + CLAIMED_RECHECK_MS) });
         }
       } catch (err) {
+        // Name only: the error's text can hold the address.
         logger.warn(
-          { err: (err as Error).message },
-          "[outreach] adhoc cold-send helper unavailable; deferring",
+          { recipientId: r.id, err: (err as Error).name },
+          "[outreach] EMAIL step failed; deferring 30m",
         );
-        await updateRecipient(r, { nextActionAt: new Date(Date.now() + 30 * 60_000) });
+        await updateRecipient(r, { nextActionAt: new Date(Date.now() + RETRY_AFTER_MS) });
       }
       dispatched++;
       continue;

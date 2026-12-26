@@ -2,9 +2,9 @@
  * Ad-hoc cold-send helper for the outreach orchestrator — Wave D.
  *
  * Bypasses the ColdSequence / ColdRecipient state machine: takes a fully
- * resolved (recipient, step) and runs the same render + lint + spend-cap +
- * Resend dispatch path as `coldSendDispatch`. Returns the resulting
- * ColdSend.id for bookkeeping by the outreach orchestrator.
+ * resolved (recipient, step) and runs the same claim + spend-cap + render +
+ * lint + Resend dispatch path as `coldSendDispatch` (CAL-169). Says what
+ * happened; the outreach orchestrator moves its recipient.
  *
  * No ColdRecipient row is created — the OutreachRecipient IS the recipient.
  * For the ColdSend foreign keys (sequenceId, recipientId, stepId) we point
@@ -21,8 +21,8 @@
 
 import {
   prisma,
-  meterAndCharge,
-  QuotaExceededError,
+  logger,
+  reportError,
 } from "@callora/shared";
 import { allocateSender, recordSenderUse } from "../lib/senderPool.js";
 import {
@@ -40,8 +40,19 @@ import {
 } from "../lib/coldEmailBilling.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
-
-const SHADOW_NAME = "__outreach_shadow__";
+import { SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
+import {
+  assertEmailQuota,
+  claimEmails,
+  findEmailAttempt,
+  newSendId,
+  outcomeOf,
+  outreachStepKey,
+  outreachStepPrefix,
+  settleEmail,
+  type AttemptState,
+  type Outcome,
+} from "../lib/emailClaim.js";
 
 async function ensureShadowSequence(
   outreachSequenceId: string,
@@ -50,7 +61,7 @@ async function ensureShadowSequence(
 ): Promise<string> {
   // Pick id deterministically so re-creation is a no-op via upsert.
   const id = `osh_${outreachSequenceId}`;
-  const existing = await prisma.coldSequence.findUnique({ where: { id } });
+  const existing = await prisma.coldSequence.findFirst({ where: { id, organizationId } });
   if (existing) return id;
   await prisma.coldSequence.create({
     data: {
@@ -62,38 +73,6 @@ async function ensureShadowSequence(
     },
   });
   return id;
-}
-
-async function ensureShadowStep(
-  shadowSequenceId: string,
-  step: {
-    subjectTemplate: string;
-    bodyTemplate: string;
-    textBodyTemplate: string | null;
-    useAiOpener: boolean;
-  },
-): Promise<string> {
-  // Each call creates a step at the next order — we don't share between
-  // outreach steps because templates differ. Cheap (one row per send), but
-  // bounded by sequence size so total volume is fine.
-  const last = await prisma.coldSequenceStep.findFirst({
-    where: { sequenceId: shadowSequenceId },
-    orderBy: { order: "desc" },
-  });
-  const order = last ? last.order + 1 : 0;
-  const created = await prisma.coldSequenceStep.create({
-    data: {
-      sequenceId: shadowSequenceId,
-      order,
-      waitDays: 0,
-      subjectTemplate: step.subjectTemplate,
-      bodyTemplate: step.bodyTemplate,
-      textBodyTemplate: step.textBodyTemplate,
-      useAiOpener: step.useAiOpener,
-      threadWithPrev: false,
-    },
-  });
-  return created.id;
 }
 
 async function ensureShadowRecipient(args: {
@@ -134,143 +113,230 @@ export interface AdhocSendInput {
   fromNamePersona?: string;
   outreachRecipientId: string;
   outreachSequenceId: string;
-  isFirstStep: boolean;
+  stepOrder: number;
 }
 
-export interface AdhocSendResult {
-  ok: boolean;
-  coldSendId?: string;
-  error?: string;
+/**
+ * `refused` says when to ask again: `soon` after a check of ours, `later` when
+ * Resend certainly didn't get it, `never` when it refused for good.
+ */
+export type AdhocSendResult =
+  | { kind: "sent"; coldSendId: string }
+  | { kind: "unknown" }
+  | { kind: "taken"; state: AttemptState; coldSendId: string | null }
+  | { kind: "refused"; retry: "soon" | "later" | "never"; error: string };
+
+const soon = (error: string): AdhocSendResult => ({ kind: "refused", retry: "soon", error });
+
+/** What an earlier run left for this step, or null if it may be sent. */
+async function earlierResult(input: AdhocSendInput, stepKey: string): Promise<AdhocSendResult | null> {
+  const { organizationId } = input;
+  const attempt = await findEmailAttempt(organizationId, stepKey);
+  if (attempt && attempt.state !== "RELEASED") {
+    return { kind: "taken", state: attempt.state, coldSendId: attempt.recipientId };
+  }
+  if (attempt) {
+    // Given back with a FAILED row: refused for good. Otherwise no row is left.
+    const refused = await prisma.coldSend.findFirst({
+      where: { id: attempt.recipientId ?? "", organizationId, status: "FAILED" },
+      select: { id: true },
+    });
+    return refused ? { kind: "refused", retry: "never", error: "refused" } : null;
+  }
+
+  // Sent before there were claims? Those rows don't say for which step.
+  const claimed = await prisma.contactAttempt.findFirst({
+    where: {
+      organizationId,
+      channel: "EMAIL",
+      destination: input.recipientEmail.toLowerCase(),
+      stepKey: { startsWith: outreachStepPrefix(input.outreachSequenceId) },
+    },
+    select: { id: true },
+  });
+  if (claimed) return null;
+  const where = {
+    organizationId,
+    sequenceId: `osh_${input.outreachSequenceId}`,
+    email: { in: [input.recipientEmail, input.recipientEmail.toLowerCase()] },
+  };
+  const old = await prisma.coldSend.findFirst({
+    where: { ...where, status: { not: "SKIPPED" } },
+    select: { id: true },
+  });
+  if (!old) return null;
+  await prisma.coldSend.updateMany({ where: { ...where, status: "QUEUED" }, data: { status: "UNKNOWN" } });
+  return { kind: "unknown" };
 }
 
 export async function dispatchAdhocColdSend(
   input: AdhocSendInput,
 ): Promise<AdhocSendResult> {
   // First, so nothing is reserved, metered or generated (CAL-126).
-  if (!coldSendingEnabled()) return { ok: false, error: "cold_email_off" };
+  if (!coldSendingEnabled()) return soon("cold_email_off");
+  const { organizationId } = input;
 
   // Resolve persona from the OutreachSequence (so the "from" matches the
   // tenant's chosen persona without us needing to pass it through).
-  const outreachSeq = await prisma.outreachSequence.findUnique({
-    where: { id: input.outreachSequenceId },
+  const outreachSeq = await prisma.outreachSequence.findFirst({
+    where: { id: input.outreachSequenceId, organizationId },
     select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true },
   });
-  const fromName = input.fromNamePersona || outreachSeq?.personaFromName || "Callora";
+  if (!outreachSeq) return soon("sequence_missing");
+  const fromName = input.fromNamePersona || outreachSeq.personaFromName || "Callora";
 
   // Suppression
-  const sup = await isSuppressed(input.recipientEmail, input.organizationId);
-  if (sup.suppressed) return { ok: false, error: `suppressed:${sup.reason ?? "?"}` };
+  const sup = await isSuppressed(input.recipientEmail, organizationId);
+  if (sup.suppressed) return soon(`suppressed:${sup.reason ?? "?"}`);
+
+  // Before anything is reserved or generated, so that a repeated step costs nothing.
+  const stepKey = outreachStepKey(input.outreachSequenceId, input.stepOrder, input.recipientEmail);
+  const earlier = await earlierResult(input, stepKey);
+  if (earlier) return earlier;
 
   // Allocate sender (prefer tenant-owned)
-  const allocated = await allocateSender(null, input.organizationId);
-  if (!allocated) return { ok: false, error: "no_sender_capacity" };
+  const allocated = await allocateSender(null, organizationId);
+  if (!allocated) return soon("no_sender_capacity");
 
   // Spend cap
-  const cap = await assertColdEmailSpendCap(input.organizationId);
-  if (!cap.ok) return { ok: false, error: `spend_cap:${cap.scope ?? "?"}` };
+  const cap = await assertColdEmailSpendCap(organizationId);
+  if (!cap.ok) return soon(`spend_cap:${cap.scope ?? "?"}`);
 
-  // Quota
-  try {
-    await meterAndCharge(input.organizationId, "EMAIL", 1);
-  } catch (err) {
-    if (
-      err instanceof QuotaExceededError ||
-      (err as { name?: string })?.name === "QuotaExceededError"
-    ) {
-      return { ok: false, error: "quota_exceeded" };
+  // AI opener, kept on the recipient so that another try doesn't pay again.
+  let vars = input.vars;
+  if (input.useAiOpener && !vars.aiOpener) {
+    try {
+      await assertEmailQuota(organizationId);
+    } catch (err) {
+      if ((err as { name?: string })?.name === "QuotaExceededError") return soon("quota_exceeded");
+      throw err;
     }
-    throw err;
+    const aiOpener = await generateOpener(
+      { recipientEmail: input.recipientEmail, vars },
+      organizationId,
+    );
+    if (aiOpener) {
+      vars = { ...vars, aiOpener };
+      await prisma.outreachRecipient.updateMany({
+        where: { id: input.outreachRecipientId, organizationId },
+        data: { vars: vars as never },
+      });
+    }
   }
 
-  // Shadow rows (so ColdSend FKs satisfy)
+  // Shadow rows (so ColdSend FKs satisfy). The step is written with the claim.
   const shadowSeqId = await ensureShadowSequence(
     input.outreachSequenceId,
-    input.organizationId,
+    organizationId,
     fromName,
   );
-  const shadowStepId = await ensureShadowStep(shadowSeqId, {
-    subjectTemplate: input.subjectTemplate,
-    bodyTemplate: input.bodyTemplate,
-    textBodyTemplate: input.textBodyTemplate,
-    useAiOpener: input.useAiOpener,
-  });
   const shadowRecipientId = await ensureShadowRecipient({
     shadowSequenceId: shadowSeqId,
-    organizationId: input.organizationId,
+    organizationId,
     email: input.recipientEmail,
-    vars: input.vars,
+    vars,
   });
-
-  // Insert ColdSend row in QUEUED state.
-  const send = await prisma.coldSend.create({
-    data: {
-      sequenceId: shadowSeqId,
-      recipientId: shadowRecipientId,
-      stepId: shadowStepId,
-      organizationId: input.organizationId,
-      senderId: allocated.sender.id,
-      email: input.recipientEmail,
-      subject: "",
-      bodyHtml: "",
-      status: "QUEUED",
-    },
-  });
-
-  // AI opener
-  let vars = input.vars;
-  if (input.useAiOpener) {
-    const aiOpener = await generateOpener(
-      { recipientEmail: input.recipientEmail, vars: input.vars },
-      input.organizationId,
-    );
-    if (aiOpener) vars = { ...input.vars, aiOpener };
-  }
 
   // Render
+  const sendId = newSendId();
+  const isFirstStep = input.stepOrder === 0;
   const renderArgs: RenderArgs = {
-    sendId: send.id,
+    sendId,
     recipientId: shadowRecipientId,
     recipientEmail: input.recipientEmail,
-    organizationId: input.organizationId,
+    organizationId,
     fromName,
-    signatureHtml: outreachSeq?.personaSignatureHtml ?? null,
+    signatureHtml: outreachSeq.personaSignatureHtml ?? null,
     subjectTemplate: input.subjectTemplate,
     bodyTemplate: input.bodyTemplate,
     textBodyTemplate: input.textBodyTemplate,
     vars,
-    isFirstStep: input.isFirstStep,
+    isFirstStep,
   };
   const rendered = renderColdEmail(renderArgs);
+  const fromHeader = formatFrom(fromName, allocated.sender.fromEmail);
+  const replyTo = buildReplyTo({
+    sendId,
+    configured: outreachSeq.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
+    fromEmail: allocated.sender.fromEmail,
+  });
 
-  // Lint
+  let claim;
+  let shadowStepId = "";
+  try {
+    claim = await claimEmails(
+      organizationId,
+      [{ stepKey, to: input.recipientEmail, recipientId: sendId }],
+      async (tx) => {
+        // Each send gets a step at the next order: templates differ.
+        const last = await tx.coldSequenceStep.findFirst({
+          where: { sequenceId: shadowSeqId },
+          orderBy: { order: "desc" },
+        });
+        const step = await tx.coldSequenceStep.create({
+          data: {
+            sequenceId: shadowSeqId,
+            order: last ? last.order + 1 : 0,
+            waitDays: 0,
+            subjectTemplate: input.subjectTemplate,
+            bodyTemplate: input.bodyTemplate,
+            textBodyTemplate: input.textBodyTemplate,
+            useAiOpener: input.useAiOpener,
+            threadWithPrev: false,
+          },
+        });
+        shadowStepId = step.id;
+        await tx.coldSend.create({
+          data: {
+            id: sendId,
+            sequenceId: shadowSeqId,
+            recipientId: shadowRecipientId,
+            stepId: step.id,
+            organizationId,
+            senderId: allocated.sender.id,
+            email: input.recipientEmail,
+            subject: rendered.subject,
+            bodyHtml: rendered.html,
+            status: "QUEUED",
+          },
+        });
+      },
+    );
+  } catch (err) {
+    if ((err as { name?: string })?.name === "QuotaExceededError") return soon("quota_exceeded");
+    throw err;
+  }
+  if (claim.suppressed.length) return soon(`suppressed:${claim.suppressed[0].reason}`);
+  if (claim.taken.length) {
+    const other = await findEmailAttempt(organizationId, stepKey);
+    return { kind: "taken", state: claim.taken[0].state, coldSendId: other?.recipientId ?? null };
+  }
+  const { attemptId } = claim.won[0];
+  const row = { id: sendId, organizationId };
+
+  // Lint. Gives the claim back.
   const lint = lintColdEmail({
     subject: rendered.subject,
     html: rendered.html,
-    isFirstStep: input.isFirstStep,
+    isFirstStep,
   });
   if (lint.shouldBlock) {
-    await prisma.coldSend.update({
-      where: { id: send.id },
-      data: {
-        status: "SKIPPED",
-        skipReason: `spam_lint:${lint.score}:${lint.issues.map((i) => i.code).join(",")}`,
-        subject: rendered.subject,
-        bodyHtml: rendered.html,
-      },
+    await settleEmail(attemptId, { kind: "refused", retry: false }, async (tx) => {
+      await tx.coldSend.updateMany({
+        where: row,
+        data: {
+          status: "SKIPPED",
+          skipReason: `spam_lint:${lint.score}:${lint.issues.map((i) => i.code).join(",")}`,
+        },
+      });
     });
-    return { ok: false, coldSendId: send.id, error: "spam_lint_blocked" };
+    return soon("spam_lint_blocked");
   }
 
   // Send
-  let providerMessageId: string | null = null;
-  let errorMessage: string | null = null;
+  let outcome: Outcome;
+  let failure: unknown;
   try {
-    const fromHeader = formatFrom(fromName, allocated.sender.fromEmail);
-    const replyTo = buildReplyTo({
-      sendId: send.id,
-      configured: outreachSeq?.personaReplyTo ?? allocated.sender.replyToEmail ?? null,
-      fromEmail: allocated.sender.fromEmail,
-    });
     const out = await sendResendEmail({
       from: fromHeader,
       to: input.recipientEmail,
@@ -284,40 +350,51 @@ export async function dispatchAdhocColdSend(
         { name: "callora_outreach_recipient", value: input.outreachRecipientId },
       ],
     });
-    providerMessageId = out.id;
+    outcome = { kind: "sent", vendorId: out.id };
   } catch (err) {
-    errorMessage =
-      err instanceof ResendError
-        ? `resend_${err.status}:${err.message}`
-        : (err as Error)?.message ?? "send_failed";
+    failure = err;
+    outcome = outcomeOf(err);
   }
 
-  await prisma.coldSend.update({
-    where: { id: send.id },
-    data: errorMessage
-      ? {
+  await settleEmail(attemptId, outcome, async (tx) => {
+    if (outcome.kind === "sent") {
+      await tx.coldSend.updateMany({
+        where: row,
+        data: { status: "SENT", sentAt: new Date(), providerMessageId: outcome.vendorId, threadId: outcome.vendorId },
+      });
+      await tx.outreachSequence.updateMany({
+        where: { id: input.outreachSequenceId, organizationId },
+        data: { totalSent: { increment: 1 } },
+      });
+    } else if (outcome.kind === "unknown") {
+      await tx.coldSend.updateMany({ where: row, data: { status: "UNKNOWN", errorMessage: "result_unknown" } });
+    } else if (outcome.retry) {
+      // Nothing went out, so nothing stays. The send first: it points at the step.
+      await tx.coldSend.deleteMany({ where: row });
+      await tx.coldSequenceStep.deleteMany({ where: { id: shadowStepId, sequenceId: shadowSeqId } });
+    } else {
+      await tx.coldSend.updateMany({
+        where: row,
+        data: {
           status: "FAILED",
           failedAt: new Date(),
-          errorMessage,
-          subject: rendered.subject,
-          bodyHtml: rendered.html,
-        }
-      : {
-          status: "SENT",
-          sentAt: new Date(),
-          providerMessageId,
-          threadId: providerMessageId,
-          subject: rendered.subject,
-          bodyHtml: rendered.html,
+          errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
         },
+      });
+    }
   });
 
-  if (errorMessage) {
-    return { ok: false, coldSendId: send.id, error: errorMessage };
+  if (outcome.kind !== "sent") {
+    // Name, code and place only: a vendor's text can quote the address.
+    reportError("job", "notification-service", failure);
+    logger.warn({ recipientId: input.outreachRecipientId, outcome: outcome.kind }, "[outreach] email not confirmed as sent");
+    if (outcome.kind === "refused") {
+      return { kind: "refused", retry: outcome.retry ? "later" : "never", error: "vendor_refused" };
+    }
   }
 
   await recordSenderUse(allocated.sender.id);
-  reportColdEmailSend(input.organizationId).catch(() => {});
-
-  return { ok: true, coldSendId: send.id };
+  if (outcome.kind === "unknown") return { kind: "unknown" };
+  reportColdEmailSend(organizationId).catch(() => {});
+  return { kind: "sent", coldSendId: sendId };
 }

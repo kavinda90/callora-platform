@@ -27,6 +27,7 @@ import { coldSendDispatch } from "./coldSendWorker.js";
 import { coldWarmupTick } from "./coldWarmupWorker.js";
 import { coldReplyClassify } from "./coldReplyWorker.js";
 import { outreachTick } from "./outreachOrchestratorWorker.js";
+import { startEmailSweep } from "./emailSweep.js";
 
 export const emailCampaignWorker = new Worker(
   "email-campaign-dispatch",
@@ -170,6 +171,9 @@ async function installRepeatables(): Promise<void> {
     },
   );
 }
+// A plain timer, not a repeat job: those vanish with Redis (CAL-169).
+startEmailSweep();
+
 installRepeatables().catch((err) =>
   reportError("startup", "notification-service", err),
 );

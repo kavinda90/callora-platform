@@ -36,7 +36,6 @@ const CAL_169 = [
   "services/notification-service/src/routes/emailMarketing.ts dispatch:${}",
   "services/notification-service/src/routes/emailMarketing.ts dispatch:${}:resume:${}",
   "services/notification-service/src/routes/emailMarketing.ts tick:${}",
-  "services/notification-service/src/workers/coldSequenceTickWorker.ts cold-send:${}:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}:${}",
