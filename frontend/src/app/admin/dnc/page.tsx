@@ -1,6 +1,7 @@
 import { platformFetch } from "@/lib/platformApi";
-import { addDncAction, removeDncAction } from "@/app/admin/actions";
+import { removeDncAction } from "@/app/admin/actions";
 import { Button } from "@/components/ui/button";
+import { AddDncForm } from "./AddDncForm";
 
 type DncEntry = {
   id: string;
@@ -32,36 +33,10 @@ export default async function DncPage({ searchParams }: Props) {
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        <form
-          action={addDncAction}
-          className="bg-white rounded-xl p-4 space-y-3"
-        >
-          <div className="text-sm font-semibold">Add DNC entry</div>
-          <label className="block text-sm">
-            <span className="block text-ink-500 mb-1">Phone (E.164)</span>
-            <input
-              name="phoneE164"
-              placeholder="+14155550100"
-              required
-              className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
-            />
-          </label>
-          <label className="block text-sm">
-            <span className="block text-ink-500 mb-1">Source</span>
-            <input
-              name="source"
-              defaultValue="manual"
-              placeholder="manual | ftc | complaint"
-              className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
-            />
-          </label>
-          <Button type="submit">
-            Add to DNC
-          </Button>
-        </form>
+        <AddDncForm />
 
         <form
-          action="/dnc"
+          action="/admin/dnc"
           method="get"
           className="bg-white rounded-xl p-4 space-y-3"
         >

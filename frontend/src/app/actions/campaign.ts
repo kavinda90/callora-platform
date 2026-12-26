@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
 
 export async function scheduleFollowUp(
@@ -56,10 +57,11 @@ export async function cancelCampaign(campaignId: string) {
 }
 
 export async function importLeads(campaignId: string, leads: object[]) {
-  const result = await fetchWithAuth(`/campaigns/${campaignId}/import`, {
+  const result = await explained(fetchWithAuth(`/campaigns/${campaignId}/import`, {
     method: "POST",
     body: JSON.stringify({ leads }),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath(`/campaigns/${campaignId}`);
   return result;
 }

@@ -11,7 +11,16 @@ import { prisma, findBlockedOrgs, logger } from "@callora/shared";
 /** The hidden helper sequences of `coldSendAdhoc`. They have no page to resume them from. */
 export const SHADOW_NAME = "__outreach_shadow__";
 
-type PauseAction = "WORK_PAUSED_ORG_BLOCKED" | "WORK_PAUSED_COLD_EMAIL_OFF" | "WORK_PAUSED_TRIAL_CALL_CAP";
+export type PauseAction =
+  | "WORK_PAUSED_ORG_BLOCKED"
+  | "WORK_PAUSED_COLD_EMAIL_OFF"
+  | "WORK_PAUSED_TRIAL_CALL_CAP"
+  | "WORK_PAUSED_EMAIL_OFF"
+  | "WORK_PAUSED_EMAIL_JOB_LOST"
+  | "WORK_PAUSED_EMAIL_QUOTA"
+  | "WORK_PAUSED_EMAIL_TOO_LARGE"
+  | "WORK_PAUSED_EMAIL_SEND_FAILED"
+  | "WORK_PAUSED_SPAM_CHECK";
 
 async function audit(
   organizationId: string,
@@ -70,21 +79,33 @@ export async function pauseEmailCampaign(
   organizationId: string,
   id: string,
   from: Array<"SENDING" | "SCHEDULED">,
+  action?: PauseAction,
+  /** Leaves a campaign alone that changed after this. */
+  unchangedSince?: Date,
 ): Promise<void> {
   const { count } = await prisma.emailCampaign.updateMany({
-    where: { id, organizationId, status: { in: from } },
+    where: { id, organizationId, status: { in: from }, updatedAt: unchangedSince && { lte: unchangedSince } },
     data: { status: "PAUSED" },
   });
-  if (count) await audit(organizationId, "EmailCampaign", id);
+  if (count) await audit(organizationId, "EmailCampaign", id, undefined, action);
 }
 
 /** All running automations of the organisation at once, with one audit row. */
-export async function pauseAutomationRuns(organizationId: string): Promise<void> {
+export async function pauseAutomationRuns(organizationId: string, action?: PauseAction): Promise<void> {
   const { count } = await prisma.emailAutomationRun.updateMany({
     where: { organizationId, status: "RUNNING" },
     data: { status: "PAUSED" },
   });
-  if (count) await audit(organizationId, "EmailAutomationRun", null, { count });
+  if (count) await audit(organizationId, "EmailAutomationRun", null, { count }, action);
+}
+
+/** Switches off every active automation of the organisation, with one audit row. */
+export async function deactivateAutomations(organizationId: string, action: PauseAction): Promise<void> {
+  const { count } = await prisma.emailAutomation.updateMany({
+    where: { organizationId, active: true },
+    data: { active: false },
+  });
+  if (count) await audit(organizationId, "EmailAutomation", null, { count }, action);
 }
 
 /**

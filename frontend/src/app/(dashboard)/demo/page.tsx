@@ -158,6 +158,11 @@ export default function DemoPage() {
  await delay(800);
  setPhase("calling");
  const res = await startDemoCall(data);
+ if ("explanation" in res) {
+ setErrorMsg(res.explanation);
+ setPhase("error");
+ return;
+ }
  setPhase("analyzing");
  await delay(600);
  setResult(res);

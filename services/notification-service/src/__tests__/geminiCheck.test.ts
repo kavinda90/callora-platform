@@ -90,7 +90,7 @@ const REFUSALS: [string, () => void][] = [
 describe.each(REFUSALS)("when %s", (_why, arrange) => {
   it("sends without an opener and without asking Gemini", async () => {
     arrange();
-    await expect(opener()).resolves.toBe("");
+    await expect(opener()).resolves.toBeNull();
     expect(h.gemini).not.toHaveBeenCalled();
     expect(inspect(h.lines, { depth: 6 })).not.toContain(PRIVATE);
   });

@@ -159,7 +159,7 @@ describe("the mark is checked first; consent and do-not-call are unchanged", () 
     ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", sequenceId: "seq-1", step: 0 } }],
   ])("%s: a do-not-call list that can't be read blocks, but not for good", async (path, body) => {
     lead().consentGiven = true;
-    db.failures.set("dncEntry.findUnique", new Error("down"));
+    db.failures.set("dncEntry.findMany", new Error("down"));
     const res = await app.post(path, body);
     expect(res).toMatchObject({ status: 503, body: { error: "compliance_check_failed" } });
     expect(vendor).toEqual([]);

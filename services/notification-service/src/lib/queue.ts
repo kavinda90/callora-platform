@@ -77,9 +77,10 @@ export const coldSendQueue = new Queue("cold-send", {
     // A finished job that is kept also keeps its id, so a step that was put off
     // could not be queued again, yet filled every tick for all customers (CAL-124).
     removeOnComplete: true,
-    removeOnFail: false,
-    attempts: 3,
-    backoff: { type: "exponential", delay: 30_000 },
+    // The same for a failed job. One attempt: the tick queues again, and the
+    // claim of lib/emailClaim.ts keeps it one email (CAL-169).
+    removeOnFail: true,
+    attempts: 1,
   },
 });
 

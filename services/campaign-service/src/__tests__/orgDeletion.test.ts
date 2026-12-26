@@ -36,6 +36,7 @@ vi.mock("../../../../shared/src/prisma/index", async () => ({
 }));
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
+  ...(await vi.importActual<object>("../../../../shared/src/claims/index")),
   isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
   isOrgBlocked: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgBlocked,
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
@@ -97,7 +98,7 @@ function seedOrg(id: string, extra: Row = {}) {
 
 function seedCall(org: string, createdAt = new Date()) {
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring", maxRetryAttempts: 3, retryDelayHours: 24 });
-  db.seed("lead", { id: `lead-${org}`, organizationId: org, campaignId: `camp-${org}`, assignedToId: null, businessName: "Biz", phone: "+15551230000", status: "CALLED" });
+  db.seed("lead", { id: `lead-${org}`, organizationId: org, campaignId: `camp-${org}`, assignedToId: null, businessName: "Biz", phone: "+15551230000", status: "CALLED", doNotCall: false });
   db.seed("callLog", { id: `call-${org}`, leadId: `lead-${org}`, status: "COMPLETED", transcript: "Customer: yes please", duration: 90, createdAt });
 }
 

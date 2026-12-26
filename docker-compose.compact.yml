@@ -126,6 +126,7 @@ services:
       CALLING_SERVICE_URL: http://io:4004
       BILLING_SERVICE_URL: http://io:4004
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      BLACKLIST_MAX_ENTRIES: ${BLACKLIST_MAX_ENTRIES:-10000} # CAL-097
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

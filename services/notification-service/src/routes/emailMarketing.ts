@@ -19,13 +19,16 @@ import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue, emailAutomationQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
-import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
+import { renderMergeTags, renderSubject, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail, isSuppressed } from "../lib/email.js";
 import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
+import { dispatchJobId, type DispatchJobData } from "../lib/campaignJob.js";
+import { within } from "../lib/within.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -67,12 +70,15 @@ function emailLower(s: string): string {
 // Campaigns
 // =====================================================================
 
+/** A hundred of these are built at once (workers/emailCampaignWorker.ts). */
+const MAX_BODY = 500_000;
+
 const campaignCreateSchema = z.object({
   name: z.string().min(1).max(200),
   subject: z.string().min(1).max(998),
   previewText: z.string().max(500).nullish(),
-  htmlBody: z.string().min(1),
-  textBody: z.string().nullish(),
+  htmlBody: z.string().min(1).max(MAX_BODY),
+  textBody: z.string().max(MAX_BODY).nullish(),
   fromName: z.string().min(1).max(200),
   fromEmail: z.string().email().max(320),
   replyTo: z.string().email().max(320).nullish(),
@@ -236,7 +242,7 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
       where: { id: req.params.id, organizationId },
     });
     if (!existing) return res.status(404).json({ error: "not_found" });
-    if (!(existing.status === "DRAFT" || existing.status === "SCHEDULED")) {
+    if (!["DRAFT", "SCHEDULED", "PAUSED"].includes(existing.status)) {
       return res
         .status(409)
         .json({ error: "delete_forbidden", message: `Cannot delete a ${existing.status} campaign` });
@@ -254,7 +260,7 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
 
 async function snapshotRecipientCount(campaignId: string, organizationId: string): Promise<number> {
   const lists = await prisma.emailCampaignList.findMany({
-    where: { campaignId, list: { organizationId } },
+    where: { campaignId, list: { organizationId, deletedAt: null } },
     select: { listId: true },
   });
   if (!lists.length) return 0;
@@ -262,19 +268,83 @@ async function snapshotRecipientCount(campaignId: string, organizationId: string
     by: ["email"],
     where: {
       listId: { in: lists.map((l: { listId: string }) => l.listId) },
+      list: { organizationId, deletedAt: null },
       unsubscribedAt: null,
     },
   });
   return result.length;
 }
 
+const QUEUE_TIMEOUT_MS = 5_000;
+
+/**
+ * A campaign as send, schedule, pause and resume see it: the organisation's own
+ * and not deleted.
+ */
+const findOwnCampaign = (id: string, organizationId: string) =>
+  prisma.emailCampaign.findFirst({
+    where: { id, organizationId, deletedAt: null },
+    include: { recipientLists: { where: { list: { organizationId, deletedAt: null } } } },
+  });
+
+/**
+ * Changes a campaign that is still as it was read, so that of two clicks only one
+ * does anything. False if it changed in between.
+ */
+async function changeCampaign(
+  campaign: { id: string; organizationId: string; status: string; scheduledAt?: Date | null },
+  data: Record<string, unknown>,
+): Promise<boolean> {
+  const { count } = await prisma.emailCampaign.updateMany({
+    where: {
+      id: campaign.id,
+      organizationId: campaign.organizationId,
+      status: campaign.status as never,
+      scheduledAt: campaign.scheduledAt ?? null,
+      deletedAt: null,
+    },
+    data,
+  });
+  return count === 1;
+}
+
+/** False if the job couldn't be queued: the campaign is then paused, to be resumed. */
+async function queueDispatch(data: DispatchJobData, status: "SENDING" | "SCHEDULED"): Promise<boolean> {
+  try {
+    await within(
+      emailCampaignQueue.add("dispatch", data, {
+        jobId: dispatchJobId(data),
+        delay: data.scheduledAt === undefined ? undefined : Math.max(data.scheduledAt - Date.now(), 0),
+        removeOnComplete: true,
+        removeOnFail: true,
+      }),
+      QUEUE_TIMEOUT_MS,
+    );
+    return true;
+  } catch (err) {
+    console.error("[email-marketing] campaign not queued:", describeVendorError(err));
+    await prisma.emailCampaign.updateMany({
+      where: { id: data.campaignId, organizationId: data.organizationId, status },
+      data: { status: "PAUSED" },
+    });
+    return false;
+  }
+}
+
+const QUEUE_UNAVAILABLE = {
+  error: "queue_unavailable",
+  explanation: "The campaign couldn't be started, so it is paused. Resume it in a few minutes.",
+};
+
+function campaignFailed(res: Response, what: string, err: unknown): void {
+  console.error(`[email-marketing] ${what} failed:`, describeVendorError(err));
+  res.status(500).json({ error: "internal_error" });
+}
+
 router.post("/campaigns/:id/send", campaignsUnavailable, emailSendLimiter, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
-      include: { recipientLists: { where: { list: { organizationId } } } },
-    });
+    const campaign = await findOwnCampaign(req.params.id, organizationId);
     if (!campaign) return res.status(404).json({ error: "not_found" });
     if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED" || campaign.status === "PAUSED")) {
       return res.status(409).json({ error: "invalid_status", status: campaign.status });
@@ -290,21 +360,20 @@ router.post("/campaigns/:id/send", campaignsUnavailable, emailSendLimiter, async
       return res.status(400).json({ error: "no_recipients" });
     }
 
-    const updated = await prisma.emailCampaign.update({
-      where: { id: campaign.id },
-      data: { status: "SENDING", totalRecipients, sentAt: new Date() },
-    });
-    await emailCampaignQueue.add(
-      "dispatch",
-      { campaignId: campaign.id, organizationId },
-      { jobId: `dispatch:${campaign.id}` }
-    );
+    // Sending now clears the date, so that the job of a schedule does nothing.
+    const data = { status: "SENDING", totalRecipients, sentAt: new Date(), scheduledAt: null };
+    if (!(await changeCampaign(campaign, data))) {
+      return res.status(409).json({ error: "invalid_status" });
+    }
+    if (!(await queueDispatch({ campaignId: campaign.id, organizationId, run: Date.now() }, "SENDING"))) {
+      return res.status(503).json(QUEUE_UNAVAILABLE);
+    }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_SEND", "EmailCampaign", campaign.id, {
       totalRecipients,
     });
-    res.json(updated);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+  } catch (err) {
+    campaignFailed(res, "send", err);
   }
 });
 
@@ -319,32 +388,31 @@ router.post(
       return res.status(400).json({ error: "scheduled_at_in_past" });
     }
     try {
-      const campaign = await prisma.emailCampaign.findFirst({
-        where: { id: req.params.id, organizationId },
-      });
+      const campaign = await findOwnCampaign(req.params.id, organizationId);
       if (!campaign) return res.status(404).json({ error: "not_found" });
-      if (!(campaign.status === "DRAFT" || campaign.status === "SCHEDULED")) {
+      // The same date again is a second click.
+      if (
+        !(campaign.status === "DRAFT" || campaign.status === "SCHEDULED") ||
+        (campaign.status === "SCHEDULED" && campaign.scheduledAt?.getTime() === scheduledAt.getTime())
+      ) {
         return res.status(409).json({ error: "invalid_status", status: campaign.status });
       }
       if (!(await ownsSenderAddress(organizationId, campaign.fromEmail, { verified: true }))) {
         return res.status(400).json(SENDER_NOT_VERIFIED);
       }
-      const updated = await prisma.emailCampaign.update({
-        where: { id: campaign.id },
-        data: { status: "SCHEDULED", scheduledAt },
-      });
-      const delay = scheduledAt.getTime() - Date.now();
-      await emailCampaignQueue.add(
-        "dispatch",
-        { campaignId: campaign.id, organizationId, scheduled: true },
-        { jobId: `dispatch:${campaign.id}`, delay }
-      );
+      if (!(await changeCampaign(campaign, { status: "SCHEDULED", scheduledAt }))) {
+        return res.status(409).json({ error: "invalid_status" });
+      }
+      const at = scheduledAt.getTime();
+      if (!(await queueDispatch({ campaignId: campaign.id, organizationId, run: at, scheduledAt: at }, "SCHEDULED"))) {
+        return res.status(503).json(QUEUE_UNAVAILABLE);
+      }
       await writeAuditLog(req, "EMAIL_CAMPAIGN_SCHEDULE", "EmailCampaign", campaign.id, {
         scheduledAt: scheduledAt.toISOString(),
       });
-      res.json(updated);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+    } catch (err) {
+      campaignFailed(res, "schedule", err);
     }
   }
 );
@@ -352,47 +420,44 @@ router.post(
 router.post("/campaigns/:id/pause", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
-    });
+    const campaign = await findOwnCampaign(req.params.id, organizationId);
     if (!campaign) return res.status(404).json({ error: "not_found" });
     if (campaign.status !== "SENDING") {
       return res.status(409).json({ error: "invalid_status", status: campaign.status });
     }
-    const updated = await prisma.emailCampaign.update({
-      where: { id: campaign.id },
-      data: { status: "PAUSED" },
-    });
+    // Only while still sending: a pause must not reopen a campaign just finished.
+    if (!(await changeCampaign(campaign, { status: "PAUSED" }))) {
+      return res.status(409).json({ error: "invalid_status" });
+    }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_PAUSE", "EmailCampaign", campaign.id);
-    res.json(updated);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+  } catch (err) {
+    campaignFailed(res, "pause", err);
   }
 });
 
 router.post("/campaigns/:id/resume", campaignsUnavailable, async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
-    });
+    const campaign = await findOwnCampaign(req.params.id, organizationId);
     if (!campaign) return res.status(404).json({ error: "not_found" });
     if (campaign.status !== "PAUSED") {
       return res.status(409).json({ error: "invalid_status", status: campaign.status });
     }
-    const updated = await prisma.emailCampaign.update({
-      where: { id: campaign.id },
-      data: { status: "SENDING" },
-    });
-    await emailCampaignQueue.add(
-      "dispatch",
-      { campaignId: campaign.id, organizationId, resumed: true },
-      { jobId: `dispatch:${campaign.id}:resume:${Date.now()}` }
-    );
+    // A date still ahead is kept: resuming doesn't send early.
+    const ahead = campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now() ? campaign.scheduledAt.getTime() : undefined;
+    const status = ahead === undefined ? "SENDING" : "SCHEDULED";
+    if (!(await changeCampaign(campaign, { status }))) {
+      return res.status(409).json({ error: "invalid_status" });
+    }
+    const job = { campaignId: campaign.id, organizationId, run: ahead ?? Date.now(), scheduledAt: ahead };
+    if (!(await queueDispatch(job, status))) {
+      return res.status(503).json(QUEUE_UNAVAILABLE);
+    }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_RESUME", "EmailCampaign", campaign.id);
-    res.json(updated);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+  } catch (err) {
+    campaignFailed(res, "resume", err);
   }
 });
 
@@ -458,7 +523,7 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
       email: recipient,
       contact: { businessName: "Test Recipient", email: recipient },
     });
-    const subject = `[TEST] ${renderMergeTags(campaign.subject, ctx)}`;
+    const subject = `[TEST] ${renderSubject(campaign.subject, ctx)}`;
     const html = renderMergeTags(campaign.htmlBody, ctx);
     const log = { organizationId, recipient, subject };
 
@@ -518,6 +583,11 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
     const unsubRate = campaign.totalUnsubscribed / sent;
     const complaintRate = campaign.totalComplained / sent;
 
+    // May have gone out: never mailed again by this campaign.
+    const unknown = await prisma.emailSend.count({
+      where: { campaignId: campaign.id, organizationId, status: "UNKNOWN" },
+    });
+
     const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
     const opensRaw: Array<{ d: Date; c: bigint }> = await prisma.$queryRaw`
       SELECT DATE_TRUNC('day', "openedAt") AS d, COUNT(*)::bigint AS c
@@ -544,6 +614,7 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
         bounced: campaign.totalBounced,
         unsubscribed: campaign.totalUnsubscribed,
         complained: campaign.totalComplained,
+        unknown,
       },
       openRate,
       clickRate,

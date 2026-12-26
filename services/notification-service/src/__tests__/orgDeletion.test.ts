@@ -19,7 +19,7 @@ import inboundRouter from "../routes/coldEmailInbound.js";
 import complianceRouter from "../routes/emailCompliance.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
-import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
+import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
 import { coldReplyClassify } from "../workers/coldReplyWorker.js";
 import { replyAddressFor } from "../lib/replyToken.js";
@@ -35,7 +35,7 @@ const h = vi.hoisted(() => {
   process.env.BILLING_SERVICE_URL = "http://billing.test";
   return {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
-    batch: vi.fn(async (payload: unknown[]) => ({ data: { data: payload.map((_, i) => ({ id: `b-${i}` })) }, error: null })),
+    batch: vi.fn(async (payload: unknown[]) => payload.map((_, i) => `b-${i}`)),
     resend: vi.fn(async (_mail: unknown) => ({ id: "re-1" })),
     gemini: vi.fn(async (_prompt: unknown) => ({
       response: {
@@ -65,12 +65,11 @@ vi.mock("@callora/shared", async () => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
-vi.mock("resend", () => ({
-  Resend: class {
-    batch = { send: h.batch };
-  },
+vi.mock("../lib/resendClient.js", () => ({
+  sendResendEmail: h.resend,
+  sendResendBatch: h.batch,
+  ResendError: class extends Error {},
 }));
-vi.mock("../lib/resendClient.js", () => ({ sendResendEmail: h.resend, ResendError: class extends Error {} }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
     getGenerativeModel() {
@@ -369,27 +368,30 @@ function seedCampaign() {
   db.seed("coldEmailDomain", { id: "dom-a", organizationId: "a", domain: "a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", { id: "ec", organizationId: "a", status: "SENDING", fromName: "Ann", fromEmail: "ann@a.test", subject: "News", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: 10 });
 }
-const runBatch = () =>
-  emailCampaignBatch({ data: { campaignId: "ec", organizationId: "a", emails: [PROSPECT] } } as never);
+const runDispatch = () => emailCampaignDispatch({ data: { campaignId: "ec", organizationId: "a", run: Date.now() } } as never);
 
-describe("queued marketing batch", () => {
-  it.each([
-    ["marked: a paused campaign isn't queued again", true, 0],
-    ["control, unmarked: a paused campaign is checked again later", false, 1],
-  ])("%s", async (_n, marked, queued) => {
+describe("queued marketing campaign", () => {
+  beforeEach(() => {
+    db.seed("emailRecipientList", { id: "list", organizationId: "a" });
+    db.seed("emailCampaignList", { id: "link", campaignId: "ec", listId: "list" });
+    db.seed("emailRecipientListMember", { id: "mem", listId: "list", email: PROSPECT, unsubscribedAt: null });
+  });
+
+  it.each([true, false])("marked %s: a paused campaign's job queues nothing", async (marked) => {
     seedOrg("a", marked);
     seedCampaign();
     await prisma.emailCampaign.update({ where: { id: "ec" }, data: { status: "PAUSED" } });
     h.queueAdd.mockClear();
-    await emailCampaignDispatch({ data: { campaignId: "ec", organizationId: "a" } } as never);
-    expect(h.queueAdd).toHaveBeenCalledTimes(queued);
+    await runDispatch();
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    nothingSent();
   });
 
   it("marked: nothing sent", async () => {
     seedOrg("a", true);
     seedCampaign();
 
-    await runBatch();
+    await runDispatch();
 
     nothingSent();
     expect(db.rows("usageRecord")).toEqual([]);
@@ -399,7 +401,7 @@ describe("queued marketing batch", () => {
     seedOrg("a", false);
     seedCampaign();
 
-    await runBatch();
+    await runDispatch();
 
     expect(h.batch).toHaveBeenCalledTimes(1);
     expect(db.rows("emailSend").map((r) => r.status)).toEqual(["SENT"]);
@@ -410,14 +412,14 @@ describe("queued marketing batch", () => {
     seedCampaign();
     db.failOnce("subscription", "findUnique");
 
-    await expect(runBatch()).rejects.toThrow("database unavailable");
+    await expect(runDispatch()).rejects.toThrow("database unavailable");
     nothingSent();
   });
 
-  it("a refused batch for a marked organisation stores no address", async () => {
+  it("a marked organisation stores no address", async () => {
     seedOrg("a", true);
     seedCampaign();
-    await runBatch();
+    await runDispatch();
     expect(db.rows("emailSend")).toEqual([]);
   });
 });

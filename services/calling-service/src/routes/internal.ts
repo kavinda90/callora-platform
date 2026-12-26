@@ -533,7 +533,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     }
     if (e?.name === "DNCBlockedError") {
       if (checkFailed(e)) return res.status(503).json({ error: "compliance_check_failed" });
-      return res.status(451).json({ error: "dnc_blocked", message: e.message });
+      return res.status(451).json({ error: "dnc_blocked", message: e.message, source: e.source });
     }
     if (e?.name === "NoAvailableNumberError") {
       return res

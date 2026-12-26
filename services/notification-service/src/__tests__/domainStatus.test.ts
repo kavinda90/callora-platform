@@ -1251,12 +1251,20 @@ it.each(STATUSES)("the answer for %s says verified only with all flags on a send
 });
 
 describe("Resend requests for a domain", () => {
+  /** Lets a Resend time limit pass after 50 ms, and notes how long it was. */
+  function shortLimits() {
+    const asked: number[] = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: []) => {
+      if (ms !== 4000 && ms !== 30_000) return real(fn, ms, ...rest);
+      asked.push(ms);
+      return real(fn, 50);
+    }) as typeof setTimeout);
+    return { asked, restore: () => spy.mockRestore() };
+  }
+
   it("give up after 4 seconds", async () => {
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
-      const c = new AbortController();
-      setTimeout(() => c.abort(new DOMException("slow", "TimeoutError")), 5);
-      return c.signal;
-    });
+    const limits = shortLimits();
     seedDomain("d");
     const before = domain();
     // Resend never answers.
@@ -1264,25 +1272,30 @@ describe("Resend requests for a domain", () => {
       new Promise<Response>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
     try {
       expect((await VERIFY.customer()).status).toBe(502);
-      expect(timeout.mock.calls).toEqual([[4000]]);
+      expect(limits.asked).toEqual([4000]);
       expect(domain()).toEqual(before);
     } finally {
-      timeout.mockRestore();
+      limits.restore();
     }
   });
 
-  it("all three have the limit, registering a domain has none", async () => {
-    const signals: Array<[string, boolean]> = [];
-    resendDomains = (call, signal) => {
-      signals.push([call, signal !== undefined]);
+  it("all three have the short limit, registering a domain has the usual one", async () => {
+    const limits = shortLimits();
+    const calls: string[] = [];
+    resendDomains = (call) => {
+      calls.push(call);
       return call.startsWith("GET ") ? remote("pending") : undefined;
     };
     seedDomain("d");
 
-    await VERIFY.customer();
-    await request("POST", "/domains", { domain: "new-one.test" }, as("a"));
-
-    expect(signals).toEqual([[GET, true], [POST, true], [GET, true], ["POST /domains", false]]);
+    try {
+      await VERIFY.customer();
+      await request("POST", "/domains", { domain: "new-one.test" }, as("a"));
+      expect(calls).toEqual([GET, POST, GET, "POST /domains"]);
+      expect(limits.asked).toEqual([4000, 4000, 4000, 30_000]);
+    } finally {
+      limits.restore();
+    }
   });
 });
 

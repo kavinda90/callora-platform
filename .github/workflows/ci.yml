@@ -84,7 +84,7 @@ jobs:
           npm run prisma:generate -w @callora/shared
           npm run build -w @callora/shared
           # Before the copy: crm and lead don't typecheck against the generated client (CAL-043).
-          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service
+          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service -w @callora/calling-service
           # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
           cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
@@ -95,6 +95,10 @@ jobs:
       - name: A Stripe event is processed once, in the right state
         timeout-minutes: 2
         run: node tests/integration/stripe-events.check.mjs
+
+      - name: An opt-out holds however the number is written
+        timeout-minutes: 2
+        run: node tests/integration/opt-outs.check.mjs
 
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
@@ -165,6 +169,11 @@ jobs:
       - name: No person is contacted twice after a kill, a stop or a second click
         timeout-minutes: 8
         run: node tests/integration/repeat-calls.check.mjs
+
+      # CAL-169: the same for email. Kills and stops the built io bundle against a fake Resend.
+      - name: No person is emailed twice after a kill, a stop or a second job
+        timeout-minutes: 9
+        run: node tests/integration/repeat-emails.check.mjs
 
   frontend:
     name: Frontend — typecheck + lint

@@ -77,6 +77,7 @@ export default async function CampaignDetailPage({
  campaign.status === "COMPLETED"
  ? leads.filter((lead) => lead.phone && (dueAt(lead) ?? 0) > now - 7 * 24 * 60 * 60 * 1000).length
  : 0;
+ const unreadableCount = leads.filter((lead) => lead.status === "INVALID_PHONE").length;
  const unknownCount =
  campaign.leads?.filter((lead: { status: string }) => lead.status === "CALL_UNKNOWN").length ?? 0;
 
@@ -139,6 +140,14 @@ export default async function CampaignDetailPage({
  </div>
 
  {unknownCount > 0 && <UnknownResultsNotice count={unknownCount} />}
+
+ {unreadableCount > 0 && (
+ <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+ {unreadableCount} lead(s) were not called because the phone number can&apos;t be read.
+ {isCSV &&
+ " To call them, correct the number (+ and the country code, without an extension) and add it again with Upload CSV."}
+ </div>
+ )}
 
  {/* Progress while calling; CampaignRefresher reloads it */}
  {isCalling && <CampaignProgress completed={progress.completed} total={progress.total} />}

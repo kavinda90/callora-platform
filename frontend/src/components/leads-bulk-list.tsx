@@ -4,12 +4,14 @@ import { useState } from "react";
 import { format } from "date-fns";
 import { BulkActionToolbar } from "./bulk-action-toolbar";
 import { bulkQualifyLeads, bulkDisqualifyLeads, bulkDeleteLeads } from "@/app/actions/leads";
+import { INVALID_PHONE_LABEL, INVALID_PHONE_STYLE } from "@/lib/leadStatus";
 
 const LEAD_STATUS_STYLES: Record<string, string> = {
  QUALIFIED: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ",
  CALLED: "bg-red-50 text-red-500 ring-1 ring-red-200 ",
  DISQUALIFIED: "bg-red-50 text-red-700 ring-1 ring-red-200 ",
  NEW: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
+ INVALID_PHONE: INVALID_PHONE_STYLE,
 };
 
 export function LeadsBulkList({ leads }: { leads: any[] }) {
@@ -64,7 +66,7 @@ export function LeadsBulkList({ leads }: { leads: any[] }) {
  <td className="px-6 py-4 text-sm text-ink-500 ">{lead.campaign?.name || "—"}</td>
  <td className="px-6 py-4">
  <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${LEAD_STATUS_STYLES[lead.status] || LEAD_STATUS_STYLES.NEW}`}>
- {lead.status}
+ {lead.status === "INVALID_PHONE" ? INVALID_PHONE_LABEL : lead.status}
  </span>
  </td>
  <td className="px-6 py-4 text-sm font-semibold text-ink-700 ">

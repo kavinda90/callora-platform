@@ -203,7 +203,7 @@ function seed(org = "a", campaign: Row = {}, lead: Row = {}) {
   db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, obFirstCallAt: null });
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, status: "RUNNING", jobId: "run-1", updatedAt: PAST(), ...campaign });
   for (const id of LEADS) {
-    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, bestCallHourLocal: null, bestCallDow: null, ...lead });
+    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
   }
 }
 
@@ -270,6 +270,31 @@ describe("worker: the answers of calling-service", () => {
     expect(leads()).toEqual(["NEW", "NEW", "NEW"]);
     expect(db.rows("callLog")).toEqual([]);
     expect(campaignStatus()).toBe("COMPLETED");
+  });
+
+  it.each([
+    ["unreadable_phone_number", "INVALID_PHONE", "BLOCKED_INVALID_PHONE", "CALL_BLOCKED_INVALID_PHONE"],
+    ["lead_do_not_call", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
+    ["blacklist", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
+    ["dnc_tenant:TENANT_UPLOAD", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
+    [undefined, "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
+  ])("451 dnc_blocked, source %s: the lead ends %s and is not tried again", async (source, status, callStatus, action) => {
+    seed();
+    answer = reply(451, "dnc_blocked", { source });
+
+    await expect(run()).resolves.toEqual({ status: "COMPLETED", processed: 3 });
+
+    expect(leads()).toEqual([status, status, status]);
+    expect(db.rows("callLog").map((c) => c.status)).toEqual([callStatus, callStatus, callStatus]);
+    expect(db.rows("auditLog").map((a) => a.action)).toEqual([action, action, action]);
+    expect(campaignStatus()).toBe("COMPLETED");
+
+    // Finished: neither a rerun of the job nor Start asks for them again.
+    requests.length = 0;
+    await run({}, "run-1");
+    const started = await api("POST", "camp-a/call?force=true");
+    expect(started.body).toMatchObject({ totalLeads: 0 });
+    expect(requests).toEqual([]);
   });
 
   it("409 run_stopped: stops the loop and writes no status", async () => {
@@ -1062,7 +1087,7 @@ describe("callCompleted after a no-answer", () => {
     seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, ...campaign }, { status: "CALLED", callAttempts: 2, ...lead });
     db.seed("callLog", { id: "log", leadId: "a-l1", status: "NO_ANSWER", vapiCallId: "v1" });
     if (attempt !== null) {
-      db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}` });
+      db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}`, campaignId: "camp-a", channel: "CALL", state: "ACCEPTED", destination: "+1555al1" });
     }
     await callCompletedWorker({ data: { vapiCallId: "v1", callLogId: "log", leadId: "a-l1" } } as never);
     return db.row("lead", "a-l1")!.status;

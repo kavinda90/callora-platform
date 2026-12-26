@@ -15,7 +15,15 @@
  *                               qualification analysis.
  */
 import express, { Request, Response } from "express";
-import { prisma, isOrgClosed, QuotaError, QuotaExceededError } from "@callora/shared";
+import {
+  prisma,
+  isOrgClosed,
+  parsePhone,
+  PHONE_NOT_CALLABLE,
+  PHONE_PROBLEMS,
+  QuotaError,
+  QuotaExceededError,
+} from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
 
@@ -73,6 +81,12 @@ router.post("/call", async (req: Request, res: Response) => {
     return res.status(400).json({ error: validated.error });
   }
   const { phone, name, description } = validated.data;
+  // Before a campaign or lead is created (CAL-097).
+  const number = parsePhone(phone);
+  if ("problem" in number || !number.callable) {
+    const text = "problem" in number ? PHONE_PROBLEMS[number.problem] : PHONE_NOT_CALLABLE;
+    return res.status(400).json({ error: text, explanation: text });
+  }
 
   try {
     // Load org for AI caller config — Vapi keys come from the platform, so

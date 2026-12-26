@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
+import { INVALID_PHONE_LABEL, INVALID_PHONE_STYLE } from "@/lib/leadStatus";
 
 interface CallLog {
  id: string;
@@ -32,18 +33,20 @@ const STATUS_STYLES: Record<string, string> = {
  CALLING: "bg-red-50 text-red-500 ring-1 ring-red-200 ",
  CALL_UNKNOWN: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
  SKIPPED_DUPLICATE: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
+ INVALID_PHONE: INVALID_PHONE_STYLE,
 };
 
 const STATUS_LABELS: Record<string, string> = {
  CALLING: "Calling",
  CALL_UNKNOWN: "Result unknown: may have been contacted",
  SKIPPED_DUPLICATE: "Skipped: duplicate number",
+ INVALID_PHONE: INVALID_PHONE_LABEL,
 };
 
 const noSubscribe = () => () => {};
 
 // The viewer's local time. Blank in the server render, which doesn't know their time zone.
-function AttemptTime({ iso }: { iso: string }) {
+export function AttemptTime({ iso }: { iso: string }) {
  const text = useSyncExternalStore(
  noSubscribe,
  () => format(new Date(iso), "MMM d, yyyy, h:mm a"),

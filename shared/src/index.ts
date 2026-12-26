@@ -2,6 +2,19 @@ export * from "./types/index.js";
 export * from "./auth/index.js";
 export * from "./quota/index.js";
 export * from "./claims/index.js";
+export {
+  parsePhone,
+  phonesToBlock,
+  optOutDigits,
+  withTrunkZero,
+  oldPhoneForms,
+  PHONE_PROBLEMS,
+  PHONE_NOT_CALLABLE,
+  type ParsedPhone,
+  type ReadPhone,
+  type PhoneProblem,
+} from "./phone.js";
+export { findBlacklisted, isBlacklisted } from "./blacklist.js";
 export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
 export { default as prisma, rawPrisma } from "./prisma/index.js";

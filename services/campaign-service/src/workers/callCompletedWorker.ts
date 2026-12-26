@@ -1,6 +1,6 @@
 import { Job } from "bullmq";
-import { prisma } from "@callora/shared";
-import { WAITING_STATUSES } from "../lib/campaignRun.js";
+import { claimStep, markAccepted, prisma, releaseStep, reportError } from "@callora/shared";
+import { NOT_CONNECTED, WAITING_STATUSES } from "../lib/campaignRun.js";
 import { publishCampaignProgress } from "../lib/queue.js";
 
 /**
@@ -12,14 +12,20 @@ import { publishCampaignProgress } from "../lib/queue.js";
  *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
  *
+ * Safe to repeat (CAL-037): the qualification and its email happen once per call,
+ * however often the job runs. Only a request that was certainly not made is tried
+ * again.
+ *
  * This used to live inline in campaignWorker but blocked the BullMQ worker for
  * minutes per call. Moving it here lets the campaign worker dispatch many
  * outbound calls quickly while the webhook drives the per-lead state machine.
  */
 
-const LEAD_SERVICE_URL = process.env.LEAD_SERVICE_URL!;
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
+const QUALIFY_TIMEOUT_MS = 60_000;
+/** `/internal/qualify` answers after which no Gemini request was made. 503 is one too, and is tried again. */
+const REFUSED = [400, 404, 409, 429];
 
 export interface CallCompletedJobData {
   vapiCallId: string;
@@ -61,14 +67,173 @@ async function sendQualifiedLeadEmail(payload: {
       );
     }
   } catch (err) {
-    console.error(`[callCompletedWorker] qualifiedLead email error:`, err);
+    report(err);
   }
+}
+
+/** Logs the error's name, code and place only: its text can quote a number or an address. */
+const report = (err: unknown) => reportError("job", "campaign-service", err);
+
+type Tx = Parameters<typeof claimStep>[0];
+
+/**
+ * The claim on a call's qualification and email (D-012). It is no contact: no
+ * unit and no campaign, so it counts for nothing and holds no call up. Null: taken.
+ */
+async function claimAfterCall(
+  organizationId: string,
+  leadId: string,
+  stepKey: string,
+): Promise<string | null> {
+  try {
+    return await prisma.$transaction((tx: Tx) =>
+      claimStep(tx, { organizationId, leadId, stepKey, destination: "", channel: "EMAIL", units: 0 }),
+    );
+  } catch (err) {
+    // The error can quote the arguments, and BullMQ stores its text.
+    throw Object.assign(new Error("after-call claim failed"), { code: (err as { code?: unknown }).code });
+  }
+}
+
+/**
+ * Asks lead-service for the qualification, once per call. Null: there is none to
+ * act on. Throws only when no request was made, so that the job is tried again.
+ */
+async function qualifyOnce(
+  lead: { id: string; organizationId: string },
+  callLog: { id: string; transcript: string },
+): Promise<QualifyResponse | null> {
+  const url = process.env.LEAD_SERVICE_URL;
+  // Before the claim, or every call would use its claim up.
+  if (!url) {
+    console.warn("[callCompletedWorker] LEAD_SERVICE_URL is not set: call not qualified");
+    return null;
+  }
+  const stepKey = `after-call:${callLog.id}`;
+  const claimId = await claimAfterCall(lead.organizationId, lead.id, stepKey);
+  if (!claimId) {
+    const taken = await prisma.contactAttempt
+      .findFirst({ where: { stepKey, organizationId: lead.organizationId }, select: { state: true } })
+      .catch(() => null);
+    // Asked before, but the answer never came: this call has no summary.
+    if (taken?.state !== "ACCEPTED") console.warn(`[callCompletedWorker] call ${callLog.id} may have no summary`);
+    return null;
+  }
+
+  const release = () => prisma.$transaction((tx: Tx) => releaseStep(tx, claimId)).catch(report);
+  const notMade = async (): Promise<never> => {
+    await release();
+    throw new Error("qualification unavailable");
+  };
+
+  let resp: Response;
+  try {
+    resp = await fetch(`${url}/internal/qualify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(QUALIFY_TIMEOUT_MS),
+      body: JSON.stringify({
+        leadId: lead.id,
+        organizationId: lead.organizationId,
+        transcript: callLog.transcript,
+      }),
+    });
+  } catch (err) {
+    const code = (err as { cause?: { code?: unknown } }).cause?.code;
+    if (typeof code === "string" && NOT_CONNECTED.includes(code)) return notMade();
+    // Maybe made: the claim stays, and the sweep marks it unknown.
+    report(err);
+    return null;
+  }
+
+  if (!resp.ok) {
+    console.error(`[callCompletedWorker] /internal/qualify returned ${resp.status} for lead ${lead.id}`);
+    if (resp.status === 503) return notMade();
+    if (REFUSED.includes(resp.status)) await release();
+    return null;
+  }
+  const answer = await resp.json().catch(report);
+  await prisma.$transaction((tx: Tx) => markAccepted(tx, claimId, stepKey)).catch(report);
+  return (answer as QualifyResponse | undefined) ?? null;
+}
+
+/**
+ * After a call that reached nobody: due again after the campaign's delay. The
+ * maximum counts the calls the campaign made to the number, whichever lead they
+ * were for, and only one lead of a number waits at a time (CAL-171).
+ */
+async function rearmRetry(
+  lead: { id: string; organizationId: string; campaignId: string; callAttempts: number },
+  vapiCallId: string,
+): Promise<void> {
+  const { organizationId, campaignId } = lead;
+  await prisma.$transaction(async (tx: Tx) => {
+    // The campaign row first, then the lead: the lock order of the claim in calling-service.
+    await tx.$queryRaw`
+      SELECT "id" FROM "Campaign"
+      WHERE "id" = ${campaignId} AND "organizationId" = ${organizationId}
+      FOR NO KEY UPDATE`;
+    // Only the lead's latest attempt may re-arm it: a replayed job would
+    // otherwise order a call nobody asked for (CAL-081).
+    const attempt = await tx.contactAttempt.findFirst({
+      where: { vendorId: vapiCallId, organizationId, leadId: lead.id },
+      select: { stepKey: true, destination: true },
+    });
+    if (attempt?.stepKey !== `lead:${lead.id}:${lead.callAttempts}`) return;
+    const campaign = await tx.campaign.findFirst({
+      where: { id: campaignId, organizationId },
+      select: { maxRetryAttempts: true, retryDelayHours: true },
+    });
+    if (!campaign) return;
+
+    // Both in the form the claim stored, so the same number compares equal.
+    const toNumber: { leadId: string | null }[] = await tx.contactAttempt.findMany({
+      where: {
+        organizationId,
+        campaignId,
+        destination: attempt.destination,
+        channel: "CALL",
+        state: { not: "RELEASED" },
+      },
+      select: { leadId: true },
+    });
+    // `callAttempts` includes the first call, which is no retry.
+    if (Math.max(lead.callAttempts, toNumber.length) > campaign.maxRetryAttempts) return;
+    const others = toNumber.flatMap((a) => (a.leadId && a.leadId !== lead.id ? [a.leadId] : []));
+    if (others.length) {
+      const waiting = await tx.lead.findFirst({
+        where: {
+          id: { in: others },
+          organizationId,
+          campaignId,
+          deletedAt: null,
+          status: { in: [...WAITING_STATUSES, "CALLING"] },
+        },
+        select: { id: true },
+      });
+      if (waiting) return;
+    }
+    await tx.lead.updateMany({
+      where: {
+        id: lead.id,
+        organizationId,
+        callAttempts: lead.callAttempts,
+        status: "CALLED",
+        doNotCall: false,
+      },
+      data: {
+        status: "PENDING_RETRY",
+        nextCallAt: new Date(Date.now() + campaign.retryDelayHours * 60 * 60_000),
+      },
+    });
+  });
 }
 
 export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   const { callLogId, leadId } = job.data;
 
-  const callLog = await prisma.callLog.findUnique({ where: { id: callLogId } });
+  // Of this lead only: its transcript must not qualify another one.
+  const callLog = await prisma.callLog.findFirst({ where: { id: callLogId, leadId } });
   if (!callLog) {
     console.warn(`[callCompletedWorker] CallLog ${callLogId} not found`);
     return { skipped: true };
@@ -91,100 +256,82 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   let isQualified = false;
 
   if (isCompleted && callLog.transcript) {
-    try {
-      const qResp = await fetch(`${LEAD_SERVICE_URL}/internal/qualify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          leadId: lead.id,
-          organizationId: lead.organizationId,
-          transcript: callLog.transcript,
-        }),
-      });
+    const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript });
 
-      if (qResp.ok) {
-        const q = (await qResp.json()) as QualifyResponse;
-        interestScore = q.interestScore ?? 0;
-        isQualified = q.status === "QUALIFIED";
+    // Nothing from here on may fail the job: the request has been made.
+    if (q) {
+      interestScore = q.interestScore ?? 0;
+      isQualified = q.status === "QUALIFIED";
 
-        // Wave O2 — onboarding milestone: first qualified lead.
-        if (isQualified) {
-          await prisma.organization.updateMany({
+      // Wave O2 — onboarding milestone: first qualified lead.
+      if (isQualified) {
+        await prisma.organization
+          .updateMany({
             where: { id: lead.organizationId, obFirstQualifiedAt: null },
             data: { obFirstQualifiedAt: new Date() },
-          });
-        }
-
-        // lead-service /internal/qualify already updates Lead.status,
-        // interestScore, and notes. Mirror its summary onto the CallLog so
-        // call detail views show the AI summary inline.
-        if (q.summary) {
-          await prisma.callLog
-            .update({ where: { id: callLog.id }, data: { summary: q.summary } })
-            .catch(() => {});
-        }
-      } else {
-        console.error(
-          `[callCompletedWorker] /internal/qualify returned ${qResp.status} for lead ${lead.id}`
-        );
+          })
+          .catch(report);
       }
-    } catch (err: any) {
-      console.error(
-        `[callCompletedWorker] qualify call failed for lead ${lead.id}:`,
-        err?.message ?? err
-      );
+
+      // lead-service /internal/qualify already updates Lead.status,
+      // interestScore, and notes. Mirror its summary onto the CallLog so
+      // call detail views show the AI summary inline.
+      if (q.summary) {
+        await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
+      }
+
+      if (isQualified && interestScore >= 60) {
+        try {
+          const adminUser = await prisma.user.findFirst({
+            where: { organizationId: lead.organizationId, role: "ADMIN" },
+          });
+          // Read again: an opt-out may have come in while the request ran.
+          const mayMention = await prisma.lead.findFirst({
+            where: {
+              id: lead.id,
+              organizationId: lead.organizationId,
+              doNotCall: false,
+              status: { not: "DO_NOT_CALL" },
+            },
+            select: { id: true },
+          });
+          if (mayMention && adminUser?.email) {
+            await sendQualifiedLeadEmail({
+              to: adminUser.email,
+              adminName: adminUser.name ?? "",
+              lead: {
+                businessName: lead.businessName,
+                phone: lead.phone ?? "",
+                interestScore,
+              },
+              campaignName: lead.campaign?.name ?? "",
+              leadUrl: `${APP_URL}/leads/${lead.id}`,
+            });
+          }
+        } catch (err) {
+          report(err);
+        }
+      }
     }
   } else if (!isCompleted) {
     // For NO_ANSWER / VOICEMAIL / FAILED outcomes set retry/called state here
     // since lead-service is not invoked.
-    const where = { id: lead.id, organizationId: lead.organizationId };
     if (callLog.status === "NO_ANSWER" || callLog.status === "VOICEMAIL") {
-      // Only the lead's latest attempt may re-arm it: a replayed job would
-      // otherwise order a call nobody asked for (CAL-081).
-      const attempt = callLog.vapiCallId
-        ? await prisma.contactAttempt.findFirst({
-            where: { vendorId: callLog.vapiCallId, organizationId: lead.organizationId, leadId: lead.id },
-            select: { stepKey: true },
-          })
-        : null;
-      // `callAttempts` includes the first call, which is no retry.
-      const { maxRetryAttempts, retryDelayHours } = lead.campaign;
-      if (attempt?.stepKey === `lead:${lead.id}:${lead.callAttempts}` && lead.callAttempts <= maxRetryAttempts) {
-        await prisma.lead
-          .updateMany({
-            where: { ...where, callAttempts: lead.callAttempts, status: "CALLED" },
-            data: { status: "PENDING_RETRY", nextCallAt: new Date(Date.now() + retryDelayHours * 60 * 60_000) },
-          })
-          .catch(() => {});
+      if (callLog.vapiCallId && lead.campaignId) {
+        await rearmRetry({ ...lead, campaignId: lead.campaignId }, callLog.vapiCallId).catch(report);
       }
     } else {
       // Never over a waiting status (a re-arm) or a call in progress or unknown.
       await prisma.lead
         .updateMany({
-          where: { ...where, status: { notIn: [...WAITING_STATUSES, "CALLING", "CALL_UNKNOWN"] } },
+          where: {
+            id: lead.id,
+            organizationId: lead.organizationId,
+            status: { notIn: [...WAITING_STATUSES, "CALLING", "CALL_UNKNOWN"] },
+          },
           data: { status: "CALLED" },
         })
         .catch(() => {});
-    }
-  }
-
-  if (isQualified && interestScore >= 60) {
-    const adminUser = await prisma.user.findFirst({
-      where: { organizationId: lead.organizationId, role: "ADMIN" },
-    });
-    if (adminUser?.email) {
-      const leadUrl = `${APP_URL}/leads/${lead.id}`;
-      await sendQualifiedLeadEmail({
-        to: adminUser.email,
-        adminName: adminUser.name ?? "",
-        lead: {
-          businessName: lead.businessName,
-          phone: lead.phone ?? "",
-          interestScore,
-        },
-        campaignName: lead.campaign?.name ?? "",
-        leadUrl,
-      });
     }
   }
 
@@ -196,7 +343,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
       status: callLog.status,
       qualified: isQualified,
       interestScore,
-    });
+    }).catch(report);
   }
 
   return { ok: true, qualified: isQualified };

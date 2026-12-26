@@ -32,6 +32,7 @@ vi.mock("@callora/shared", async () => {
   const { fakeOrgDb } = await vi.importActual<any>("../../../../tests/_helpers/fake-org-db");
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: () => logger };
   return {
+    ...(await (await import("./helpers/realPhone")).realPhone()),
     ...quota,
     ...limits,
     // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.

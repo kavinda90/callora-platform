@@ -1,20 +1,12 @@
 /**
- * Phone normalisation + DNC hashing — ported from backend/src/lib/phone.ts.
+ * DNC hashing and masking, ported from backend/src/lib/phone.ts. Numbers are
+ * read by `parsePhone` in @callora/shared.
  *
  * Pepper (`DNC_HASH_PEPPER`) is a single platform-wide secret so cross-tenant
  * matches against the platform DNC list keep working. Per-org salts would
  * defeat platform-wide DNC entirely.
  */
 import crypto from "node:crypto";
-
-export function normalizeE164(raw: string): string {
-  if (!raw) return "";
-  let p = raw.replace(/[^0-9+]/g, "");
-  if (p.startsWith("+")) return p;
-  if (p.length === 10) return "+1" + p;
-  if (p.length === 11 && p.startsWith("1")) return "+" + p;
-  return p;
-}
 
 export function getPepper(): string {
   const p = process.env.DNC_HASH_PEPPER;

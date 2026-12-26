@@ -1,8 +1,12 @@
 /**
  * Marketing email has no unsubscribe link or postal address yet, so campaigns
- * and automations stay off until CAL-127, CAL-157 and CAL-169 are done.
- * Constants in code, not settings, so nobody can switch them on before that.
- * `: boolean` keeps the code behind them compiled and checked.
+ * and automations stay off until CAL-127, CAL-128, CAL-140, CAL-157 and CAL-169
+ * are done. Constants in code, not settings, so nobody can switch them on before
+ * that. `: boolean` keeps the code behind them compiled and checked.
+ *
+ * While they are off, `marketingReset.ts` stops old campaigns, runs and active
+ * automations every minute. That must have been live before one is turned on:
+ * never in the same deploy, or old automations start by themselves.
  */
 export const EMAIL_CAMPAIGNS_ENABLED: boolean = false;
 export const EMAIL_AUTOMATIONS_ENABLED: boolean = false;

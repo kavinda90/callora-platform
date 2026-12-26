@@ -501,8 +501,20 @@ router.get("/:id/recipients", async (req: Request, res: Response) => {
   });
   const hasMore = items.length > limit;
   const page = hasMore ? items.slice(0, limit) : items;
+  // When a send's result isn't known, the recipient is held (CAL-169).
+  const unknown: Array<{ recipientId: string; createdAt: Date }> = await prisma.coldSend.findMany({
+    where: {
+      organizationId,
+      sequenceId: seq.id,
+      recipientId: { in: page.map((r: { id: string }) => r.id) },
+      status: "UNKNOWN",
+    },
+    orderBy: { createdAt: "asc" },
+    select: { recipientId: true, createdAt: true },
+  });
+  const unknownAt = new Map(unknown.map((s) => [s.recipientId, s.createdAt]));
   res.json({
-    items: page,
+    items: page.map((r: { id: string }) => ({ ...r, unknownSendAt: unknownAt.get(r.id) ?? null })),
     nextCursor: hasMore ? page[page.length - 1].id : null,
   });
 });

@@ -7,10 +7,12 @@ const MARKER = "KEYMARKER-123";
 
 const h = vi.hoisted(() => ({ fail: vi.fn(), lines: [] as unknown[], writes: [] as unknown[] }));
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
+  const phone = await (await import("./helpers/realPhone")).realPhone();
   const log = (...a: unknown[]) => void h.lines.push(a);
   const write = async (args: unknown) => void h.writes.push(args);
   return {
+    ...phone,
     prisma: {
       promptShadowRun: {
         findUnique: async () => ({ id: "r1", organizationId: "org-a", variantId: "v1", daysBack: 7, sampleSize: 1 }),

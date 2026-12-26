@@ -13,7 +13,7 @@
  * A clear request to opt out is decided by its words, without Gemini.
  *
  * A refusal or failure falls back gracefully:
- *   - opener: if Gemini fails, returns "" so render uses the raw template
+ *   - opener: if Gemini fails, returns null so render uses the raw template
  *     (no aiOpener interpolation). Send goes through.
  *   - classifier: without a readable answer from Gemini, the opt-out words, loose
  *     ones too, decide between UNSUBSCRIBE and OTHER. The start of the body is the
@@ -55,12 +55,13 @@ business detail, recent news, location). NO greetings like "I hope this
 finds you well". NO "I came across", "I noticed your business". Max 22 words.
 No emojis. Lowercase casual is OK. Output the sentence and nothing else.`;
 
+/** Null: Gemini couldn't be asked, so ask again next time. An empty answer was paid for: keep it. */
 export async function generateOpener(
   ctx: OpenerContext,
   organizationId: string,
-): Promise<string> {
+): Promise<string | null> {
   const model = await getModel();
-  if (!model) return "";
+  if (!model) return null;
 
   const facts: string[] = [];
   for (const [k, v] of Object.entries(ctx.vars)) {
@@ -72,20 +73,24 @@ export async function generateOpener(
 
   const prompt = `${OPENER_SYSTEM}\n\nContext:\n${facts.join("\n")}\n\nOpener:`;
 
+  let answered = false;
   try {
     const budget = await reserveGemini(organizationId);
     await budget.next();
     const result = await model.generateContent(prompt);
+    answered = true;
     await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim().replace(/^["']|["']$/g, "");
     // Drop multiline outputs — opener should be one sentence.
-    return text.split(/\r?\n/)[0].slice(0, 220);
+    // By character: Postgres refuses half an emoji.
+    return [...text.split(/\r?\n/)[0]].slice(0, 220).join("");
   } catch (err) {
     logger.warn(
       { err: describeVendorError(err), organizationId },
       "[cold-ai] opener generation failed — sending without aiOpener",
     );
-    return "";
+    // A blocked answer was paid for too.
+    return answered ? "" : null;
   }
 }
 

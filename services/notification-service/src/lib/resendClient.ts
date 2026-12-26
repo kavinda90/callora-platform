@@ -9,6 +9,7 @@
  *     GET  /domains/:id
  *     POST /domains/:id/verify
  *     POST /emails
+ *     POST /emails/batch
  * - Returns plain JSON; consumers decide how to map errors (route-level
  *   try/catch is fine — we deliberately surface the upstream message).
  *
@@ -17,12 +18,40 @@
  * `provisionDomain` etc. exported below.
  */
 
+import { giveUp } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const RESEND_BASE = "https://api.resend.com";
+/** Must stay below the claim expiry of workers/emailSweep.ts. */
+const TIMEOUT_MS = 30_000;
+
+/** The request certainly never reached Resend. */
+class ResendNotSentError extends Error {
+  constructor() {
+    super("Resend was not asked");
+    this.name = "ResendNotSentError";
+  }
+}
+
+const NEVER_CONNECTED = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
+interface Cause {
+  code?: string;
+  syscall?: string;
+  errors?: Cause[];
+}
+
+/** Connection refused, DNS failure or connect timeout. */
+function neverConnected(cause: Cause | undefined): boolean {
+  if (!cause) return false;
+  // Several addresses tried: every one must have failed while connecting.
+  if (cause.errors?.length) return cause.errors.every((e) => e.syscall === "connect" || neverConnected(e));
+  return (
+    NEVER_CONNECTED.includes(cause.code ?? "") || (cause.code === "ETIMEDOUT" && cause.syscall === "connect")
+  );
+}
 
 // The frontend gives up after 15 seconds, and one verify press makes three
-// domain requests. `/emails` has no limit: a sent email would look unsent.
+// domain requests. Other requests get TIMEOUT_MS.
 const DOMAIN_TIMEOUT_MS = 4_000;
 
 class ResendError extends Error {
@@ -44,29 +73,60 @@ async function resendFetch<T>(
   path: string,
   init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number } = { method: "GET" },
 ): Promise<T> {
-  const apiKey = await getServiceSecret("RESEND_API_KEY");
-  const res = await fetch(`${RESEND_BASE}${path}`, {
-    method: init.method,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: init.body ? JSON.stringify(init.body) : undefined,
-    signal: init.timeoutMs ? AbortSignal.timeout(init.timeoutMs) : undefined,
-  });
-
-  let json: unknown = null;
-  const text = await res.text();
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = { raw: text };
-    }
+  let apiKey: string;
+  try {
+    apiKey = await getServiceSecret("RESEND_API_KEY");
+  } catch {
+    throw new ResendNotSentError();
   }
 
-  if (!res.ok) throw new ResendError(res.status, json);
-  return json as T;
+  // Cut after the time limit, or when a shutdown can't wait any longer.
+  const cut = new AbortController();
+  const abort = () => cut.abort();
+  if (giveUp.aborted) abort();
+  giveUp.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, init.timeoutMs ?? TIMEOUT_MS);
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${RESEND_BASE}${path}`, {
+        method: init.method,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: init.body ? JSON.stringify(init.body) : undefined,
+        // A redirect could fail to connect after the request was delivered.
+        redirect: "manual",
+        signal: cut.signal,
+      });
+    } catch (err) {
+      if (neverConnected((err as { cause?: Cause }).cause)) throw new ResendNotSentError();
+      throw err;
+    }
+
+    let json: unknown = null;
+    let text = "";
+    try {
+      text = await res.text();
+    } catch (err) {
+      // The status of a refusal is known even if its body is lost.
+      if (res.ok) throw err;
+    }
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { raw: text };
+      }
+    }
+
+    if (!res.ok) throw new ResendError(res.status, json);
+    return json as T;
+  } finally {
+    clearTimeout(timer);
+    giveUp.removeEventListener("abort", abort);
+  }
 }
 
 // =====================================================================
@@ -145,26 +205,49 @@ export interface SendEmailResponse {
   id: string;
 }
 
-export async function sendResendEmail(
-  input: SendEmailInput,
-): Promise<SendEmailResponse> {
+function emailBody(input: SendEmailInput) {
   const headers: Record<string, string> = { ...(input.headers ?? {}) };
   if (input.in_reply_to) headers["In-Reply-To"] = input.in_reply_to;
   if (input.references) headers["References"] = input.references;
+  return {
+    from: input.from,
+    to: input.to,
+    subject: input.subject,
+    html: input.html,
+    ...(input.text ? { text: input.text } : {}),
+    ...(input.reply_to ? { reply_to: input.reply_to } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(input.tags?.length ? { tags: input.tags } : {}),
+  };
+}
 
-  return resendFetch<SendEmailResponse>("/emails", {
+export async function sendResendEmail(
+  input: SendEmailInput,
+): Promise<SendEmailResponse> {
+  const sent = await resendFetch<SendEmailResponse | null>("/emails", {
     method: "POST",
-    body: {
-      from: input.from,
-      to: input.to,
-      subject: input.subject,
-      html: input.html,
-      ...(input.text ? { text: input.text } : {}),
-      ...(input.reply_to ? { reply_to: input.reply_to } : {}),
-      ...(Object.keys(headers).length ? { headers } : {}),
-      ...(input.tags?.length ? { tags: input.tags } : {}),
-    },
+    body: emailBody(input),
+  });
+  // A 2xx without an id can't be told from a send: the status makes it unknown.
+  if (typeof sent?.id !== "string" || !sent.id) throw new ResendError(200, null);
+  return sent;
+}
+
+/**
+ * Up to 100 emails in one request, which Resend takes or refuses as a whole.
+ * The id of each, in order; null where the answer doesn't say (result unknown).
+ */
+export async function sendResendBatch(inputs: SendEmailInput[]): Promise<Array<string | null>> {
+  const sent = await resendFetch<{ data?: unknown } | null>("/emails/batch", {
+    method: "POST",
+    body: inputs.map(emailBody),
+  });
+  // Ids are matched by position, so a list of another length says nothing.
+  const data = Array.isArray(sent?.data) && sent.data.length === inputs.length ? sent.data : [];
+  return inputs.map((_, i) => {
+    const id = (data[i] as { id?: unknown } | undefined)?.id;
+    return typeof id === "string" && id ? id : null;
   });
 }
 
-export { ResendError };
+export { ResendError, ResendNotSentError };

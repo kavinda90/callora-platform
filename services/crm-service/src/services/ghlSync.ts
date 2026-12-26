@@ -22,7 +22,7 @@
  * has no ACTIVE GhlConnection or the relevant toggle is off.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, optOutDigits, phonesToBlock, withTrunkZero, type ReadPhone } from "@callora/shared";
 import {
   getContact,
   postContactNote,
@@ -470,6 +470,29 @@ export async function pushDeal(args: { organizationId: string; dealId: string })
 // Wave G2 — Inbound reply propagation (SMS/Email)
 // ---------------------------------------------------------------------
 
+/**
+ * Active recipients whose number, as someone typed it, is this one (CAL-097).
+ * The database picks by digits, as for the Blacklist: an organisation can have
+ * tens of thousands. That also finds numbers that only end the same.
+ */
+async function recipientsByPhone(organizationId: string, phone: ReadPhone): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: string; phone: string }[]>`
+    SELECT r."id", r."phone" FROM "OutreachRecipient" r
+    JOIN "OutreachSequence" s ON s."id" = r."sequenceId"
+    WHERE r."organizationId" = ${organizationId}
+      AND r."status" IN ('ACTIVE', 'PENDING')
+      AND s."stopOnReply"
+      AND position(${optOutDigits(phone)} in replace(
+        regexp_replace(normalize(left(r."phone", 256), NFKC), '[^0-9]+', '', 'g'),
+        ${withTrunkZero(phone)}, ${phone.e164.slice(1)})) > 0`;
+  return rows
+    .filter((row: { phone: string }) => {
+      const read = phonesToBlock(row.phone);
+      return "phones" in read && read.phones.some((p) => p.e164 === phone.e164);
+    })
+    .map((row: { id: string }) => row.id);
+}
+
 export async function handleInboundMessage(args: {
   organizationId: string;
   ghlContactId: string;
@@ -485,24 +508,30 @@ export async function handleInboundMessage(args: {
   });
   if (!contact) return { stopped: 0 };
 
-  const matchOr: Array<{ phone?: string; email?: string }> = [];
-  if (contact.phone) matchOr.push({ phone: contact.phone });
-  if (contact.email) matchOr.push({ email: contact.email });
-  if (!matchOr.length) return { stopped: 0 };
+  const email = contact.email?.trim().toLowerCase() || null;
+  const phone = contact.phone?.trim() || null;
+  if (!email && !phone) return { stopped: 0 };
 
-  const recipients = await prisma.outreachRecipient.findMany({
+  // The same text, also if no number can be read from it, and the same number.
+  const same = await prisma.outreachRecipient.findMany({
     where: {
       organizationId: args.organizationId,
       status: { in: ["ACTIVE", "PENDING"] },
-      OR: matchOr,
+      OR: [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])],
       sequence: { stopOnReply: true },
     },
     select: { id: true },
   });
+  const found = new Set<string>(same.map((r: { id: string }) => r.id));
+  const read = phonesToBlock(phone);
+  for (const number of "phones" in read ? read.phones : []) {
+    for (const id of await recipientsByPhone(args.organizationId, number)) found.add(id);
+  }
+  const recipients = [...found];
   if (!recipients.length) return { stopped: 0 };
 
   await prisma.outreachRecipient.updateMany({
-    where: { id: { in: recipients.map((r: typeof recipients[number]) => r.id) } },
+    where: { id: { in: recipients } },
     data: { status: "REPLIED" },
   });
   await prisma.ghlSyncEvent.create({

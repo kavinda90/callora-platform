@@ -22,3 +22,9 @@ it("cold-send removes a finished job at once", async () => {
   await import("../lib/queue.js");
   expect(made.get("cold-send").defaultJobOptions.removeOnComplete).toBe(true);
 });
+
+// A kept failed job keeps its id too; the claim, not a retry, keeps it one email (CAL-169).
+it("cold-send tries a job once and drops a failed one", async () => {
+  await import("../lib/queue.js");
+  expect(made.get("cold-send").defaultJobOptions).toMatchObject({ attempts: 1, removeOnFail: true });
+});

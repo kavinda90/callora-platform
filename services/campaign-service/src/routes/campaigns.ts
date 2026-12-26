@@ -1,5 +1,14 @@
 import express, { Request, Response } from "express";
-import { prisma, assertWithinQuota, recordUsage, QuotaError, reportError } from "@callora/shared";
+import {
+  prisma,
+  assertWithinQuota,
+  recordUsage,
+  QuotaError,
+  reportError,
+  parsePhone,
+  PHONE_NOT_CALLABLE,
+  PHONE_PROBLEMS,
+} from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
   startable,
@@ -13,14 +22,20 @@ const router = express.Router();
 const LEAD_SERVICE_URL = process.env.LEAD_SERVICE_URL!;
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 
-// --- Follow-up automation helpers ---
+const MAX_REFUSED_LISTED = 100;
 
-function normalizePhone(raw: string): string {
-  if (!raw) return "";
-  let digits = raw.toString().replace(/[^\d+]/g, "");
-  if (digits.startsWith("+1")) digits = digits.slice(2);
-  else if (digits.startsWith("1") && digits.length === 11) digits = digits.slice(1);
-  return digits;
+/**
+ * The text a lead's number is stored as: ten digits for North America, `+` and
+ * the country code elsewhere. Only a number that needs no interpreting is
+ * imported (CAL-097); otherwise the reason, for the customer.
+ */
+function importedPhone(raw: unknown): { phone: string } | { reason: string } {
+  // A JSON client may send the digits as a number.
+  const parsed = parsePhone(typeof raw === "number" ? String(raw) : raw);
+  if ("problem" in parsed) return { reason: PHONE_PROBLEMS[parsed.problem] };
+  if (!parsed.callable) return { reason: PHONE_NOT_CALLABLE };
+  // No country code but North America's starts with 1.
+  return { phone: parsed.e164[1] === "1" ? parsed.national : parsed.e164 };
 }
 
 router.use(authenticate);
@@ -165,12 +180,20 @@ router.post("/:id/import", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
+    // `row` counts the rows sent, from 1. Never the number itself.
+    const refused: { row: number; reason: string }[] = [];
+    let refusedCount = 0;
+
     const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       let inserted = 0;
-      for (const row of leads) {
-        const rawPhone = row.phone ?? row.number ?? "";
-        const phone = normalizePhone(rawPhone);
-        if (!phone || phone.length < 7) continue;
+      for (const [index, row] of leads.entries()) {
+        const read = importedPhone(row?.phone ?? row?.number);
+        if ("reason" in read) {
+          refusedCount++;
+          if (refused.length < MAX_REFUSED_LISTED) refused.push({ row: index + 1, reason: read.reason });
+          continue;
+        }
+        const { phone } = read;
 
         const businessName = (row.name || row.company || "").trim() || "Unknown";
 
@@ -199,15 +222,18 @@ router.post("/:id/import", async (req: Request, res: Response) => {
         inserted++;
       }
 
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { status: "READY" },
-      });
+      // Nothing saved, nothing changed: this would stop a running campaign.
+      if (inserted > 0) {
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { status: "READY" },
+        });
+      }
 
       return inserted;
     });
 
-    res.json({ success: true, count });
+    res.json({ success: true, count, refused, refusedCount });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

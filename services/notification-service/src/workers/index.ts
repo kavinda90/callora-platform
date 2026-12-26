@@ -2,8 +2,8 @@
  * notification-service worker entrypoint.
  *
  * Two BullMQ workers:
- *   - email-campaign-dispatch: dispatch + batch jobs for email marketing
- *     campaigns (Resend.batch.send under the hood).
+ *   - email-campaign-dispatch: one dispatch job per run of an email marketing
+ *     campaign (Resend's batch endpoint, lib/resendClient.ts).
  *   - email-automation:        tick jobs for drip-style automations.
  *
  * Imported lazily from index.ts AFTER the HTTP server is up so /health
@@ -17,22 +17,21 @@ import {
   coldWarmupQueue,
   outreachTickQueue,
 } from "../lib/queue.js";
-import {
-  emailCampaignDispatch,
-  emailCampaignBatch,
-} from "./emailCampaignWorker.js";
+import { emailCampaignDispatch } from "./emailCampaignWorker.js";
 import { emailAutomationTick } from "./emailAutomationWorker.js";
 import { coldSequenceTick } from "./coldSequenceTickWorker.js";
 import { coldSendDispatch } from "./coldSendWorker.js";
 import { coldWarmupTick } from "./coldWarmupWorker.js";
 import { coldReplyClassify } from "./coldReplyWorker.js";
 import { outreachTick } from "./outreachOrchestratorWorker.js";
+import { startEmailSweep } from "./emailSweep.js";
 
 export const emailCampaignWorker = new Worker(
   "email-campaign-dispatch",
-  async (job: Job) => {
-    if (job.name === "dispatch") return emailCampaignDispatch(job as any);
-    if (job.name === "batch") return emailCampaignBatch(job as any);
+  async (job: Job, token?: string) => {
+    if (job.name === "dispatch") return emailCampaignDispatch(job as never, token);
+    // Queued before there were claims (CAL-169): the dispatch job does it all now.
+    if (job.name === "batch") return;
     console.warn(`[email-campaign-worker] unknown job: ${job.name}`);
   },
   {
@@ -170,6 +169,9 @@ async function installRepeatables(): Promise<void> {
     },
   );
 }
+// A plain timer, not a repeat job: those vanish with Redis (CAL-169).
+startEmailSweep();
+
 installRepeatables().catch((err) =>
   reportError("startup", "notification-service", err),
 );

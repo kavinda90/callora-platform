@@ -26,7 +26,7 @@ const m = vi.hoisted(() => ({
   attribute: vi.fn(async (_outcome: Record<string, unknown>) => undefined),
 }));
 
-vi.mock("@callora/shared", () => ({ prisma: { callLog: m.callLog, lead: m.lead, calendarBooking: { findFirst: m.findBooking } }, isOrgClosed: async () => false }));
+vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/realPhone")).realPhone()), prisma: { callLog: m.callLog, lead: m.lead, calendarBooking: { findFirst: m.findBooking } }, isOrgClosed: async () => false }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: m.queueAdd } }));
 vi.mock("../services/callTools.js", () => ({
   handleCheckAvailability: vi.fn(),
