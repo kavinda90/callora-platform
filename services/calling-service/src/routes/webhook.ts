@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { within } from "../lib/within.js";
+import { signedBody } from "../lib/webhookBody.js";
 import { callSeconds, controlUrl, eventType } from "../lib/vapiEvent.js";
 import { callQueue } from "../lib/queue.js";
 import {
@@ -51,8 +52,7 @@ function verifySignature(rawBody: Buffer, signatureHeader: string | undefined): 
  */
 router.post(
   "/webhook",
-  // A report carries the whole conversation several times over; the default is 100 kB.
-  express.raw({ type: "*/*", limit: "5mb" }),
+  signedBody("x-vapi-signature"),
   async (req: Request, res: Response) => {
     // Without a content type or body nothing is read, and this is no Buffer.
     const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -135,7 +135,8 @@ router.post(
           const argsRaw = fn?.arguments ?? "{}";
           let args: Record<string, unknown> = {};
           try {
-            args = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw;
+            const parsed: unknown = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw;
+            if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
           } catch {
             args = {};
           }
@@ -178,7 +179,7 @@ router.post(
           })),
         });
       } catch (err: any) {
-        console.error("[Vapi tool-call] error:", err?.message);
+        console.error("[Vapi tool-call] error:", err?.name, err?.code);
         return res.status(500).json({ error: "tool_dispatch_failed" });
       }
     }
@@ -199,16 +200,17 @@ router.post(
         : null;
       const summary: string | null = event?.analysis?.summary || event?.summary || null;
 
+      const reason = event?.endedReason || event?.call?.endedReason;
+
       // First of all, also for voicemail, a demo, an unknown call and a closed
       // organisation: such a person must not become due again (CAL-096).
-      await saveFinalOptOut({ vapiCallId: callId, transcript, summary, eventPhone });
+      await saveFinalOptOut({ vapiCallId: callId, transcript, summary, eventPhone, voicemail: reason === "voicemail" });
 
       const existing = await prisma.callLog.findUnique({
         where: { vapiCallId: callId },
       });
       if (!existing) return res.status(200).json({ ok: true, unknown: true });
 
-      const reason = event?.endedReason || event?.call?.endedReason;
       let status = "COMPLETED";
       if (reason === "customer-did-not-answer" || reason === "ring-timeout") {
         status = "NO_ANSWER";
@@ -393,7 +395,8 @@ router.post(
 
       res.json({ ok: true });
     } catch (err: any) {
-      console.error("[Vapi webhook] error:", err?.message);
+      // Not its text: a database error can quote the transcript or the number.
+      console.error("[Vapi webhook] error:", err?.name, err?.code);
       res.status(500).json({ error: "webhook processing failed" });
     }
   }

@@ -7,7 +7,7 @@
 
 // Words that may stand between "don't" and "call": "don't you ever call me".
 const BETWEEN =
-  "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
+  "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|of|dare|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
 const CONTACT =
   "(?:call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|ring(?:ing)?|contact(?:ed|ing)?|text(?:s|ed|ing)?|e-?mail(?:s|ed|ing)?|messag(?:e|es|ed|ing)|bother(?:ed|ing)?|harass(?:ed|ing)?|disturb(?:ed|ing)?|dial(?:l?ed|l?ing)?)";
 
@@ -15,7 +15,7 @@ const CONTACT =
 export const OPT_OUT = new RegExp(
   [
     // Not "why not call me tomorrow" or "you're not bothering me".
-    `(?<!\\bwhy\\s)(?<!\\byou're\\s)(?<!\\byou\\sare\\s)\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|not|never)\\s+${BETWEEN}${CONTACT}\\b`,
+    `(?<!\\bwhy\\s)(?<!\\byou're\\s)(?<!\\byou\\sare\\s)\\b(?:stop|quit|cease|don'?t|do\\s+not|doesn'?t|does\\s+not|shouldn'?t|mustn'?t|not|never)\\s+${BETWEEN}${CONTACT}\\b`,
     `\\bno\\s+(?:more|further)\\s+(?:\\w+\\s+)?${CONTACT}\\b`,
     "\\b(?:remove|delete)\\s+(?:me|us)\\b",
     "\\bcan(?:'?t|not)\\s+call\\s+(?:me|us)\\b",
@@ -29,6 +29,21 @@ export const OPT_OUT = new RegExp(
     "\\bunsubscribe\\b",
     "\\bdo-?not-?call\\b",
     "\\bgo\\s+away\\b",
+    // CAL-088: "Please, stop", "Uh, stop", "I said stop".
+    "\\bplease,\\s+stop\\b(?!\\s+by\\b)|\\bstop,?\\s+please\\b|\\bi\\s+(?:said|asked\\s+you\\s+to|told\\s+you\\s+to|want\\s+you\\s+to|need\\s+you\\s+to)\\s+stop\\b",
+    "^ {0,3}(?:(?:uh|um|no|ok|okay|hey|just|yeah|well|oh|please)[,.]? ){1,3}stop(?: it| now| this)?[.!]{0,3} {0,3}$",
+    "(?:^|[.,!?]) {0,3}no\\s+calls?\\b",
+    "\\b(?:want|wanna|like|get|come)\\s+(?:to\\s+(?:be|get|come)\\s+)?off\\s+(?:of\\s+)?(?:your|this|the|that)\\s+(?:\\w+\\s+){0,2}list\\b",
+    `\\brather\\s+(?:you|they)\\s+(?:didn'?t|did\\s+not|don'?t)\\s+${CONTACT}\\b`,
+    "\\b(?:don'?t|do\\s+not|didn'?t|did\\s+not|never)\\s+(?:give\\s+|gave\\s+)?(?:you\\s+)?(?:my\\s+)?consent\\b",
+    "\\b(?:revok|withdr[ae]w|rescind)\\w*\\s+(?:(?:my|his|her|their|our|the|any|all)\\s+){0,2}(?:consent|permission)\\b",
+    "\\bcease\\s+and\\s+desist\\b|\\bcalls\\s+(?:to\\s+|must\\s+|should\\s+)?(?:cease|stop)\\b|\\bno[\\s-]+call\\s+list\\b",
+    "\\bblock(?:ing|ed)?\\s+(?:you\\b|(?:this|your|my|the)\\s+(?:phone\\s+)?(?:number|calls?)\\b)",
+    `\\bdiscontinue\\s+(?:\\w+\\s+){0,3}${CONTACT}\\b`,
+    "\\b(?:stop|quit|don'?t|do\\s+not|not\\s+to|never)\\s+reach(?:ing)?\\s+out\\b",
+    // Spanish. No word boundary next to an accent: JavaScript has none there.
+    "\\bno\\s+(?:me|nos)\\s+(?:vuelvan?\\s+a\\s+)?(?:llam|molest|contact)\\w*|\\bno\\s+(?:vuelvan?\\s+a\\s+llamar|llamen?\\s+m[aá]s|m[aá]s\\s+llamadas|quier\\w+\\s+(?:m[aá]s\\s+)?llamadas)",
+    "\\bdej[ea]n?\\s+de\\s+(?:llamar|molestar)|\\b(?:qu[ií]t|b[oó]rr|elim[ií]n|s[aá]qu)\\w*\\s+(?:de\\s+(?:la|su)\\s+lista|mi\\s+n[uú]mero)",
   ].join("|"),
   "m",
 );
@@ -49,7 +64,11 @@ export type CallOutcome = "BOOKED" | "INTERESTED" | "NOT_INTERESTED" | "NO_ANSWE
 const OURS = "AI|Assistant|Bot|Agent|System|Tool";
 const THEIRS = "User|Customer|Human|Caller|Lead|Prospect|Person";
 const LABEL = `(?:${OURS}|${THEIRS})(?:\\s*\\([^)\\n]{0,40}\\))?:`;
-const TURNS = new RegExp(`\\n+|(?=\\b${LABEL})`, "i");
+const LINES = /\n+/;
+/** Only for a transcript on one line: inside a sentence, "your agent: stop" is no label. */
+const INLINE = new RegExp(`(?=\\b${LABEL})`);
+/** A label we don't know, "John:", is the person: a missed opt-out is worse. */
+const UNKNOWN_SPEAKER = /^\s*[A-Z][a-z]+(?: [A-Z][a-z]+)?:/;
 const SPEAKER = new RegExp(`^\\s*(?:(${OURS})|${THEIRS})(?:\\s*\\([^)\\n]{0,40}\\))?:`, "i");
 
 /** A transcript stored as a list of turns, as labelled lines. */
@@ -71,11 +90,13 @@ function asLines(transcript: string): string {
 /** The person's own lines of an "AI: … / User: …" transcript; all of it if unlabelled. */
 export function personsWords(transcript: string): string {
   let theirs = true;
-  return asLines(transcript)
-    .split(TURNS)
+  const text = asLines(transcript).trim();
+  return text
+    .split(LINES.test(text) ? LINES : INLINE)
     .filter((turn) => {
       const speaker = SPEAKER.exec(turn);
       if (speaker) theirs = !speaker[1];
+      else if (UNKNOWN_SPEAKER.test(turn)) theirs = true;
       return theirs;
     })
     .map((turn) => turn.replace(SPEAKER, ""))

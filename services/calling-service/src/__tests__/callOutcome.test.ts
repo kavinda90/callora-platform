@@ -22,13 +22,19 @@ describe("callOutcome", () => {
     "please don't keep calling", "stop\ncalling", "I don't want any more emails", "go away",
     "please stop", "Stop.", "stop it", "stop trying to call me", "stop fucking calling me", "stop dialing", "you can't call me",
     "don't send me emails", "delete me", "stop calling, I told you that you're not to call",
+    // CAL-088 review
+    "Please, stop", "Please, stop.", "Stop, please", "I said stop", "Uh, stop.", "No calls", "Look, no calls.", "I want off your list",
+    "Don't you dare call me", "You shouldn't be calling me", "I'd rather you didn't call", "I don't want any more of these calls",
+    "I don't consent to these calls", "I revoke my consent", "I withdraw my permission", "cease and desist", "Add me to the no call list",
+    "I'm going to block this number", "Please discontinue calling", "stop reaching out",
+    "No me llame más", "no me vuelva a llamar", "No quiero más llamadas", "deje de llamar", "Quíteme de la lista", "borre mi número",
   ])("opt-out: %s", (text) => expect(user(text)).toBe("NOT_INTERESTED"));
 
   it.each([
     "Asked to be removed from the calling list.", "The user requested no further calls.",
     "The person asked the AI not to call again.", "Asked to stop receiving calls.",
     "The lead does not want to be contacted.", "The customer opted out.",
-    "Requested to be taken off the list.", "Asked for their number to be removed.", "Asked to be left alone.",
+    "Asked that calls cease.", "Revoked their consent.", "Requested to be taken off the list.", "Asked for their number to be removed.", "Asked to be left alone.",
   ])("opt-out in the summary: %s", (summary) => expect(judge({ summary, booked: true })).toBe("NOT_INTERESTED"));
 
   it.each([
@@ -36,6 +42,7 @@ describe("callOutcome", () => {
     "Don't worry, a demo is fine", "Get me the details about the meeting", "I'm interested, what's your number?",
     "I don't have your email, can you book me in", "I did not get your email, send me the details", "It'll take me a minute, but yes, book it",
     "You're not bothering me, go ahead and book it", "why not call me back tomorrow", "why don't you call me back tomorrow", "please stop by for a meeting",
+    "please, stop by for a demo", "block my calendar and book it", "no, call me back", "it won't stop me, book it", "there is a bus stop, call back",
   ])("not an opt-out: %s", (text) => expect(user(text)).toBe("INTERESTED"));
 
   it.each([
@@ -80,6 +87,11 @@ describe("callOutcome", () => {
     expect(judge({ transcript: "User: well\nnot interested\nAI: a demo?\nor a meeting?" })).toBe("NOT_INTERESTED");
     expect(judge({ transcript: "AI: hello\na demo?\nUser: who?" })).toBe("OTHER");
     expect(judge({ transcript: "they were not interested" })).toBe("NOT_INTERESTED");
+  });
+
+  it("a name inside a sentence is no speaker, and an unknown speaker is the person", () => {
+    expect(judge({ transcript: "AI: Hi\nUser: I told your agent: stop calling me" })).toBe("NOT_INTERESTED");
+    expect(judge({ transcript: "AI: Hi\nJohn: stop calling me" })).toBe("NOT_INTERESTED");
   });
 
   it("uses the summary", () => {

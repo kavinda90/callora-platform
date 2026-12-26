@@ -353,6 +353,7 @@ describe("number purchase", () => {
 
 describe("live-call tools", () => {
   beforeEach(() => {
+    db.seed("availabilityRule", { id: "rule-2", organizationId: ORG, active: true, weekday: 2, startTime: "09:00", endTime: "17:00", slotMinutes: 30, minLeadMinutes: 0, timezone: "UTC" });
     db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS" });
   });
   it.each(BLOCKED)("%s: a meeting can still be booked", async (status) => {

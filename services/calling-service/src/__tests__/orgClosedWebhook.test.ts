@@ -10,7 +10,8 @@ const pending = vi.hoisted(() => {
   return [] as Promise<unknown>[];
 });
 
-vi.mock("@callora/shared", async () => (await import("./helpers/closedOrg")).sharedMock());
+const reportError = vi.hoisted(() => vi.fn());
+vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/closedOrg")).sharedMock()), reportError }));
 vi.mock("../../../../shared/src/prisma/index.ts", async () => {
   const { db } = await import("./helpers/closedOrg");
   return { default: db.prisma, prisma: db.prisma };
@@ -75,6 +76,7 @@ const tool = async (name: string, args: unknown) => {
 };
 
 function seedToolData() {
+  db.seed("user", { id: "user-1", organizationId: ORG, createdAt: new Date() });
   for (let weekday = 1; weekday <= 7; weekday++) {
     db.seed("availabilityRule", {
       id: `rule-${weekday}`, organizationId: ORG, active: true, weekday,
@@ -88,7 +90,7 @@ function seedToolData() {
 const TOOLS: [string, Record<string, unknown>, string[], string[]][] = [
   // name, args, writes the control must make, vendor requests the control must make
   ["check_calendar_availability", {}, ["callToolEvent.create"], []],
-  ["book_meeting", { startIso: "2027-01-05T10:00:00.000Z" }, ["task.create", "deal.create", "calendarBooking.create", "callToolEvent.create"], ["/internal/ghl/push/booking"]],
+  ["book_meeting", { startIso: "2027-01-05T10:00:00.000Z" }, ["calendarBooking.create", "task.create", "deal.create", "calendarBooking.update", "callToolEvent.create"], ["/internal/ghl/push/booking"]],
   ["lookup_pricing", { query: "starter" }, ["callToolEvent.create"], []],
   ["escalate_to_human", { reason: "asked" }, ["callToolEvent.create"], []],
   ["log_fact", { field: "note", value: "WORDS-fact" }, ["note.create", "callToolEvent.create"], []],
@@ -326,7 +328,49 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
       artifact: { transcript: `AI: Hello\nUser: ${words}` }, customer: { number: EVENT_PHONE }, ...extra,
     });
 
-  it.each(["customer-ended-call", "voicemail", "customer-did-not-answer"])("%s: listed and marked", async (endedReason) => {
+  it("a voicemail greeting, a menu or only the summary: this customer's lead is marked, the shared list is not touched", async () => {
+    for (const [words, extra] of [
+      ["To opt out of recording, press 2", {}],
+      ["don't text this number", { endedReason: "voicemail" }],
+      ["Hello", { analysis: { summary: "The person asked not to be called again." } }],
+    ] as const) {
+      Object.assign(lead(), { doNotCall: false, status: "CALLED" });
+      expect((await report(words, extra)).status).toBe(200);
+      expect(lead(), words).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
+      expect(dnc(), words).toEqual([]);
+    }
+  });
+
+  it("a person after a menu: listed", async () => {
+    await report("Press 1 for sales\nUser: please stop calling me");
+    expect(dnc()).toContain(LEAD_PHONE);
+  });
+
+  it("the number is gone from the lead and the report: the attempt's, then Vapi's", async () => {
+    lead().phone = null;
+    db.seed("contactAttempt", { id: "a-1", organizationId: ORG, vendorId: "call-1", channel: "CALL", destination: "+14155550166" });
+    await report("stop calling me", { customer: undefined });
+    expect(dnc()).toEqual(["+14155550166"]);
+    axiosMock.get.mockResolvedValue({ data: { customer: { number: "+14155550177" } } });
+    await report("stop calling me", { customer: undefined, call: { id: "call-unknown" } });
+    expect(dnc()).toContain("+14155550177");
+  });
+
+  it("no number anywhere: 500 and a reported error, never a silent 200", async () => {
+    lead().phone = null;
+    axiosMock.get.mockResolvedValue({ data: {} });
+    expect((await report("stop calling me", { customer: undefined })).status).toBe(500);
+    expect(reportError).toHaveBeenCalledWith("job", "calling-service", expect.objectContaining({ name: "OptOutNotSavedError" }));
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
+  it("marks only the lead of the call's own organisation", async () => {
+    await report("stop calling me");
+    const write = db.writes.find((w: any) => w.model === "lead" && w.op === "updateMany") as any;
+    expect(write.args.where).toMatchObject({ id: "lead-1", organizationId: ORG });
+  });
+
+  it.each(["customer-ended-call", "customer-did-not-answer"])("%s: listed and marked", async (endedReason) => {
     expect((await report("take my number off your list", { endedReason })).status).toBe(200);
     await settle();
     expect(dnc().sort()).toEqual([LEAD_PHONE, EVENT_PHONE].sort());
@@ -377,12 +421,42 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
     expect(db.row("callLog", "cl-1")).toMatchObject({ duration: 90, status: "COMPLETED" });
   });
 
-  it("a report of 2 MB is read", async () => {
-    expect((await report("Hello", { artifact: { transcript: "User: hi", messages: "x".repeat(2_000_000) } })).status).toBe(200);
+  it("a report of 1.9 MB is read", async () => {
+    expect((await report("Hello", { artifact: { transcript: "User: hi", messages: "x".repeat(1_900_000) } })).status).toBe(200);
   });
 });
 
 describe("a booking during the call", () => {
+  const book = (startIso: string) => tool("book_meeting", { startIso });
+
+  it("asked twice: the same booking again; another time: refused", async () => {
+    seedToolData();
+    const first = await book("2027-01-05T10:00:00.000Z");
+    const again = await book("2027-01-05T10:00:00.000Z");
+    expect(again.result).toMatchObject({ ok: true, bookingId: first.result.bookingId });
+    expect((await book("2027-01-05T11:00:00.000Z")).result.ok).toBe(false);
+    expect(db.table("calendarBooking")).toHaveLength(1);
+    expect(db.table("task")).toHaveLength(1);
+  });
+
+  it.each(["2020-01-05T10:00:00.000Z", "2027-01-05T03:11:00.000Z", "2027-01-05T10:10:00.000Z", "x"])("%s is no open slot: refused", async (startIso) => {
+    seedToolData();
+    expect((await book(startIso)).result.ok).toBe(false);
+    expect(db.table("calendarBooking")).toEqual([]);
+  });
+
+  it("a slow calendar doesn't keep the person waiting", async () => {
+    seedToolData();
+    db.seed("calendarConnection", { id: "cal-1", organizationId: ORG, status: "ACTIVE", provider: "GOOGLE", calendarId: "primary", accessToken: "x", refreshToken: "x", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() });
+    vi.mocked(fetch).mockImplementation(() => new Promise(() => undefined));
+    expect((await book("2027-01-05T10:00:00.000Z")).result.ok).toBe(true);
+  }, 10_000);
+
+  it("no arguments: refused, not 500", async () => {
+    const res = await tool("book_meeting", "null");
+    expect(res).toMatchObject({ status: 200, result: { ok: false } });
+  });
+
   it("puts the address in the notes, and emails nobody an invitation (CAL-088)", async () => {
     seedToolData();
     db.seed("calendarConnection", { id: "cal-1", organizationId: ORG, status: "ACTIVE", provider: "GOOGLE", calendarId: "primary", accessToken: "x", refreshToken: "x", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() });
@@ -395,6 +469,34 @@ describe("a booking during the call", () => {
       expect(String(init?.body)).toContain("Email: jo@prospect.test");
     }
     expect(events).toHaveLength(1);
+  });
+});
+
+describe("a fact noted during the call", () => {
+  const fact = (field: string, value: string) => tool("log_fact", { field, value });
+  beforeEach(seedToolData);
+
+  it("a spoken address never replaces the customer's: it becomes a note", async () => {
+    await fact("email", "new@heard.test");
+    expect(db.row("contact", "contact-1").email).toBe("p@prospect.test");
+    expect(db.table("note")).toEqual([expect.objectContaining({ content: "[mid-call] email: new@heard.test", authorId: "user-1" })]);
+    db.row("contact", "contact-1").email = null;
+    await fact("email", "New@Heard.test");
+    expect(db.row("contact", "contact-1").email).toBe("new@heard.test");
+  });
+
+  it("sent twice: one note", async () => {
+    await fact("budget", "500");
+    await fact("budget", "500");
+    expect(db.table("note")).toHaveLength(1);
+  });
+
+  it("a database error: neither its text nor the words reach the assistant or the logs", async () => {
+    db.failures.set("note.create", new Error("Invalid `note.create()` WORDS-db +14155550100"));
+    const res = await fact("budget", "WORDS-said");
+    expect(res.result).toEqual({ ok: false, message: "Unable to record that." });
+    expect(logText()).not.toContain("WORDS");
+    expect(JSON.stringify(db.table("callToolEvent"))).not.toContain("WORDS-db");
   });
 });
 

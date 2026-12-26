@@ -376,6 +376,21 @@ describe("lead status", () => {
     expect(lead()).toMatchObject({ status, interestScore: 9, notes: "the customer's own" });
   });
 
+  // Above 60 an email would go out that nobody has approved (CAL-177).
+  it.each([[80, 10], [60, 10], [0, 1], [-5, 1], [7.4, 7], ["8", 8]])("a score of %s is kept as %s", async (given, kept) => {
+    seedLead("a");
+    h.gemini.mockResolvedValue(answer(given as number, true));
+    expect((await qualify()).body.interestScore).toBe(kept);
+    expect(lead()?.interestScore).toBe(kept);
+  });
+
+  it.each([null, "high", undefined])("a score of %s is refused, and the lead isn't changed", async (given) => {
+    seedLead("a");
+    h.gemini.mockResolvedValue(answer(given as unknown as number, true));
+    expect((await qualify()).status).toBeGreaterThanOrEqual(500);
+    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 0 });
+  });
+
   it("a status set while Gemini answers stays", async () => {
     seedLead("a");
     h.gemini.mockImplementation(async () => {
