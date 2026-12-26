@@ -1085,6 +1085,14 @@ async function child() {
       assert.equal(await eraseRecentlyDeleted(days(29)), 1);
       assertDatabase(before, await snapshot(db), { orgId: ORGS.a, rule: eraseRule }, "daily pass");
       assert.equal((await db.contact.findUnique({ where: { id: "late-daily" } })).businessName, "[DELETED]");
+
+      // A record without the mark, as after an operator has called a deletion off: nothing is erased.
+      await db.auditLog.create({
+        data: { actorType: "TENANT_USER", actorId: "x", organizationId: ORGS.b, action: "GDPR_DELETE" },
+      });
+      before = await snapshot(db);
+      assert.equal(await eraseRecentlyDeleted(), 2);
+      assertDatabase(before, await snapshot(db), {}, "a record without the mark");
     });
 
     await scenario("an admin of B naming A in body, query and headers only affects B", async () => {

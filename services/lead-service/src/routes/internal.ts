@@ -290,6 +290,8 @@ router.post("/scrape", async (req: Request, res: Response) => {
             industry: enrichment.industry ?? null,
             state: null,
           });
+          // Nothing about the lead may come back after a deletion (CAL-106).
+          if (await isOrgClosed(organizationId)) return;
           await prisma.lead.update({
             where: { id: lead.id },
             data: {

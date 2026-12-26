@@ -36,7 +36,7 @@ const lateEraseWorker = new Worker("gdpr-late-erase", async () => ({ organizatio
 });
 watchWorker(lateEraseWorker, "crm-service");
 
-// 04:45 UTC. BullMQ keeps one schedule, however often this runs.
+// BullMQ keeps one schedule, however often this runs.
 lateEraseQueue
-  .add("eraseLateRows", {}, { repeat: { pattern: "45 4 * * *" }, jobId: "gdpr-late-erase-daily" })
+  .add("eraseLateRows", {}, { repeat: { pattern: "45 4 * * *", tz: "UTC" }, jobId: "gdpr-late-erase-daily" })
   .catch((err) => reportError("startup", "crm-service", err));

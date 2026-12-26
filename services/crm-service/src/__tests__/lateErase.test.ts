@@ -4,10 +4,13 @@
  * Postgres (tests/integration/org-deletion.check.mjs).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { watchWorker } from "@callora/shared";
 
 const h = vi.hoisted(() => ({
   jobs: [] as unknown[][],
   workers: new Map<string, (job: unknown) => Promise<unknown>>(),
+  queueOptions: new Map<string, any>(),
+  workerOptions: new Map<string, any>(),
   findMany: vi.fn(),
   transaction: vi.fn(),
   reportError: vi.fn(),
@@ -15,15 +18,18 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
-    constructor(readonly name: string) {}
+    constructor(readonly name: string, options: unknown) {
+      h.queueOptions.set(name, options);
+    }
     async add(...args: unknown[]) {
       if (h.queueFails) throw new Error("redis away");
       h.jobs.push([this.name, ...args]);
     }
   },
   Worker: class {
-    constructor(name: string, run: (job: unknown) => Promise<unknown>) {
+    constructor(readonly name: string, run: (job: unknown) => Promise<unknown>, options: unknown) {
       h.workers.set(name, run);
+      h.workerOptions.set(name, options);
     }
     on() {}
   },
@@ -50,8 +56,15 @@ describe("the daily second erase", () => {
   it("is scheduled once a day", async () => {
     await import("../workers/index.js");
     expect(h.jobs).toEqual([
-      ["gdpr-late-erase", "eraseLateRows", {}, { repeat: { pattern: "45 4 * * *" }, jobId: "gdpr-late-erase-daily" }],
+      ["gdpr-late-erase", "eraseLateRows", {}, { repeat: { pattern: "45 4 * * *", tz: "UTC" }, jobId: "gdpr-late-erase-daily" }],
     ]);
+  });
+
+  it("is tried again, may take five minutes, and its failures are reported", async () => {
+    await import("../workers/index.js");
+    expect(h.queueOptions.get("gdpr-late-erase").defaultJobOptions.attempts).toBe(3);
+    expect(h.workerOptions.get("gdpr-late-erase").lockDuration).toBe(300_000);
+    expect(watchWorker).toHaveBeenCalledWith(expect.objectContaining({ name: "gdpr-late-erase" }), "crm-service");
   });
 
   it("a schedule that can't be stored is reported and doesn't stop the service", async () => {
