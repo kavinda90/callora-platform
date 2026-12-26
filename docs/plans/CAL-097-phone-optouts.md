@@ -68,7 +68,7 @@ parsePhone(raw: unknown): ParsedPhone
 
 | Typed | Block | Call |
 |---|---|---|
-| `4155550101`, `(415) 555-0101`, `415.555.0101`, `1-415-555-0101`, `+1 415 555 0101` | `+14155550101` | yes |
+| `4155550101`, `(415) 555-0101`, `415.555.0101`, `1-415-555-0101`, `+1 415 555 0101`, `(+1) 415 555 0101` | `+14155550101` | yes |
 | `+44 20 7946 0958`, `+65 8823 0000`, `+39 06 698 12345` | as typed, digits only | yes, if the plan allows abroad (as today) |
 | `0014155550101`, `+0014155550101`, `011 44 20 7946 0958`, `00442079460958` | number after the prefix | no |
 | `+1 415 555 0101 ext 5`, `x5`, `#5`, `;ext=5` | the number without the extension | no |
@@ -80,7 +80,7 @@ parsePhone(raw: unknown): ParsedPhone
 | `415-555-0101 / 415-555-0102` | refused | no |
 
 Rules:
-- Convert to NFKC and drop invisible direction marks. After an optional extension is taken off, only digits, spaces, dashes, dots, brackets, `/` and one leading `+` may remain.
+- Convert to NFKC and drop invisible direction marks. After an optional extension is taken off, only digits, spaces, dashes, dots, brackets, `/` and one leading `+`, also as `(+`, may remain.
 - Without `+`, only a North American number (10 digits, or 11 starting with 1) is accepted. Area code and exchange must start with 2 to 9.
 - `+1` needs exactly 10 such digits. Other countries need 8 to 15 digits in total, as E.164 allows.
 - `011` counts as a prefix only with at least 10 digits after it, because `0114 ...` is also a UK area code.
@@ -122,7 +122,7 @@ strpos(regexp_replace(normalize("phone", NFKC), '[^0-9]', '', 'g'), ${national})
 
 If the national part has fewer than 7 digits, use all digits. The comparison can only block more than today, never less. Blacklist rows also need `"deletedAt" IS NULL`, which raw SQL doesn't get from the Prisma extension.
 
-Old forms, for country code `c` and national number `n`: each of `+`, nothing, `00`, `+00`, `011`, followed by `cn` or `c0n`; for North America also `+n`.
+Old forms, for country code `c` and national number `n`: each of `+`, nothing, `00`, `+00`, `011`, followed by `cn` or `c0n`; for North America also `+n`, elsewhere also `0n` and `n` if `n` has 7 digits or more (typed as at home: `020 7946 0958`).
 
 The platform range is `phoneE164 >= P AND phoneE164 <= P || '9999999' AND phoneE164 LIKE P || '%'`. `LIKE` alone reads the whole table: 20 ms with a million rows, against 0.02 ms with the range (run).
 
@@ -260,4 +260,5 @@ Suggested PRs: (a) tasks 1, 2, 9 and 10, which close the legal gap; (b) tasks 3,
 7. **A "STOP" text message received through GoHighLevel** stops the outreach sequence, but doesn't block calls. Not changed here. Recommended: a separate backlog item; whether it counts as an opt-out from calls is a legal question.
 
 ## Log
+- 2026-12-25 backend-dev, main session: tasks 1 and 2 built. Added to the plan: `(+1)` stays callable as today, and entries typed in a country's own form match. The platform range is `gte`/`lte` with a prefix check in code, once with and once without the zero
 - 2026-12-25 architect: spec and plan. Run: today's cases, the parser prototype, both checks patched into a copy of calling-service, query times. Not run: real Vapi, the bundles, Postgres 15, the frontend.

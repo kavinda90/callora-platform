@@ -22,10 +22,9 @@
  * detection without a model call per turn.
  */
 
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, logger, isOrgClosed, parsePhone } from "@callora/shared";
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
-import { normalizeE164 } from "../lib/phone.js";
 
 const VAPI_BASE = "https://api.vapi.ai";
 
@@ -93,26 +92,57 @@ async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
 // DNC append
 // ---------------------------------------------------------------------
 
-async function appendToDnc(args: { organizationId?: string; phone: string; reason: string }): Promise<void> {
-  // The check before a call looks numbers up in this format; a lead's phone is
-  // stored as it was typed (CAL-093).
-  const phoneE164 = normalizeE164(args.phone);
-  try {
-    await prisma.dncEntry.upsert({
-      where: { phoneE164 },
-      create: {
-        phoneE164,
-        source: `call_hard_stop:${args.reason}`,
-      },
-      // An entry that has expired must block again.
-      update: { expiresAt: null },
-    });
-  } catch (err) {
-    // No phone number and no error text: Prisma's can repeat the arguments.
-    logger.warn(
-      { err: (err as Error).name, organizationId: args.organizationId },
-      "[callSignals] appendToDnc failed",
-    );
+const SPOKEN = "call_hard_stop:";
+
+/**
+ * The entries a spoken opt-out is saved as. The lead's phone is stored as it was
+ * typed; the event's number is the one that was dialled.
+ */
+function optOutEntries(leadPhone: string | null, eventPhone: string | undefined): string[] {
+  const entries = new Set<string>();
+  for (const phone of [eventPhone, leadPhone]) {
+    const parsed = parsePhone(phone);
+    if (!("problem" in parsed)) entries.add(parsed.e164);
+  }
+  // Also as it is: a call placed before CAL-097 may have used a number that is
+  // now read differently, or not at all.
+  if (eventPhone && /^\+\d{8,15}$/.test(eventPhone)) entries.add(eventPhone);
+  return [...entries];
+}
+
+async function appendToDnc(args: {
+  organizationId?: string;
+  leadPhone?: string | null;
+  eventPhone?: string;
+  reason: string;
+}): Promise<void> {
+  const source = `${SPOKEN}${args.reason}`;
+  // No phone number and no error text: Prisma's can repeat the arguments.
+  const failed = (err: unknown, message: string) =>
+    logger.warn({ err: (err as Error).name, organizationId: args.organizationId }, message);
+
+  for (const phoneE164 of optOutEntries(args.leadPhone ?? null, args.eventPhone)) {
+    try {
+      // This is what blocks, so it comes first. An expired entry blocks again.
+      await prisma.dncEntry.upsert({
+        where: { phoneE164 },
+        create: { phoneE164, source },
+        update: { expiresAt: null },
+      });
+    } catch (err) {
+      failed(err, "[callSignals] appendToDnc failed");
+      continue;
+    }
+    try {
+      // The person's own opt-out replaces another source and its date; an
+      // earlier spoken one keeps both.
+      await prisma.dncEntry.updateMany({
+        where: { phoneE164, NOT: { source: { startsWith: SPOKEN } } },
+        data: { source, addedAt: new Date() },
+      });
+    } catch (err) {
+      failed(err, "[callSignals] opt-out saved, but not its source");
+    }
   }
 }
 
@@ -162,7 +192,7 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
     const stop = HARD_STOP_PATTERNS.find((p) => p.rx.test(ev.text));
     if (!stop) return { ended: false, signals: 0 };
     logger.warn({ vapiCallId: ev.vapiCallId }, "[callSignals] opt-out on an unknown call");
-    if (ev.eventPhone) await appendToDnc({ phone: ev.eventPhone, reason: stop.label });
+    await appendToDnc({ eventPhone: ev.eventPhone, reason: stop.label });
     await endVapiCall(ev.vapiCallId, `hard_stop:${stop.label}`);
     return { ended: true, signals: 0 };
   }
@@ -182,14 +212,12 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
       // Save the opt-out before anything else, so that no other failure can
       // lose it (CAL-093).
       // The lead's phone may already be erased for a closed organisation.
-      const phone = ctx.phone || (closed ? ev.eventPhone : null);
-      if (phone) {
-        await appendToDnc({
-          organizationId: ctx.organizationId,
-          phone,
-          reason: p.label,
-        });
-      }
+      await appendToDnc({
+        organizationId: ctx.organizationId,
+        leadPhone: ctx.phone,
+        eventPhone: ev.eventPhone,
+        reason: p.label,
+      });
       // Mark lead so the campaign worker doesn't re-attempt.
       if (ctx.leadId) {
         await prisma.lead.update({

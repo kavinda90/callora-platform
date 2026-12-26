@@ -1,0 +1,9 @@
+// CAL-097: for tests that replace @callora/shared with their own object, which
+// must hold the REAL phone parser and Blacklist comparison, never fakes.
+import { vi } from "vitest";
+
+export async function realPhone(): Promise<object> {
+  const phone = await vi.importActual<object>("../../../../../shared/src/phone");
+  const blacklist = await vi.importActual<object>("../../../../../shared/src/blacklist");
+  return { ...phone, ...blacklist };
+}

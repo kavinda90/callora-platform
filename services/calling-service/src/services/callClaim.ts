@@ -14,6 +14,7 @@ import {
   prisma,
   releaseStep,
 } from "@callora/shared";
+import { assertNotOptedOut } from "../compliance/optOut.js";
 import { assertWithinTrialCap } from "./trialCap.js";
 
 type Tx = Parameters<typeof claimStep>[0];
@@ -96,7 +97,14 @@ export class CallClaimRefused extends Error {
 function withoutDetails(what: string) {
   return (err: unknown): never => {
     const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
-    if (name === "CallClaimRefused" || name === "QuotaExceededError" || name === "TrialCallCapExceededError") throw err;
+    if (
+      name === "CallClaimRefused" ||
+      name === "QuotaExceededError" ||
+      name === "TrialCallCapExceededError" ||
+      name === "DNCBlockedError"
+    ) {
+      throw err;
+    }
     throw Object.assign(new Error(`${what} failed`), { code });
   };
 }
@@ -224,11 +232,20 @@ async function claimOutreach(
   };
 }
 
-/** Throws `CallClaimRefused`, `QuotaExceededError` or `TrialCallCapExceededError`; nothing is kept then. */
+/**
+ * Throws `CallClaimRefused`, `QuotaExceededError`, `TrialCallCapExceededError` or
+ * `DNCBlockedError`; nothing is kept then.
+ */
 export async function claimCall(input: ClaimInput): Promise<CallClaim> {
   const { target } = input;
   const claim = await prisma
-    .$transaction((tx: Tx) => (target.kind === "lead" ? claimLead(tx, input, target) : claimOutreach(tx, input, target)))
+    .$transaction(async (tx: Tx) => {
+      const made = await (target.kind === "lead" ? claimLead(tx, input, target) : claimOutreach(tx, input, target));
+      // Last, after any wait for the campaign's lock: an opt-out saved since the
+      // preflight rolls back the claim and the charge (CAL-097).
+      if (made) await assertNotOptedOut(tx, input.destination, input.organizationId, input.leadId);
+      return made;
+    })
     .catch(withoutDetails("call claim"));
   if (!claim) throw new CallClaimRefused("duplicate");
   return claim;

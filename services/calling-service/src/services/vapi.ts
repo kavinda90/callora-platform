@@ -7,13 +7,14 @@ import {
   ConsentRequiredError,
   DNCBlockedError,
   logger,
+  parsePhone,
 } from "@callora/shared";
-import crypto from "node:crypto";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
 import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
+import { assertNotOptedOut, UNREADABLE_PHONE } from "../compliance/optOut.js";
 import { VAPI_TOOLS } from "./callTools.js";
 
 // --------------------------------------------------------------------------
@@ -42,31 +43,6 @@ function scrubBrandStrings(input: string): string {
   return out;
 }
 
-
-function normalizeE164(raw: string): string {
-  if (!raw) return "";
-  let p = raw.replace(/[^0-9+]/g, "");
-  if (p.startsWith("+")) return p;
-  if (p.length === 10) return "+1" + p;
-  if (p.length === 11 && p.startsWith("1")) return "+" + p;
-  return p;
-}
-function hashPhone(e164: string): string {
-  const pepper = process.env.DNC_HASH_PEPPER;
-  if (!pepper) throw new Error("DNC_HASH_PEPPER is not set");
-  return crypto.createHash("sha256").update(`${pepper}|${e164}`).digest("hex");
-}
-async function isOnDNC(phone: string, orgId: string) {
-  const e164 = normalizeE164(phone);
-  if (!e164) return { onDnc: false as const };
-  const phoneHash = hashPhone(e164);
-  const row = await prisma.dNCEntry.findFirst({
-    where: { phoneHash, OR: [{ organizationId: orgId }, { organizationId: null }] },
-    orderBy: { createdAt: "desc" },
-  });
-  if (!row) return { onDnc: false as const };
-  return { onDnc: true as const, source: row.source };
-}
 
 export interface CostBreakdown {
   transport?: number;
@@ -122,18 +98,6 @@ export function buildSystemPrompt(orgConfig: VapiOrgConfig): string {
     );
   }
   return orgConfig.aiSystemPrompt;
-}
-
-function formatPhone(businessPhone: string): string {
-  let formattedPhone = businessPhone.replace(/[^0-9+]/g, "");
-  if (!formattedPhone.startsWith("+")) {
-    if (formattedPhone.length === 10) {
-      formattedPhone = "+1" + formattedPhone;
-    } else if (formattedPhone.length === 11 && formattedPhone.startsWith("1")) {
-      formattedPhone = "+" + formattedPhone;
-    }
-  }
-  return formattedPhone;
 }
 
 /**
@@ -194,34 +158,14 @@ async function resolveOutboundNumberId(
 }
 
 /**
- * True if any lead of the organisation with this number has opted out, however
- * the number was typed and even if that lead was deleted since (CAL-093).
- */
-async function hasOptedOut(e164: string, organizationId: string): Promise<boolean> {
-  const digits = e164.replace(/\D/g, "");
-  if (!digits) return false; // refused later as an invalid number
-  // A North American number may have been typed without its leading 1.
-  const typed = digits.length === 11 && digits.startsWith("1") ? [digits, digits.slice(1)] : [digits];
-  const rows = await prisma.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "Lead"
-    WHERE "organizationId" = ${organizationId}
-      AND "doNotCall"
-      AND regexp_replace("phone", '[^0-9]', '', 'g') = ANY(${typed})
-    LIMIT 1`;
-  return rows.length > 0;
-}
-
-/**
- * Pre-flight: compliance + TCPA + DNC + trial cap. Throws on block.
- * Returns the normalized E.164 number.
+ * Pre-flight: compliance + TCPA + opt-outs + trial cap. Throws on block.
+ * Returns the number to dial, in E.164.
  */
 async function preflight(
   businessPhone: string,
   organizationId: string,
   leadId: string
 ): Promise<string> {
-  const formattedPhone = formatPhone(businessPhone);
-
   // The lead being called decides on consent, never another one that happens to
   // have the same number (CAL-089).
   // Prisma ignores an undefined filter, so a missing id must never reach it.
@@ -230,17 +174,23 @@ async function preflight(
     where: { id: leadId, organizationId },
     select: { id: true, phone: true, consentGiven: true, doNotCall: true },
   });
-  // Consent holds only for that lead's own number.
-  if (!lead || formatPhone(lead.phone ?? "") !== formattedPhone) throw new ConsentRequiredError("NO_CONSENT", leadId);
-  if (lead.doNotCall || (await hasOptedOut(formattedPhone, organizationId))) {
-    throw new DNCBlockedError("lead_do_not_call", lead.id);
+  if (!lead) throw new ConsentRequiredError("NO_CONSENT", leadId);
+  // Only a number that needs no interpreting is dialled (CAL-097).
+  const number = parsePhone(businessPhone);
+  if ("problem" in number || !number.callable) {
+    throw new DNCBlockedError(lead.doNotCall ? "lead_do_not_call" : UNREADABLE_PHONE, lead.id);
   }
+  // Consent holds only for that lead's own number.
+  const own = parsePhone(lead.phone);
+  if ("problem" in own || !own.callable || own.e164 !== number.e164) {
+    throw new ConsentRequiredError("NO_CONSENT", leadId);
+  }
+  if (lead.doNotCall) throw new DNCBlockedError("lead_do_not_call", lead.id);
+  await assertNotOptedOut(prisma, number.e164, organizationId, lead.id);
   if (!lead.consentGiven) throw new ConsentRequiredError("NO_CONSENT", lead.id);
-  const dnc = await isOnDNC(formattedPhone, organizationId);
-  if (dnc.onDnc) throw new DNCBlockedError(dnc.source, lead.id);
 
   // Compliance hook (Agent 2D will fill in).
-  const compliance = await complianceCheck(formattedPhone, organizationId);
+  const compliance = await complianceCheck(number.e164, organizationId);
   if (!compliance.allowed) {
     throw new DNCBlockedError(
       compliance.code ?? compliance.reason ?? "compliance_block",
@@ -250,7 +200,7 @@ async function preflight(
 
   await assertWithinTrialCap(organizationId);
 
-  return formattedPhone;
+  return number.e164;
 }
 
 type Dial =
@@ -354,6 +304,8 @@ export class VapiService {
     }
     await assertVapiReady();
 
+    // No claim here, so the second look for an opt-out is its own step (CAL-097).
+    await assertNotOptedOut(prisma, dial.phone, organizationId, leadId);
     // Charge BEFORE dialing so a quota-exhausted org doesn't burn a call.
     await meterAndCharge(organizationId, "VAPI_CALL", 1);
 

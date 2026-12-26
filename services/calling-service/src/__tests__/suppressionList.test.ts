@@ -14,7 +14,7 @@ const prismaMock = vi.hoisted(() => ({
   auditLog: { create: vi.fn(async () => ({})) },
 }));
 
-vi.mock("@callora/shared", () => ({ prisma: prismaMock }));
+vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/realPhone")).realPhone()), prisma: prismaMock }));
 // The route's own organizationId guard can only be reached with the JWT
 // middleware replaced; `session.user` is what it would have put on the request.
 vi.mock("../middleware/requireAuth.js", () => ({

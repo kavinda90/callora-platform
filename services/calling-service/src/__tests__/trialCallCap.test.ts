@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
+    dncEntry: { findMany: vi.fn().mockResolvedValue([]) },
     // Wave F4 local-presence rotation: no local number → falls through to org/pool number.
     localPresenceNumber: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -19,7 +20,6 @@ const mocks = vi.hoisted(() => {
     prisma,
     meterAndCharge: vi.fn().mockResolvedValue(undefined),
     complianceCheck: vi.fn().mockResolvedValue({ allowed: true }),
-    isOnDNC: vi.fn().mockResolvedValue({ onDnc: false }),
     pickPoolNumber: vi.fn().mockResolvedValue({
       vapiPhoneNumberId: "ph_pool",
       e164: "+14155551111",
@@ -28,7 +28,8 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: mocks.prisma,
   meterAndCharge: mocks.meterAndCharge,
   isOrgClosed: async () => false,
@@ -55,12 +56,6 @@ vi.mock("../compliance/index.js", () => ({
   injectConsentDisclosure: vi.fn(),
   recordingRetentionDays: vi.fn(),
   classifyNumber: vi.fn(),
-}));
-vi.mock("../compliance/dnc.js", () => ({
-  isOnDNC: mocks.isOnDNC,
-  DNCBlockedError: class DNCBlockedError extends Error {
-    name = "DNCBlockedError";
-  },
 }));
 vi.mock("../compliance/consent.js", () => ({
   ConsentRequiredError: class ConsentRequiredError extends Error {

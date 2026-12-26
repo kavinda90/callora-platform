@@ -5,7 +5,7 @@
  * select `gdprDeletedAt` sees `undefined` and its test fails. `where` matches on
  * plain values and `in` / `not` / `lte`; other operators (`gt`, `OR`, ...) are
  * ignored, except `campaign: { name: { not } }`. `$queryRaw` answers the opt-out
- * lookup of services/vapi.ts, the way its SQL is meant to work, and the campaign
+ * lookups of compliance/optOut.ts, the way their SQL is meant to work, and the campaign
  * lock of services/callClaim.ts. Every write
  * is recorded, so "nothing was written" can be asserted.
  */
@@ -157,17 +157,23 @@ export function createDb() {
         if (name === "then") return undefined;
         if (name === "$transaction") return async (fn: any) => (typeof fn === "function" ? fn(prisma) : Promise.all(fn));
         if (name === "$queryRaw") {
-          return async (sql: TemplateStringsArray, org?: unknown, numbers?: unknown) =>
-            sql.join("?").includes('FROM "Campaign"')
-              ? table("campaign").filter((r) => r.id === org && r.organizationId === numbers)
-              : sql.join("?").includes('"doNotCall"')
-              ? table("lead").filter(
-                  (r) =>
-                    r.organizationId === org &&
-                    r.doNotCall &&
-                    (numbers as string[]).includes(String(r.phone ?? "").replace(/\D/g, ""))
-                )
-              : [];
+          return async (sql: TemplateStringsArray, org?: unknown, value?: unknown) => {
+            const text = sql.join("?");
+            if (text.includes('FROM "Campaign"')) {
+              return table("campaign").filter((r) => r.id === org && r.organizationId === value);
+            }
+            const hasDigits = (phone: unknown) =>
+              String(phone ?? "").normalize("NFKC").replace(/\D/g, "").includes(String(value));
+            if (text.includes('"doNotCall"')) {
+              return table("lead").filter((r) => r.organizationId === org && r.doNotCall && hasDigits(r.phone));
+            }
+            if (text.includes('FROM "Blacklist"')) {
+              return table("blacklist").filter(
+                (r) => r.organizationId === org && !r.deletedAt && hasDigits(r.phoneNumber)
+              );
+            }
+            return [];
+          };
         }
         if (name === "$queryRawUnsafe") return async () => [];
         if (name === "$executeRaw" || name === "$executeRawUnsafe") {
