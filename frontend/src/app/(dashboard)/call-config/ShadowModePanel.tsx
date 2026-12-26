@@ -37,6 +37,7 @@ export default function ShadowModePanel({ variants, runs }: { variants: Variant[
  start(async () => {
  try {
  const r = await startShadowRun({ variantId, daysBack: days, sampleSize: size });
+ if (r.explanation) { setError(r.explanation); return; }
  setPolling(r.id);
  // Poll once after 5s and again after 15s.
  setTimeout(async () => {

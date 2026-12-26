@@ -28,6 +28,7 @@ export default function TranscriptSearch() {
  try {
  const r = await searchTranscripts(q.trim(), outcome || undefined, 10);
  setHits(r?.hits ?? []);
+ if (r?.explanation) setError(r.explanation);
  } catch (err) {
  setError((err as Error).message);
  }
