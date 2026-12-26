@@ -112,3 +112,78 @@ This does what it promises: every AI request in these three services now stops w
 - **7:** tests added for all three.
 - **8:** the shadow run page shows that the limit stopped a run, and a run that breaks is logged (it still stays `RUNNING`). "Generate now" for admins stays with CAL-085.
 - **9:** `?k=abc` fixed. The opt-out address and the swallowed save are CAL-181; two digest jobs at once are filed with CAL-182.
+
+## Re-review
+213fe68..8f17179 · security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Every fix does what it says, and nothing new breaks the limits, tenant isolation or live calls. No digest is emailed that wasn't before. One note should be fixed before inbound emails arrive with text: some interested replies still count as clear requests (R1).
+
+### The earlier findings
+| | Result |
+|---|---|
+| 1 freezing | **Fixed.** 220 random mixes of 5 MB HTML: 64 ms at most. 900 random mixes of 50,000 characters for the opt-out words: 33 ms at most (*run*). HTML is read only after the reply is attributed |
+| 2 false opt-outs | **Partly.** Of the replies listed in finding 2, none is on the clear list any more. Others are: R1 |
+| 3 finished digest | **Fixed** for a refusal and for a Gemini failure, from `READY` and `EMAILED` (*run*). Rarer ways remain: R2 |
+| 4 missed opt-outs | **Mostly fixed.** Wrapped lines, odd spaces, entities, "On December 1 I asked…". The rest: R4 |
+| 5 half-indexed call | **Fixed** (*run*, below) |
+| 6 guard | **Fixed**: all eight mistakes are rejected (*run*). It now also rejects correct code: R3 |
+| 7, 8, 9 | As described. `?k=abc` I only read this time |
+
+### New notes
+**R1. Medium, new list, no effect until emails have text: interested replies and automatic footers on the clear list.** `services/notification-service/src/lib/optOut.ts:93-114`. All *run*; Gemini isn't asked, the address is suppressed, and no task or deal is made:
+- "If you don't email me the quote by Friday I'll go with another vendor." and "If you don't contact us by Tuesday we'll go elsewhere." (`:109`)
+- "You never contact us back! I'm still interested." (`:109`)
+- "We want to unsubscribe from our current vendor and move to you. Price?" (`:96`)
+- "Could you take us off Salesforce by March? Then yes." (`:98`)
+- "No more emails, let's get on a call. Tuesday 3pm?" (`:113`)
+- "Interested. Please remove me from cc and add Jane, our buyer." (`:93`)
+- An automatic answer or signature: "If you no longer wish to receive these emails, click here." (`:114`), "If you do not want to receive our newsletter, please unsubscribe." (`:95`)
+- A disclaimer: "Do not email us confidential information." (`:109`)
+
+Fix: a sentence that begins with "if", or has "you" before "don't" or "never", is only loose. Also move to the loose list: "want to unsubscribe" followed by "from our", "take us off" not followed by "your", "this" or "the … list", and "no more emails" followed by a comma and more text. Moving them costs little, since Gemini still judges them and they count without it.
+
+**R2. Low, mostly older: other ways a finished digest is lost.** `services/campaign-service/src/services/coachingAnalyzer.ts:220`, `:250`, `:300-304`. All *run* on a digest that was `EMAILED`:
+- Gemini's answer has insights but no headline: the old insights are deleted first, then the code throws. The digest stays `PENDING` with no insights, and the weekly job skips it.
+- Two attempts at once that both fail: the second reads `PENDING` as the earlier status, so it ends as `FAILED`.
+- The user's calls were given to someone else: `SKIPPED`.
+- An insight of an unknown kind: `READY` with only some of the insights.
+
+Fix: check the answer first, then replace insights and digest in one transaction; for a digest that has a headline, don't set `PENDING` or `SKIPPED`.
+
+**R3. Low, new: the guard rejects code we write.** `tests/gemini-guard.test.ts:65-82`. Rejected although correct (*run*):
+- a request inside `timeVendorCall("gemini", …, () => model.generateContent(prompt))`. `services/lead-service/src/services/gemini.ts:67` is written like this and CLAUDE.md §5 asks for it, so **part 4 will hit it**;
+- one `next()` and then a request in each branch of an `if` or `? :`;
+- `try { await budget.next() } catch { return null }`, or a `catch` that throws again.
+
+It fails safely. The risk is the way around it: moving `next()` into the wrapper times a refusal as a Gemini failure, and inside a circuit breaker one customer's refusals could stop Gemini for all. Fix before part 4: allow a callback passed straight to `timeVendorCall` or `geminiBreaker.exec` (`gemini.ts:66` nests both), and a `catch` that always returns or throws. Still accepted, by design or by hand only: `next()` in an `if`, another organisation's budget, `generateVideos`.
+
+**R4. Low: opt-outs that neither list has** (*run*). They matter only when Gemini gives no answer: "dont email me again" (no apostrophe, common on phones), "unsuscribe", "unsubcribe", "stop pls", "Stop this.", "STOP - Jane", "This is spam, stop", "No emails please", "Don't send emails to this address", "please remove my work email", "Please take jane@acme.com off your list", "Remove Acme Ltd from your database". An answer below an Outlook header stays open, as noted.
+
+**R5. Low: quoted text that still counts** (*run*), only without quote marks and if our own mail held such words: headers in other languages (Spanish "escribió:"), without a date's digits, over 300 characters long, or with an empty line in the middle. Our own footer is always removed.
+
+**R6. Low: tests that don't notice a break** (*run*, 4 of 15 changes):
+- without the transaction in `transcriptRag.ts`, all tests pass;
+- without user and week in the lookup of the earlier digest (`coachingAnalyzer.ts:220`);
+- without a Gemini key, loose phrases ignored (`coldEmailAi.ts`);
+- `head` not dropped from the HTML.
+
+### The transcript index on real Postgres (*run*)
+- Three reports at once, 20 rounds, and three reindexes at once, 20 rounds: always 25 rows from a single run, no deadlock. The losers log "insert failed". They still pay for their own embeddings, as the plan accepts.
+- An insert that fails at row 13, or an embedding that fails: the old 25 rows stay.
+- **Connections:** none is held while Gemini works. A transaction of the same shape took 7 ms. With a very slow database (0.3 s a row) Prisma ended it after 5 seconds and the old rows stayed.
+
+### What I ran
+In a copy, without internet, Google faked: the suites of calling (419), campaign (152), notification (1466) and the root tests (1288), all passing; 111 replies against both lists; the timings; the index and digests on my own Postgres (port 54395, since deleted; pgvector replaced by a stand-in); 30 code samples against the guard; 15 changes to the code. Only read: the frontend, and the order in the inbound route. The `io` bundle was not run again, as it didn't change.
+
+### Summary for the human
+The fixes hold, and this can be merged. A hostile email can no longer freeze calls, a call is indexed whole or not at all, and a refused click no longer hides a finished digest. Before replies with text are switched on, shorten the list of words that unsubscribe someone without asking Gemini: today it would drop an interested person who writes "If you don't email me the quote by Friday I'll go with another vendor". Before part 4 is built, let the guard test accept the way lead-service already calls Gemini.
+
+## After the re-review (main session)
+- **R1:** fixed for all the examples. A sentence that begins with "if" never decides alone, nor does "you never" or "you don't".
+- **R2:** fixed. A finished digest isn't touched until a complete new one replaces it, together with its insights, in one transaction.
+- **R3:** fixed. The guard sees through `timeVendorCall` and a breaker's `exec`, but still rejects `next()` inside them. It accepts one request per branch and a `catch` that ends by returning or throwing.
+- **R4:** the examples are on one of the two lists. An answer below an Outlook header stays open (CAL-181).
+- **R5:** left; it needs our own mail to hold such words.
+- **R6:** tests added for all four.

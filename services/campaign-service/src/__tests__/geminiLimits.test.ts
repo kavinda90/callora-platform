@@ -384,14 +384,31 @@ describe("POST /api/coaching/generate", () => {
     ["READY", "a refusal", () => h.billing.mockImplementation(async () => new Response("{}", { status: 402 }))],
     ["EMAILED", "a refusal", () => h.billing.mockImplementation(async () => new Response("{}", { status: 402 }))],
     ["EMAILED", "a failed request", () => h.gemini.mockRejectedValue(new Error("boom"))],
+    ["EMAILED", "an answer without a headline", () => h.gemini.mockImplementation(async () => answer(JSON.stringify({ summary: "s", insights: [{ kind: "STRENGTH", title: "t", body: "b" }] })))],
+    ["EMAILED", "an insight of an unknown kind", () => h.gemini.mockImplementation(async () => answer(JSON.stringify({ headline: "h", summary: "s", insights: [{ kind: "OTHER", title: "t", body: "b" }] })))],
+    ["EMAILED", "its calls went to someone else", () => prisma.lead.update({ where: { id: "lead-a" }, data: { assignedToId: "u-b" } })],
   ] as const)("keeps a %s digest readable after %s", async (status, _what, fail) => {
     seedCoaching("a");
     db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status, headline: "old" });
-    fail();
+    db.seed("coachingInsight", { id: "i1", digestId: "d1" });
+    await fail();
 
     await generate();
 
     expect(digests("a")).toEqual([expect.objectContaining({ id: "d1", status, headline: "old" })]);
+    expect(db.rows("coachingInsight").map((i) => i.id)).toEqual(["i1"]);
+  });
+
+  it("a finished digest of another week or user doesn't hide a refusal", async () => {
+    seedCoaching("a");
+    const other = { organizationId: "a", status: "READY" };
+    db.seed("coachingDigest", { ...other, id: "d1", userId: "u-a", weekStartUtc: new Date(0) });
+    db.seed("coachingDigest", { ...other, id: "d2", userId: "u-z", weekStartUtc: weekStart() });
+    REFUSALS[0][1]();
+
+    await generate();
+
+    expect(digests("a").find((d) => d.id !== "d1" && d.id !== "d2")).toMatchObject({ status: "FAILED" });
   });
 
   it("generates when the check passes", async () => {

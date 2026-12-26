@@ -82,20 +82,22 @@ function ownText(body: string): string {
 
 // The request ends here, and the next line doesn't take it back ("stop\nby").
 const END = "(?=[.!,;]| ?$)(?!\\s*(?:until|till|before|yet|by)\\b)";
-const DONT = "(?:do not|don't)";
+const DONT = "(?:do not|don'?t)";
+// "You never contact us back" complains, it doesn't ask.
+const NOT_YOU = "(?<!\\byou )(?<!\\byou ever )";
 const DETAILS = "(?:e-?mail|address|name|number|details|contact|info|data)";
 const STOP = "\\b(?:stop|quit|cease)";
 const DOING = "(?:e-?mail|mail|contact|messag|spamm|bother|send|writ)ing";
 
 const CLEAR = [
   // A line, or a paragraph, that is only the word.
-  "^ ?(?:(?:no|hi|hey)[,.!]? )?(?:please |pls )?(?:stop|remove|unsubscribe|unsub)(?: me| us)?(?: now| please)?(?:[,.!]? (?:thanks|thank you|cheers))?[.!,]* ?$",
-  "\\b(?:remove|delete) (?:me|us)\\b",
+  "^ ?(?:(?:no|hi|hey)[,.!]? )?(?:please |pls )?(?:stop|remove|unsubscribe|unsuscribe|unsubcribe|unsub)(?: me| us| this| it)?(?: now| please| pls)?(?:[,.!]? (?:thanks|thank you|cheers))?[.!,]*(?: ?[-\u2013\u2014] ?\\w+)? ?$",
+  "\\b(?:remove|delete) (?:me|us)\\b(?! from (?:the )?b?cc\\b)",
   "\\bunsubscribe (?:me|us|my (?:e-?mail|address)|this (?:e-?mail|address))\\b",
   `\\bplease unsubscribe${END}`,
-  "\\b(?:i|we)(?: would|'d)? (?:like|want|wish|need) to (?:be )?(?:unsubscribed?|removed)\\b",
+  "\\b(?:i|we)(?: would|'d)? (?:like|want|wish|need) to (?:be )?(?:unsubscribed?|removed)\\b(?! from (?:our|my)\\b)",
   "\\bopt (?:me|us) out\\b",
-  "\\btake (?:me|us|my (?:e-?mail(?: address)?|address|name|number)) off\\b",
+  "\\btake (?:me|us|my (?:e-?mail(?: address)?|address|name|number)) off(?=[.!,;]| ?$| (?:please|pls|now|(?:of )?your|(?:the )?mailing)\\b)",
   "\\b(?:me|us) off (?:of )?(?:your|the|this) (?:\\w+ )?list\\b",
   "\\b(?:please|pls) remove [^\\n!?]{0,80}?\\bfrom (?:(?:your|this) (?:\\w+ )?(?:list|database)|(?:the )?(?:mailing|e-?mail|distribution) list)\\b",
   "^ ?(?:please )?remove from (?:(?:your|the|this) )?(?:\\w+ )?list\\b",
@@ -106,17 +108,22 @@ const CLEAR = [
   `\\bplease (?:stop|quit|cease) ${DOING}\\b`,
   `^ ?(?:just )?(?:stop|quit) ${DOING}[.!]* ?$`,
   `\\bplease stop${END}`,
-  `\\b(?:${DONT}|never) (?:ever )?(?:e-?mail|mail|contact|message|write(?: to)?) (?:me|us|this (?:address|number|e-?mail))\\b(?!\\s*(?:until|till|before|on|during|this week|after(?! this| today| now))\\b)`,
+  `${NOT_YOU}\\b(?:${DONT}|never) (?:ever )?(?:e-?mail|mail|contact|message|write(?: to)?) (?:me|us|this (?:address|number|e-?mail))\\b(?! (?:any )?(?:confidential|sensitive|personal|private)\\b)(?!\\s*(?:until|till|before|on|during|this week|after(?! this| today| now))\\b)`,
   `^ ?(?:please )?${DONT} (?:e-?mail|contact)(?: again)?[.!]* ?$`,
   `\\b${DONT} send (?:(?:me|us) )?(?:any )?(?:more|further) (?:e-?mails|messages)\\b`,
   `\\b${DONT} send (?:me|us) (?:(?:any )?(?:e-?mails|messages)|anything(?: else| more)?(?: again)?)${END}`,
-  `\\bno (?:more|further) (?:e-?mails?|messages?|contact)(?: from you)?(?:,? (?:please|thanks|thank you|ever))?${END}`,
+  `\\bno (?:more|further) (?:e-?mails?|messages?|contact)(?: from you)?(?:,? (?:please|thanks|thank you|ever))?(?=[.!;]| ?$)`,
   `\\b(?:${DONT}|no longer) (?:want|wish) (?:to hear from you\\b|to (?:receive|get) (?:(?:any|more|further|of|these|your) )*(?:(?:e-?mails|messages)\\b|these(?=[.!]| ?$))|(?:(?:any|more) )*(?:more|these|your) (?:e-?mails|messages)\\b)`,
   "\\bleave (?:me|us) alone\\b",
 ];
 
 const LOOSE = [
-  "\\bun-?subscri",
+  "\\bun-?(?:subscri|suscri|subcri)",
+  "[,.] ?stop[.!]* ?$",
+  "\\bno e-?mails?,? (?:please|pls)\\b",
+  `\\b${DONT} send (?:any )?(?:e-?mails|messages)\\b`,
+  `\\bremove my \\w+ ${DETAILS}`,
+  "\\b(?:take|remove) [^\\n!?]{0,80}? (?:off|from) (?:your|this|the) (?:\\w+ )?(?:list|database|records)\\b",
   "\\bunsub\\b",
   "\\bopt(?:ed|ing)?[ -]?out\\b",
   `\\b(?:remove (?:our|this)|(?:delete|erase|lose) our) ${DETAILS}`,
@@ -129,6 +136,10 @@ const LOOSE = [
   "\\bno (?:more|further) (?:e-?mails?|mail|messages?|contact)\\b",
   `\\b(?:${DONT}|no longer) (?:want|wish) (?:to (?:receive|get|hear)|(?:any more|any|more|these|your) (?:of (?:these|your) )?(?:e-?mails|messages))`,
 ];
+
+// "If you no longer wish to get these, unsubscribe": a condition or a footer. Up to
+// the end of its sentence or paragraph.
+const IF_SENTENCE = /(?<=^|[.!?] |\n)if\b(?:(?!\n\n)[^.!?])*/g;
 
 const CLEAR_RE = new RegExp(CLEAR.join("|"), "m");
 const LOOSE_RE = new RegExp(LOOSE.join("|"), "m");
@@ -145,7 +156,7 @@ function forms(body: string): string[] {
 
 /** A clear request: it decides alone. */
 export function asksToOptOut(body: string): boolean {
-  return forms(body).some((text) => CLEAR_RE.test(text));
+  return forms(body).some((text) => CLEAR_RE.test(text.replace(IF_SENTENCE, "-")));
 }
 
 /** A clear request or a loose phrase: for when nothing better can judge the reply. */

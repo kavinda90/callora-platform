@@ -68,14 +68,44 @@ function turn(node: ts.Node): ts.Node {
   return n;
 }
 
+/** As `turn`, but through a callback that our own wrappers run once. */
+function requestTurn(node: ts.Node): ts.Node {
+  const n = turn(node);
+  const once = ts.isCallExpression(n.parent) && /^(timeVendorCall|\w*[bB]reaker\.exec)$/.test(n.parent.expression.getText());
+  return once ? requestTurn(n) : n;
+}
+
+/** In different branches of one `if` or `? :`, so only one of them runs. */
+function exclusive(a: ts.Node, b: ts.Node): boolean {
+  for (let n = a.parent; n; n = n.parent) {
+    const branches = ts.isIfStatement(n)
+      ? [n.thenStatement, n.elseStatement]
+      : ts.isConditionalExpression(n) ? [n.whenTrue, n.whenFalse] : [];
+    const [yes, no] = branches;
+    if (yes && no && ((contains(yes, a) && contains(no, b)) || (contains(no, a) && contains(yes, b)))) return true;
+  }
+  return false;
+}
+
+/** The block's last statement returns or throws. */
+function leaves(block: ts.Block): boolean {
+  const last = block.statements.at(-1);
+  return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last));
+}
+
 const contains = (outer: ts.Node, inner: ts.Node) => outer.pos <= inner.pos && inner.end <= outer.end;
 
-/** Awaited in the request's own turn, before it, and stopping it when it throws. */
+/**
+ * Awaited in the request's own turn, before it, and stopping it when it throws.
+ * Not inside a wrapper: a refusal there would count as a failure of Gemini, and
+ * could close the breaker for every customer.
+ */
 function guards(next: ts.CallExpression, request: ts.Node): boolean {
-  if (!ts.isAwaitExpression(next.parent) || turn(next) !== turn(request)) return false;
+  if (!ts.isAwaitExpression(next.parent) || turn(next) !== requestTurn(request)) return false;
   if (next.end > request.getStart()) return false;
-  for (let n: ts.Node = next; n !== turn(request); n = n.parent) {
-    if (ts.isTryStatement(n) && n.catchClause && contains(n.tryBlock, next) && !contains(n.tryBlock, request)) return false;
+  for (let n: ts.Node = next; n !== turn(next); n = n.parent) {
+    if (!ts.isTryStatement(n) || !n.catchClause || !contains(n.tryBlock, next) || contains(n.tryBlock, request)) continue;
+    if (!leaves(n.catchClause.block)) return false;
   }
   return true;
 }
@@ -92,7 +122,7 @@ function inspectSource(source: string, path = "f.ts"): { unchecked: string[]; im
       name !== "<module>" &&
       // One `next()` for each request of the turn so far.
       budgetCalls(scope, "next").filter((next) => guards(next, node)).length >
-        earlier.filter((other) => turn(other) === turn(node)).length &&
+        earlier.filter((other) => requestTurn(other) === requestTurn(node) && !exclusive(other, node)).length &&
       budgetCalls(scope, "record").length > 0;
     earlier.push(node);
     if (!checked) unchecked.push(`${name} ${what}`);
@@ -163,6 +193,8 @@ describe("the check", () => {
     ["next not awaited", "async function f(budget, m) { budget.next(); await m.embedContent(p); await budget.record(1); }", "f embedContent"],
     ["next's error dropped", "async function f(budget, m) { await budget.next().catch(() => {}); await m.embedContent(p); await budget.record(1); }", "f embedContent"],
     ["next's error caught", "async function f(budget, m) { try { await budget.next(); } catch {} await m.embedContent(p); await budget.record(1); }", "f embedContent"],
+    ["next in the breaker", "async function f(budget, m) { await geminiBreaker.exec(async () => { await budget.next(); return m.embedContent(p); }); await budget.record(1); }", "f embedContent"],
+    ["a catch that goes on in one case", "async function f(budget, m) { try { await budget.next(); } catch (e) { if (e) return; } await m.embedContent(p); await budget.record(1); }", "f embedContent"],
     ["images", "async function f(m) { await m.generateImages(p); }", "f generateImages"],
     ["the Vertex address", "function f() { return fetch(`https://us-aiplatform.googleapis.com/v1`); }", "f aiplatform.googleapis.com"],
     ["an iterator's next", "async function f(it, m) { it.next(); await m.generateContent(p); it.record(1); }", "f generateContent"],
@@ -181,6 +213,9 @@ describe("the check", () => {
     "async function f(budget, m) { await budget.next(); const r = await m.generateContent(p); await budget.record(1); }",
     "async function f(budget, m) { for (const p of ps) { await budget.next(); await m.embedContent(p); await budget.record(1); } }",
     "async function f(budget, m) { await retry(async () => { await budget.next(); await m.embedContent(p); await budget.record(1); }); }",
+    'async function f(budget, m) { await budget.next(); await geminiBreaker.exec(() => timeVendorCall("gemini", "x", () => m.generateContent(p))); await budget.record(1); }',
+    "async function f(budget, m) { await budget.next(); if (a) { await m.generateContent(p); } else { await m.embedContent(p); } await budget.record(1); }",
+    "async function f(budget, m) { try { await budget.next(); } catch { return null; } await m.generateContent(p); await budget.record(1); }",
     "async function f(m) { await this.budget!.next(); try { await m.generateContent(p); } finally { await this.budget.record(1); } }",
     "async function f(geminiBudget, m) { await geminiBudget?.next(); await m.generateContent(p); await geminiBudget?.record(1); }",
   ])("accepts %s", (source) => {

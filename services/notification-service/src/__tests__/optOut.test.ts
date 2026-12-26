@@ -40,6 +40,14 @@ describe("a clear request", () => {
     "I want to be removed.",
     "Please delete my email address",
     "Delete my data",
+    "dont email me again",
+    "unsuscribe",
+    "stop pls",
+    "Stop this.",
+    "STOP - Jane",
+    "Take us off please.",
+    "Please remove me if this isn't for restaurants.",
+    "If only. Remove me.",
     "remove my name from your records",
     "Please remove jane@acme.com from your list",
     "Remove from list",
@@ -90,6 +98,21 @@ describe("a loose phrase", () => {
     "Don't send me anything\nuntil we have spoken.",
     "How do you stop your emails going to spam?",
     "What needs to be removed from the old database?",
+    "If you don't email me the quote by Friday I'll go with another vendor.",
+    "Hi Sam. If you don't contact us\nby Tuesday we'll go elsewhere.",
+    "You never contact us back! I'm still interested.",
+    "We want to unsubscribe from our current vendor and move to you. Price?",
+    "No more emails, let's get on a call. Tuesday 3pm?",
+    "Yes.\n\nIf you no longer wish to receive these emails, click here.",
+    "Yes.\n\nIf you do not want to receive our newsletter,\nplease unsubscribe.",
+    "Do not email us confidential information.",
+    // Opt-outs that are not sure enough to stand alone.
+    "This is spam, stop",
+    "No emails please",
+    "Don't send emails to this address",
+    "please remove my work email",
+    "Please take jane@acme.com off your list",
+    "Remove Acme Ltd from your database",
   ])("%j", (body) => {
     expect(asksToOptOut(body)).toBe(false);
     expect(mayAskToOptOut(body)).toBe(true);
@@ -107,6 +130,8 @@ describe("not an opt-out", () => {
     "If you are near, please stop\nby our office.",
     "Don't send me the deck yet, let's talk first.",
     "Can the setup fee be removed?",
+    "Could you take us off Salesforce by March? Then yes.",
+    "Interested. Please remove me from cc and add Jane, our buyer.",
     "You never contacted our other branch.",
     "If you received this in error, please delete this email and any attachments.",
     "We stopped using our old vendor, so tell me more.",
@@ -162,6 +187,10 @@ describe("hostile text", () => {
     expect(htmlToText(`a ${entity} b`)).toBe(`a ${entity} b`);
   });
 
+  it("leaves out the head, also a small one", () => {
+    expect(htmlToText("<head><title>remove me</title></head><p>Yes</p>")).toBe("Yes");
+  });
+
   it("finds the reply behind style, head and comment blocks larger than the cap", () => {
     const big = "p { color: red }\n".repeat(MAX_HTML_CHARS / 10);
     const html = `<html><head><style>${big}</style></head><!-- ${big} --><style>${big}</style><script>${big}</script><body><header>Jane</header><div>remove me</div></body></html>`;
@@ -210,6 +239,10 @@ describe("hostile text", () => {
     ["links", fill("http://")],
     ["angle brackets", fill("<a/")],
     ["please remove", fill("please remove ")],
+    ["take", fill("take ")],
+    ["if", fill("if ")],
+    ["sentences with if", fill(". if")],
+    ["if after empty lines", fill("\n\nif")],
     ["remove this", fill("remove this ")],
     ["stop all", `stop ${fill("all ")}`],
     ["receive any", `don't want to receive ${fill("any ")}`],

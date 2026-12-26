@@ -259,6 +259,14 @@ describe("transcript index", () => {
     expect(embeddings().map((r) => r.id)).toEqual(["ce_old"]);
   });
 
+  it("replaces the old rows in one transaction", async () => {
+    seedCall("cl-1");
+    db.seed("callEmbedding", { id: "ce_old", organizationId: ORG, callLogId: "cl-1" });
+    vi.spyOn(prisma, "$transaction").mockRejectedValue(new Error("boom"));
+    await expect(indexCallTranscript("cl-1", { again: true })).resolves.toEqual({ chunks: 0 });
+    expect(embeddings().map((r) => r.id)).toEqual(["ce_old"]);
+  });
+
   it("stops at the first piece that can't be stored, without logging its words", async () => {
     seedCall("cl-1", LONG);
     db.$executeRawUnsafe = async () => Promise.reject(Object.assign(new Error(`row: ${WORDS}`), { code: "P2010" }));

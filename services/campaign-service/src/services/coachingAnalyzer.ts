@@ -170,6 +170,19 @@ interface ParsedDigest {
   insights: ParsedInsight[];
 }
 
+const KINDS = ["STRENGTH", "WEAKNESS", "ACTION_ITEM", "COMPARISON"];
+
+/** Everything that is stored is there. Gemini doesn't always keep to the format. */
+function complete(digest: ParsedDigest | null): boolean {
+  return (
+    typeof digest?.headline === "string" &&
+    typeof digest.summary === "string" &&
+    Array.isArray(digest.insights) &&
+    digest.insights.length > 0 &&
+    digest.insights.every((i) => KINDS.includes(i?.kind) && typeof i.title === "string" && typeof i.body === "string")
+  );
+}
+
 async function generateInsights(args: {
   stats: RepStats;
   orgRate: number | null;
@@ -201,8 +214,7 @@ Rules: 3-5 insights total. Always include at least one ACTION_ITEM. Reference re
     await budget.record(geminiTokens(r, sys + user));
     const text = r.response.text().trim();
     const parsed = JSON.parse(text) as ParsedDigest;
-    if (!parsed?.insights?.length) return null;
-    return parsed;
+    return complete(parsed) ? parsed : null;
   } catch (err) {
     logger.warn({ err: describeVendorError(err) }, "[coachingAnalyzer] Gemini parse failed");
     return null;
@@ -216,15 +228,12 @@ export async function generateDigest(args: {
 }): Promise<{ digestId: string; status: "READY" | "SKIPPED" | "FAILED" }> {
   const stats = await rollupRepStats(args.organizationId, args.userId, args.weekStart);
 
-  // Made before: if this attempt fails, it stays readable as it was.
+  // Made before: it stays as it is until a new one can take its place.
   const before = await prisma.coachingDigest.findFirst({
     where: { organizationId: args.organizationId, userId: args.userId, weekStartUtc: args.weekStart },
     select: { status: true },
   });
-  const failed = (errorMessage: string) =>
-    before?.status === "READY" || before?.status === "EMAILED"
-      ? { status: before.status }
-      : { status: "FAILED" as const, errorMessage, generatedAt: new Date() };
+  const finished = before?.status === "READY" || before?.status === "EMAILED";
 
   const digest = await prisma.coachingDigest.upsert({
     where: {
@@ -241,28 +250,25 @@ export async function generateDigest(args: {
       ...stats,
       status: "PENDING",
     },
-    update: { ...stats, status: "PENDING", errorMessage: null },
+    update: finished ? {} : { ...stats, status: "PENDING", errorMessage: null },
   });
+  const giveUp = async (data: Record<string, unknown>) => {
+    if (finished) return;
+    await prisma.coachingDigest.update({ where: { id: digest.id }, data: { ...data, generatedAt: new Date() } });
+  };
 
   if (stats.callsTotal < MIN_CALLS_FOR_DIGEST) {
-    await prisma.coachingDigest.update({
-      where: { id: digest.id },
-      data: { status: "SKIPPED", generatedAt: new Date() },
-    });
+    await giveUp({ status: "SKIPPED" });
     return { digestId: digest.id, status: "SKIPPED" };
   }
 
   const benchmarks = await computeOrgBenchmarks(args.organizationId, args.weekStart);
   const transcripts = await sampleTranscripts(args.organizationId, args.userId, args.weekStart);
   if (!transcripts.length) {
-    await prisma.coachingDigest.update({
-      where: { id: digest.id },
-      data: {
-        status: "SKIPPED",
-        generatedAt: new Date(),
-        orgQualifiedRate: benchmarks.orgRate,
-        topQuartileRate: benchmarks.topQuartileRate,
-      },
+    await giveUp({
+      status: "SKIPPED",
+      orgQualifiedRate: benchmarks.orgRate,
+      topQuartileRate: benchmarks.topQuartileRate,
     });
     return { digestId: digest.id, status: "SKIPPED" };
   }
@@ -282,45 +288,43 @@ export async function generateDigest(args: {
     );
   } catch (err) {
     // Refused, or the check couldn't be completed (CAL-174).
-    await prisma.coachingDigest.update({
-      where: { id: digest.id },
-      data: failed("ai_limit_reached"),
-    });
+    await giveUp({ status: "FAILED", errorMessage: "ai_limit_reached" });
     throw err;
   }
   if (!parsed) {
-    await prisma.coachingDigest.update({
-      where: { id: digest.id },
-      data: failed("gemini_generation_failed"),
-    });
+    await giveUp({ status: "FAILED", errorMessage: "gemini_generation_failed" });
     return { digestId: digest.id, status: "FAILED" };
   }
 
-  // Replace prior insights for this digest (idempotent re-run).
-  await prisma.coachingInsight.deleteMany({ where: { digestId: digest.id } });
-  await prisma.coachingDigest.update({
-    where: { id: digest.id },
-    data: {
-      headline: parsed.headline.slice(0, 200),
-      summary: parsed.summary.slice(0, 1000),
-      orgQualifiedRate: benchmarks.orgRate,
-      topQuartileRate: benchmarks.topQuartileRate,
-      generatedAt: new Date(),
-      status: "READY",
-    },
-  });
-  for (let i = 0; i < parsed.insights.length; i++) {
-    const ins = parsed.insights[i];
-    await prisma.coachingInsight.create({
+  // The old insights go only when the new ones are in.
+  const { headline, summary, insights } = parsed;
+  await prisma.$transaction(async (tx: Pick<typeof prisma, "coachingDigest" | "coachingInsight">) => {
+    await tx.coachingInsight.deleteMany({ where: { digestId: digest.id } });
+    await tx.coachingDigest.update({
+      where: { id: digest.id },
       data: {
-        digestId: digest.id,
-        kind: ins.kind,
-        title: ins.title.slice(0, 200),
-        body: ins.body.slice(0, 2000),
-        evidenceJson: ins.evidence ?? undefined,
-        rank: i,
+        ...stats,
+        headline: headline.slice(0, 200),
+        summary: summary.slice(0, 1000),
+        orgQualifiedRate: benchmarks.orgRate,
+        topQuartileRate: benchmarks.topQuartileRate,
+        generatedAt: new Date(),
+        status: "READY",
+        errorMessage: null,
       },
     });
-  }
+    for (const [rank, ins] of insights.entries()) {
+      await tx.coachingInsight.create({
+        data: {
+          digestId: digest.id,
+          kind: ins.kind,
+          title: ins.title.slice(0, 200),
+          body: ins.body.slice(0, 2000),
+          evidenceJson: ins.evidence ?? undefined,
+          rank,
+        },
+      });
+    }
+  });
   return { digestId: digest.id, status: "READY" };
 }

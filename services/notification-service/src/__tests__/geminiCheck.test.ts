@@ -10,7 +10,7 @@ import { prisma } from "@callora/shared";
 import { classifyReply, generateOpener } from "../lib/coldEmailAi.js";
 import { coldReplyClassify } from "../workers/coldReplyWorker.js";
 
-const h = vi.hoisted(() => ({ gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[] }));
+const h = vi.hoisted(() => ({ gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[], key: "dummy" as string | null }));
 
 vi.mock("../../../../shared/src/prisma/index", async () => ({
   default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
@@ -31,7 +31,7 @@ vi.mock("@callora/shared", async () => {
     logger: { info: log, warn: log, error: log, debug: log },
   };
 });
-vi.mock("../config.js", () => ({ getServiceSecret: async () => "dummy" }));
+vi.mock("../config.js", () => ({ getServiceSecret: async () => h.key }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
     getGenerativeModel() {
@@ -178,6 +178,16 @@ describe("when the check passes", () => {
     seedOrg();
     h.billing.mockResolvedValue(new Response("{}", { status: 402 }));
     await expect(classifyReply(loose, ORG)).resolves.toMatchObject({ classification: "UNSUBSCRIBE" });
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it("decides by a loose phrase without a Gemini key", async () => {
+    h.key = null;
+    try {
+      expect((await classifyReply("This is spam, stop", ORG)).classification).toBe("UNSUBSCRIBE");
+    } finally {
+      h.key = "dummy";
+    }
     expect(h.gemini).not.toHaveBeenCalled();
   });
 
