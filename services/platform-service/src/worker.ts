@@ -15,21 +15,8 @@ if (process.env.NODE_ENV !== "test") {
 
 import { startAnomalyWorker } from "./risk/anomalyWorker.js";
 
-const worker = startAnomalyWorker();
+startAnomalyWorker(); // its watchWorker also closes it on SIGTERM (CAL-081)
 // CAL-067: no server here, so attach after startup (which still exits on failure).
 installProcessHandlers("platform-service-worker");
 
 console.log("[Callora] platform-service worker started (anomaly scanner)");
-
-const shutdown = async (sig: string) => {
-  console.log(`[platform-worker] received ${sig}, shutting down`);
-  try {
-    await worker.close();
-  } catch (err) {
-    console.error("[platform-worker] error during shutdown:", err);
-  }
-  process.exit(0);
-};
-
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
-process.on("SIGINT", () => void shutdown("SIGINT"));

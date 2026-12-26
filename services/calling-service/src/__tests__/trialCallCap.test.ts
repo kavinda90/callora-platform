@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
     callLog: { count: vi.fn() },
+    contactAttempt: { count: vi.fn().mockResolvedValue(0) },
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -68,6 +69,7 @@ vi.mock("../compliance/consent.js", () => ({
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: mocks.createCall,
+  assertVapiReady: async () => undefined,
   getCall: vi.fn(),
   purchaseNumber: vi.fn(),
   releaseNumber: vi.fn(),
@@ -114,6 +116,20 @@ describe("trial-org call cap", () => {
     await expect(
       svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.createCall).not.toHaveBeenCalled();
+  });
+
+  it("counts calls that may have been made and have no log yet", async () => {
+    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
+    mocks.prisma.callLog.count.mockResolvedValue(19);
+    mocks.prisma.contactAttempt.count.mockResolvedValueOnce(1);
+
+    await expect(
+      new VapiService().initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
+    ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.prisma.contactAttempt.count).toHaveBeenCalledWith({
+      where: { organizationId: "org_trial", channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
+    });
     expect(mocks.createCall).not.toHaveBeenCalled();
   });
 

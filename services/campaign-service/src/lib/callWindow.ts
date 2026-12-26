@@ -38,6 +38,18 @@ const STATE_TZ: Record<string, string> = {
   TN: "America/Chicago",     TX: "America/Chicago",     UT: "America/Denver",
   VT: "America/New_York",    VA: "America/New_York",    WA: "America/Los_Angeles",
   WV: "America/New_York",    WI: "America/Chicago",     WY: "America/Denver",
+  // Territories
+  AS: "Pacific/Pago_Pago",   GU: "Pacific/Guam",        MP: "Pacific/Saipan",
+  PR: "America/Puerto_Rico", VI: "America/St_Thomas",
+};
+
+// States that lie in two zones: a call must be allowed in both (CAL-164).
+const SECOND_TZ: Record<string, string> = {
+  AZ: "America/Denver",      FL: "America/Chicago",     ID: "America/Los_Angeles",
+  IN: "America/Chicago",     KS: "America/Denver",      KY: "America/Chicago",
+  MI: "America/Chicago",     ND: "America/Denver",      NE: "America/Denver",
+  OR: "America/Boise",       SD: "America/Denver",      TN: "America/New_York",
+  TX: "America/Denver",      NV: "America/Denver",      AK: "America/Adak",
 };
 
 const STRICTER = new Set(["FL", "LA", "MA", "MS"]); // 8:00–20:00
@@ -54,11 +66,13 @@ export function buildStateDefaults(): StateWindow[] {
       source: STRICTER.has(state) ? "STATE_OVERRIDE" : "TCPA_DEFAULT",
     });
   }
-  // Conservative federal fallback when state is unknown.
+  // State unknown: 8:00 on the west coast until 20:00 on the east coast, so that it
+  // is allowed wherever the person is (CAL-164). Alaska, Hawaii and the territories
+  // have area codes of their own, so they are always known.
   rows.push({
     state: "DEFAULT",
-    allowedFrom: "08:00",
-    allowedTo: "21:00",
+    allowedFrom: "11:00",
+    allowedTo: "20:00",
     timezone: "America/New_York",
     source: "TCPA_DEFAULT",
   });
@@ -99,66 +113,38 @@ function parseHM(hm: string): { h: number; m: number } {
   return { h: h || 0, m: m || 0 };
 }
 
-/**
- * Pure check: is `at` within [allowedFrom, allowedTo) in the state's local tz?
- * Uses STATE_DEFAULTS — runtime callers that want DB overrides should pass
- * the row through `isWithinAllowedWindowFor`.
- */
+function isWithin(w: StateWindow, timezone: string, at: Date): boolean {
+  const { hour, minute } = getLocalHM(timezone, at);
+  const cur = (hour % 24) * 60 + minute;
+  const from = parseHM(w.allowedFrom);
+  const to = parseHM(w.allowedTo);
+  return cur >= from.h * 60 + from.m && cur < to.h * 60 + to.m;
+}
+
+/** Is `at` within the calling hours of this state, in every time zone it has? */
 export function isWithinAllowedWindow(
   state: string | null | undefined,
   at: Date = new Date()
 ): boolean {
   const w = getStaticWindow(state);
-  return isWithinAllowedWindowFor(w, at);
+  const second = SECOND_TZ[w.state];
+  return isWithin(w, w.timezone, at) && (!second || isWithin(w, second, at));
 }
 
-export function isWithinAllowedWindowFor(w: StateWindow, at: Date): boolean {
-  const { hour, minute } = getLocalHM(w.timezone, at);
-  const cur = hour * 60 + minute;
-  const from = parseHM(w.allowedFrom);
-  const to = parseHM(w.allowedTo);
-  const fromMin = from.h * 60 + from.m;
-  const toMin = to.h * 60 + to.m;
-  return cur >= fromMin && cur < toMin;
-}
-
-/**
- * Compute the next allowed window start (a Date in UTC) for a given state.
- * If `at` is before today's window, returns today's start. Otherwise
- * tomorrow's start.
- */
+/** `at` if calls are allowed then, or else the start of the next calling hours. */
 export function nextAllowedWindow(
   state: string | null | undefined,
   at: Date = new Date()
 ): Date {
-  const w = getStaticWindow(state);
-  return nextAllowedWindowFor(w, at);
-}
-
-export function nextAllowedWindowFor(w: StateWindow, at: Date): Date {
-  const { hour, minute } = getLocalHM(w.timezone, at);
-  const cur = hour * 60 + minute;
-  const from = parseHM(w.allowedFrom);
-  const fromMin = from.h * 60 + from.m;
-
-  // Compute today's window start in UTC. We approximate by taking `at`,
-  // converting to local Y/M/D in tz, then constructing a UTC instant by
-  // walking minutes from `at`. Walk loop bounded at 48 hours.
-  const STEP_MS = 60_000;
-  let cursor = new Date(at.getTime());
-  if (cur < fromMin) {
-    // Today might still work. Walk forward a minute at a time until inside window.
-    for (let i = 0; i < 60 * 24; i++) {
-      if (isWithinAllowedWindowFor(w, cursor)) return cursor;
-      cursor = new Date(cursor.getTime() + STEP_MS);
-    }
+  if (isWithinAllowedWindow(state, at)) return at;
+  // Calling hours start on a quarter of an hour in every zone.
+  const STEP_MS = 15 * 60_000;
+  let cursor = Math.floor(at.getTime() / STEP_MS) * STEP_MS;
+  for (let i = 0; i < 4 * 48; i++) {
+    cursor += STEP_MS;
+    if (isWithinAllowedWindow(state, new Date(cursor))) return new Date(cursor);
   }
-  // Past today's window — walk forward up to 48h.
-  for (let i = 0; i < 60 * 48; i++) {
-    cursor = new Date(cursor.getTime() + STEP_MS);
-    if (isWithinAllowedWindowFor(w, cursor)) return cursor;
-  }
-  // Pathological — should never hit. Return now + 8h as a safety net.
+  // Not reached: every state has calling hours each day.
   return new Date(at.getTime() + 8 * 3600_000);
 }
 
@@ -168,6 +154,8 @@ export function nextAllowedWindowFor(w: StateWindow, at: Date): Date {
  * omitted (function returns null and the caller falls back to DEFAULT).
  */
 const AREA_CODE_TO_STATE: Record<string, string> = {
+  // Territories
+  "684": "AS", "671": "GU", "670": "MP", "787": "PR", "939": "PR", "340": "VI",
   // AL
   "205": "AL", "251": "AL", "256": "AL", "334": "AL", "938": "AL",
   // AK
@@ -181,9 +169,10 @@ const AREA_CODE_TO_STATE: Record<string, string> = {
   "510": "CA", "530": "CA", "559": "CA", "562": "CA", "619": "CA", "626": "CA",
   "650": "CA", "657": "CA", "661": "CA", "707": "CA", "714": "CA", "747": "CA",
   "760": "CA", "805": "CA", "818": "CA", "831": "CA", "858": "CA", "909": "CA",
-  "916": "CA", "925": "CA", "949": "CA", "951": "CA",
+  "916": "CA", "925": "CA", "949": "CA", "951": "CA", "279": "CA", "341": "CA",
+  "424": "CA", "442": "CA", "628": "CA", "669": "CA", "820": "CA", "840": "CA",
   // CO
-  "303": "CO", "719": "CO", "720": "CO", "970": "CO",
+  "303": "CO", "719": "CO", "720": "CO", "970": "CO", "983": "CO",
   // CT
   "203": "CT", "475": "CT", "860": "CT", "959": "CT",
   // DE
@@ -283,14 +272,14 @@ const AREA_CODE_TO_STATE: Record<string, string> = {
  * Best-effort area-code → state lookup. Returns null when:
  *  - input is unparseable
  *  - the area code is multi-state (we don't guess)
+ *  - the number is outside North America
  */
 export function inferStateFromAreaCode(phone: string): string | null {
   if (!phone) return null;
   const digits = phone.replace(/\D/g, "");
   let area: string | null = null;
-  if (digits.length === 10) area = digits.slice(0, 3);
+  if (digits.length === 10 && !phone.trim().startsWith("+")) area = digits.slice(0, 3);
   else if (digits.length === 11 && digits.startsWith("1")) area = digits.slice(1, 4);
-  else if (digits.length > 10) area = digits.slice(-10, -7);
   if (!area) return null;
   return AREA_CODE_TO_STATE[area] ?? null;
 }

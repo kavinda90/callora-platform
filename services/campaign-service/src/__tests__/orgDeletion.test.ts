@@ -96,7 +96,7 @@ function seedOrg(id: string, extra: Row = {}) {
 }
 
 function seedCall(org: string, createdAt = new Date()) {
-  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring" });
+  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring", maxRetryAttempts: 3, retryDelayHours: 24 });
   db.seed("lead", { id: `lead-${org}`, organizationId: org, campaignId: `camp-${org}`, assignedToId: null, businessName: "Biz", phone: "+15551230000", status: "CALLED" });
   db.seed("callLog", { id: `call-${org}`, leadId: `lead-${org}`, status: "COMPLETED", transcript: "Customer: yes please", duration: 90, createdAt });
 }
@@ -136,7 +136,12 @@ describe("callCompleted job queued before the mark", () => {
   });
 
   it.each(["NO_ANSWER", "VOICEMAIL"])("marked, %s: the lead is not moved", async (status) => {
-    for (const id of ["a", "b"]) await prisma.callLog.update({ where: { id: `call-${id}` }, data: { status } });
+    for (const id of ["a", "b"]) {
+      await prisma.callLog.update({ where: { id: `call-${id}` }, data: { status, vapiCallId: `vapi-${id}` } });
+      await prisma.lead.update({ where: { id: `lead-${id}` }, data: { callAttempts: 1 } });
+      // Only the lead's latest attempt may re-arm it (CAL-081).
+      db.seed("contactAttempt", { id: `att-${id}`, organizationId: id, leadId: `lead-${id}`, vendorId: `vapi-${id}`, stepKey: `lead:lead-${id}:1` });
+    }
 
     await run("a");
     await run("b");

@@ -9,7 +9,9 @@ import {
   logger,
 } from "@callora/shared";
 import crypto from "node:crypto";
-import { createCall, getCall } from "./vapiClient.js";
+import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
+import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
+import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
 import { VAPI_TOOLS } from "./callTools.js";
@@ -40,7 +42,6 @@ function scrubBrandStrings(input: string): string {
   return out;
 }
 
-const TRIAL_CALL_CAP = Number(process.env.TRIAL_CALL_CAP ?? "20");
 
 function normalizeE164(raw: string): string {
   if (!raw) return "";
@@ -93,14 +94,7 @@ export interface VapiOrgConfig {
   aiSystemPrompt?: string | null;
 }
 
-export class TrialCallCapExceededError extends Error {
-  readonly name = "TrialCallCapExceededError";
-  readonly cap: number;
-  constructor(cap: number) {
-    super(`Trial call cap of ${cap} reached. Upgrade to a paid plan to continue.`);
-    this.cap = cap;
-  }
-}
+export { TrialCallCapExceededError };
 
 export class NoAvailableNumberError extends Error {
   readonly name = "NoAvailableNumberError";
@@ -200,25 +194,6 @@ async function resolveOutboundNumberId(
 }
 
 /**
- * Trial-org call cap. Counts CallLog rows scoped via Lead → Organization.
- */
-async function assertWithinTrialCap(organizationId: string): Promise<void> {
-  const org = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    select: { status: true },
-  });
-  if (!org) return;
-  if (org.status !== "TRIAL") return;
-
-  const used = await prisma.callLog.count({
-    where: { lead: { organizationId } },
-  });
-  if (used >= TRIAL_CALL_CAP) {
-    throw new TrialCallCapExceededError(TRIAL_CALL_CAP);
-  }
-}
-
-/**
  * True if any lead of the organisation with this number has opted out, however
  * the number was typed and even if that lead was deleted since (CAL-093).
  */
@@ -258,7 +233,7 @@ async function preflight(
   // Consent holds only for that lead's own number.
   if (!lead || formatPhone(lead.phone ?? "") !== formattedPhone) throw new ConsentRequiredError("NO_CONSENT", leadId);
   if (lead.doNotCall || (await hasOptedOut(formattedPhone, organizationId))) {
-    throw new ConsentRequiredError("DO_NOT_CALL", lead.id);
+    throw new DNCBlockedError("lead_do_not_call", lead.id);
   }
   if (!lead.consentGiven) throw new ConsentRequiredError("NO_CONSENT", lead.id);
   const dnc = await isOnDNC(formattedPhone, organizationId);
@@ -278,14 +253,91 @@ async function preflight(
   return formattedPhone;
 }
 
+type Dial =
+  | { sandbox: true; phone: string }
+  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string };
+
+/** Every check a dial must pass, read now. Nothing is claimed or charged here. */
+async function prepareDial(
+  businessPhone: string,
+  orgConfig: VapiOrgConfig,
+  organizationId: string,
+  leadId: string
+): Promise<Dial> {
+  if (!organizationId) {
+    throw new Error(scrubBrandStrings("organizationId is required to place a call"));
+  }
+  // Refused as the meter would refuse it, but here so that nothing else is
+  // read or written for a blocked organisation (CAL-070, CAL-124).
+  if (await isOrgBlocked(organizationId)) {
+    throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
+  }
+  const systemPrompt = buildSystemPrompt(orgConfig);
+  const phone = await preflight(businessPhone, organizationId, leadId);
+
+  // Wave O2 — sandbox mode: no real Vapi dial, no metered usage. A synthetic
+  // vapiCallId keeps the rest of the call-state pipeline identical.
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { sandboxMode: true },
+  });
+  if (org?.sandboxMode) return { sandbox: true, phone };
+
+  const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
+  return { sandbox: false, phone, phoneNumberId, systemPrompt };
+}
+
+function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
+  return {
+    phoneNumberId: dial.phoneNumberId,
+    toNumber: dial.phone,
+    customerName: businessName,
+    firstMessage: `Hi, is this from ${businessName}?`,
+    systemPrompt: dial.systemPrompt,
+    // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
+    // so it can transact mid-call instead of just running a script.
+    tools: VAPI_TOOLS,
+  };
+}
+
+function sandboxCallId(organizationId: string): string {
+  const fakeId = `sandbox_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  logger.info({ orgId: organizationId, fakeId }, "[vapi] sandbox dial");
+  return fakeId;
+}
+
+/** A fake "end-of-call" ~30s later, so the observed flow looks real. */
+function scheduleSandboxEndOfCall(fakeId: string, organizationId: string): void {
+  setTimeout(() => {
+    simulateSandboxEndOfCall(fakeId, organizationId).catch((err) =>
+      logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator failed"),
+    );
+  }, 30_000);
+}
+
+/** Records what a failed request means, and returns the error to throw. */
+async function settleFailure(claim: CallClaim, err: unknown): Promise<VapiCallError> {
+  // Anything we don't recognise may have reached Vapi.
+  const failure = err instanceof VapiCallError ? err : new VapiCallError("unknown", err);
+  try {
+    if (failure.outcome === "unknown") await settleUnknown(claim);
+    else await settleReleased(claim, failure.outcome === "rejected");
+    return failure;
+  } catch (settleErr: unknown) {
+    // The claim stays, and the sweep turns it into unknown.
+    logger.error({ code: (settleErr as { code?: unknown }).code }, "[vapi] could not record a failed call");
+    return new VapiCallError("unknown", err);
+  }
+}
+
 /**
  * Service object for placing/observing Vapi calls. No constructor args —
  * the platform Vapi key is resolved lazily inside vapiClient.
  */
 export class VapiService {
   /**
-   * Initiate an outbound call and return the Vapi call ID immediately.
-   * Resolves the outbound number from OrgVapiNumber / pool.
+   * The demo call only: no claim, so a second click is a second call. Every
+   * other call goes through `placeCall`.
    */
   async initiateCall(
     businessPhone: string,
@@ -294,59 +346,63 @@ export class VapiService {
     organizationId: string,
     leadId: string
   ): Promise<{ vapiCallId: string }> {
-    if (!organizationId) {
-      throw new Error(scrubBrandStrings("organizationId is required to place a call"));
+    const dial = await prepareDial(businessPhone, orgConfig, organizationId, leadId);
+    if (dial.sandbox) {
+      const vapiCallId = sandboxCallId(organizationId);
+      scheduleSandboxEndOfCall(vapiCallId, organizationId);
+      return { vapiCallId };
     }
-    // Refused as meterAndCharge would refuse it, but here so that sandbox
-    // calls are refused too (CAL-070, CAL-124).
-    if (await isOrgBlocked(organizationId)) {
-      throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
-    }
-    const systemPrompt = buildSystemPrompt(orgConfig);
-    const formattedPhone = await preflight(businessPhone, organizationId, leadId);
-
-    // Wave O2 — sandbox mode short-circuit. No real Vapi dial, no spend
-    // cap charge, no metered usage. Returns a synthetic vapiCallId so
-    // the rest of the call-state pipeline (CallLog upsert, prompt trial,
-    // F1/F3 attribution) all behaves identically. The end-of-call
-    // webhook for sandbox calls is fired by a small simulator below.
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { sandboxMode: true },
-    });
-    if (org?.sandboxMode) {
-      const fakeId = `sandbox_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      logger.info({ orgId: organizationId, fakeId }, "[vapi] sandbox dial");
-      // Schedule a fake "end-of-call" tick ~30s later so the caller's
-      // observed flow looks real (callCompletedWorker fires, scorecard
-      // / RAG / coaching pipelines all run on synthetic data).
-      setTimeout(() => {
-        simulateSandboxEndOfCall(fakeId, organizationId).catch((err) =>
-          logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator failed"),
-        );
-      }, 30_000);
-      return { vapiCallId: fakeId };
-    }
-
-    const { phoneNumberId } = await resolveOutboundNumberId(
-      organizationId,
-      formattedPhone
-    );
+    await assertVapiReady();
 
     // Charge BEFORE dialing so a quota-exhausted org doesn't burn a call.
     await meterAndCharge(organizationId, "VAPI_CALL", 1);
 
-    const { id } = await createCall({
-      phoneNumberId,
-      toNumber: formattedPhone,
-      customerName: businessName,
-      firstMessage: `Hi, is this from ${businessName}?`,
-      systemPrompt,
-      // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
-      // so it can transact mid-call instead of just running a script.
-      tools: VAPI_TOOLS,
-    });
+    const { id } = await createCall(callRequest(dial, businessName));
     return { vapiCallId: id };
+  }
+
+  /**
+   * Claim, then dial (CAL-081). Everything that can refuse runs before the
+   * claim; the claim takes the usage unit; then Vapi is asked and the answer
+   * recorded. Returns once the call log exists.
+   *
+   * Throws `CallClaimRefused`, or `VapiCallError` whose `outcome` has been
+   * recorded already.
+   */
+  async placeCall(
+    businessPhone: string,
+    businessName: string,
+    orgConfig: VapiOrgConfig,
+    organizationId: string,
+    leadId: string,
+    target: CallTarget
+  ): Promise<{ vapiCallId: string; callLogId: string }> {
+    const dial = await prepareDial(businessPhone, orgConfig, organizationId, leadId);
+    // A unit must not be taken for a call that can't be tried.
+    if (!dial.sandbox) await assertVapiReady();
+
+    const claim = await claimCall({
+      organizationId,
+      leadId,
+      destination: dial.phone,
+      units: dial.sandbox ? 0 : 1,
+      target,
+    });
+
+    if (dial.sandbox) {
+      const vapiCallId = sandboxCallId(organizationId);
+      const callLogId = await settleAccepted(claim, vapiCallId);
+      scheduleSandboxEndOfCall(vapiCallId, organizationId);
+      return { vapiCallId, callLogId };
+    }
+
+    let vapiCallId: string;
+    try {
+      ({ id: vapiCallId } = await createCall({ ...callRequest(dial, businessName), name: claim.id }));
+    } catch (err: unknown) {
+      throw await settleFailure(claim, err);
+    }
+    return { vapiCallId, callLogId: await settleAccepted(claim, vapiCallId) };
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { OrgStatus } from "../prisma/generated/index.js";
+import type { OrgStatus, Prisma } from "../prisma/generated/index.js";
 import prisma from "../prisma/index.js";
 
 /**
@@ -308,19 +308,20 @@ const CHARGED: Record<MeterKind, "before" | "after"> = {
 };
 
 /**
- * Throws `QuotaExceededError` over the plan's limit. The kinds charged before the
- * work are also refused, with `blocked`, for a blocked organisation (CAL-124).
- * `evenIfBlocked` is only for our own email to the customer.
+ * Takes `units` of one kind inside the caller's transaction, so that what it
+ * pays for commits or rolls back with it. Throws `QuotaExceededError` over the
+ * plan's limit. The kinds charged before the work are also refused, with
+ * `blocked`, for a blocked organisation (CAL-124). The status is checked even
+ * when `units` is 0. `evenIfBlocked` is only for our own email to the customer.
  */
-export async function meterAndCharge(
+export async function chargeInTx(
+  tx: Prisma.TransactionClient,
   organizationId: string,
   kind: MeterKind,
   units: number,
   { evenIfBlocked = false }: { evenIfBlocked?: boolean } = {}
 ): Promise<void> {
-  if (units <= 0) return;
-
-  const sub = await prisma.subscription.findUnique({
+  const sub = await tx.subscription.findUnique({
     where: { organizationId },
     include: { plan: true, organization: ORG_STATE },
   });
@@ -332,36 +333,45 @@ export async function meterAndCharge(
   const org = sub.organization;
   const refused = org?.gdprDeletedAt || (CHARGED[kind] === "before" && !evenIfBlocked && org && isBlocked(org));
   if (refused) throw new QuotaExceededError(kind, 0, 0, units, true);
+  if (units <= 0) return;
 
   const mapping = KIND_MAP[kind];
   const limit = mapping.resolveLimit(sub.plan);
   const { start, end } = currentPeriod();
+  const period = { organizationId_periodStart: { organizationId, periodStart: start } };
 
-  await prisma.$transaction(async (tx) => {
-    // Ensure the period row exists so the SELECT has something to lock.
-    const existing = await tx.usageRecord.upsert({
-      where: {
-        organizationId_periodStart: { organizationId, periodStart: start },
-      },
-      update: {},
-      create: {
-        organizationId,
-        periodStart: start,
-        periodEnd: end,
-      },
+  // ON CONFLICT DO NOTHING: two first charges of a month must not fail each other.
+  if (!(await tx.usageRecord.findUnique({ where: period }))) {
+    await tx.usageRecord.createMany({
+      data: [{ organizationId, periodStart: start, periodEnd: end }],
+      skipDuplicates: true,
     });
+  }
 
-    const current = (existing as Record<string, unknown>)[mapping.field] as number;
-
-    if (limit !== null && current + units > limit) {
-      throw new QuotaExceededError(kind, current, limit, units);
-    }
-
-    await tx.usageRecord.update({
-      where: {
-        organizationId_periodStart: { organizationId, periodStart: start },
-      },
-      data: { [mapping.field]: { increment: units } },
-    });
+  const data = { [mapping.field]: { increment: units } };
+  // No limit set on the plan.
+  if (limit == null) {
+    await tx.usageRecord.update({ where: period, data });
+    return;
+  }
+  // One UPDATE … WHERE: a read followed by a write lets concurrent calls all pass.
+  const { count } = await tx.usageRecord.updateMany({
+    where: { organizationId, periodStart: start, [mapping.field]: { lte: limit - units } },
+    data,
   });
+  if (count === 0) {
+    const row = await tx.usageRecord.findUnique({ where: period });
+    throw new QuotaExceededError(kind, Number(row?.[mapping.field] ?? 0), limit, units);
+  }
+}
+
+/** `chargeInTx` in a transaction of its own. */
+export async function meterAndCharge(
+  organizationId: string,
+  kind: MeterKind,
+  units: number,
+  options: { evenIfBlocked?: boolean } = {}
+): Promise<void> {
+  if (units <= 0) return;
+  await prisma.$transaction((tx) => chargeInTx(tx, organizationId, kind, units, options));
 }

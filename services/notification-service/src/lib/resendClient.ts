@@ -21,6 +21,10 @@ import { getServiceSecret } from "../config.js";
 
 const RESEND_BASE = "https://api.resend.com";
 
+// The frontend gives up after 15 seconds, and one verify press makes three
+// domain requests. `/emails` has no limit: a sent email would look unsent.
+const DOMAIN_TIMEOUT_MS = 4_000;
+
 class ResendError extends Error {
   status: number;
   body: unknown;
@@ -38,7 +42,7 @@ class ResendError extends Error {
 
 async function resendFetch<T>(
   path: string,
-  init: { method: "GET" | "POST" | "DELETE"; body?: unknown } = { method: "GET" },
+  init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number } = { method: "GET" },
 ): Promise<T> {
   const apiKey = await getServiceSecret("RESEND_API_KEY");
   const res = await fetch(`${RESEND_BASE}${path}`, {
@@ -48,6 +52,7 @@ async function resendFetch<T>(
       "Content-Type": "application/json",
     },
     body: init.body ? JSON.stringify(init.body) : undefined,
+    signal: init.timeoutMs ? AbortSignal.timeout(init.timeoutMs) : undefined,
   });
 
   let json: unknown = null;
@@ -86,7 +91,8 @@ export interface ResendDomain {
     | "pending"
     | "verified"
     | "failed"
-    | "temporary_failure";
+    | "partially_verified"
+    | "partially_failed";
   region?: string;
   records?: ResendDomainRecord[];
   created_at?: string;
@@ -103,12 +109,17 @@ export function createResendDomain(args: {
 }
 
 export function getResendDomain(domainId: string): Promise<ResendDomain> {
-  return resendFetch<ResendDomain>(`/domains/${domainId}`, { method: "GET" });
+  return resendFetch<ResendDomain>(`/domains/${domainId}`, {
+    method: "GET",
+    timeoutMs: DOMAIN_TIMEOUT_MS,
+  });
 }
 
-export function verifyResendDomain(domainId: string): Promise<ResendDomain> {
-  return resendFetch<ResendDomain>(`/domains/${domainId}/verify`, {
+/** The reply says nothing about the result: read the domain for that. */
+export function verifyResendDomain(domainId: string): Promise<{ id: string }> {
+  return resendFetch<{ id: string }>(`/domains/${domainId}/verify`, {
     method: "POST",
+    timeoutMs: DOMAIN_TIMEOUT_MS,
   });
 }
 

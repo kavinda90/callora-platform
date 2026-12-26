@@ -3,9 +3,10 @@
  *
  * Like Prisma it returns only what `select` names, so a check that forgets to
  * select `gdprDeletedAt` sees `undefined` and its test fails. `where` matches on
- * plain values only; operators (`in`, `gt`, `OR`, ...) are ignored, except
- * `campaign: { name: { not } }`. `$queryRaw` answers only the opt-out lookup of
- * services/vapi.ts, the way its SQL is meant to work. Every write
+ * plain values and `in` / `not` / `lte`; other operators (`gt`, `OR`, ...) are
+ * ignored, except `campaign: { name: { not } }`. `$queryRaw` answers the opt-out
+ * lookup of services/vapi.ts, the way its SQL is meant to work, and the campaign
+ * lock of services/callClaim.ts. Every write
  * is recorded, so "nothing was written" can be asserted.
  */
 
@@ -50,7 +51,17 @@ export function createDb() {
     });
   }
 
+  const operators = (row: Row, where: Row = {}) =>
+    Object.entries(where).every(([k, v]) => {
+      if (!v || typeof v !== "object" || v instanceof Date) return true;
+      if ("in" in v) return (v as any).in.includes(row[k]);
+      if ("lte" in v) return row[k] <= (v as any).lte;
+      if (k !== "campaign" && "not" in v) return row[k] !== (v as any).not;
+      return true;
+    });
+
   const matches = (row: Row, where?: Row) =>
+    operators(row, where) &&
     flatten(where).every(([k, v]) => v === undefined || row[k] === v || (v instanceof Date && k in row)) &&
     (where?.campaign?.name?.not === undefined ||
       table("campaign").find((c) => c.id === row.campaignId)?.name !== where.campaign.name.not);
@@ -80,7 +91,8 @@ export function createDb() {
   function apply(row: Row, data: Row) {
     for (const [k, v] of Object.entries(data ?? {})) {
       if (v === undefined) continue;
-      row[k] = v && typeof v === "object" && "increment" in v ? (row[k] ?? 0) + (v as any).increment : v;
+      const step = v && typeof v === "object" ? ((v as any).increment ?? -(v as any).decrement) : NaN;
+      row[k] = Number.isNaN(step) || step === undefined ? v : (row[k] ?? 0) + step;
     }
     return row;
   }
@@ -114,6 +126,15 @@ export function createDb() {
         const row = found();
         return shape(row ? apply(row, args.data) : insert(model, { ...args.where, ...args.data }), args);
       }
+      case "createMany": {
+        let count = 0;
+        for (const d of args.data) {
+          if (args.skipDuplicates && d.stepKey && table(model).some((r) => r.stepKey === d.stepKey)) continue;
+          insert(model, d);
+          count++;
+        }
+        return { count };
+      }
       case "upsert": {
         const row = found();
         return shape(row ? apply(row, args.update) : insert(model, args.create), args);
@@ -137,7 +158,9 @@ export function createDb() {
         if (name === "$transaction") return async (fn: any) => (typeof fn === "function" ? fn(prisma) : Promise.all(fn));
         if (name === "$queryRaw") {
           return async (sql: TemplateStringsArray, org?: unknown, numbers?: unknown) =>
-            sql.join("?").includes('"doNotCall"')
+            sql.join("?").includes('FROM "Campaign"')
+              ? table("campaign").filter((r) => r.id === org && r.organizationId === numbers)
+              : sql.join("?").includes('"doNotCall"')
               ? table("lead").filter(
                   (r) =>
                     r.organizationId === org &&

@@ -119,8 +119,8 @@ async function expectNormalResponse(token = sign()): Promise<void> {
   clear();
   const res = await send(token);
   expect(res.status).toBe(OK_STATUS);
-  expect(res.body).toEqual({ success: true, jobId: "job-1", totalLeads: 1 });
-  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.update"]]);
+  expect(res.body).toEqual({ success: true, jobId: expect.any(String), totalLeads: 1 });
+  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.updateMany"]]);
   expect(h.effects.queueAdd).toHaveBeenCalledTimes(1);
 }
 
@@ -132,7 +132,8 @@ beforeEach(() => {
   h.state.rows = {
     "campaign.findUnique": { id: "camp-1", status: "DRAFT" },
     "blacklist.findMany": [],
-    "lead.findMany": [{ id: "lead-1", phone: "+14155550123" }],
+    "lead.findMany": [{ id: "lead-1", phone: "+14155550123", callAttempts: 0 }],
+    "campaign.updateMany": { count: 1 },
   };
   clear();
 });

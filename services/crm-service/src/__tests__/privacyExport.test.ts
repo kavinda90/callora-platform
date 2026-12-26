@@ -19,7 +19,7 @@ type Args = {
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   const MODELS = [
-    "user", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "blacklist",
+    "user", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "contactAttempt", "blacklist",
   ];
   const rows: Record<string, Row[]> = {};
   const queries: { model: string; args: Args }[] = [];
@@ -152,7 +152,7 @@ describe("GET /export", () => {
   it("includes soft-deleted rows of every model that has them", async () => {
     await (await get()).text();
     const without = h.queries.filter((q) => !q.args._includeDeleted).map((q) => q.model);
-    expect(without.sort()).toEqual(["emailLog", "user"]);
+    expect(without.sort()).toEqual(["contactAttempt", "emailLog", "user"]);
   });
 
   it("cuts a transcript at 5,000 characters", async () => {

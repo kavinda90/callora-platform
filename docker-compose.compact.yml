@@ -108,6 +108,7 @@ services:
       dockerfile: bundles/core/Dockerfile
     image: callora/core:latest
     container_name: callora-core
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     expose:
@@ -143,6 +144,7 @@ services:
       dockerfile: bundles/io/Dockerfile
     image: callora/io:latest
     container_name: callora-io
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     expose:

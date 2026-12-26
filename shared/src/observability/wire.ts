@@ -12,6 +12,9 @@
  *
  * CAL-067 — also binds the crash guard to the logger, the error counter and
  * Sentry. Bundles and workers use guardApp / reportError / watchWorker.
+ *
+ * CAL-081 — guardApp and watchWorker also register the server and the worker for
+ * the shared shutdown.
  */
 
 import type { Express } from "express";
@@ -28,6 +31,7 @@ import {
   type ErrorKind,
   type ErrorReport,
 } from "./crashGuard.js";
+import { trackServer, trackWorker } from "../shutdown.js";
 
 export { closeWithUpstream };
 
@@ -52,7 +56,15 @@ function report(r: ErrorReport): void {
 
 /** Call before the routes; call the result after the last one. */
 export function guardApp(app: Express, name: string): () => void {
-  return guardExpressApp(app, name, report, sentryErrorHandler);
+  const finish = guardExpressApp(app, name, report, sentryErrorHandler);
+  const target = app as unknown as { listen: (...args: unknown[]) => Parameters<typeof trackServer>[0] };
+  const listen = target.listen;
+  target.listen = function trackedListen(this: unknown, ...args: unknown[]) {
+    const server = listen.apply(this, args);
+    trackServer(server);
+    return server;
+  };
+  return finish;
 }
 
 export function installProcessHandlers(name: string): void {
@@ -69,13 +81,15 @@ export interface WorkerLike {
   name: string;
   on(event: "failed", listener: (job: { name: string } | undefined, err: Error) => void): unknown;
   on(event: "error", listener: (err: Error) => void): unknown;
+  close(): Promise<unknown>;
 }
 
 /**
  * Log and count a worker's failures. It only listens: BullMQ still marks the
- * job failed and retries it as configured.
+ * job failed and retries it as configured. The worker is closed on shutdown.
  */
 export function watchWorker(worker: WorkerLike, name: string): void {
+  trackWorker(worker);
   worker.on("failed", (job, err) => {
     const jobName = job?.name;
     const label = jobName && /^[\w.:$-]{1,64}$/.test(jobName) ? jobName : "unknown";

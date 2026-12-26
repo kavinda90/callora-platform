@@ -1,6 +1,8 @@
 export * from "./types/index.js";
 export * from "./auth/index.js";
 export * from "./quota/index.js";
+export * from "./claims/index.js";
+export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
 export { default as prisma, rawPrisma } from "./prisma/index.js";
 export { startOtel, activeTraceId } from "./observability/otel.js";
@@ -30,6 +32,7 @@ export {
   httpMetricsMiddleware,
   initSentry,
   captureError,
+  closeSentry,
   sentryRequestHandler,
   sentryErrorHandler,
   wireObservabilityFront,
