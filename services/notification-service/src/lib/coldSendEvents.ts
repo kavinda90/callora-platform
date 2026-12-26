@@ -13,7 +13,7 @@
  * coldEmailDomain) matches coldEmailInbound's lock order to avoid deadlocks.
  */
 import { prisma } from "@callora/shared";
-import { auditStatusChange, cooldownEnd, type DomainRead } from "./domainStatus.js";
+import { auditStatusChange, cooldownEnd, MIN_REPUTATION, type DomainRead } from "./domainStatus.js";
 
 export interface ColdSendRow {
   id: string;
@@ -166,7 +166,7 @@ export async function applyColdSendPlan(
           // A penalty stops a domain that sends. It never changes one that
           // isn't verified yet or that an operator suspended.
           const stops =
-            after.reputationScore < 50 &&
+            after.reputationScore < MIN_REPUTATION &&
             (after.status === "WARMING" || after.status === "ACTIVE" || after.status === "COOLDOWN");
           if (stops || after.reputationScore < 0) {
             await tx.coldEmailDomain.updateMany({
