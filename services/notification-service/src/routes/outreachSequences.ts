@@ -17,7 +17,7 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, parsePhone, PHONE_NOT_CALLABLE, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -195,12 +195,28 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
   res.status(204).end();
 });
 
+const MAX_PHONE_LENGTH = 40;
+const MAX_REFUSED_LISTED = 100;
+
+/**
+ * Why a recipient's number can't be called, for the customer; null if it can.
+ * The stored text stays as typed, so only what needs no interpreting passes
+ * (CAL-097).
+ */
+function phoneRefusal(phone: string): string | null {
+  if (phone.length > MAX_PHONE_LENGTH) return PHONE_PROBLEMS.not_a_number;
+  const parsed = parsePhone(phone);
+  if ("problem" in parsed) return PHONE_PROBLEMS[parsed.problem];
+  return parsed.callable ? null : PHONE_NOT_CALLABLE;
+}
+
 const recipientsAddSchema = z.object({
   recipients: z
     .array(
       z.object({
         email: z.string().email().nullish(),
-        phone: z.string().max(40).nullish(),
+        // Checked per row, so that one bad number doesn't refuse the whole request.
+        phone: z.string().nullish(),
         contactId: z.string().nullish(),
         leadId: z.string().nullish(),
         vars: z.record(z.unknown()).optional(),
@@ -227,9 +243,24 @@ router.post(
     }
     let inserted = 0;
     let skipped = 0;
-    for (const r of body.recipients) {
-      if (!r.email && !r.phone) {
+    // `row` counts the recipients sent, from 1. Never the number itself.
+    const refused: { row: number; reason: string }[] = [];
+    let refusedCount = 0;
+    for (const [index, r] of body.recipients.entries()) {
+      // Blank is no number: such a recipient gets the email steps only.
+      const phone = r.phone?.trim() ? r.phone : null;
+      if (!r.email && !phone) {
         skipped++;
+        continue;
+      }
+      const why = phone ? phoneRefusal(phone) : null;
+      if (why) {
+        skipped++;
+        refusedCount++;
+        if (refused.length < MAX_REFUSED_LISTED) {
+          const hint = r.email ? " To send email only, leave the phone number empty." : "";
+          refused.push({ row: index + 1, reason: why + hint });
+        }
         continue;
       }
       try {
@@ -238,7 +269,7 @@ router.post(
             sequenceId: seq.id,
             organizationId,
             email: r.email?.toLowerCase() ?? null,
-            phone: r.phone ?? null,
+            phone,
             contactId: r.contactId ?? null,
             leadId: r.leadId ?? null,
             vars: (r.vars ?? {}) as never,
@@ -253,7 +284,7 @@ router.post(
       where: { id: seq.id },
       data: { totalRecipients: { increment: inserted } },
     });
-    res.json({ inserted, skipped });
+    res.json({ inserted, skipped, refused, refusedCount });
   },
 );
 

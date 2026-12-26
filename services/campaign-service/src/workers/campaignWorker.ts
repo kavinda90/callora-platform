@@ -313,15 +313,19 @@ export async function placeCall(
   const error = body?.error;
 
   if (resp.status === 451) {
-    // Compliance block (consent missing, DNC). Per-lead skip — do NOT
+    // Compliance block (consent, DNC, unreadable number). Per-lead skip — do NOT
     // pause the campaign, do NOT count against quota.
-    const isDnc = error === "dnc_blocked";
-    const skipped = await updateWaitingLead(lead, attempt, {
-      status: isDnc ? "SKIPPED_DNC" : "SKIPPED_NO_CONSENT",
-    });
+    // A number nobody can read is not an opt-out, and is not shown as one (CAL-097).
+    const [status, callStatus, action] =
+      error !== "dnc_blocked"
+        ? ["SKIPPED_NO_CONSENT", "BLOCKED_NO_CONSENT", "CALL_BLOCKED_NO_CONSENT"]
+        : body?.source === "unreadable_phone_number"
+          ? ["INVALID_PHONE", "BLOCKED_INVALID_PHONE", "CALL_BLOCKED_INVALID_PHONE"]
+          : ["SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"];
+    const skipped = await updateWaitingLead(lead, attempt, { status });
     if (skipped) {
       await prisma.callLog.create({
-        data: { leadId: lead.id, duration: 0, status: isDnc ? "BLOCKED_DNC" : "BLOCKED_NO_CONSENT" },
+        data: { leadId: lead.id, duration: 0, status: callStatus },
       });
       await prisma.auditLog.create({
         data: {
@@ -329,7 +333,7 @@ export async function placeCall(
           actorId: "campaign-worker",
           organizationId,
           targetOrganizationId: organizationId,
-          action: isDnc ? "CALL_BLOCKED_DNC" : "CALL_BLOCKED_NO_CONSENT",
+          action,
           entity: "Lead",
           entityId: lead.id,
           metadata: body ?? {},

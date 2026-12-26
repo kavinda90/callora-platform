@@ -1370,11 +1370,9 @@ test("an unreadable lead is not called and the campaign completes", async (ctx) 
   await ctx.both();
   await ctx.startCampaign(t);
   await ctx.hasStatus(t, "COMPLETED");
-  // TODO CAL-097 task 3: the worker doesn't yet know `unreadable_phone_number`,
-  // so these show as opted out. Then they become INVALID_PHONE.
   await ctx.check(t, {
     requests: [0, 0, 0, 0, 1],
-    statuses: ["SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "CALLED"],
+    statuses: ["INVALID_PHONE", "INVALID_PHONE", "INVALID_PHONE", "INVALID_PHONE", "CALLED"],
   });
   assert.equal(ctx.vendor.requests.length, 1, "no other form of those numbers was dialled");
 });

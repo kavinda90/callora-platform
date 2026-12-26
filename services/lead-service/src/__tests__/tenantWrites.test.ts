@@ -24,8 +24,17 @@ vi.mock("@callora/shared", async () => {
   const helper = await vi.importActual<Helper>("../../../../tests/_helpers/tenantDb");
   const db = helper.createTenantDb();
   h.db = db;
+  // The digit comparison of shared/src/blacklist.ts, which the fake has no SQL for.
+  const $queryRaw = async (_sql: unknown, organizationId: string, digits: string) =>
+    db.rows("blacklist").filter(
+      (b) => b.organizationId === organizationId && String(b.phoneNumber).replace(/[^0-9]+/g, "").includes(digits)
+    );
   return {
-    prisma: db.prisma,
+    // The real phone parser and Blacklist comparison (CAL-097).
+    ...(await vi.importActual<object>("../../../../tests/_stubs/callora-shared")),
+    prisma: new Proxy(db.prisma as Record<string, unknown>, {
+      get: (t, p: string) => (p === "$queryRaw" ? $queryRaw : t[p]),
+    }),
     assertWithinQuota: h.assertWithinQuota,
     recordUsage: async () => undefined,
     isOrgClosed: async () => false,

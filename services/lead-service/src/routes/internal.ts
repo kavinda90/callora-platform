@@ -6,6 +6,8 @@ import {
   QuotaError,
   QuotaExceededError,
   isOrgClosed,
+  isBlacklisted,
+  parsePhone,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
@@ -196,11 +198,12 @@ router.post("/scrape", async (req: Request, res: Response) => {
     for (const place of limited) {
       if (!place.phone) { skipped++; continue; }
 
-      // Skip blacklisted numbers
-      const blacklisted = await prisma.blacklist.findFirst({
-        where: { organizationId, phoneNumber: place.phone },
-      });
-      if (blacklisted) { skipped++; continue; }
+      // A number that can't be called as written would never be dialled (CAL-097).
+      const number = parsePhone(place.phone);
+      if ("problem" in number || !number.callable) { skipped++; continue; }
+
+      // Skip blacklisted numbers, however the entry was written
+      if (await isBlacklisted(prisma, organizationId, place.phone)) { skipped++; continue; }
 
       // Skip duplicates within the org
       const existing = await prisma.lead.findFirst({
@@ -294,7 +297,8 @@ router.post("/scrape", async (req: Request, res: Response) => {
         units: error.units,
       });
     }
-    console.error("[lead-service] /internal/scrape error:", error);
+    // Not the error itself: a database error's text can quote a phone number.
+    console.error("[lead-service] /internal/scrape error:", describeVendorError(error));
     res.status(500).json({ error: "Scrape failed" });
   }
 });
