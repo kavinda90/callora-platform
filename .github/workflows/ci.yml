@@ -96,6 +96,12 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/stripe-events.check.mjs
 
+      - name: An opt-out holds however the number is written
+        timeout-minutes: 2
+        run: |
+          npm run build -w @callora/calling-service
+          node tests/integration/opt-outs.check.mjs
+
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
         timeout-minutes: 4

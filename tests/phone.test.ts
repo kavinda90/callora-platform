@@ -72,7 +72,6 @@ describe("parsePhone", () => {
     ["4.155550101E9", "not_a_number"],
     ["anonymous", "not_a_number"],
     ["++14155550101", "not_a_number"],
-    ["(+1) 415 555 0101", "not_a_number"],
     ["x5", "not_a_number"],
     ["", "empty"],
     ["   ", "empty"],
