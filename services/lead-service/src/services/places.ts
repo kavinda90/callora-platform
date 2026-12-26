@@ -56,7 +56,7 @@ export class PlacesService {
    * checks the limit and the spend cap first. Throws VendorUnavailableError when
    * the Places circuit breaker is OPEN.
    */
-  async findLeads(query: string, organizationId?: string): Promise<Lead[]> {
+  async findLeads(query: string, organizationId?: string, maxResults = 20): Promise<Lead[]> {
     const apiKey = await loadKey();
 
     const response = await placesBreaker.exec(() =>
@@ -64,8 +64,12 @@ export class PlacesService {
       try {
         return await axios.post(
           BASE_URL,
-          { textQuery: query },
+          // Every place returned counts towards the plan: ask for no more than wanted.
+          { textQuery: query, pageSize: maxResults },
           {
+            // Shorter than the web app's 15 seconds, so that a slow search isn't
+            // reported as failed, and paid for again, while it still runs.
+            timeout: 10_000,
             headers: {
               "Content-Type": "application/json",
               "X-Goog-Api-Key": apiKey,

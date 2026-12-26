@@ -212,7 +212,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
     await reserveSpend(organizationId, SEARCH_CENTS);
 
     const query = `${keyword} in ${location}`;
-    const results = await places.findLeads(query, organizationId);
+    const results = await places.findLeads(query, organizationId, max);
     const limited = results.slice(0, max);
 
     const created: string[] = [];
@@ -314,6 +314,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
         error: "vendor_unavailable",
         vendor: (error as VendorUnavailableError).vendor,
         message: error.message,
+        explanation: "Lead search isn't available right now. Try again in a few minutes.",
       });
     }
     // Not the error itself: a failed query's text can quote the search or a lead.

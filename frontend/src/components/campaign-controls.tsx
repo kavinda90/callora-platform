@@ -1,12 +1,13 @@
 "use client";
 
-import { findLeads, startCalls, runFollowUps, cancelCampaign } from "@/app/actions/campaign";
+import { startCalls, runFollowUps, cancelCampaign } from "@/app/actions/campaign";
 import { useState } from "react";
 import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
 import { followUpMessage } from "@/lib/follow-up-message";
 import { ConfirmationModal } from "./confirmation-modal";
 import { Button } from "@/components/ui/button";
+import { canStartWork } from "@/lib/campaignStatus";
 
 interface CampaignControlsProps {
  campaignId: string;
@@ -14,7 +15,6 @@ interface CampaignControlsProps {
  leadsCount: number;
  waitingCount: number;
  postponedCount: number;
- campaignType?: string;
  pendingFollowUps?: number;
 }
 
@@ -24,27 +24,11 @@ export function CampaignControls({
  leadsCount,
  waitingCount,
  postponedCount,
- campaignType = "AI",
  pendingFollowUps = 0,
 }: CampaignControlsProps) {
  const [loading, setLoading] = useState(false);
- const [limit, setLimit] = useState(20);
  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
  const router = useRouter();
-
- async function handleFindLeads() {
- setLoading(true);
- try {
- const res = await findLeads(campaignId, limit);
- toast.success(`Found ${res.count || 0} leads.`);
- router.refresh();
- } catch (error: unknown) {
- unstable_rethrow(error);
- toast.error("Failed to find leads: " + (error instanceof Error ? error.message : "Unknown error"));
- } finally {
- setLoading(false);
- }
- }
 
  async function executeStartCalls() {
  setLoading(true);
@@ -129,14 +113,7 @@ export function CampaignControls({
  );
  }
 
- const canAction =
- status === "DRAFT" ||
- status === "READY" ||
- status === "FAILED" ||
- status === "COMPLETED" ||
- status === "PAUSED_QUOTA" ||
- status === "STOPPED" ||
- status === "CANCELLED";
+ const canAction = canStartWork(status);
 
  return (
  <>
@@ -155,36 +132,6 @@ export function CampaignControls({
  />
 
  <div className="flex items-center gap-2">
- {/* AI only: Find Leads */}
- {campaignType === "AI" && canAction && (
- <div className="flex items-center rounded-lg border border-ink-200 overflow-hidden bg-white ">
- <span className="px-2.5 py-2 text-xs text-ink-500 bg-ink-50 border-r border-ink-200 ">
- Limit
- </span>
- <input
- type="number"
- value={limit}
- onChange={(e) => setLimit(Number(e.target.value))}
- className="w-14 px-2 py-2 text-sm text-ink-900 bg-white focus:outline-none"
- min={1}
- max={100}
- />
- </div>
- )}
-
- {campaignType === "AI" && canAction && (
- <Button
- onClick={handleFindLeads}
- disabled={loading}
- variant="outline"
- >
- <svg className="w-4 h-4 text-ink-500 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
- <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
- </svg>
- {loading ? "Searching..." : leadsCount > 0 ? "Find More Leads" : "Find Leads"}
- </Button>
- )}
-
  {postponedCount > 0 && (
  <Button onClick={handleCancel} disabled={loading} variant="outline">
  {loading ? "Cancelling..." : "Cancel postponed calls"}

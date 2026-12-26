@@ -50,6 +50,9 @@ describe("PlacesService secret loading", () => {
 
     expect(mocks.getServiceSecret).toHaveBeenCalledWith("GOOGLE_MAPS_API_KEY");
     const callArgs = mocks.axiosPost.mock.calls[0];
+    expect(callArgs[1]).toEqual({ textQuery: "coffee", pageSize: 20 });
+    // Below the web app's 15 seconds (CAL-193).
+    expect(callArgs[2].timeout).toBeLessThan(15_000);
     expect(callArgs[2].headers["X-Goog-Api-Key"]).toBe(
       "platform-key-via-secrets-mgr"
     );

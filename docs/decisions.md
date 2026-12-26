@@ -2,6 +2,13 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-017 — 2026-12-26 — Green pull requests may be merged; lead searches approved
+Kavinda: "You can also merge any PR that's green". This widens D-010: the main session may now also merge a green
+pull request that has a migration, and then says what the deploy needs. The security review stays a step before every
+merge. Anything that starts new calls, emails or charges, and product or legal decisions, is still asked first.
+Also approved: "Find Leads" works (CAL-193). Customers' searches cost money at Google, within each customer's limits
+and spend cap. — Kavinda
+
 ## D-016 — 2026-12-26 — Launch rules, phone numbers and email rules
 Kavinda approved all 14 recommendations of the main session.
 
