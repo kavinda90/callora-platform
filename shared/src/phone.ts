@@ -107,14 +107,23 @@ export function parsePhone(raw: unknown): ParsedPhone {
 }
 
 /**
- * For an opt-out only, never to dial: text around the number doesn't matter
- * ("415-555-0101 mobile", "tel:+1..."). Refusing it would lose the opt-out.
+ * For an opt-out only, never to dial: every number the text can mean. Text around
+ * a number doesn't matter ("415-555-0101 mobile"), and where older code, which
+ * kept only the digits, read another number than `parsePhone`, both count.
  */
-export function parsePhoneToBlock(raw: unknown): ParsedPhone {
+export function phonesToBlock(raw: unknown): { phones: ReadPhone[] } | { problem: PhoneProblem } {
   const parsed = parsePhone(raw);
-  if (!("problem" in parsed) || typeof raw !== "string") return parsed;
-  const digits = parsePhone(raw.slice(0, MAX_LENGTH).normalize("NFKC").replace(/[^0-9+]/g, ""));
-  return "problem" in digits ? parsed : { ...digits, callable: false };
+  if (typeof raw !== "string") return "problem" in parsed ? parsed : { phones: [parsed] };
+  const digitsOf = (text: string) => parsePhone(text.replace(/[^0-9+]/g, ""));
+  const phones: ReadPhone[] = [];
+  const add = (p: ParsedPhone) => {
+    if (!("problem" in p) && !phones.some((q) => q.e164 === p.e164)) phones.push(p);
+  };
+  add(parsed);
+  add(digitsOf(raw));
+  // Full-width digits. The cut is for normalize(), which is slow on some long text.
+  if (!phones.length) add(digitsOf(raw.slice(0, 256).normalize("NFKC")));
+  return phones.length ? { phones } : (parsed as { problem: PhoneProblem });
 }
 
 /**

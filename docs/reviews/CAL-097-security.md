@@ -124,3 +124,70 @@ Don't merge yet. The new check does what it should: an opt-out now holds in ever
 - **4:** accepted, it only blocks more.
 - **5, 6, 7, 8:** filed as CAL-183.
 - **9:** tests added for the log line and for entries without an organisation.
+
+## Re-review
+Commits `24fd110` and `fd57b9c`. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES
+
+Both blocking findings are fixed as reported. What is left needs unusual text (note 1) or hours of prepared requests (note 2). Both have one-line or two-line fixes, which I'd still make in this PR.
+
+**1. Low, new: a few entries that used to block still don't.** `shared/src/phone.ts:113-118`
+*Run,* the same CSV on old and new code, then a call to each number:
+
+| Entry | Old code | New code |
+|---|---|---|
+| `(cell)`, `tel:`, apostrophe, zero-width space, `mobile`, `ext.` | blocked | blocked |
+| `+14155550101²` (a footnote mark) | blocked | refused with a reason, then **called** |
+| `+442079460958²` | blocked | saved as `+4420794609582` without a warning, then **called** |
+| a cell over 64 characters with the US number at the end | blocked | refused with a reason, then **called** |
+
+- NFKC turns `²`, `①` and `½` into digits, and only the first 64 characters are read. A foreign number cut off at character 64 can be saved as a shorter, wrong one (*run* for the parser only).
+- With an extension mark inside a foreign number, such as `+44 20 7946 x0958`, the shorter `+44207946` is saved (*run* for the parser only).
+- Spoken opt-outs: the lead's own organisation stays blocked in all twelve texts I tried. For a US number with `²`, or after 64 characters, the platform list misses it if the event carries no number either. The new code doesn't dial such leads, so this concerns only calls made before the deploy.
+- Without such digits and up to about 40 characters, 2.7 million random texts gave 2,490 differences, about 0.1%. The examples I looked at were all foreign numbers with an extension mark inside them.
+
+Fix: also save what `parsePhone(raw.replace(/[^0-9+]/g, ""))` reads, if it differs. That is the old reading, so nothing is lost: with it, 5.5 million random texts gave no difference (*run*).
+
+**2. Medium, new: many hostile entries can still slow everybody down.** `shared/src/blacklist.ts:17`
+One entry is now harmless: 50 rows of 2 million characters take 14 ms. But `U+FDFA` becomes 18 characters, so 64 of them cost far more than a phone number.
+
+| 20,000 entries | One check |
+|---|---|
+| normal numbers | 0.02 s |
+| 64 accents | 0.16 s |
+| 64 × `U+FDFA` | 1.8 to 5 s |
+
+*Run* with those 20,000 entries and five connections: during six calls of customer A, customer B's call failed after 7 s. At least one call was made without its result being saved; the CAL-081 sweep then marks it unknown and it isn't repeated (*read*).
+Saving 20,000 entries takes one user almost three hours at the gateway's 120 requests a minute, so it is slow and easy to see. There is no limit on the number of entries.
+Fix: `'[^0-9]+'` instead of `'[^0-9]'` in both queries makes it about six times faster (*run*: 5.1 to 0.9 s). In part 2, also refuse text that is longer than 64 characters after NFKC, and limit the entries per organisation.
+
+**3. Low, new: the rollback step can't be followed as written.** Plan, "Risks and rollback"
+It says to mark leads "whose phone has an extension or a `(0)`". The campaign import strips the text, so such a lead is stored as `+141555501015` or `+4402079460958`, with neither visible (*read*, `campaign-service/src/routes/campaigns.ts:171-172`). Say instead: every lead that `parsePhone` doesn't call callable, and again for leads added after the rollback. The sentence "Also, and old code doesn't call..." is also broken.
+
+**4. Low: tests.** Of 12 breaks, 9 were noticed.
+- Not noticed: `parsePhoneToBlock` without NFKC, and without its 64-character cut. Add both with note 1.
+- The third is harmless: `parsePhoneToBlock` used for dialling. Its fallback always says `callable: false`, so the call is still refused.
+
+### Your questions
+- **Can `parsePhoneToBlock` block a wrong number in a way that matters?** Only the foreign cases in note 1, where the harm is the right number not being blocked. Otherwise it reads the same digits as the old code, and refuses two numbers in one text.
+- **Does anything that dials use it?** No (*read*). Its only users are the two do-not-call routes and the spoken opt-out. `preflight`, `findOptOut` and the demo route use `parsePhone`.
+- **Digits after character 256?** No opt-out that worked before is lost. New Blacklist entries have at most 64 characters, and older long ones only ever matched by exact text. A lead with such a long phone isn't callable. A long entry saved before this change must be typed again.
+- **Other fields that reach `normalize()` or the pattern?** Only `Blacklist.phoneNumber` and `Lead.phone`, both cut at 256. A customer can't mark a lead do-not-call; only a spoken opt-out does (*read*). In JavaScript, a text of 10 million characters takes 2 ms.
+- **The 64-character limit** works and also refuses objects and numbers, which gave a 500 before. The page still accepts text without a number, such as `x`, and answers with success; that is task 4.
+- **Findings 4 to 9:** filing 5 to 8 as CAL-183 and accepting 4 is fine. The tests for 9 are there and pass.
+
+### What I ran
+- calling-service (659), lead-service (108) and phone tests (94), and `opt-outs.check.mjs` (24 cases): all pass.
+- Old and new calling-service against Postgres 17 with a fake Vapi: twelve typed texts through the import and through a spoken opt-out. About 5.5 million random texts through the parser. The query times and the 12 breaks.
+
+**Not run again:** `repeat-calls.check.mjs`; in the dial path only the two queries changed. Not run at all: Postgres 15, a real Vapi call, the frontend.
+
+### Summary
+Safe to merge. Opt-outs with ordinary text around the number are saved again, and one prepared entry no longer stops other customers' calls. I'd add the old reading of the digits and the `+` in the pattern before merging, since both are tiny, and correct the rollback step. The limit on the number of entries belongs in part 2.
+
+## After the re-review (main session)
+- **1:** fixed. `phonesToBlock` replaces `parsePhoneToBlock` and also returns the number older code read from the bare digits. A seeded test over 100,000 random texts finds none that the old code blocked and this misses.
+- **2:** `'[^0-9]+'` in both queries. The limit on the number of entries and the check after NFKC are in task 4 of the plan.
+- **3:** the rollback text is corrected.
+- **4:** tests added for the NFKC step; the 64-character cut is gone.

@@ -219,8 +219,8 @@ async function child() {
     if (!list.hashed && !list.platform) return [form.typed];
     const out = new Set();
     // Written by the new code: the number as the parser read it.
-    const parsed = shared.parsePhoneToBlock(form.typed);
-    if (!("problem" in parsed)) out.add(parsed.e164);
+    const read = shared.phonesToBlock(form.typed);
+    if ("phones" in read) out.add(read.phones[0].e164);
     // Written by the old code. The plan's "Rows already stored" leaves out a
     // hashed entry with an extension and digits typed partly full-width.
     // Nor is this counted: a number without + or 1 whose extension the old code

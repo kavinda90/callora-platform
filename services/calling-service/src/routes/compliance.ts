@@ -14,7 +14,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, parsePhoneToBlock, PHONE_PROBLEMS } from "@callora/shared";
+import { prisma, phonesToBlock, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -35,11 +35,19 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   const { organizationId } = (req as AuthRequest).user!;
   const { phone, reason } = req.body as { phone: string; reason?: string };
   try {
-    const parsed = parsePhoneToBlock(phone);
-    if ("problem" in parsed) {
-      return res.status(400).json({ error: PHONE_PROBLEMS[parsed.problem], problem: parsed.problem });
+    const read = phonesToBlock(phone);
+    if ("problem" in read) {
+      return res.status(400).json({ error: PHONE_PROBLEMS[read.problem], problem: read.problem });
     }
-    const { e164 } = parsed;
+    const [{ e164 }, ...others] = read.phones;
+    if (others.length > 0) {
+      await prisma.dNCEntry.createMany({
+        data: others.map((o) => ({
+          phoneHash: hashPhone(o.e164), organizationId, source: "TENANT_UPLOAD", reason: reason ?? null,
+        })),
+        skipDuplicates: true,
+      });
+    }
     const phoneHash = hashPhone(e164);
     const row = await prisma.dNCEntry.upsert({
       where: { phoneHash_organizationId: { phoneHash, organizationId } },
@@ -155,20 +163,22 @@ router.post(
             if (rowCount >= MAX_DNC_ROWS) return;
             rowCount++;
             const raw = (row.phone || row.number || "").toString();
-            const parsed = parsePhoneToBlock(raw);
-            if ("problem" in parsed) {
+            const read = phonesToBlock(raw);
+            if ("problem" in read) {
               skipped++;
               if (refused.length < MAX_REFUSED_LISTED) {
-                refused.push({ row: rowCount, reason: PHONE_PROBLEMS[parsed.problem] });
+                refused.push({ row: rowCount, reason: PHONE_PROBLEMS[read.problem] });
               }
               return;
             }
-            rows.push({
-              phoneHash: hashPhone(parsed.e164),
-              organizationId,
-              source: "TENANT_UPLOAD",
-              reason: (row.reason || null) as string | null,
-            });
+            for (const { e164 } of read.phones) {
+              rows.push({
+                phoneHash: hashPhone(e164),
+                organizationId,
+                source: "TENANT_UPLOAD",
+                reason: (row.reason || null) as string | null,
+              });
+            }
           })
           .on("end", () => resolve());
       });

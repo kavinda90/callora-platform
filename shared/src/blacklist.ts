@@ -14,7 +14,7 @@ async function findEntry(db: Db, organizationId: string, phone: ReadPhone): Prom
     SELECT "id" FROM "Blacklist"
     WHERE "organizationId" = ${organizationId}
       AND "deletedAt" IS NULL
-      AND strpos(regexp_replace(normalize(left("phoneNumber", 256), NFKC), '[^0-9]', '', 'g'), ${optOutDigits(phone)}) > 0
+      AND strpos(regexp_replace(normalize(left("phoneNumber", 256), NFKC), '[^0-9]+', '', 'g'), ${optOutDigits(phone)}) > 0
     LIMIT 1`;
   return rows[0] ?? null;
 }

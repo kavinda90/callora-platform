@@ -62,7 +62,7 @@ const FOLDERS = [
  */
 const ALLOWED: Record<string, [lines: number, why: string]> = {
   // The parser itself.
-  "shared/src/phone.ts": [8, "parsePhone, parsePhoneToBlock, and its frozen copy of what was dialled before"],
+  "shared/src/phone.ts": [7, "parsePhone, phonesToBlock, and its frozen copy of what was dialled before"],
   // Compares digits in SQL. Reads nothing typed into a stored or dialled number.
   "shared/src/blacklist.ts": [1, "digit comparison for the Blacklist"],
   "services/calling-service/src/compliance/optOut.ts": [2, "digit comparison for marked leads, and the platform range built from a parsed number"],

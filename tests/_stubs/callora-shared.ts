@@ -77,5 +77,5 @@ export { requestIdMiddleware } from "../../shared/src/observability/requestId";
 export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetrics";
 
 // CAL-097: the REAL phone parser and Blacklist comparison, never fakes.
-export { parsePhone, parsePhoneToBlock, optOutDigits, oldPhoneForms, PHONE_PROBLEMS, PHONE_NOT_CALLABLE } from "../../shared/src/phone";
+export { parsePhone, phonesToBlock, optOutDigits, oldPhoneForms, PHONE_PROBLEMS, PHONE_NOT_CALLABLE } from "../../shared/src/phone";
 export { findBlacklisted, isBlacklisted } from "../../shared/src/blacklist";

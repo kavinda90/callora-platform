@@ -22,7 +22,7 @@
  * detection without a model call per turn.
  */
 
-import { prisma, logger, isOrgClosed, parsePhoneToBlock } from "@callora/shared";
+import { prisma, logger, isOrgClosed, phonesToBlock } from "@callora/shared";
 import axios from "axios";
 import { getServiceSecret } from "../config.js";
 
@@ -101,8 +101,8 @@ const SPOKEN = "call_hard_stop:";
 function optOutEntries(leadPhone: string | null, eventPhone: string | undefined): string[] {
   const entries = new Set<string>();
   for (const phone of [eventPhone, leadPhone]) {
-    const parsed = parsePhoneToBlock(phone);
-    if (!("problem" in parsed)) entries.add(parsed.e164);
+    const read = phonesToBlock(phone);
+    if ("phones" in read) for (const { e164 } of read.phones) entries.add(e164);
   }
   // Also as it is: a call placed before CAL-097 may have used a number that is
   // now read differently, or not at all.

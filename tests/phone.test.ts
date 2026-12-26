@@ -7,7 +7,7 @@ import {
   oldPhoneForms,
   optOutDigits,
   parsePhone,
-  parsePhoneToBlock,
+  phonesToBlock,
   PHONE_PROBLEMS,
   type ParsedPhone,
   type ReadPhone,
@@ -128,20 +128,49 @@ describe("oldPhoneForms", () => {
   });
 });
 
-// The old code kept the digits of any text, so these blocked before CAL-097.
-describe("parsePhoneToBlock", () => {
+// The old code kept the digits of any text, so all of these blocked before CAL-097.
+describe("phonesToBlock", () => {
+  const numbers = (raw: unknown) => {
+    const read = phonesToBlock(raw);
+    return "phones" in read ? read.phones.map((p) => p.e164) : read.problem;
+  };
+
   it.each([
     "4155550101 (cell)", "tel:+14155550101", "'4155550101", "415-555-0101 mobile", "4155550101\u200b",
-    "Jane: 415 555 0101", "+1 415 555 0101 ext 5",
-  ])("reads %j, but never to call it", (typed) => {
-    expect(of(parsePhoneToBlock(typed))).toEqual(read("+14155550101", false));
-    const strict = parsePhone(typed);
-    expect("callable" in strict && strict.callable).toBe(false);
+    "Jane: 415 555 0101", "+1 415 555 0101 ext 5", "+14155550101\u00b2", `${"Jane ".repeat(20)}4155550101`,
+    "\uff14155550101 mobile",
+  ])("reads %j", (typed) => {
+    expect(numbers(typed)).toEqual(["+14155550101"]);
+  });
+
+  it("keeps both readings where the old one was another number", () => {
+    expect(numbers("+442079460958\u00b2")).toEqual(["+4420794609582", "+442079460958"]);
   });
 
   it.each(["", "anonymous", "415-555-0101 / 415-555-0102", "020 7946 0958", null, 4155550101])("still refuses %j", (typed) => {
-    expect(parsePhoneToBlock(typed)).toEqual(parsePhone(typed));
-    expect("problem" in parsePhoneToBlock(typed)).toBe(true);
+    expect(phonesToBlock(typed)).toEqual(parsePhone(typed));
+    expect(phonesToBlock(typed)).toHaveProperty("problem");
+  });
+
+  it("is quick on hostile text", () => {
+    const from = performance.now();
+    phonesToBlock("a" + "\u0316\u0301".repeat(2_000_000));
+    expect(performance.now() - from).toBeLessThan(1_000);
+  });
+
+  it("never misses a number that older code would have blocked", () => {
+    const parts = ["4155550101", "+14155550101", "+442079460958", "+", "1", "0", "5", " ", "x", "#", "ext", "(", "/", "\u00b2", "\uff15", "a", "\u200b"];
+    let seed = 97;
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    let read = 0;
+    for (let i = 0; i < 100_000; i++) {
+      const typed = Array.from({ length: 1 + next(5) }, () => parts[next(parts.length)]).join("");
+      const old = parsePhone(formerDial(typed));
+      if ("problem" in old || !old.callable) continue;
+      read++;
+      expect(numbers(typed)).toContain(old.e164);
+    }
+    expect(read).toBeGreaterThan(10_000);
   });
 });
 
