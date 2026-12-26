@@ -137,9 +137,12 @@ and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
 
-**Stripe's portal (CAL-108, CAL-204).** Subscribers change their plan there. In Stripe's dashboard, open the customer
-portal settings, switch on plan changes and add the price of each plan. Set changes to a lower plan to the end of the
-period. Every plan's `stripePriceId` must be the price Stripe charges, or a paid plan isn't stored.
+**Stripe's portal (CAL-108, CAL-204).** Subscribers pay, cancel and change their card there. **Changing the plan works
+there only while no `STRIPE_METER_*` price is set:** Stripe lets a customer only cancel a subscription with several
+products or usage-based billing. Our own plan change is CAL-205. Without metered prices: in Stripe's dashboard, open the
+customer portal settings, switch on plan changes and add the price of each plan. Switch on proration and invoice it
+**immediately**, or the higher limits count before they are paid for. Set changes to a lower plan to the end of the
+period. Try one upgrade, also with a card that is declined, in test mode. Every plan's `stripePriceId` must be the price Stripe charges, or a paid plan isn't stored.
 
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:

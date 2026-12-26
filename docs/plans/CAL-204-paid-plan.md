@@ -17,3 +17,5 @@
 
 ## Log
 - 2026-12-26 main session: built.
+- 2026-12-26 after the review: "bought" means that the plan's price isn't among those the event says were there before, so
+  an added meter or a renewal leaves an operator's plan alone. The second look also compares the prices.

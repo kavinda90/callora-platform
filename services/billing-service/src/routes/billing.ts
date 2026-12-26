@@ -19,7 +19,7 @@ import {
   listUnpaidInvoices,
 } from "../services/stripe.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
-import { syncSubscription } from "../lib/subscriptionSync.js";
+import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
 
 const router = express.Router();
 
@@ -584,7 +584,7 @@ async function handleStripeEvent(event: Stripe.Event) {
         sub.id,
         saysActive ? "active" : "none",
         undefined,
-        Boolean(before?.items) || before?.status === "incomplete"
+        before?.status === "incomplete" ? [] : before?.items && priceIds({ items: before.items })
       );
       // As for a checkout: marked for deletion while we waited for Stripe.
       if (await isOrgClosed(organizationId)) {

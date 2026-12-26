@@ -462,7 +462,9 @@ describe("the order of events doesn't matter", () => {
 
 describe("the plan (CAL-204)", () => {
   it.each<[string, Row | undefined, string]>([
-    ["another price", { items: { data: [] } }, "p-pro"],
+    ["another price", { items: { data: [{ price: { id: "price_old" } }] } }, "p-pro"],
+    ["only a metered price added", { items: { data: [{ price: { id: "price_pro" } }] } }, "p-old"],
+    ["items named at a renewal", { current_period_end: 1, items: { data: [{ price: { id: "price_minutes" } }, { price: { id: "price_pro" } }] } }, "p-old"],
     ["the first payment", { status: "incomplete" }, "p-pro"],
     ["a new period", { current_period_end: 1 }, "p-old"],
     ["nothing named", undefined, "p-old"],
@@ -470,7 +472,7 @@ describe("the plan (CAL-204)", () => {
     seed();
     db.seed("plan", { id: "p-pro", tier: "PRO", stripePriceId: "price_pro" });
     await (prisma as any).subscription.update({ where: { id: "s" }, data: { planId: "p-old" } });
-    stripe.subs.get("sub_1")!.items = { data: [{ price: { id: "price_pro" } }] };
+    stripe.subs.get("sub_1")!.items = { data: [{ price: { id: "price_pro" } }, { price: { id: "price_minutes" } }] };
     expect(await deliver("customer.subscription.updated", { id: "sub_1", status: "active", ...meta }, undefined, before)).toBe(200);
     expect(subRow().planId).toBe(planId);
   });

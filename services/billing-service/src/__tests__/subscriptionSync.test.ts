@@ -1,10 +1,12 @@
 /** CAL-026 — what Stripe says now decides, and what a sync may do to an organisation. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import { syncSubscription, type Activation } from "../lib/subscriptionSync.js";
 
 const stripe = vi.hoisted(() => ({
   subs: new Map<string, { status: string; created: number; items?: object }>(),
+  /** Run once, after the next read, before the reader goes on. */
+  afterRead: null as null | (() => Promise<void>),
 }));
 vi.mock("@callora/shared", async () => ({
   prisma: (
@@ -18,7 +20,11 @@ vi.mock("../services/stripe.js", () => ({
   retrieveSubscription: async (id: string) => {
     const sub = stripe.subs.get(id);
     if (!sub) throw Object.assign(new Error("missing"), { code: "resource_missing" });
-    return { id, current_period_end: 1_900_000_000, ...sub };
+    const read = { id, current_period_end: 1_900_000_000, ...sub };
+    const hook = stripe.afterRead;
+    stripe.afterRead = null;
+    await hook?.();
+    return read;
   },
 }));
 
@@ -26,6 +32,8 @@ const db = prisma as unknown as {
   reset(): void;
   seed(model: string, row: object): void;
   rows(model: string): Array<Record<string, unknown>>;
+  after(model: string, op: string, fn: () => void): void;
+  failOnce(model: string, op: string): void;
 };
 
 function seed(orgStatus: string, storedId: string | null = "sub_1") {
@@ -38,6 +46,8 @@ const row = () => db.rows("subscription")[0];
 beforeEach(() => {
   db.reset();
   stripe.subs.clear();
+  stripe.afterRead = null;
+  vi.mocked(logger.error).mockClear();
 });
 
 describe("syncSubscription: the organisation", () => {
@@ -77,15 +87,15 @@ describe("syncSubscription: the plan (CAL-204)", () => {
   const audit = () => db.rows("auditLog").map((r) => [r.action, r.organizationId, r.metadata]);
   const changed = [["billing.plan.change", "a", { planTier: "PRO" }]];
 
-  it.each<[string, string | null, Activation, boolean]>([
-    ["a checkout", "sub_1", "checkout", false],
-    ["a first subscription", null, "none", false],
-    ["a price changed in the portal", "sub_1", "none", true],
-  ])("%s: the plan bought is stored, once", async (_what, storedId, activation, priceChanged) => {
+  it.each<[string, string | null, Activation, string[] | undefined]>([
+    ["a checkout", "sub_1", "checkout", undefined],
+    ["a first subscription", null, "none", undefined],
+    ["a price changed in the portal", "sub_1", "none", ["price_minutes", "price_free"]],
+  ])("%s: the plan bought is stored, once", async (_what, storedId, activation, pricesBefore) => {
     // Metered prices come first or last; only the plan's own counts.
     start("active", price("price_minutes", "price_pro"), storedId);
-    await syncSubscription("a", "sub_1", activation, undefined, priceChanged);
-    await syncSubscription("a", "sub_1", activation, undefined, priceChanged);
+    await syncSubscription("a", "sub_1", activation, undefined, pricesBefore);
+    await syncSubscription("a", "sub_1", activation, undefined, pricesBefore);
     expect(row().planId).toBe("p-pro");
     expect(audit()).toEqual(changed);
   });
@@ -102,11 +112,57 @@ describe("syncSubscription: the plan (CAL-204)", () => {
     ["over", "canceled", price("price_pro")],
     ["with a price of no plan", "active", price("price_other")],
     ["without items", "active", { data: [] }],
+    ["with the prices of two plans", "active", price("price_pro", "price_free")],
   ])("a subscription %s: the plan stays", async (_what, status, items) => {
     start(status, items);
     await syncSubscription("a", "sub_1", "checkout");
     expect(row().planId).toBe("p-free");
     expect(audit()).toEqual([]);
+    expect(logger.error).toHaveBeenCalledTimes(status === "active" ? 1 : 0);
+  });
+
+  it("changed and changed back: a slow first handler doesn't keep the plan in between", async () => {
+    start("active", price("price_free"));
+    // The first handler has read Pro when the second handles the change back in full.
+    stripe.subs.get("sub_1")!.items = price("price_pro");
+    stripe.afterRead = async () => {
+      stripe.subs.get("sub_1")!.items = price("price_free");
+      await syncSubscription("a", "sub_1", "active", undefined, ["price_pro"]);
+    };
+    await syncSubscription("a", "sub_1", "active", undefined, ["price_free"]);
+    expect(row().planId).toBe("p-free");
+  });
+
+  it("a new subscription that is paid for between two looks: its plan is stored", async () => {
+    start("incomplete", price("price_pro"), null);
+    stripe.afterRead = async () => void (stripe.subs.get("sub_1")!.status = "active");
+    await syncSubscription("a", "sub_1", "none");
+    expect(row()).toMatchObject({ planId: "p-pro", status: "ACTIVE" });
+  });
+
+  it("two events of one purchase at once: one audit row", async () => {
+    start("active", price("price_pro"));
+    stripe.afterRead = () => syncSubscription("a", "sub_1", "active", undefined, []).then(() => undefined);
+    await syncSubscription("a", "sub_1", "checkout");
+    expect(row().planId).toBe("p-pro");
+    expect(audit()).toEqual(changed);
+  });
+
+  it("another handler stores the plan after it was read: one audit row", async () => {
+    start("active", price("price_pro"));
+    db.after("subscription", "findUnique", () => {
+      void (prisma as any).subscription.update({ where: { id: "s" }, data: { planId: "p-pro" } });
+    });
+    await syncSubscription("a", "sub_1", "checkout");
+    expect(row().planId).toBe("p-pro");
+    expect(audit()).toEqual([]); // the other handler's
+  });
+
+  it("the audit row can't be written: the plan stays, and the event fails", async () => {
+    start("active", price("price_pro"));
+    db.failOnce("auditLog", "create");
+    await expect(syncSubscription("a", "sub_1", "checkout")).rejects.toThrow();
+    expect(row().planId).toBe("p-free");
   });
 });
 

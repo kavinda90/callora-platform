@@ -24,7 +24,7 @@ const db = vi.hoisted(() => {
     },
     organization: { updateMany: vi.fn(async () => ({ count: 1 })), findUnique: vi.fn(async () => ({ name: "Acme" })) },
     auditLog: { create: vi.fn(async () => ({})) },
-    plan: { findFirst: vi.fn(async () => null) },
+    plan: { findMany: vi.fn(async () => []) },
     stripeWebhookEvent: {
       createMany: vi.fn(async ({ data: [row] }: { data: Claim[] }) => {
         if (events.has(row.id)) return { count: 0 };
