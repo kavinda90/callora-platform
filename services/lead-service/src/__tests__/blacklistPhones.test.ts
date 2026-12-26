@@ -44,7 +44,11 @@ const h = vi.hoisted(() => {
     },
     lead: {
       findMany: async ({ where }: any) =>
-        state.leads.filter((l) => l.organizationId === where.organizationId && l.phone?.endsWith(where.phone.endsWith)),
+        state.leads.filter(
+          (l) =>
+            l.organizationId === where.organizationId &&
+            where.OR.some(({ phone }: any) => (phone.endsWith ? l.phone?.endsWith(phone.endsWith) : l.phone === phone))
+        ),
       create: async ({ data }: any) => {
         state.leads.push(data);
         return { id: `l${state.leads.length}` };
@@ -263,6 +267,12 @@ describe("POST /internal/scrape", () => {
       expect(h.state.leads.slice(2).map((l) => l.phone)).toEqual(["+1 415-555-0102", "+1 415-555-0201"]);
     }
   );
+
+  it("doesn't count the lead of a demo call", async () => {
+    h.state.leads.push({ organizationId: "org-a", phone: "+14155550101", campaign: { name: "__DEMO__" } });
+    found("+1 415-555-0101");
+    expect((await scrape()).body).toMatchObject({ created: 1, skipped: 0 });
+  });
 
   it("skips what isn't callable", async () => {
     found(undefined, "020 7946 0958", "+44 (0)20 7946 0958", "+1 415 555 0101 ext 5", "+44 20 7946 0958");

@@ -233,11 +233,15 @@ router.post("/scrape", async (req: Request, res: Response) => {
 
       // Skip duplicates within the org, however their number is written
       // (CAL-198). The last two digits only narrow down what is read.
-      const similar: { phone: string | null }[] = await prisma.lead.findMany({
-        where: { organizationId, phone: { endsWith: number.e164.slice(-2) } },
-        select: { phone: true },
+      const similar: { phone: string | null; campaign: { name: string } | null }[] = await prisma.lead.findMany({
+        where: { organizationId, OR: [{ phone: place.phone }, { phone: { endsWith: number.e164.slice(-2) } }] },
+        select: { phone: true, campaign: { select: { name: true } } },
       });
-      if (similar.some((l) => l.phone && phoneKey(l.phone) === number.e164)) { skipped++; continue; }
+      // A demo call's lead can't be called again, so it doesn't count.
+      const known = similar.some(
+        (l) => l.phone && l.campaign?.name !== "__DEMO__" && phoneKey(l.phone) === number.e164
+      );
+      if (known) { skipped++; continue; }
 
       const lead = await prisma.lead.create({
         data: {

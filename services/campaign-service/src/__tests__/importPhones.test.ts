@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
   const lead = {
     findMany: async ({ where }: any) =>
       leads.filter((l) => l.campaignId === where.campaignId && l.organizationId === where.organizationId),
-    create: async ({ data }: any) => void leads.push(data),
+    createMany: async ({ data }: any) => void leads.push(...data),
   };
   return { leads, campaign, prisma: { campaign, lead, $transaction: async (run: any) => run({ campaign, lead }) } };
 });

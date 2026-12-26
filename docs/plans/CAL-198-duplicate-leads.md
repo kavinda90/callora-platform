@@ -13,3 +13,4 @@ Not covered: duplicates that exist already, and two imports or searches at the s
 ## Log
 
 - 2026-12-26: built.
+- After the review: a demo call's lead doesn't count as a duplicate; the import saves its rows in one query.
