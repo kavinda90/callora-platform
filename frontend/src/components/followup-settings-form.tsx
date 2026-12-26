@@ -39,9 +39,10 @@ export function FollowUpSettingsForm({ campaign }: FollowUpSettingsFormProps) {
  setSaved(false);
  try {
  await updateFollowUpSettings(campaign.id, {
- maxRetryAttempts: maxRetry,
- retryDelayHours: retryDelay,
- followUpDelayDays: followUpDelay,
+ // Only what changed: an old value outside today's limits must not block the rest.
+ ...(maxRetry !== campaign.maxRetryAttempts && { maxRetryAttempts: maxRetry }),
+ ...(retryDelay !== campaign.retryDelayHours && { retryDelayHours: retryDelay }),
+ ...(followUpDelay !== campaign.followUpDelayDays && { followUpDelayDays: followUpDelay }),
  });
  setSaved(true);
  toast.success(`Saved settings for "${campaign.name}"`);
@@ -136,7 +137,7 @@ export function FollowUpSettingsForm({ campaign }: FollowUpSettingsFormProps) {
  <span className="text-sm text-ink-400 ">attempts</span>
  </div>
  {maxRetry === 0 && (
- <p className="mt-2 text-xs text-amber-600 ">Set to 0 to disable retries entirely.</p>
+ <p className="mt-2 text-xs text-amber-600 ">With 0, no new retries are scheduled.</p>
  )}
  </div>
 

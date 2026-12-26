@@ -78,7 +78,7 @@ export async function getPendingFollowUps(campaignId: string) {
 
 export async function updateFollowUpSettings(
   campaignId: string,
-  settings: { maxRetryAttempts: number; retryDelayHours: number; followUpDelayDays: number }
+  settings: { maxRetryAttempts?: number; retryDelayHours?: number; followUpDelayDays?: number }
 ) {
   const result = await fetchWithAuth(`/campaigns/${campaignId}/followup-settings`, {
     method: "PATCH",

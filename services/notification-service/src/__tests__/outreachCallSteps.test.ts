@@ -28,6 +28,7 @@ interface FakeDb {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
   row(model: string, id: string): Row | undefined;
+  rows(model: string): Row[];
 }
 const db = prisma as unknown as FakeDb;
 
@@ -95,10 +96,10 @@ describe("outreach call step", () => {
   it.each([
     ["409 CLAIMED", reply(409, { error: "already_handled", state: "CLAIMED" })],
     ["409 without a state", reply(409, { error: "already_handled" })],
-    ["422", reply(422, { error: "call_rejected" })],
     ["429", reply(429, { error: "quota_exceeded" })],
-    ["451", reply(451, { error: "dnc_blocked" })],
+    ["451 consent", reply(451, { error: "consent_required" })],
     ["503", reply(503, { error: "vendor_unavailable" })],
+    ["503 unread list", reply(503, { error: "compliance_check_failed" })],
     ["500", reply(500)],
     [
       "no connection",
@@ -113,6 +114,30 @@ describe("outreach call step", () => {
 
     expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 3 });
     expect(inMinutes()).toBe(5);
+  });
+
+  it.each([
+    ["422", reply(422, { error: "call_rejected" })],
+    ["451 do-not-call", reply(451, { error: "dnc_blocked" })],
+  ])("%s: stopped, never asked again", async (_label, response) => {
+    seed();
+    answer = response;
+    await tick();
+    await tick();
+    expect(recipient()).toMatchObject({ status: "STOPPED", currentStep: 3, nextActionAt: null });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("the trial's call limit pauses the sequence, and nobody else in it is tried", async () => {
+    seed(["r1", "r2"]);
+    answer = reply(429, { error: "trial_call_cap_exceeded" });
+    await tick();
+    answer = reply(200, { callLogId: "call-1" }); // the customer upgrades
+    await tick();
+    expect(requests).toHaveLength(1);
+    expect(db.row("outreachSequence", "s1")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_TRIAL_CALL_CAP", entityId: "s1" })]);
+    for (const id of ["r1", "r2"]) expect(recipient(id)).toMatchObject({ status: "ACTIVE", currentStep: 3 });
   });
 
   it.each([

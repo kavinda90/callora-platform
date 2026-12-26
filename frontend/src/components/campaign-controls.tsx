@@ -4,6 +4,7 @@ import { findLeads, startCalls, runFollowUps, cancelCampaign } from "@/app/actio
 import { useState } from "react";
 import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
+import { followUpMessage } from "@/lib/follow-up-message";
 import { ConfirmationModal } from "./confirmation-modal";
 import { Button } from "@/components/ui/button";
 
@@ -79,7 +80,9 @@ export function CampaignControls({
  setLoading(true);
  try {
  const res = await runFollowUps(campaignId);
- toast.success(`Processed ${res.processed ?? 0} follow-up${res.processed !== 1 ? "s" : ""}.`);
+ const message = followUpMessage(res);
+ if (message.ok) toast.success(message.text);
+ else toast.error(message.text);
  router.refresh();
  } catch (error: unknown) {
  unstable_rethrow(error);

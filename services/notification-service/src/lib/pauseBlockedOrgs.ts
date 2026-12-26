@@ -11,7 +11,7 @@ import { prisma, findBlockedOrgs, logger } from "@callora/shared";
 /** The hidden helper sequences of `coldSendAdhoc`. They have no page to resume them from. */
 export const SHADOW_NAME = "__outreach_shadow__";
 
-type PauseAction = "WORK_PAUSED_ORG_BLOCKED" | "WORK_PAUSED_COLD_EMAIL_OFF";
+type PauseAction = "WORK_PAUSED_ORG_BLOCKED" | "WORK_PAUSED_COLD_EMAIL_OFF" | "WORK_PAUSED_TRIAL_CALL_CAP";
 
 async function audit(
   organizationId: string,

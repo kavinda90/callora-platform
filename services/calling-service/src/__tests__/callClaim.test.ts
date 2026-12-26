@@ -159,6 +159,15 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /internal/call", () => {
+  it("the lead's context alone is no prompt: refused before the claim", async () => {
+    const res = await app.post("/internal/call", { ...DIAL, aiSystemPrompt: " ", promptPrefix: "Context: dentist.\n\n" });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(attempts()).toEqual([]);
+    expect((await app.post("/internal/call", { ...DIAL, promptPrefix: "Context: dentist.\n\n" })).status).toBe(200);
+    expect(JSON.stringify(h.post.mock.calls[0][1])).toContain("Context: dentist.");
+  });
+
   it("claims before Vapi is asked, sends the attempt id as the name and records the answer", async () => {
     let atRequest: unknown;
     h.post.mockImplementation(async () => {

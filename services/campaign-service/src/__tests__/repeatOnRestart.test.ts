@@ -67,7 +67,7 @@ const h = vi.hoisted(() => {
     sets,
     redis,
     stop: new AbortController(),
-    window: { open: true },
+    window: { open: true, states: [] as (string | null)[] },
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
     getJob: vi.fn(async (_id: string): Promise<unknown> => undefined),
     expireClaims: vi.fn(async (_ms: number) => 0),
@@ -140,9 +140,12 @@ vi.mock("../lib/queue.js", () => ({
 }));
 vi.mock("../lib/tcpaSeed.js", () => ({ ensureCallWindowDefaults: async () => ({ seeded: 0 }) }));
 vi.mock("../lib/callWindow.js", () => ({
-  isWithinAllowedWindow: () => h.window.open,
+  isWithinAllowedWindow: (state: string | null) => {
+    h.window.states.push(state);
+    return h.window.open;
+  },
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
-  inferStateFromAreaCode: () => null,
+  inferStateFromAreaCode: (phone: string) => `area of ${phone}`,
 }));
 
 type Row = Record<string, any>;
@@ -239,12 +242,13 @@ const campaignStatus = (org = "a") => db.row("campaign", `camp-${org}`)!.status;
 const leads = () => LEADS.map((l) => db.row("lead", `a-${l}`)!.status);
 const delayedFor = () => moveToDelayed.mock.calls[0][0] - Date.now();
 
-async function api(method: string, path: string, org = "a") {
+async function api(method: string, path: string, org = "a", body?: Row) {
   db.seed("user", { id: `u-${org}`, organizationId: org, role: "ADMIN", tokenVersion: 0, emailVerified: true, organization: { status: "ACTIVE", gdprDeletedAt: null } });
   const token = jwt.sign({ userId: `u-${org}`, organizationId: org, role: "ADMIN", tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
   const res = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/campaigns/${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: body && JSON.stringify(body),
   });
   return { status: res.status, body: (await res.json()) as any };
 }
@@ -770,8 +774,9 @@ describe("postponed calls", () => {
 
   it("puts at most 500 leads in a run, the longest due first", async () => {
     seed("a", { status: "COMPLETED" }, { deletedAt: null });
+    const now = Date.now();
     for (let i = 500; i >= 0; i--) {
-      db.seed("lead", { id: `many-${i}`, organizationId: "a", campaignId: "camp-a", phone: "+15550000000", status: "PENDING_CALL_WINDOW", callAttempts: 0, deletedAt: null, nextCallAt: new Date(Date.now() - 3_600_000 + i) });
+      db.seed("lead", { id: `many-${i}`, organizationId: "a", campaignId: "camp-a", phone: "+15550000000", status: "PENDING_CALL_WINDOW", callAttempts: 0, deletedAt: null, nextCallAt: new Date(now - 3_600_000 + i) });
     }
     await sweep();
     expect(queued()[0].leadIds).toHaveLength(500);
@@ -865,13 +870,7 @@ describe("concurrency slots", () => {
 });
 
 describe("follow-up run", () => {
-  let timers: { mockRestore(): void };
-  afterEach(() => timers.mockRestore());
   beforeEach(() => {
-    // The route waits 5 seconds between polls.
-    const later = globalThis.setTimeout;
-    timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      later(fn, ms === 5000 ? 0 : ms)) as unknown as typeof setTimeout);
     seed("a", { status: "COMPLETED" }, { status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST(), interestScore: 0 });
     // Another organisation's lead that names this campaign is not this caller's.
     db.seed("lead", { id: "intruder", organizationId: "b", campaignId: "camp-a", status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST() });
@@ -883,16 +882,101 @@ describe("follow-up run", () => {
     return ok();
   };
 
-  it("names the attempt and writes the result of its own call only", async () => {
-    answer = (body) =>
-      // l2 was re-armed during the call, l3 has a newer attempt.
-      dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : body.leadId === "a-l3" ? { callAttempts: 3 } : {});
+  const run = async () => (await api("POST", "camp-a/followups")).body;
+  const done = { success: true, processed: 3, outsideHours: 0, notCalled: 0, stopped: null, running: false };
 
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 3 });
-
+  it("names the attempt, and writes no result: the lead stays as calling-service left it", async () => {
+    answer = (body) => dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : {});
+    expect(await run()).toEqual(done);
     expect(requests.map((r) => [r.leadId, r.attempt, r.runId])).toEqual(LEADS.map((l) => [`a-${l}`, 1, undefined]));
-    expect(leads()).toEqual(["DISQUALIFIED", "PENDING_FOLLOWUP", "CALLED"]);
+    expect(leads()).toEqual(["CALLED", "PENDING_FOLLOWUP", "CALLED"]);
     expect(db.row("lead", "intruder")!.status).toBe("PENDING_RETRY");
+  });
+
+  it("calls only leads that are due, of both kinds", async () => {
+    const later = new Date(Date.now() + 60_000);
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { nextCallAt: later } });
+    await prisma.lead.update({ where: { id: "a-l2" }, data: { status: "PENDING_FOLLOWUP", followUpAt: PAST() } });
+    await prisma.lead.update({ where: { id: "a-l3" }, data: { status: "PENDING_FOLLOWUP", followUpAt: later } });
+    answer = (body) => dialled(body);
+    expect(await run()).toEqual({ ...done, processed: 1 });
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l2"]);
+  });
+
+  it("calls nobody outside the calling hours, and leaves them due", async () => {
+    h.window.open = false;
+    try {
+      expect(await run()).toEqual({ ...done, processed: 0, outsideHours: 3 });
+    } finally {
+      h.window.open = true;
+    }
+    expect(requests).toEqual([]);
+    expect(leads()).toEqual(["PENDING_RETRY", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it.each([
+    [429, { error: "quota_exceeded", blocked: true }, "blocked"],
+    [429, { error: "quota_exceeded" }, "quota"],
+    [429, { error: "trial_call_cap_exceeded" }, "quota"],
+    [503, { error: "vendor_unavailable" }, "unavailable"],
+    [503, { error: "vendor_key_unavailable" }, "unavailable"],
+  ])("%s %j: stops there, and the rest stays due", async (status, body, stopped) => {
+    answer = () => Response.json(body, { status });
+    expect(await run()).toEqual({ ...done, processed: 0, stopped });
+    expect(requests).toHaveLength(1);
+    expect(leads()).toEqual(["PENDING_RETRY", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it.each([
+    [409, { error: "already_handled" }, "PENDING_RETRY"],
+    [422, { error: "call_rejected" }, "PENDING_RETRY"],
+    [500, {}, "PENDING_RETRY"],
+    [451, { error: "dnc_blocked" }, "SKIPPED_DNC"],
+    [451, { error: "consent_required" }, "SKIPPED_NO_CONSENT"],
+  ])("%s %j: not counted as a call, and the others are tried", async (status, body, lead) => {
+    answer = () => Response.json(body, { status });
+    expect(await run()).toEqual({ ...done, processed: 0, notCalled: 3 });
+    expect(requests).toHaveLength(3);
+    expect(leads()).toEqual([lead, lead, lead]);
+  });
+
+  it("answers after 10 seconds, before the frontend gives up, and the run goes on", async () => {
+    const later = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+      later(fn, ms === 10_000 ? 50 : ms)) as unknown as typeof setTimeout);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    answer = async (body) => {
+      if (body.leadId === "a-l2") await held;
+      return dialled(body);
+    };
+    try {
+      expect(await run()).toEqual({ ...done, processed: 1, running: true });
+    } finally {
+      timers.mockRestore();
+      release();
+    }
+    await vi.waitFor(() => expect(leads()).toEqual(["CALLED", "CALLED", "CALLED"]));
+  });
+
+  it("leaves out other campaigns, deleted leads and the customer's own blacklist, also from the count", async () => {
+    db.seed("lead", { id: "other", organizationId: "a", campaignId: "camp-2", phone: "+15550001111", status: "PENDING_RETRY", callAttempts: 1, nextCallAt: PAST() });
+    db.seed("lead", { id: "foreign", organizationId: "b", campaignId: "camp-a", phone: "+15550002222", status: "PENDING_FOLLOWUP", callAttempts: 1, followUpAt: PAST() });
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { deletedAt: PAST() } });
+    db.seed("blacklist", { id: "x", organizationId: "a", phoneNumber: db.row("lead", "a-l3")!.phone });
+    db.seed("blacklist", { id: "y", organizationId: "b", phoneNumber: db.row("lead", "a-l2")!.phone });
+    expect((await api("GET", "camp-a/followups/pending")).body).toEqual({ retryCount: 1, followUpCount: 0, total: 1 });
+    answer = (body) => dialled(body);
+    expect(await run()).toEqual({ ...done, processed: 1 });
+    expect(requests.map((r) => r.leadId)).toEqual(["a-l2"]);
+  });
+
+  it("checks the hours of the lead's state, or else of its area code", async () => {
+    await prisma.lead.update({ where: { id: "a-l1" }, data: { state: "TX" } });
+    h.window.states.length = 0;
+    answer = (body) => dialled(body);
+    await run();
+    expect(h.window.states).toEqual(["TX", ...["a-l2", "a-l3"].map((id) => `area of ${db.row("lead", id)!.phone}`)]);
   });
 
   it("starts no call after a cancel during the run", async () => {
@@ -900,26 +984,30 @@ describe("follow-up run", () => {
       await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
       return dialled(body);
     };
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 1 });
+    expect(await run()).toEqual({ ...done, processed: 1, stopped: "cancelled" });
     expect(requests).toHaveLength(1);
   });
 
   it("follow-ups of a campaign that was cancelled before still run", async () => {
     await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
     answer = (body) => dialled(body);
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 3 });
+    expect(await run()).toEqual(done);
   });
 
-  it("starts no call once shutting down, and writes no made-up result", async () => {
+  it("starts no call once shutting down", async () => {
     answer = (body) => {
       h.stop.abort();
       return dialled(body);
     };
-
-    expect((await api("POST", "camp-a/followups")).body).toEqual({ success: true, processed: 0 });
-
+    expect(await run()).toEqual({ ...done, processed: 1, stopped: "shutdown" });
     expect(requests).toHaveLength(1);
     expect(leads()).toEqual(["CALLED", "PENDING_RETRY", "PENDING_RETRY"]);
+  });
+
+  it("another organisation's campaign is not found", async () => {
+    await prisma.campaign.update({ where: { id: "camp-a" }, data: { organizationId: "b" } });
+    expect((await api("POST", "camp-a/followups")).status).toBe(404);
+    expect(requests).toEqual([]);
   });
 });
 
@@ -943,9 +1031,35 @@ describe("GET /campaigns/:id", () => {
   });
 });
 
+describe("PATCH /campaigns/:id/followup-settings", () => {
+  const patch = (body: Row, id = "camp-a") => api("PATCH", `${id}/followup-settings`, "a", body);
+  beforeEach(() => seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, followUpDelayDays: 3 }));
+
+  it("stores what is given and leaves the rest", async () => {
+    expect((await patch({ maxRetryAttempts: 0, retryDelayHours: 168 })).status).toBe(200);
+    expect(db.row("campaign", "camp-a")).toMatchObject({ maxRetryAttempts: 0, retryDelayHours: 168, followUpDelayDays: 3 });
+  });
+  it("stores nothing but the settings", async () => {
+    expect((await patch({ maxRetryAttempts: 1, organizationId: "b", status: "RUNNING", jobId: "x", name: "y" })).status).toBe(200);
+    expect(db.row("campaign", "camp-a")).toMatchObject({ maxRetryAttempts: 1, organizationId: "a", jobId: "run-1" });
+    expect(db.row("campaign", "camp-a")).not.toHaveProperty("name");
+  });
+  it.each([
+    { maxRetryAttempts: 11 }, { maxRetryAttempts: -1 }, { maxRetryAttempts: "9" }, { maxRetryAttempts: null },
+    { retryDelayHours: 0 }, { retryDelayHours: 169 }, { retryDelayHours: 1.5 }, { followUpDelayDays: 91 }, { followUpDelayDays: {} },
+  ])("refuses %j", async (body) => {
+    expect((await patch({ followUpDelayDays: 9, ...body })).status).toBe(400);
+    expect(db.row("campaign", "camp-a")).toMatchObject({ maxRetryAttempts: 3, retryDelayHours: 24, followUpDelayDays: 3 });
+  });
+  it("another organisation's campaign is not found", async () => {
+    seed("b");
+    expect((await patch({ maxRetryAttempts: 1 }, "camp-b")).status).toBe(404);
+  });
+});
+
 describe("callCompleted after a no-answer", () => {
-  async function finished(attempt: number | null, lead: Row = {}) {
-    seed("a", {}, { status: "CALLED", callAttempts: 2, ...lead });
+  async function finished(attempt: number | null, lead: Row = {}, campaign: Row = {}) {
+    seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, ...campaign }, { status: "CALLED", callAttempts: 2, ...lead });
     db.seed("callLog", { id: "log", leadId: "a-l1", status: "NO_ANSWER", vapiCallId: "v1" });
     if (attempt !== null) {
       db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}` });
@@ -956,6 +1070,22 @@ describe("callCompleted after a no-answer", () => {
 
   it("re-arms the lead for its latest attempt", async () => {
     expect(await finished(2)).toBe("PENDING_RETRY");
+  });
+  it("is due after the campaign's delay, so Start doesn't call again at once", async () => {
+    const before = Date.now();
+    await finished(2, {}, { retryDelayHours: 5 });
+    const due = db.row("lead", "a-l1")!.nextCallAt.getTime() - before;
+    expect(due).toBeGreaterThanOrEqual(5 * 3_600_000);
+    expect(due).toBeLessThan(5 * 3_600_000 + 5_000);
+  });
+  it.each([
+    [0, 1, "CALLED"],
+    [1, 1, "PENDING_RETRY"],
+    [1, 2, "CALLED"],
+    [3, 3, "PENDING_RETRY"],
+    [3, 4, "CALLED"],
+  ])("at most %i retries: after call %i the lead is %s", async (maxRetryAttempts, callAttempts, status) => {
+    expect(await finished(callAttempts, { callAttempts }, { maxRetryAttempts })).toBe(status);
   });
   it.each([1, null])("a replayed job (attempt %s) re-arms nothing", async (attempt) => {
     expect(await finished(attempt)).toBe("CALLED");

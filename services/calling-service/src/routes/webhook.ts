@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
@@ -241,6 +242,14 @@ router.post(
         return res.json({ ok: true });
       }
 
+      // Before the write below, which removes the outreach tag from the summary: if
+      // this fails, Vapi sends the report again and nothing is lost.
+      const booking = owner && (await prisma.calendarBooking.findFirst({
+        where: { organizationId: owner.organizationId, bookedByCallId: callId, status: { not: "CANCELED" } },
+        select: { id: true },
+      }));
+      const outcome = callOutcome({ status, summary, transcript, booked: !!booking });
+
       await prisma.callLog.upsert({
         where: { vapiCallId: callId },
         update: {
@@ -313,16 +322,12 @@ router.post(
       // the same row (re-attribution is idempotent because attributePromptOutcome
       // no-ops when outcome != PENDING).
       try {
-        const haystackF3 = ((summary || "") + " " + (transcript || "")).toLowerCase();
-        const bookedF3 = /\b(book(ed|ing)?|schedule[ds]?|meeting (set|booked))\b/.test(haystackF3);
-        const qualifiedF3 = bookedF3 || /\binterested|\bdemo\b|\bsend (me )?info\b/.test(haystackF3);
-        const rejectedF3 = /\bnot interested|stop calling|don'?t call|remove me\b/.test(haystackF3);
         await attributePromptOutcome({
           vapiCallId: callId,
           status,
-          qualified: qualifiedF3,
-          booked: bookedF3,
-          rejected: rejectedF3,
+          qualified: outcome === "BOOKED" || outcome === "INTERESTED",
+          booked: outcome === "BOOKED",
+          rejected: outcome === "NOT_INTERESTED",
         });
       } catch (err) {
         console.warn("[promptOutcome] attribution failed:", (err as Error).message);
@@ -353,19 +358,6 @@ router.post(
       );
       if (tag?.[1]) {
         const recipientId = tag[1];
-        const disposition = ((): string => {
-          if (status === "NO_ANSWER" || status === "VOICEMAIL") return "NO_ANSWER";
-          // Crude positive-disposition heuristic; Gemini-driven classification
-          // can replace this once campaign-service emits the result.
-          const haystack = (summary || "") + " " + (transcript || "");
-          if (/\b(book|schedule|meet|demo|call back|interested)\b/i.test(haystack)) {
-            return "BOOKED";
-          }
-          if (/\bnot interested|stop calling|don'?t call\b/i.test(haystack)) {
-            return "NOT_INTERESTED";
-          }
-          return "OTHER";
-        })();
         const NOTIF_URL =
           process.env.NOTIFICATION_SERVICE_URL ||
           "http://notification-service:4008";
@@ -375,7 +367,7 @@ router.post(
           body: JSON.stringify({
             outreachRecipientId: recipientId,
             callLogId: existing.id,
-            disposition,
+            disposition: outcome,
             summary: summary?.slice(0, 500) ?? undefined,
           }),
         }).catch((err) =>
