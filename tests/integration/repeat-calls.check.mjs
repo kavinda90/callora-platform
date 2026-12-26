@@ -940,8 +940,9 @@ test("outreach: io killed with a call held by the vendor", async (ctx) => {
 
 test("outreach: io killed after the call, before the recipient moves on", async (ctx) => {
   const { t, recipients, get, tick } = await seedOutreach(ctx, 1);
-  const { io } = await ctx.both();
+  // Before io starts: its own timer can tick at once, and would finish this step.
   const unlock = await ctx.lockRows("OutreachRecipient", recipients[0].id);
+  const { io } = await ctx.both();
   await tick();
   await ctx.someoneWaits();
   await waitFor("the call to be recorded", async () => (await ctx.attempts(t))[0]?.state === "ACCEPTED");
