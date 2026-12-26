@@ -109,3 +109,69 @@ Marketing campaigns now send each person one email at most, also when the server
 - **6, fixed:** a test for each.
 - `PATCH` and `DELETE` without a condition: noted on CAL-191.
 - One CI run failed because a case waited only 4 seconds for the app to reach a lock on a slow machine; it now waits as long as the others. The CI step may take 9 minutes instead of 5 (it took 4.5).
+
+## Re-review
+
+`git diff 1fb2413..5120665` · security-reviewer · 2026-12-26
+
+**Verdict:** PASS WITH NOTES. It can be merged while `EMAIL_CAMPAIGNS_ENABLED` is false. **A and B below must be fixed before the switch goes on.** I found no way to mail anyone twice or to skip anyone who is owed an email in a finished campaign.
+
+| Finding | State |
+|---|---|
+| 1, memory | Closed for bodies and merge tags. Still open through very long contact fields: A |
+| 2, outage | Closed as described; at most 200 people are lost each time. But see B |
+| 3, turns between customers | Filed (CAL-192) |
+| 4, tries | Closed for single refusals. See C |
+| 5, subject | Closed for campaigns |
+| 6, tests | Closed: the tests are there and pass. I didn't break the code again |
+
+### New findings
+
+**A. Medium, before the switch goes on: very long contact fields can still crash `io`.** `emailCampaignWorker.ts:239` (the look-up of contacts), `lib/mergeTags.ts` (`buildMergeContext`)
+
+The fields are cut at 500 characters only after 100 whole contacts are in memory. `crm-service` accepts any length up to its 5 MB request limit (`routes/contacts.ts:55`).
+
+- *Run*, 384 MB heap, a body of just `{{company}}`: 100 contacts with 4 MB names killed `io`. So did four campaigns at once with 1 MB names. One campaign with 1 MB names went through.
+- It takes a customer who does it on purpose, or a very bad import. **Fix:** read only the first 500 characters in the database (`LEFT(...)` with tagged `$queryRaw`), or limit these fields in crm-service and shorten the stored ones.
+
+**B. Medium, before the switch goes on: two batches that are always refused block everyone after them for good.** `emailCampaignWorker.ts:155-170`
+
+A resume first asks again for the people who were refused, in the same order. Two such batches pause the campaign again before it reaches anyone new. Only requests that succeed reset the count, and batches that are already mailed make no request.
+
+- *Run:* 500 people, one bad address in each of the first two batches. Paused with nobody mailed. Three resumes: still nobody, two more requests each time.
+- *Run:* 600 people, bad addresses in batches 1 and 3, paused once by the customer. Three resumes: always stopped at 200 mailed. The 200 people in batches 5 and 6 were never reached, although nothing is wrong with them. Without the pause it would have ended `SENT`.
+- Acceptable while the switch is off. It makes CAL-190 a condition for the switch, if Resend refuses a whole batch for one address. **Fix:** split a batch refused with 400 or 422 to find the bad address, and mail new people before those refused earlier.
+
+**C. Low: tries are still never given back.** `emailCampaignWorker.ts:155-160`
+
+Putting the job back uses no try, but it doesn't reset the ones used. *Run:* 1,000 people, two 429s in a row after each good batch: the job gave up at 300, and the timer would pause it. Harmless, a resume goes on. Belongs to CAL-192.
+
+### The five questions
+
+1. **`upTo`:** correct. The next look starts at an address of the present chunk, so it always moves on, and everything before it is done or needs nothing. *Run:* 40 random campaigns with three lists, the same people in different letter case, accents and punctuation, opt-outs, 429s and four body sizes: everybody owed got one email, opted-out people none, all ended `SENT`.
+2. **Putting back:** it can't go on for ever, because each time at least one new person was mailed. *Run:* a 429 that lasts after one good batch: 5 requests in all, then the job gave up and the timer paused the campaign with nothing held or charged.
+3. **Two failed batches:** see B. A campaign of up to 100 people has only one batch, so in an outage it still ends `SENT` with everyone unknown (run).
+4. **Memory**, 384 MB heap, all run:
+
+| Case | Result | Peak memory of the process |
+|---|---|---|
+| One, 500,000 characters | sent, 8 at a time | 217 MB |
+| Four of those at once | sent | 240 MB |
+| Four at once, 500,000 Chinese characters | sent | 363 MB |
+| Four at once, 500,000 control characters (made to be bad) | sent | 543 MB |
+| Four at once, merge tags with long names, just under 1,000,000 | sent, 4 at a time | 291 MB |
+| Merge tags above 1,000,000 | paused, nothing claimed | too fast to measure |
+| Four old campaigns stored with 5 MB | paused, nothing claimed | 406 MB |
+
+   The control-character case is above the 512 MB some containers have. Counting bytes of the finished JSON instead of characters would close that.
+5. **Others that use `mergeTags.ts`:** cold email calls only `renderMergeTags` with the old defaults, so nothing changes. Automations now get name, phone and address cut at 500 characters; missing fields still give an empty text. The test send changes only its subject, which is now plain text like the real one. A subject that is only a merge tag is empty for people without that field, as before; keep it in mind for CAL-190.
+
+### What was run and what was not
+
+**Run:** the crash check (155 of 155, 101 s), `npm run test:all`, `tsc` for notification-service, and the cases above. **Only read:** the CI change (time limit 5 to 9 minutes, `deploy.yml` untouched), cold email, automations and the test send. **Not checked:** the real Resend, so also whether one bad address really refuses a batch; memory on Linux in the real container (measured on macOS).
+
+**Summary for the human:** the fixes work, and nobody is mailed twice or left out by the new way of splitting large emails. Two things remain for before campaigns are switched on: contacts with extremely long names can still crash the shared process, and if Resend refuses a batch because of one bad address, a campaign can get stuck for good.
+
+## After the re-review (main session)
+
+A and B are conditions for the switch, filed in CAL-190. C and the size in JSON bytes are in CAL-192. Campaigns stay off, so none of them blocks the merge.
