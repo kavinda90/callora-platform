@@ -1364,6 +1364,9 @@ test("marketing off: old campaigns, runs and automations are stopped, and nothin
     data: { organizationId: orgId, automationId: automation.id, status: "RUNNING", context: { email: "x@y.test" } },
   });
   const io = await ctx.start();
+  // A sweep is counted when it starts: wait for what the first one does last.
+  await waitFor("a finished sweep", async () =>
+    (await ctx.db.auditLog.count({ where: { organizationId: orgId, action: "WORK_PAUSED_EMAIL_OFF" } })) >= 4);
   await io.sweptAgain();
   await ctx.idle();
   const status = async (id) => (await ctx.db.emailCampaign.findUnique({ where: { id } })).status;
@@ -1424,8 +1427,10 @@ test("timer: unknown sends say so, only of the attempt's own organisation, withi
   await attempt("old", past(8 * 86_400_000));
 
   const io = await ctx.start();
-  await io.sweptAgain();
   const statuses = async (t) => Object.fromEntries((await ctx.sends(t)).map((s) => [s.id, s.status]));
+  // A sweep is counted when it starts, and the first can be slow. EmailSend is marked last.
+  await waitFor("a finished sweep", async () => (await ctx.db.emailSend.findUnique({ where: { id: "campaign" } })).status === "UNKNOWN");
+  await io.sweptAgain();
   assert.deepEqual(await statuses(a), { mine: "UNKNOWN", sent: "SENT", old: "QUEUED", "no-attempt": "QUEUED" });
   assert.deepEqual(await statuses(b), { foreign: "QUEUED" });
   assert.equal((await ctx.db.emailSend.findUnique({ where: { id: "campaign" } })).status, "UNKNOWN");
@@ -3039,6 +3044,8 @@ automationTest("switched off while a run was taken, then restarted: paused, noth
   await io.kill();
   const off = await ctx.start(a.env({ REPEAT_AUTOMATIONS: "0" }));
   await waitFor("the runs to be paused", async () => (await a.runs(t)).every((r) => r.status === "PAUSED"));
+  await waitFor("the automation to be off", async () =>
+    !(await ctx.db.emailAutomation.findUnique({ where: { id: t.sequence.id } })).active);
   await off.sweptAgain();
   assert.equal((await ctx.db.emailAutomation.findUnique({ where: { id: t.sequence.id } })).active, false);
   await off.kill();
