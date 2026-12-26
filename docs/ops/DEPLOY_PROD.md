@@ -129,8 +129,10 @@ Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never c
 numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
-Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). Three names are
-read only from `.env`, whatever the admin page says: `VAPI_WEBHOOK_SECRET`, `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`.
+Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). 
+`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`
+and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`,
+`SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $100 a day and $1,000 a month apply.
 
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).

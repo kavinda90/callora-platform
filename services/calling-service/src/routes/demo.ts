@@ -261,7 +261,7 @@ router.post("/call", async (req: Request, res: Response) => {
     }
     const refusal = refusalAnswer(error);
     if (refusal) {
-      return res.status(refusal.status).json({ error: refusal.explanation, code: refusal.error });
+      return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
     }
     if (
       error?.name === "TrialCallCapExceededError" ||

@@ -309,6 +309,7 @@ describe("worker: the answers of calling-service", () => {
 
   it.each([
     ["503 vendor_unavailable", reply(503, "vendor_unavailable")],
+    ["503 spend_cap_check_failed", reply(503, "spend_cap_check_failed")],
     ["no connection", unreachable],
   ])("%s: hands the same job back for 30 s", async (_label, response) => {
     seed();

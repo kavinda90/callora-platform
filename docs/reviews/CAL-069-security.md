@@ -1,10 +1,10 @@
 # CAL-069 security review: production settings
 
 - **Reviewed:** commit `4926ad7` on `cal-069-production-settings`, against `origin/main` (`e5ef236`). 2026-12-26.
-- **Verdict:** FAIL
+- **Re-reviewed:** commit `36e5c70`, the same day. See "Re-review" at the end.
+- **Verdict:** PASS WITH NOTES (the first review of `4926ad7` was FAIL)
 
-Finding 1 must be fixed before the merge. Finding 2 needs a fix or a new decision by the owner, because D-018 rests on it.
-The token, the bundle settings, the do-not-call pepper and the Stripe change are sound.
+The sections up to "Summary for the owner" describe `4926ad7` and are kept as written. Findings 5 and 7 are corrected in the re-review.
 
 ## New problems
 
@@ -122,3 +122,75 @@ key in a format the app can't read, so saving vendor keys in the admin page woul
 production the Start button and demo calls don't check the spend cap, only the monthly call limit. Campaign calls won't really work after
 this either: nothing records consent yet, so every lead would be skipped. The first problem is a small text fix; the second needs a small code change or your
 new decision.
+
+## Re-review (`4926ad7..36e5c70`)
+
+| Finding | Now |
+|---|---|
+| 1 Encryption key | **Fixed.** Hex and base64 keys both work (run). A base64 key of 32 bytes has 44 characters, so the two can't be confused, and a 64-character hex key always failed before |
+| 2 Spend cap | **Fixed.** Every real call passes `assertCanDial`. When the cap is reached or can't be checked there is no claim, charge or call, on all three routes (run). New notes A to D |
+| 3 Consent | **Fixed** for a campaign where no lead has consent: 409, nothing changed (run). Note E |
+| 4 `SECRETS_BACKEND` | **Fixed.** Fixed value in both files |
+| 5 Guide | **Partly.** My finding was incomplete too: see note B |
+| 6 Missing Vapi key | Filed in CAL-199 |
+| 7 Email | **I was wrong that it goes out.** The prompt asks for a score of 1 to 10 and the worker for 60, so it doesn't in normal use. Nothing enforces it: `lead-service/src/services/gemini.ts` returns the model's JSON unchecked, so an odd answer of 85 would send it. Clamp the score to 1 to 10 with CAL-177 |
+
+**Order (read):** do-not-call, consent, number rules and trial cap; the Vapi key; the spend cap; then the claim or charge with the quota, and do-not-call
+once more. No check was dropped or moved behind the call.
+
+**How each caller treats the answers (read):**
+
+| Caller | Cap reached (429) | Can't be checked (503) |
+|---|---|---|
+| Campaign | Paused; nothing restarts it by itself | Tried again every 30 s, STOPPED after 20 empty rounds |
+| Follow-up run | Stops; the leads stay due | Stops; the leads stay due |
+| Outreach | Tried again every 5 minutes, without end: note A | The same |
+| Demo | Refused: note C | Refused: note C |
+
+### New notes
+
+**A. Medium, not reachable in production yet: outreach can use up the spend cap without calling anyone.**
+`services/calling-service/src/services/vapi.ts` (`assertCanDial`), `services/notification-service/src/workers/outreachOrchestratorWorker.ts` (`dispatchCallStep`)
+
+- **Wrong:** the 50 cents are reserved before the quota is checked and can't be given back. Outreach treats `quota_exceeded` as "try again in 5 minutes".
+- **Scenario:** an organisation has used its monthly calls while an outreach sequence runs. Each due recipient reserves 50 cents every 5 minutes. 200 recipients
+  use the $100 daily cap in one round, and lead searches and AI features are then refused until midnight UTC. After about ten such days the monthly cap is gone too.
+- **Also:** once the cap is reached, outreach keeps asking and starts dialling by itself when the day resets at 00:00 UTC, with no calling-hours check (CAL-090).
+- **Why not now:** `io` has no `CALLING_SERVICE_URL`, so outreach can't reach calling-service. Fix this before CAL-199 adds it.
+- **Fix:** call `assertWithinQuota(organizationId, "call")` in `assertCanDial` before `reserveSpend`, and pause the sequence for `quota_exceeded` and
+  `spend_cap_exceeded`, as for the trial cap.
+
+**B. Medium: the limits in `.env` and on the admin page never reach the services.**
+`docs/ops/DEPLOY_PROD.md` (vendor keys), `services/billing-service/src/spendCap.ts:34`, both compose files
+
+- **Wrong:** neither file passes `DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`, `TRIAL_CALL_CAP`, `NUMBER_PROVISIONING_MODE` or
+  `SPEND_CAP_CALL_TRIGGER_CENTS`, and there is no `env_file`. The guide now says two of these are read from `.env`. In production they are read from nowhere.
+- **Scenario:** the template sets a daily cap of $20 and a monthly one of $500, and the admin page offers both. The caps in force are the code's $100 and $1,000,
+  for every customer without a cap of their own. The gap is older, but these caps now limit calls.
+- **Fix:** pass them to `io` with the defaults the owner wants, and correct the guide. Until then the owner should know the real numbers.
+
+**C. Low: a refused demo call shows no reason.** `services/calling-service/src/routes/demo.ts:264` puts the text in `error`, but the page shows only `explanation`
+(`frontend/src/lib/explained.ts`), and Next.js hides thrown messages in production. **Fix:** add `explanation: refusal.explanation`.
+
+**D. Low: some money is reserved twice or for nothing.** `sweep.ts` still takes 100 cents per automatic run on top of 50 per call. A second lead with
+the same number, a double request or a call Vapi turns down also keeps its 50 cents; a campaign that Vapi keeps turning down loses at most 20 times 50 cents, and
+the circuit breaker usually stops it sooner. It errs on the safe side: a cap is reached early, never passed. **Fix:** drop the sweep's reservation
+or make it a read, and add a way to give money back (CAL-188).
+
+**E. Low: in a mixed campaign the leads without consent are still marked as skipped for good.** `services/campaign-service/src/routes/campaigns.ts` (`some`).
+One lead with consent is enough to start, and the others can't be called later when their consent is recorded. Postponed leads follow the same path. Nobody is
+called without consent. **Fix:** with CAL-095, queue only leads that have consent and say how many were left out.
+
+**Tests run:** three root files 91, two calling files 143, two campaign files 198: all pass. The campaign worker's handling of `spend_cap_check_failed` has no
+test of its own; add one, so that a later change can't turn it into "leftover". Notes A to E were found by reading, not run.
+
+### Updated summary for the owner
+
+This can be merged. Vendor keys can now be saved, and no real call is made without a spend-cap check. Two things to know: the limits in force are $100 a
+day and $1,000 a month per customer, not the $20 and $500 in the settings template; and campaign calls still reach nobody until consent can be recorded.
+Before outreach calls are connected, note A must be fixed.
+
+## After the re-review (main session)
+
+- **C** fixed. The worker's handling of `spend_cap_check_failed` has a test. **B:** the guide says what applies today.
+- **A, B, D** are in CAL-199, **E** in CAL-095, the score range in CAL-177, demo calling hours in CAL-090.
