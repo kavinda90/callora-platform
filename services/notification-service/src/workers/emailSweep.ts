@@ -2,15 +2,16 @@
  * CAL-169 — every minute: email claims nobody settled become unknown, and the
  * rows of unknown sends say so. While marketing email is off, it also stops what
  * is stored as running (lib/marketingReset.ts). While campaigns are on, one that
- * no job will continue is paused. It sends and starts nothing.
+ * no job will continue is paused. While automations are on, due runs are queued.
+ * It sends nothing itself and starts nothing that wasn't running.
  *
  * A plain timer like campaign-service's sweep, not a BullMQ repeat job: those
  * vanish with Redis. It works for all organisations.
  */
 import { expireClaims, prisma, reportError, stopping } from "@callora/shared";
 import { stopMarketingWhileOff } from "../lib/marketingReset.js";
-import { EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
-import { emailCampaignQueue } from "../lib/queue.js";
+import { EMAIL_AUTOMATIONS_ENABLED, EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
+import { emailAutomationQueue, emailCampaignQueue } from "../lib/queue.js";
 import { servesCampaign, type DispatchJobData } from "../lib/campaignJob.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { within } from "../lib/within.js";
@@ -21,6 +22,8 @@ const CLAIM_EXPIRY_MS = 120_000;
 /** A campaign changed more recently may still be getting its job. */
 const CAMPAIGN_IDLE_MS = 60_000;
 const QUEUE_TIMEOUT_MS = 10_000;
+/** Runs queued in one round. A queued run is moved ahead once it is taken. */
+const DUE_RUNS = 500;
 
 const report = (err: unknown) => reportError("job", "notification-service", err);
 
@@ -69,12 +72,39 @@ async function pauseCampaignsWithoutJob(): Promise<void> {
   }
 }
 
+/**
+ * The one place that queues automation steps. A run without `_next` (from before
+ * CAL-169) is never found.
+ */
+async function queueDueRuns(): Promise<void> {
+  if (!EMAIL_AUTOMATIONS_ENABLED) return;
+  const runs = await prisma.emailAutomationRun.findMany({
+    where: { status: "RUNNING", context: { path: ["_next", "at"], lte: Date.now() } },
+    select: { id: true, currentStep: true },
+    orderBy: { triggeredAt: "asc" },
+    take: DUE_RUNS,
+  });
+  for (const run of runs) {
+    // Removed when done, so that the same step can be queued again. The run
+    // itself counts the tries.
+    await within(
+      emailAutomationQueue.add(
+        "tick",
+        { runId: run.id },
+        { jobId: `tick-${run.id}-${run.currentStep}`, attempts: 1, removeOnComplete: true, removeOnFail: true },
+      ),
+      QUEUE_TIMEOUT_MS,
+    );
+  }
+}
+
 export async function emailSweep(): Promise<void> {
   // Each part runs even if another fails. `core` expires claims too; both may.
   await expireClaims(CLAIM_EXPIRY_MS).catch(report);
   await markUnknownSends().catch(report);
   await stopMarketingWhileOff();
   await pauseCampaignsWithoutJob().catch(report);
+  await queueDueRuns().catch(report);
 }
 
 export function startEmailSweep(): void {

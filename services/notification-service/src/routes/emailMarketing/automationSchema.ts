@@ -41,21 +41,11 @@ export function validateAutomationSequence(seq: unknown): string | null {
         if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= seq.length) {
           return `step ${i}: BRANCH.${k} must be a valid step index`;
         }
+        // Forwards only, so that each step happens once per run (CAL-169).
+        if (v <= i) return `step ${i}: BRANCH.${k} must point to a later step`;
       }
     } else {
       return `step ${i}: unknown kind "${s.kind}"`;
-    }
-  }
-
-  for (let start = 0; start < seq.length; start++) {
-    const visited = new Set<number>();
-    let cur = start;
-    while (cur < seq.length) {
-      const s = seq[cur] as any;
-      if (s.kind !== "BRANCH") break;
-      if (visited.has(cur)) return `circular BRANCH loop starting at step ${start}`;
-      visited.add(cur);
-      cur = s.ifTrue;
     }
   }
 

@@ -1,12 +1,17 @@
 import nodemailer, { type Transporter } from "nodemailer";
-import {
-  prisma,
-  meterAndCharge,
-  isOrgClosed,
-  isOrgBlocked,
-  QuotaExceededError,
-} from "@callora/shared";
+import { prisma, giveUp, stopping } from "@callora/shared";
 import { describeVendorError } from "./vendorError.js";
+import {
+  automationStepKey,
+  claimEmails,
+  findEmailAttempt,
+  outcomeOf,
+  settleEmail,
+  StepGoneError,
+  type AttemptState,
+  type Outcome,
+  type Tx,
+} from "./emailClaim.js";
 
 const FROM =
   process.env.EMAIL_FROM ??
@@ -99,125 +104,148 @@ export async function sendCheck<T extends PromiseLike<unknown>>(check: T): Promi
   }
 }
 
-interface SendTenantEmailOptions {
-  organizationId?: string;
-  template?: string;
-  required?: boolean;
+/** What happens to a run once its email step is settled. */
+export type RunChange = "next" | "UNKNOWN" | "FAILED";
+
+export interface TenantEmail {
+  organizationId: string;
+  runId: string;
+  step: number;
+  /** For `EmailLog.template`. */
+  template: string;
+  to: string;
+  /** Null when there is nothing to send any more. */
+  content: { subject: string; html: string } | null;
+  /** Changes the run, only if it is still RUNNING at this step. False if not. */
+  move(tx: Tx, change: RunChange): Promise<boolean>;
+}
+
+/** Nodemailer takes no abort signal. A send cut short by a shutdown is unknown. */
+async function unlessGivenUp<T>(work: () => Promise<T>): Promise<T> {
+  let abort: () => void = () => undefined;
+  const cut = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(new Error("shutting down"));
+    giveUp.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    if (giveUp.aborted) abort();
+    return await Promise.race(giveUp.aborted ? [cut] : [cut, work()]);
+  } finally {
+    giveUp.removeEventListener("abort", abort);
+  }
 }
 
 /**
- * Tenant-scoped send used by automation/campaign workers. Mirrors the
- * legacy backend `sendEmail(to, subject, html, options)` signature:
- *  - Organisation being deleted: send and store nothing (CAL-070).
- *  - A check that can't be run (deletion, suppression, meter): send nothing
- *    and throw `SendCheckError` (CAL-054).
- *  - Pre-send suppression check; on hit, write EmailLog + return.
- *  - Pre-send EMAIL quota check; on miss, write EmailLog + return (or
- *    throw if `required`).
- *  - Organisation blocked: always throw, and write no EmailLog row, so the
- *    caller doesn't take it for sent (CAL-124).
- *  - Sends via SMTP and writes a SENT/FAILED EmailLog row.
+ * The email of one automation step, claimed before it is sent (CAL-169), so that
+ * it goes out once at most. Whatever is settled here is written together with the
+ * `EmailLog` row and the run's change:
+ *  - sent, opted out or over the email quota: the run goes on (the last two are
+ *    only logged);
+ *  - refused for good: the run is FAILED;
+ *  - maybe sent, now or before: the run is UNKNOWN.
+ *
+ * Throws `SendCheckError` when the email certainly didn't go out and can be tried
+ * again, and `QuotaExceededError` with `blocked` for a blocked organisation.
+ * Returns without a change when someone else has the step or during a shutdown.
  */
-export async function sendTenantEmail(
-  to: string,
-  subject: string,
-  html: string,
-  options: SendTenantEmailOptions = {}
-): Promise<void> {
-  const { organizationId, template, required = false } = options;
+export async function sendTenantEmail(email: TenantEmail): Promise<void> {
+  const { organizationId, runId, step, to, content, move } = email;
+  const stepKey = automationStepKey(runId, step);
 
-  if (organizationId && (await sendCheck(isOrgClosed(organizationId)))) {
-    if (required) throw new QuotaExceededError("EMAIL", 0, 0, 1);
+  const log = (tx: Tx, status: string, error: string | null, providerMessageId: string | null = null) =>
+    tx.emailLog.create({
+      data: {
+        organizationId,
+        recipient: to,
+        subject: content?.subject ?? "",
+        template: email.template,
+        status,
+        providerMessageId,
+        error,
+      },
+    });
+  /** Not sent for a reason that is settled: logged, and the run goes on. */
+  const skip = (status: string, error: string) =>
+    prisma.$transaction(async (tx: Tx) => {
+      if (await move(tx, "next")) await log(tx, status, error);
+    });
+  /** The run may have become UNKNOWN, with its row, in another job. */
+  const unknown = async (tx: Tx) => {
+    const moved = await move(tx, "UNKNOWN");
+    const logged =
+      !moved &&
+      (await tx.emailAutomationRun.findFirst({ where: { id: runId, organizationId }, select: { status: true } }))
+        ?.status === "UNKNOWN";
+    if (!logged) await log(tx, "UNKNOWN", "result_unknown");
+  };
+  const claimedBefore = async (state: AttemptState): Promise<void> => {
+    // CLAIMED: looked at again later; by then the claim is settled or expired.
+    if (state === "ACCEPTED") await prisma.$transaction((tx: Tx) => move(tx, "next"));
+    if (state === "UNKNOWN") await prisma.$transaction(unknown);
+  };
+
+  const attempt = await sendCheck(findEmailAttempt(organizationId, stepKey));
+  if (attempt && attempt.state !== "RELEASED") return claimedBefore(attempt.state);
+  if (!content) {
+    await prisma.$transaction((tx: Tx) => move(tx, "next"));
     return;
   }
 
-  // Suppression gate.
-  const sup = await sendCheck(isSuppressed(to, organizationId ?? null));
-  if (sup.suppressed) {
-    try {
-      await prisma.emailLog.create({
-        data: {
-          organizationId: organizationId ?? null,
-          recipient: to,
-          subject,
-          template: template ?? null,
-          status: "SUPPRESSED",
-          providerMessageId: null,
-          error: `suppressed:${sup.reason}`,
-        },
-      });
-    } catch (err) {
-      console.error("[email] EmailLog write failed:", describeVendorError(err));
-    }
-    return;
-  }
+  // Before the claim: a mail server that is down must not make people unknown.
+  const transporter = getTransporter();
+  if (!transporter) throw new SendCheckError("SMTP_HOST is not set");
+  await sendCheck(transporter.verify());
+  if (stopping.aborted) return;
 
-  // Quota gate.
-  if (organizationId) {
-    try {
-      await meterAndCharge(organizationId, "EMAIL", 1);
-    } catch (err: any) {
-      const quota =
-        err instanceof QuotaExceededError || err?.name === "QuotaExceededError";
-      if (quota) {
-        if (err.blocked) throw err;
-        try {
-          await prisma.emailLog.create({
-            data: {
-              organizationId,
-              recipient: to,
-              subject,
-              template: template ?? null,
-              status: "QUOTA_EXCEEDED",
-              providerMessageId: null,
-              error: err.message,
-            },
-          });
-        } catch (logErr) {
-          console.error("[email] EmailLog write failed:", describeVendorError(logErr));
-        }
-        if (required) throw err;
-        return;
-      }
-      // The meter may not have got as far as the status (CAL-124).
-      if (await sendCheck(isOrgBlocked(organizationId))) {
-        throw new QuotaExceededError("EMAIL", 0, 0, 1, true);
-      }
-      throw new SendCheckError(err);
-    }
-  }
-
-  // Send.
-  let providerMessageId: string | null = null;
-  let status: "SENT" | "FAILED" = "FAILED";
-  let errorMsg: string | null = null;
+  let claim: Awaited<ReturnType<typeof claimEmails>>;
   try {
-    const transporter = getTransporter();
-    if (!transporter) {
-      console.warn("[email] Skipped — SMTP_HOST is not set");
-      return;
-    }
-    const info = await transporter.sendMail({ from: FROM, to, subject, html });
-    providerMessageId = info.messageId ?? null;
-    status = "SENT";
-  } catch (err: any) {
-    errorMsg = err?.message ?? String(err);
-    if (required) throw err;
-  } finally {
-    try {
-      await prisma.emailLog.create({
-        data: {
-          organizationId: organizationId ?? null,
-          recipient: to,
-          subject,
-          template: template ?? null,
-          status,
-          providerMessageId,
-          error: errorMsg,
-        },
+    claim = await claimEmails(organizationId, [{ stepKey, to, recipientId: runId }], async (tx: Tx) => {
+      const there = await tx.emailAutomationRun.findFirst({
+        where: { id: runId, organizationId, status: "RUNNING", currentStep: step },
+        select: { id: true },
       });
-    } catch (logErr) {
-      console.error("[email] EmailLog write failed:", describeVendorError(logErr));
-    }
+      if (!there) throw new StepGoneError();
+    });
+  } catch (err) {
+    if (err instanceof StepGoneError) return;
+    const refusal = err as { name?: string; blocked?: boolean; message: string };
+    if (refusal?.name !== "QuotaExceededError") throw new SendCheckError(err);
+    if (refusal.blocked) throw err;
+    await skip("QUOTA_EXCEEDED", refusal.message);
+    return;
   }
+  if (claim.suppressed.length) {
+    await skip("SUPPRESSED", `suppressed:${claim.suppressed[0].reason}`);
+    return;
+  }
+  if (claim.taken.length) return claimedBefore(claim.taken[0].state);
+
+  let outcome: Outcome;
+  let failure: unknown;
+  try {
+    const info = await unlessGivenUp(() => transporter.sendMail({ from: FROM, to, ...content }));
+    outcome = { kind: "sent", vendorId: info.messageId ?? "" };
+  } catch (err) {
+    failure = err;
+    outcome = outcomeOf(err);
+  }
+
+  await settleEmail(claim.won[0].attemptId, outcome, async (tx) => {
+    if (outcome.kind === "sent") {
+      await move(tx, "next");
+      await log(tx, "SENT", null, outcome.vendorId || null);
+    } else if (outcome.kind === "unknown") {
+      await unknown(tx);
+    } else if (!outcome.retry) {
+      await move(tx, "FAILED");
+      // The code only: the server's text can quote the address.
+      const { smtp } = describeVendorError(failure);
+      await log(tx, "FAILED", smtp ? `smtp_${smtp}` : "send_failed");
+    }
+  });
+
+  if (outcome.kind !== "sent") {
+    console.warn(`[email] Automation run ${runId} not confirmed as sent:`, describeVendorError(failure));
+  }
+  if (outcome.kind === "refused" && outcome.retry) throw new SendCheckError("refused for now");
 }

@@ -86,9 +86,39 @@ globalThis.setTimeout = function (fn, ms, ...args) {
   return realSetTimeout(fn, ms, ...args);
 };
 
+// ---- Mail server --------------------------------------------------------
+/** The mail server's socket time limit is 15 s. */
+const smtpTimeout = Number(process.env.REPEAT_SMTP_TIMEOUT_MS);
+const patchedMail = new WeakSet();
+/** An automation email's points: after the take, before and after the send. */
+function patchMail(nodemailer) {
+  if (patchedMail.has(nodemailer)) return;
+  patchedMail.add(nodemailer);
+  const create = nodemailer.createTransport;
+  nodemailer.createTransport = (options, ...rest) => {
+    const transport = create({ ...options, ...(smtpTimeout && { socketTimeout: smtpTimeout }) }, ...rest);
+    const verify = transport.verify.bind(transport);
+    const sendMail = transport.sendMail.bind(transport);
+    // The mail server is asked for a sign of life between the take and the claim.
+    transport.verify = async () => {
+      await hold("after-take");
+      return verify();
+    };
+    transport.sendMail = async (mail) => {
+      await hold("before-vendor");
+      const info = await sendMail(mail);
+      await hold("after-answer");
+      return info;
+    };
+    return transport;
+  };
+}
+
 // ---- BullMQ -------------------------------------------------------------
-// Campaigns are off in the code. A campaign case, and no other, turns them on.
+// Campaigns and automations are off in the code. Their own cases, and no others,
+// turn them on.
 const campaignsOn = process.env.REPEAT_CAMPAIGNS === "1";
+const automationsOn = process.env.REPEAT_AUTOMATIONS === "1";
 /** A campaign job that failed is tried again after 30 s in production, then 60 s. */
 const retryMs = Number(process.env.REPEAT_RETRY_MS ?? 300);
 let bullmq;
@@ -97,6 +127,8 @@ Module._load = function (request, parent, isMain) {
   const exports = load.call(this, request, parent, isMain);
   if (request === "bullmq") return (bullmq ??= patch(exports));
   if (campaignsOn && request.endsWith("marketingSwitches.js")) exports.EMAIL_CAMPAIGNS_ENABLED = true;
+  if (automationsOn && request.endsWith("marketingSwitches.js")) exports.EMAIL_AUTOMATIONS_ENABLED = true;
+  if (request === "nodemailer") patchMail(exports);
   return exports;
 };
 
@@ -109,13 +141,21 @@ function patch(real) {
         job.moveToDelayed = (at, t) => move(Math.min(at, Date.now() + 1_000), t);
         return processor(job, token);
       };
-      super(name, name === "email-campaign-dispatch" ? soon : processor, {
+      // The run is saved; BullMQ doesn't know yet that the job is done.
+      const saved = async (job, token) => {
+        const result = await processor(job, token);
+        await hold("after-save");
+        return result;
+      };
+      const wrapped = { "email-campaign-dispatch": soon, "email-automation": saved }[name] ?? processor;
+      super(name, wrapped, {
         ...options,
         // A killed process's job is taken again after its lock ends.
         lockDuration: 3_000,
         stalledInterval: 1_000,
         // One at a time, so that "the second request" is the second recipient.
         ...(name === "cold-send" && { concurrency: Number(process.env.REPEAT_COLD_CONCURRENCY ?? 1) }),
+        ...(name === "email-automation" && { concurrency: Number(process.env.REPEAT_AUTOMATION_CONCURRENCY ?? 1) }),
       });
     }
   }

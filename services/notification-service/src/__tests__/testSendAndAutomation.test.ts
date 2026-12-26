@@ -1,20 +1,16 @@
 /**
  * CAL-054 — a campaign test send goes only to the organisation's own users, after
- * every check; an automation email is not sent while a check can't be run, and
- * goes out once when it can.
+ * every check. Automation sends are in emailAutomation.test.ts.
  *
- * Real route and worker, real shared quota code on a fake database. SMTP, billing
- * and the queues are fakes.
+ * Real route, real shared quota code on a fake database. SMTP, billing and the
+ * queues are fakes.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import express from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { DelayedError } from "bullmq";
 import { prisma } from "@callora/shared";
 import marketingRouter from "../routes/emailMarketing.js";
-import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
-import "../workers/index.js";
 
 const h = vi.hoisted(() => {
   process.env.SMTP_HOST = "smtp.test";
@@ -25,7 +21,6 @@ const h = vi.hoisted(() => {
     noSmtp: false,
     /** Only the test about the rate limit switches it on. */
     limits: false,
-    processors: new Map<string, (job: unknown, token?: string) => Promise<unknown>>(),
   };
 });
 
@@ -62,28 +57,12 @@ vi.mock("../middleware/orgRateLimit.js", async (original) => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
-vi.mock("bullmq", async () => ({
-  ...(await vi.importActual<object>("bullmq")),
-  Worker: class {
-    constructor(name: string, processor: (job: unknown, token?: string) => Promise<unknown>) {
-      h.processors.set(name, processor);
-    }
-    on() {
-      return this;
-    }
-  },
-}));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "dummy" }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
     req.user = { userId: "u", organizationId: req.headers["x-org"], email: "u@u.test", role: "ADMIN" };
     next();
   },
-}));
-// Marketing email is off (CAL-037); these tests are about the code behind the switches.
-vi.mock("../lib/marketingSwitches.js", () => ({
-  EMAIL_CAMPAIGNS_ENABLED: true,
-  EMAIL_AUTOMATIONS_ENABLED: true,
 }));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: h.queueAdd };
@@ -395,150 +374,5 @@ describe("test send", () => {
 
     expect(mailed()).toEqual([OWNER]);
     expect(logs().filter(([, , status]) => status === "PENDING")).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Automation sends
-// ---------------------------------------------------------------------------
-function seedAutomation(options?: Parameters<typeof seedOrg>[1]) {
-  seedOrg("a", options);
-  db.seed("emailAutomation", { id: "au", organizationId: "a", sequence: [{ kind: "SEND_EMAIL", templateId: "tpl" }] });
-  db.seed("emailAutomationRun", { id: "run", automationId: "au", organizationId: "a", contactId: "c", status: "RUNNING", currentStep: 0, context: { email: PROSPECT } });
-  db.seed("emailTemplate", { id: "tpl", organizationId: "a", deletedAt: null, subject: "Hello", htmlBody: "<p>Hello</p>" });
-  db.seed("contact", { id: "c", organizationId: "a", email: PROSPECT });
-}
-
-/** As BullMQ holds it: the data and the attempt count outlive one processing. */
-function queuedJob(attemptsMade = 0) {
-  const job = {
-    name: "tick",
-    data: { runId: "run" } as { runId: string; sentStep?: number },
-    attemptsMade,
-    opts: { attempts: 3 },
-    moveToDelayed: vi.fn(async (_at: number, _token?: string) => undefined),
-    updateData: vi.fn(async (data: { runId: string; sentStep?: number }) => void (job.data = data)),
-  };
-  return job;
-}
-const tick = (job: ReturnType<typeof queuedJob>) => emailAutomationTick(job as never, "lock");
-const run = () => db.row("emailAutomationRun", "run")!;
-const state = () => [run().status, run().currentStep];
-const emailedOnce = () => {
-  expect(mailed()).toEqual([PROSPECT]);
-  expect(used()).toBe(1);
-  expect(logs()).toEqual([["a", PROSPECT, "SENT"]]);
-  expect(state()).toEqual(["COMPLETED", 1]);
-};
-
-describe("automation send", () => {
-  it.each([
-    ["organisation deletion", () => db.failOnce("organization", "findUnique")],
-    ["suppression", () => db.failOnce("emailSuppression", "findFirst")],
-    ["meter's subscription", () => db.failOnce("subscription", "findUnique")],
-    ["meter's counter", () => db.failOnce("usageRecord", "findUnique")],
-    ["meter and then the status", () => {
-      db.failOnce("subscription", "findUnique");
-      db.after("organization", "findMany", () => db.failOnce("organization", "findMany"));
-    }],
-    ["template", () => db.failOnce("emailTemplate", "findFirst")],
-    ["contact", () => db.failOnce("contact", "findFirst")],
-  ])("a failed %s lookup: the same job waits, and then sends once", async (_name, fail) => {
-    seedAutomation();
-    fail();
-    const job = queuedJob();
-    const before = Date.now();
-
-    await expect(tick(job)).rejects.toBeInstanceOf(DelayedError);
-
-    nothingSent();
-    expect(logs()).toEqual([]);
-    expect(state()).toEqual(["RUNNING", 0]);
-    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "lock");
-    expect(job.moveToDelayed.mock.calls[0][0]).toBeGreaterThanOrEqual(before + 60_000);
-    expect(h.queueAdd.mock.calls.filter((c) => c[1] && (c[1] as Row).runId)).toEqual([]);
-    expect(printedText()).not.toContain(PROSPECT);
-
-    await tick(job);
-    await tick(job);
-
-    emailedOnce();
-  });
-
-  it.each([
-    ["emailAutomationRun", "findUnique"],
-    ["organization", "findMany"],
-  ])("a failed %s.%s is retried, and on the last attempt the job waits instead", async (model, op) => {
-    seedAutomation();
-    for (const attempt of [0, 1]) {
-      db.failOnce(model, op);
-      const job = queuedJob(attempt);
-      await expect(tick(job)).rejects.toThrow("database unavailable");
-      expect(job.moveToDelayed).not.toHaveBeenCalled();
-    }
-    db.failOnce(model, op);
-    const last = queuedJob(2);
-
-    await expect(tick(last)).rejects.toBeInstanceOf(DelayedError);
-
-    expect(last.moveToDelayed).toHaveBeenCalledTimes(1);
-    nothingSent();
-    expect(state()).toEqual(["RUNNING", 0]);
-    await tick(last);
-    emailedOnce();
-  });
-
-  it("the worker passes BullMQ's lock token on", async () => {
-    seedAutomation();
-    db.failOnce("emailSuppression", "findFirst");
-    const job = queuedJob();
-
-    await expect(h.processors.get("email-automation")!(job, "token-1")).rejects.toBeInstanceOf(DelayedError);
-
-    expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "token-1");
-  });
-
-  it("sent, but the run can't be written at all: the retry moves on without sending again", async () => {
-    seedAutomation();
-    db.failOnce("emailAutomationRun", "update");
-    db.failOnce("emailAutomationRun", "update");
-    const job = queuedJob();
-
-    await expect(tick(job)).rejects.toThrow("database unavailable");
-    expect(state()).toEqual(["RUNNING", 0]);
-    await tick(job);
-
-    emailedOnce();
-  });
-
-  it("what one job sent doesn't stop another step's email", async () => {
-    seedAutomation();
-    const job = queuedJob();
-    job.data.sentStep = 1;
-
-    await tick(job);
-
-    emailedOnce();
-  });
-
-  it("suppressed: recorded and passed, as before", async () => {
-    seedAutomation();
-    suppress(PROSPECT, "a");
-
-    await tick(queuedJob());
-
-    nothingSent();
-    expect(logs()).toEqual([["a", PROSPECT, "SUPPRESSED"]]);
-    expect(state()).toEqual(["COMPLETED", 1]);
-  });
-
-  it("allowance used up: recorded and passed, as before", async () => {
-    seedAutomation({ maxEmails: 0 });
-
-    await tick(queuedJob());
-
-    nothingSent();
-    expect(logs()).toEqual([["a", PROSPECT, "QUOTA_EXCEEDED"]]);
-    expect(state()).toEqual(["COMPLETED", 1]);
   });
 });

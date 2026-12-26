@@ -17,7 +17,7 @@ import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError }
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { emailCampaignQueue, emailAutomationQueue } from "../lib/queue.js";
+import { emailCampaignQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, renderSubject, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail, isSuppressed } from "../lib/email.js";
@@ -28,6 +28,7 @@ import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 import { dispatchJobId, type DispatchJobData } from "../lib/campaignJob.js";
 import { within } from "../lib/within.js";
+import { publicContext } from "../lib/automationContext.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
 // Per-org rate limit on the send-campaign endpoint.
@@ -1164,6 +1165,9 @@ router.post(
   }
 );
 
+/** Addresses listed per automation. */
+const UNKNOWN_PEOPLE = 20;
+
 router.get("/automations", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
@@ -1171,9 +1175,32 @@ router.get("/automations", async (req: Request, res: Response) => {
       where: { organizationId },
       orderBy: { createdAt: "desc" },
     });
-    res.json({ items });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    // One query for all of them: per automation and status, the count and the
+    // newest 20 runs.
+    const runs: Array<{ automationId: string; status: string; email: string | null; total: number }> =
+      await prisma.$queryRaw`
+      SELECT "automationId", "status", "email", "total" FROM (
+        SELECT "automationId", "status", "context"->>'email' AS "email",
+          (count(*) OVER (PARTITION BY "automationId", "status"))::int AS "total",
+          row_number() OVER (PARTITION BY "automationId", "status" ORDER BY "triggeredAt" DESC, "id" DESC) AS "n"
+        FROM "EmailAutomationRun"
+        WHERE "organizationId" = ${organizationId} AND "status" IN ('UNKNOWN', 'FAILED')
+      ) r
+      WHERE "n" <= ${UNKNOWN_PEOPLE}
+      ORDER BY "n"`;
+    res.json({
+      items: items.map((a: { id: string }) => {
+        const unknown = runs.filter((r) => r.automationId === a.id && r.status === "UNKNOWN");
+        return {
+          ...a,
+          unknownCount: unknown[0]?.total ?? 0,
+          unknownPeople: [...new Set(unknown.flatMap((r) => (r.email ? [r.email] : [])))],
+          failedCount: runs.find((r) => r.automationId === a.id && r.status === "FAILED")?.total ?? 0,
+        };
+      }),
+    });
+  } catch (err) {
+    campaignFailed(res, "list automations", err);
   }
 });
 
@@ -1190,6 +1217,18 @@ router.patch(
     try {
       if (req.body.sequence !== undefined && !(await ownsTemplates(organizationId, req.body.sequence))) {
         return res.status(404).json({ error: "not_found" });
+      }
+      // A run knows its steps by their place: moving them would repeat an email.
+      const running =
+        req.body.sequence !== undefined &&
+        (await prisma.emailAutomationRun.count({
+          where: { automationId: req.params.id, organizationId, status: "RUNNING" },
+        }));
+      if (running) {
+        return res.status(409).json({
+          error: "automation_in_use",
+          explanation: "People are partway through this automation, so its steps can't change. Create a new one instead.",
+        });
       }
       const result = await prisma.emailAutomation.updateMany({
         where: { id: req.params.id, organizationId, deletedAt: null },
@@ -1240,7 +1279,8 @@ export async function enqueueAutomationRun(
     where: { organizationId, trigger, active: true, deletedAt: null },
   });
   for (const a of automations) {
-    const run = await prisma.emailAutomationRun.create({
+    // Nothing is queued: the timer picks the run up (CAL-169).
+    await prisma.emailAutomationRun.create({
       data: {
         organizationId,
         automationId: a.id,
@@ -1250,15 +1290,11 @@ export async function enqueueAutomationRun(
         context: {
           email: ctx.email ?? null,
           contactId: ctx.contactId ?? null,
-          ...(ctx.data ?? {}),
+          ...publicContext(ctx.data),
+          _next: { at: Date.now(), tries: 0 },
         },
       },
     });
-    await emailAutomationQueue.add(
-      "tick",
-      { runId: run.id },
-      { jobId: `tick:${run.id}` }
-    );
   }
 }
 
