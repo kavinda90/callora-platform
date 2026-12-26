@@ -89,6 +89,16 @@ export async function stopRun(campaignId: string, organizationId: string, jobId:
   });
 }
 
+/** The request never reached the other service. */
+export const NOT_CONNECTED = [
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+];
+
 /**
  * Cuts a request to another service when a shutdown can't wait any longer. A
  * listener per request: handing `giveUp` to every fetch piles listeners up.

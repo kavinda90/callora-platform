@@ -203,7 +203,7 @@ function seed(org = "a", campaign: Row = {}, lead: Row = {}) {
   db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, obFirstCallAt: null });
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, status: "RUNNING", jobId: "run-1", updatedAt: PAST(), ...campaign });
   for (const id of LEADS) {
-    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, bestCallHourLocal: null, bestCallDow: null, ...lead });
+    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
   }
 }
 
@@ -1062,7 +1062,7 @@ describe("callCompleted after a no-answer", () => {
     seed("a", { maxRetryAttempts: 3, retryDelayHours: 24, ...campaign }, { status: "CALLED", callAttempts: 2, ...lead });
     db.seed("callLog", { id: "log", leadId: "a-l1", status: "NO_ANSWER", vapiCallId: "v1" });
     if (attempt !== null) {
-      db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}` });
+      db.seed("contactAttempt", { id: "att", organizationId: "a", leadId: "a-l1", vendorId: "v1", stepKey: `lead:a-l1:${attempt}`, campaignId: "camp-a", channel: "CALL", state: "ACCEPTED", destination: "+1555al1" });
     }
     await callCompletedWorker({ data: { vapiCallId: "v1", callLogId: "log", leadId: "a-l1" } } as never);
     return db.row("lead", "a-l1")!.status;

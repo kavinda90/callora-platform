@@ -2,6 +2,7 @@ import { DelayedError, Job } from "bullmq";
 import { prisma, assertWithinQuota, reportError, stopping } from "@callora/shared";
 import {
   CampaignCallJobData,
+  NOT_CONNECTED,
   POSTPONED,
   WAITING_STATUSES,
   isWaiting,
@@ -49,16 +50,6 @@ export type { CampaignCallJobData };
 const RETRY_MS = 30_000;
 const HAND_BACK_MS = 1_000;
 const MAX_EMPTY_ROUNDS = 20;
-
-/** The request never reached calling-service. */
-const NOT_CONNECTED = [
-  "ECONNREFUSED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "UND_ERR_CONNECT_TIMEOUT",
-];
 
 type Lead = NonNullable<Awaited<ReturnType<typeof prisma.lead.findFirst>>>;
 type Organization = {
