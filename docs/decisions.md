@@ -2,6 +2,30 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-016 — 2026-12-26 — Launch rules, phone numbers and email rules
+Kavinda approved all 14 recommendations of the main session.
+
+Launch (CAL-037, CAL-174, CAL-180):
+1. Calls, lead searches and AI features are refused while the spending check fails or billing is down.
+2. Transcript search is switched off for launch.
+3. People who didn't answer may be called again, up to the campaign's maximum. D-012's conditions still apply.
+4. Signup may buy a phone number, once Kavinda has checked Vapi's monthly price. That check is still open.
+5. The webhook "test" and "redeliver" buttons, and customers' webhooks, really send.
+
+Phone numbers (CAL-097):
+6. An opt-out with an extension blocks the whole number. Leads with an extension are not called.
+7. Unclear formats such as `001…` and `+44 (0)…` are refused in lead lists, not converted.
+8. The Blacklist applies to every call, including demos and outreach.
+9. A spoken opt-out replaces the older source and date. A lawyer still has to confirm what proof to keep.
+10. The Blacklist holds at most 10,000 entries per organisation.
+
+Email, once it is switched on (CAL-169). This switches nothing on:
+11. Cold and outreach email that certainly wasn't sent is tried again every 30 minutes, but only once CAL-188 is fixed, because each try uses up spending cap.
+12. Automations only branch forward.
+13. A campaign is paused, not failed, when the email allowance runs out.
+14. Emails with an unknown result are not billed as overage.
+— Kavinda
+
 ## D-015 — 2026-12-26 — Customers' sender domains can become verified
 Approves PR #45 (CAL-126, question P1 of its plan): a customer's own domain becomes ready once Resend confirms it, and is checked every
 day. Cold email itself stays off; `COLD_EMAIL_SENDING_ENABLED` is not part of this. — Kavinda
