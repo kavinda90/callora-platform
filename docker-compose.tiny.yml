@@ -89,6 +89,7 @@ services:
       dockerfile: bundles/core/Dockerfile
     image: callora/core:latest
     container_name: callora-core
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     expose:
       - "4002"
     environment:
@@ -119,6 +120,7 @@ services:
       dockerfile: bundles/io/Dockerfile
     image: callora/io:latest
     container_name: callora-io
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     expose:
       - "4004"
     environment:

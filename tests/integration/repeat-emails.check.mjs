@@ -1,0 +1,2474 @@
+// CAL-169 real-process check: a kill, a stop, a second job or a failed write
+// never emails a person twice and loses nobody who wasn't claimed. It starts the
+// built `io` bundle against real Postgres and Redis, a fake Resend that counts,
+// holds, cuts or refuses, and a fake billing-service.
+//
+// Run by the `restart-safety` job in .github/workflows/ci.yml, after
+// repeat-calls.check.mjs and with the same build:
+//
+//   DATABASE_URL=postgresql://...@localhost:5432/<migrated db> \
+//   REDIS_URL=redis://localhost:6379 \
+//     node tests/integration/repeat-emails.check.mjs
+//
+// Each case gets a copy of that database (so the user needs CREATEDB) and one of
+// Redis databases 1-4, which must be empty. It never skips. REPEAT_ONLY=<regex>
+// runs some cases; REPEAT_ROOT=<dir> runs another build of the bundle.
+//
+// Cold, outreach and marketing campaign email. A later kind of email adds an
+// entry like `COLD` or `CAMPAIGN` below and, where it behaves like the first
+// two, joins `KINDS`. Campaign cases turn the switch on in their own processes
+// (REPEAT_CAMPAIGNS, see the preload); all others run with the switches as they are.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PREFIX = "repeat-emails check";
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Cases at once. The waits are long enough for 4 on a slow CI machine. */
+const PARALLEL = Number(process.env.REPEAT_PARALLEL) || 4;
+const CASE_TIMEOUT_MS = 90_000;
+const WAIT_MS = 30_000;
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const BUILD = process.env.REPEAT_ROOT ?? ROOT;
+const PRELOAD = join(ROOT, "tests/fixtures/repeat-emails/preload.cjs");
+const require = createRequire(import.meta.url);
+
+function refuse(reason) {
+  console.error(`${PREFIX}: FAILED: ${reason}`);
+  process.exit(1);
+}
+
+function localUrl(name) {
+  const raw = process.env[name];
+  if (!raw) refuse(`${name} is not set`);
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    refuse(`${name} is not a URL`);
+  }
+  // A `host` query parameter overrides the host in the authority part.
+  if (!LOCAL_HOSTS.has(url.hostname) || url.searchParams.has("host")) {
+    refuse(`${name} must point at localhost; this check writes and deletes data`);
+  }
+  return url;
+}
+
+const databaseUrl = localUrl("DATABASE_URL");
+const redisUrl = localUrl("REDIS_URL");
+const template = databaseUrl.pathname.slice(1);
+if (!/^\w+$/.test(template)) refuse("DATABASE_URL must name a database");
+
+const generated = join(ROOT, "shared/dist/prisma/generated");
+if (!existsSync(generated)) refuse("shared/dist/prisma/generated is missing: build as the CI job does");
+if (!existsSync(join(BUILD, "bundles/io/dist/index.js"))) refuse("bundles/io is not built");
+const { PrismaClient } = require(generated);
+const { Redis } = require("ioredis");
+const { Queue } = require("bullmq");
+const jwt = require("jsonwebtoken");
+
+const hex = () => randomBytes(24).toString("hex");
+const SECRETS = {
+  NEXTAUTH_SECRET: hex(),
+  DNC_HASH_PEPPER: hex(),
+  VAPI_PRIVATE_KEY: `fake-vapi-${hex()}`,
+  VAPI_PHONE_NUMBER_ID: "fake-phone-number",
+  VAPI_WEBHOOK_SECRET: hex(),
+  STRIPE_SECRET_KEY: `sk_test_fake${hex()}`,
+  STRIPE_WEBHOOK_SECRET: `whsec_fake${hex()}`,
+  RESEND_API_KEY: `re_fake${hex()}`,
+};
+/** Nothing is loaded from here: no .env file in the children's directory. */
+const EMPTY_DIR = mkdtempSync(join(tmpdir(), "repeat-emails-"));
+
+const urlFor = (base, path) => {
+  const url = new URL(base);
+  url.pathname = path;
+  return url.toString();
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const past = (ms = 1_000) => new Date(Date.now() - ms);
+
+async function waitFor(what, probe, ms = WAIT_MS) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(40);
+  }
+}
+
+// =====================================================================
+// Fake Resend and fake billing, in this process.
+// =====================================================================
+
+function listen(port, handler) {
+  const server = http.createServer(handler);
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+const read = (req, done) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => done(body ? JSON.parse(body) : {}));
+};
+const close = (server) => {
+  server.closeAllConnections();
+  return new Promise((r) => server.close(() => r()));
+};
+
+/** Answers that say the email certainly didn't go out. */
+const REFUSALS = [400, 401, 403, 422, 429];
+
+/**
+ * One HTTP request holds one email, or a batch. `requests` has an entry for each
+ * email; `holdIf(first, n)` and `status(first)` see a request's first email and
+ * its number. `status`: an HTTP status, "cut" (no answer, connection closed),
+ * "noid" (2xx without ids), and for a batch "short" (one id too few) or "hole"
+ * (the first one missing).
+ */
+async function fakeResend(port) {
+  const vendor = { requests: [], calls: [], held: [], holdIf: () => false, status: () => 200 };
+  const answer = (first) => {
+    const code = vendor.status(first);
+    for (const e of first.all) e.code = code;
+    if (code === "cut") return first.res.socket?.destroy();
+    const ids = first.all.map(() => ({ id: `re-${randomUUID()}` }));
+    const ok = { noid: {}, short: { data: ids.slice(1) }, hole: { data: [{}, ...ids.slice(1)] } };
+    const status = code in ok ? 200 : code;
+    const body = code === 200 ? (first.batch ? { data: ids } : ids[0]) : (ok[code] ?? { message: "fake error" });
+    first.res.writeHead(status, { "content-type": "application/json", connection: "close" });
+    first.res.end(JSON.stringify(body));
+  };
+  const handler = (req, res) =>
+    read(req, (body) => {
+      const batch = Array.isArray(body);
+      const all = (batch ? body : [body]).map((m) => ({ from: m.from ?? "", to: m.to, subject: m.subject, replyTo: m.reply_to, res }));
+      const first = Object.assign(all[0], { all, batch, call: vendor.calls.push(all) });
+      vendor.requests.push(...all);
+      if (vendor.holdIf(first, first.call)) vendor.held.push(first);
+      else answer(first);
+    });
+  vendor.up = async () => (vendor.server = await listen(port, handler));
+  /** Connections are refused from here until `up`. */
+  vendor.down = () => close(vendor.server);
+  /** Answers what is held, and holds nothing from now on. */
+  vendor.release = () => {
+    vendor.holdIf = () => false;
+    vendor.held.splice(0).forEach(answer);
+  };
+  /** Answers one held request; the others stay. */
+  vendor.releaseOne = (i = 0) => answer(vendor.held.splice(i, 1)[0]);
+  await vendor.up();
+  return vendor;
+}
+
+async function fakeBilling(port) {
+  const billing = { asked: [], reports: [], answer: () => 200 };
+  billing.server = await listen(port, (req, res) =>
+    read(req, ({ orgId }) => {
+      if (req.url === "/internal/usage/report") billing.reports.push(orgId);
+      else billing.asked.push(orgId);
+      res.writeHead(billing.answer(orgId), { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify({ scope: "daily" }));
+    }),
+  );
+  return billing;
+}
+
+// =====================================================================
+// The two kinds of email of this PR, behind one shape.
+// =====================================================================
+
+const STEP_ONE = "Quick question about your shop";
+const STEP_TWO = "Following up on my note";
+const BODY = "<p>Hello, I wanted to ask you one short question about how you handle new enquiries today.</p>";
+/** A time zone where it is about noon now, so that the window is open whenever this runs. */
+const NOON = (() => {
+  const offset = new Date().getUTCHours() - 12; // Etc/GMT+N is N hours behind UTC
+  return offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "+" : ""}${offset}`;
+})();
+const WINDOW = { sendingDays: [1, 2, 3, 4, 5, 6, 7], sendingStartHour: 0, sendingEndHour: 24, defaultTimezone: NOON };
+
+const COLD = {
+  name: "cold",
+  tickQueue: "cold-sequence-tick",
+  sequences: "coldSequence",
+  recipients: "coldRecipient",
+  table: "ColdRecipient",
+  dueField: "nextSendAt",
+  async seed(ctx, orgId, emails) {
+    const sequence = await ctx.db.coldSequence.create({
+      data: {
+        organizationId: orgId,
+        name: "cold",
+        status: "RUNNING",
+        personaFromName: "Alex",
+        ...WINDOW,
+        steps: {
+          create: [STEP_ONE, STEP_TWO].map((subjectTemplate, order) => ({
+            order,
+            waitDays: order * 3,
+            subjectTemplate,
+            bodyTemplate: BODY,
+          })),
+        },
+      },
+      include: { steps: { orderBy: { order: "asc" } } },
+    });
+    const recipients = [];
+    for (const [i, email] of emails.entries()) {
+      recipients.push(
+        await ctx.db.coldRecipient.create({
+          data: {
+            sequenceId: sequence.id,
+            organizationId: orgId,
+            email,
+            status: "ACTIVE",
+            nextSendAt: past((emails.length - i) * 60_000), // sent in this order
+          },
+        }),
+      );
+    }
+    return { sequence, recipients };
+  },
+  pending: (r) => r.status === "ACTIVE" && r.currentStep === 0 && r.nextSendAt !== null,
+  moved: (r) => r.currentStep === 1,
+  assertHeld(r, why) {
+    assert.deepEqual([r.status, r.currentStep, r.nextSendAt], ["ACTIVE", 0, null], `held: ${why}`);
+  },
+  assertRefused(r) {
+    assert.deepEqual([r.status, r.currentStep, r.nextSendAt], ["ACTIVE", 0, null], "refused for good: held");
+  },
+};
+
+const OUTREACH = {
+  name: "outreach",
+  tickQueue: "outreach-tick",
+  sequences: "outreachSequence",
+  recipients: "outreachRecipient",
+  table: "OutreachRecipient",
+  dueField: "nextActionAt",
+  async seed(ctx, orgId, emails) {
+    const sequence = await ctx.db.outreachSequence.create({
+      data: {
+        organizationId: orgId,
+        name: "outreach",
+        status: "RUNNING",
+        personaFromName: "Alex",
+        ...WINDOW,
+        steps: {
+          create: [STEP_ONE, STEP_TWO].map((subjectTemplate, order) => ({
+            order,
+            kind: "EMAIL",
+            waitDays: order * 3,
+            subjectTemplate,
+            bodyTemplate: BODY,
+          })),
+        },
+      },
+    });
+    const recipients = [];
+    for (const [i, email] of emails.entries()) {
+      recipients.push(
+        await ctx.db.outreachRecipient.create({
+          data: {
+            sequenceId: sequence.id,
+            organizationId: orgId,
+            email,
+            phone: `+1202555${String(1000 + i)}`,
+            status: "ACTIVE",
+            nextActionAt: past((emails.length - i) * 60_000),
+          },
+        }),
+      );
+    }
+    return { sequence, recipients };
+  },
+  pending: (r) => r.status === "ACTIVE" && r.currentStep === 0 && r.nextActionAt !== null,
+  moved: (r) => r.currentStep === 1,
+  assertHeld(r, why) {
+    assert.deepEqual([r.status, r.currentStep, r.nextActionAt], ["UNKNOWN", 0, null], `held: ${why}`);
+  },
+  assertRefused(r) {
+    assert.deepEqual([r.status, r.currentStep, r.nextActionAt], ["STOPPED", 0, null], "refused for good: stopped");
+  },
+};
+
+const KINDS = [COLD, OUTREACH];
+
+// =====================================================================
+// One case: its own database, Redis database, ports, vendor and processes.
+// =====================================================================
+
+async function makeContext(slot, index, admin) {
+  const dbName = `repeat_emails_${process.pid}_${index}`;
+  await admin.$executeRawUnsafe(`CREATE DATABASE ${dbName} TEMPLATE ${template}`);
+  const dbUrl = urlFor(databaseUrl, `/${dbName}`);
+  const db = new PrismaClient({ datasources: { db: { url: dbUrl } } });
+  const redisDbUrl = urlFor(redisUrl, `/${slot + 1}`);
+  const redis = new Redis(redisDbUrl, { maxRetriesPerRequest: null });
+  const base = 21_200 + slot * 10;
+  const ports = { io: base, io2: base + 1, vendor: base + 2, billing: base + 3 };
+  const vendor = await fakeResend(ports.vendor);
+  const billing = await fakeBilling(ports.billing);
+  const procs = [];
+  const queues = new Map();
+  const cleanups = [];
+  const addresses = new Set();
+
+  const ctx = { db, redis, vendor, billing, ports };
+
+  ctx.queue = (name) => {
+    if (!queues.has(name)) queues.set(name, new Queue(name, { connection: redis }));
+    return queues.get(name);
+  };
+
+  /** Starts the built bundle. `env` is how a case asks for a hold or a switch. */
+  ctx.start = async (env = {}, port = ports.io) => {
+    const self = `http://127.0.0.1:${port}`;
+    const nowhere = "http://127.0.0.1:1";
+    const child = spawn(process.execPath, ["--require", PRELOAD, join(BUILD, "bundles/io/dist/index.js")], {
+      cwd: EMPTY_DIR,
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        ...(process.env.TZ && { TZ: process.env.TZ }),
+        NODE_ENV: "production",
+        LOG_LEVEL: "info",
+        SECRETS_BACKEND: "env",
+        COLD_EMAIL_SENDING_ENABLED: "true",
+        ...SECRETS,
+        DATABASE_URL: dbUrl,
+        REDIS_URL: redisDbUrl,
+        PORT: String(port),
+        BILLING_SERVICE_URL: `http://127.0.0.1:${ports.billing}`,
+        CALLING_SERVICE_URL: self,
+        NOTIFICATION_SERVICE_URL: self,
+        LEAD_SERVICE_URL: nowhere,
+        CAMPAIGN_SERVICE_URL: nowhere,
+        CRM_SERVICE_URL: nowhere,
+        ANALYTICS_SERVICE_URL: nowhere,
+        REPEAT_VENDOR_PORT: String(ports.vendor),
+        ...env,
+      },
+    });
+    const proc = { child, log: "", held: null, refused: [], sweeps: 0 };
+    const keep = (data) => (proc.log += data);
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.on("message", (m) => {
+      if (m.held) proc.held = m.held;
+      if (m.refused) proc.refused.push(m.refused);
+      if (m.sweep) proc.sweeps++;
+    });
+    proc.exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    procs.push(proc);
+
+    const alive = () => {
+      if (child.exitCode !== null) throw new Error(`io exited ${child.exitCode} at boot`);
+    };
+    await waitFor("io to listen", () => (alive(), fetch(`${self}/health`).then((r) => r.ok, () => false)));
+    // Its workers start after the server; wait for the last of them.
+    await waitFor("io workers", () => (alive(), proc.log.includes("automation workers booted")));
+
+    proc.kill = async () => {
+      child.kill("SIGKILL");
+      await proc.exited;
+    };
+    proc.reached = () => waitFor(`io to reach ${env.REPEAT_HOLD}`, () => proc.held);
+    proc.release = () => child.send("release");
+    proc.sweptAgain = (n = 3) => {
+      const from = proc.sweeps;
+      return waitFor(`${n} sweeps`, () => proc.sweeps >= from + n);
+    };
+    /** SIGTERM; how it ended and how long it took. */
+    proc.terminate = async () => {
+      const at = Date.now();
+      child.kill("SIGTERM");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+      const end = await proc.exited;
+      clearTimeout(timer);
+      return { ...end, ms: Date.now() - at };
+    };
+    return proc;
+  };
+
+  // ---- data -----------------------------------------------------------
+
+  /** An organisation with its own sender domain and one two-step sequence. */
+  ctx.seed = async (kind, { n = 1, emails, limit = null } = {}) => {
+    const id = randomUUID().slice(0, 8);
+    const plan =
+      (await db.plan.findFirst()) ??
+      (await db.plan.create({
+        data: {
+          tier: "PRO",
+          name: "pro",
+          stripePriceId: `price_${id}`,
+          monthlyCallQuota: 100,
+          monthlyLeadQuota: 100,
+          seatLimit: 5,
+          priceCents: 0,
+          maxEmailsPerMonth: limit,
+        },
+      }));
+    const org = await db.organization.create({
+      data: { name: `Org ${id}`, status: "ACTIVE", subscription: { create: { planId: plan.id, status: "ACTIVE" } } },
+    });
+    // This month's row, so that a case can lock it and hold a claim uncommitted.
+    const now = new Date();
+    const usage = await db.usageRecord.create({
+      data: {
+        organizationId: org.id,
+        periodStart: new Date(now.getFullYear(), now.getMonth(), 1),
+        periodEnd: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      },
+    });
+    const user = await db.user.create({
+      data: { email: `${id}@example.test`, password: "x", role: "ADMIN", organizationId: org.id, emailVerified: true },
+    });
+    const token = jwt.sign(
+      { userId: user.id, organizationId: org.id, role: "ADMIN", email: user.email, tokenVersion: 0 },
+      SECRETS.NEXTAUTH_SECRET,
+      { expiresIn: "1h" },
+    );
+    const domain = await db.coldEmailDomain.create({
+      data: {
+        domain: `${id}.send.test`,
+        organizationId: org.id,
+        status: "ACTIVE",
+        spfVerified: true,
+        dkimVerified: true,
+        dmarcVerified: true,
+        dailyCapCurrent: 1000,
+      },
+    });
+    await db.coldEmailSender.create({
+      data: { domainId: domain.id, fromEmail: `alex@${id}.send.test`, fromName: "Alex", dailyCap: 1000 },
+    });
+    const to = emails ?? Array.from({ length: n }, (_v, i) => `person${i + 1}-${id}@prospect.test`);
+    to.forEach((a) => addresses.add(a));
+    const { sequence, recipients } = await kind.seed(ctx, org.id, to);
+    const ids = { orgId: org.id, planId: plan.id, usageId: usage.id, domainId: domain.id, from: `@${id}.send.test` };
+    return { kind, token, sequence, recipients, emails: to, ...ids };
+  };
+
+  ctx.rows = async (t) => {
+    const rows = await db[t.kind.recipients].findMany({ where: { sequenceId: t.sequence.id } });
+    return t.recipients.map((r) => rows.find((x) => x.id === r.id));
+  };
+  ctx.attempts = (t) =>
+    db.contactAttempt.findMany({ where: { organizationId: t.orgId }, orderBy: { claimedAt: "asc" } });
+  ctx.sends = (t) => db.coldSend.findMany({ where: { organizationId: t.orgId }, orderBy: { createdAt: "asc" } });
+  ctx.used = async (t) => {
+    const rows = await db.usageRecord.findMany({ where: { organizationId: t.orgId } });
+    return rows.reduce((n, r) => n + r.emailsSent, 0);
+  };
+  ctx.totalSent = async (t) => (await db[t.kind.sequences].findUnique({ where: { id: t.sequence.id } })).totalSent;
+  /** Only of those still running: a stopped or held outreach recipient has no next date. */
+  ctx.makeDue = (t, ids = t.recipients.map((r) => r.id)) =>
+    db[t.kind.recipients].updateMany({
+      where: { id: { in: ids }, status: "ACTIVE" },
+      data: { [t.kind.dueField]: past() },
+    });
+  ctx.optOut = (email, organizationId) =>
+    db.emailSuppression.create({ data: { email: email.toLowerCase(), organizationId, reason: "UNSUBSCRIBED" } });
+
+  /** Requests for one person and step that may have reached them. */
+  ctx.got = (t, email, subject = STEP_ONE) =>
+    vendor.requests.filter(
+      (r) => r.from.includes(t.from) && r.to === email && r.subject === subject && !REFUSALS.includes(r.code),
+    ).length;
+  ctx.asked = (email) => vendor.requests.filter((r) => r.to === email).length;
+  ctx.assertNobodyTwice = () => {
+    const counts = {};
+    for (const r of vendor.requests) {
+      if (REFUSALS.includes(r.code)) continue;
+      // By sender too: two organisations may write to one address.
+      const key = `${r.from} | ${r.to} | ${r.subject}`;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    assert.deepEqual(Object.entries(counts).filter(([, n]) => n > 1), [], "emailed twice");
+  };
+
+  // ---- driving --------------------------------------------------------
+
+  const busy = async (name, states) => {
+    const counts = await ctx.queue(name).getJobCounts(...states);
+    return states.reduce((n, s) => n + (counts[s] ?? 0), 0);
+  };
+  /** No job waits or runs, also none left behind by a killed process. */
+  ctx.idle = () =>
+    waitFor("the queues to be empty", async () => {
+      // A repeat job is always delayed in the tick queues.
+      for (const q of ["cold-sequence-tick", "outreach-tick"]) if (await busy(q, ["active", "waiting"])) return false;
+      return !(await busy("cold-send", ["active", "waiting", "delayed"]));
+    });
+  ctx.addTick = (kind) => ctx.queue(kind.tickQueue).add("tick", {}, { removeOnComplete: true, removeOnFail: true });
+  ctx.tick = async (kind) => {
+    const job = await ctx.addTick(kind);
+    await waitFor("the tick to end", async () => !(await ctx.queue(kind.tickQueue).getJob(job.id)));
+    await ctx.idle();
+  };
+
+  /** A claim older than the timer allows, as two minutes later. */
+  ctx.ageClaims = (t) =>
+    db.$executeRaw`UPDATE "ContactAttempt" SET "claimedAt" = "claimedAt" - interval '3 minutes'
+                   WHERE "organizationId" = ${t.orgId} AND "state" = 'CLAIMED'`;
+  ctx.noOpenClaim = (t) =>
+    waitFor("no claim left open", async () => (await ctx.attempts(t)).every((a) => a.state !== "CLAIMED"));
+
+  /**
+   * After a restart: jobs left behind run, abandoned claims become unknown, and
+   * everything put off is made due, twice.
+   */
+  ctx.settle = async (t) => {
+    await ctx.tick(t.kind);
+    await ctx.ageClaims(t);
+    await ctx.noOpenClaim(t);
+    for (let round = 0; round < 2; round++) {
+      const pending = (await ctx.rows(t)).filter(t.kind.pending).map((r) => r.id);
+      if (pending.length) await ctx.makeDue(t, pending);
+      await ctx.tick(t.kind);
+    }
+  };
+
+  /**
+   * What each recipient's first step came to:
+   *   sent     one request, accepted, moved on
+   *   unknown  one request, result not known, held
+   *   missed   claimed but never asked for, held
+   *   refused  refused for good, unit back
+   *   none     never claimed, never asked for
+   */
+  ctx.check = async (t, expected, { usedBefore = 0 } = {}) => {
+    const attempts = await ctx.attempts(t);
+    const sends = await ctx.sends(t);
+    const rows = await ctx.rows(t);
+    ctx.assertNobodyTwice();
+    for (const [i, outcome] of expected.entries()) {
+      const who = `recipient ${i + 1} (${outcome})`;
+      const email = t.emails[i];
+      const own = attempts.filter((a) => a.destination === email.toLowerCase() && /^(cold:[^:]+:0$|outreach:[^:]+:0:)/.test(a.stepKey));
+      const state = { sent: "ACCEPTED", unknown: "UNKNOWN", missed: "UNKNOWN", refused: "RELEASED" }[outcome];
+      assert.equal(ctx.got(t, email), outcome === "sent" || outcome === "unknown" ? 1 : 0, `${who}: emails`);
+      assert.deepEqual(own.map((a) => a.state), state ? [state] : [], `${who}: claim`);
+      if (outcome === "none") continue;
+      const send = sends.find((s) => s.id === own[0].recipientId);
+      const sendStatus = { ACCEPTED: "SENT", UNKNOWN: "UNKNOWN", RELEASED: "FAILED" }[state];
+      assert.equal(send?.status, sendStatus, `${who}: the send's row`);
+      if (outcome === "sent") assert.ok(t.kind.moved(rows[i]), `${who}: did not move on`);
+      else if (outcome === "refused") t.kind.assertRefused(rows[i]);
+      else t.kind.assertHeld(rows[i], who);
+    }
+    const counted = attempts.filter((a) => a.state === "ACCEPTED" || a.state === "UNKNOWN").length;
+    assert.equal(await ctx.used(t), usedBefore + counted, "emailsSent and accepted plus unknown attempts");
+    assert.equal(attempts.reduce((n, a) => n + a.units, 0), counted, "units on the attempts");
+    assert.equal(attempts.filter((a) => a.state === "CLAIMED").length, 0, "claims left open");
+    assert.equal(sends.filter((s) => s.status === "QUEUED").length, 0, "rows left QUEUED");
+    assert.equal(await ctx.totalSent(t), attempts.filter((a) => a.state === "ACCEPTED").length, "totalSent");
+  };
+
+  /**
+   * Days later, or after an out-of-office reply made everyone due: the second
+   * step goes to those whose first was accepted, and to nobody else.
+   */
+  ctx.later = async (t, expected, options) => {
+    for (let round = 0; round < 2; round++) {
+      await ctx.makeDue(t);
+      await ctx.tick(t.kind);
+    }
+    ctx.assertNobodyTwice();
+    for (const [i, outcome] of expected.entries()) {
+      assert.equal(ctx.got(t, t.emails[i]), outcome === "sent" || outcome === "unknown" ? 1 : 0, `recipient ${i + 1}: step one again`);
+      assert.equal(ctx.got(t, t.emails[i], STEP_TWO), outcome === "sent" ? 1 : 0, `recipient ${i + 1}: step two after ${outcome}`);
+    }
+    const counted = (await ctx.attempts(t)).filter((a) => a.state === "ACCEPTED" || a.state === "UNKNOWN").length;
+    assert.equal(await ctx.used(t), (options?.usedBefore ?? 0) + counted, "emailsSent after the second step");
+  };
+
+  ctx.finish = async (t, expected, options) => {
+    await ctx.settle(t);
+    await ctx.check(t, expected, options);
+    await ctx.later(t, expected, options);
+  };
+
+  // ---- locks ----------------------------------------------------------
+
+  /** Holds what `take` locks until the returned function is called. */
+  ctx.lockWith = async (take) => {
+    let unlock;
+    const held = new Promise((r) => (unlock = r));
+    let locked;
+    const isLocked = new Promise((r) => (locked = r));
+    const done = db.$transaction(
+      async (tx) => {
+        await take(tx);
+        locked();
+        await held;
+      },
+      { timeout: 60_000 },
+    );
+    done.catch(() => {});
+    await isLocked;
+    const release = async () => {
+      unlock();
+      await done;
+    };
+    cleanups.push(release);
+    return release;
+  };
+  ctx.lockRows = (table, id, strength = "FOR UPDATE") => {
+    assert.match(table, /^[A-Za-z]+$/);
+    return ctx.lockWith((tx) => tx.$queryRawUnsafe(`SELECT 1 FROM "${table}" WHERE "id" = $1 ${strength}`, id));
+  };
+  const waiting = () => db.$queryRaw`SELECT pid FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+  ctx.someoneWaits = (n = 1) =>
+    waitFor(`${n} queries to wait on a lock`, async () => (await waiting()).length >= n);
+  /** A killed process's waiting query must not run once the lock goes. */
+  ctx.endWaiting = async () => {
+    for (const { pid } of await waiting()) await db.$queryRaw`SELECT pg_terminate_backend(${pid}::int)::text`;
+  };
+
+  /**
+   * The next `times` writes of a sent result fail. In the statement, not at
+   * COMMIT: Prisma 5 reports a transaction whose COMMIT Postgres refused as saved.
+   */
+  ctx.failSavingSent = async (times) => {
+    assert.ok(Number.isInteger(times));
+    await db.$executeRawUnsafe(`CREATE SEQUENCE injected_failures`);
+    await db.$executeRawUnsafe(`CREATE FUNCTION inject_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.status = 'SENT' AND nextval('injected_failures') <= ${times} THEN RAISE EXCEPTION 'injected'; END IF;
+        RETURN NEW;
+      END $$`);
+    await db.$executeRawUnsafe(
+      `CREATE TRIGGER inject_failure BEFORE UPDATE ON "ColdSend" FOR EACH ROW EXECUTE FUNCTION inject_failure()`,
+    );
+  };
+
+  ctx.api = async (t, path, { method = "GET", body } = {}) => {
+    const res = await fetch(`http://127.0.0.1:${ports.io}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${t.token}`, ...(body && { "content-type": "application/json" }) },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(WAIT_MS),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  ctx.tally = () => {
+    const counts = {};
+    for (const r of vendor.requests) counts[`${r.to.split("-")[0]} ${r.code ?? "held"}`] = (counts[`${r.to.split("-")[0]} ${r.code ?? "held"}`] ?? 0) + 1;
+    return Object.entries(counts).map(([k, n]) => `${k} x${n}`).join(", ") || "none";
+  };
+  ctx.outsideHosts = () => procs.flatMap((p) => p.refused);
+  ctx.assertNothingPrivateLogged = () => {
+    for (const p of procs) {
+      for (const email of addresses) {
+        assert.ok(!p.log.toLowerCase().includes(email.toLowerCase()), "an address is in the log");
+      }
+      assert.doesNotMatch(p.log, /(cold|outreach):[a-z0-9]{20,}:\d/, "a step key is in the log");
+      assert.doesNotMatch(p.log, /marketing:[a-z0-9]{20,}:/, "a step key is in the log");
+    }
+  };
+  ctx.logs = () => procs.map((p, i) => `---- io ${i + 1} ----\n${p.log.slice(-3_000)}`).join("\n");
+
+  ctx.close = async () => {
+    for (const p of procs) if (p.child.exitCode === null && p.child.signalCode === null) p.child.kill("SIGKILL");
+    await Promise.all(procs.map((p) => p.exited));
+    await Promise.all([close(vendor.server), close(billing.server)]);
+    await Promise.all(cleanups.map((c) => c().catch(() => {})));
+    await Promise.all([...queues.values()].map((q) => q.close()));
+    await redis.flushdb();
+    redis.disconnect();
+    await db.$disconnect();
+    await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  };
+  return ctx;
+}
+
+const cases = [];
+const test = (name, run) => cases.push({ name, run });
+/** A real bug: reported, and the check still passes. Fails the check once fixed. */
+test.knownFailure = (name, run) => cases.push({ name, run, known: true });
+
+const SENT3 = ["sent", "sent", "sent"];
+const around = (second) => ["sent", second, "sent"];
+
+for (const kind of KINDS) {
+  const k = kind.name;
+
+  // ===================================================================
+  // 1. SIGKILL at each point (criteria 1, 2, 3, 9)
+  // ===================================================================
+
+  test(`${k}: SIGKILL before the claim`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-claim:2" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.start();
+    await ctx.finish(t, SENT3);
+  });
+
+  test(`${k}: SIGKILL while the claim's transaction is open`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await ctx.someoneWaits();
+    assert.equal(ctx.vendor.requests.length, 0, "asked before the claim committed");
+    await io.kill();
+    await ctx.endWaiting();
+    await unlock();
+    assert.deepEqual([(await ctx.attempts(t)).length, (await ctx.sends(t)).length], [0, 0], "half a claim was kept");
+    await ctx.start();
+    await ctx.finish(t, SENT3);
+  });
+
+  test(`${k}: SIGKILL after the charge, before the claim commits: no unit is kept`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const sender = await ctx.db.coldEmailSender.findFirst({ where: { domainId: t.domainId } });
+    // The send's row points at the sender, so it can't be written: the last write of the claim.
+    const unlock = await ctx.lockRows("ColdEmailSender", sender.id);
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await ctx.someoneWaits();
+    assert.equal(await ctx.used(t), 0, "a unit was committed before the claim");
+    await io.kill();
+    await ctx.endWaiting();
+    await unlock();
+    assert.deepEqual([(await ctx.attempts(t)).length, await ctx.used(t)], [0, 0], "a part of the claim was kept");
+    await ctx.start();
+    await ctx.finish(t, SENT3);
+  });
+
+  test(`${k}: SIGKILL after the claim, before the request`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-vendor:2" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.start();
+    await ctx.finish(t, around("missed"));
+  });
+
+  test(`${k}: SIGKILL while Resend holds the request`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    ctx.vendor.holdIf = (_e, n) => n === 2;
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await waitFor("the held request", () => ctx.vendor.held.length === 1);
+    await io.kill();
+    ctx.vendor.release();
+    await ctx.start();
+    await ctx.finish(t, around("unknown"));
+  });
+
+  test(`${k}: SIGKILL after the answer, before it is saved`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "after-answer:2" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.start();
+    await ctx.finish(t, around("unknown"));
+  });
+
+  test(`${k}: SIGKILL after the result is saved`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    // The sender's daily count is the first write after the result.
+    const unlock = await ctx.lockRows("ColdEmailDomain", t.domainId);
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await ctx.someoneWaits();
+    assert.deepEqual((await ctx.attempts(t)).map((a) => a.state), ["ACCEPTED"]);
+    await io.kill();
+    await ctx.endWaiting();
+    await unlock();
+    await ctx.start();
+    await ctx.finish(t, SENT3);
+  });
+
+  test(`${k}: SIGKILL after the claim, then Redis is emptied`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-vendor:2" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.redis.flushdb();
+    await ctx.start();
+    await ctx.finish(t, around("missed"));
+  });
+
+  test(`${k}: killed twice, at the request and again after the restart`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const first = await ctx.start({ REPEAT_HOLD: "before-vendor:1" });
+    await ctx.addTick(kind);
+    await first.reached();
+    await first.kill();
+    const second = await ctx.start({ REPEAT_HOLD: "after-answer:1" });
+    await ctx.addTick(kind);
+    await second.reached();
+    await second.kill();
+    await ctx.start();
+    await ctx.finish(t, ["missed", "unknown", "sent"]);
+  });
+
+  // ===================================================================
+  // 2. A write that fails, and a claim that expires, after the send
+  // ===================================================================
+
+  test(`${k}: saving the result fails twice after the send, then works`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    await ctx.failSavingSent(2);
+    await ctx.start();
+    await ctx.tick(kind);
+    await ctx.check(t, ["sent"]);
+    await ctx.later(t, ["sent"]);
+  });
+
+  test(`${k}: saving the result always fails after the send`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    await ctx.failSavingSent(1_000_000);
+    await ctx.start();
+    await ctx.tick(kind);
+    const [row] = await ctx.rows(t);
+    assert.deepEqual(
+      [(await ctx.attempts(t))[0].state, (await ctx.sends(t))[0].status, row.currentStep, await ctx.totalSent(t)],
+      ["CLAIMED", "QUEUED", 0, 0],
+      "a part of the result was kept",
+    );
+    await ctx.finish(t, ["unknown"]);
+  });
+
+  test(`${k}: the claim expires while its accepted result is being saved`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    const io = await ctx.start({ REPEAT_HOLD: "after-answer:1" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await ctx.ageClaims(t);
+    await waitFor("the row to be unknown", async () => (await ctx.sends(t))[0].status === "UNKNOWN");
+    io.release();
+    await ctx.idle();
+    await ctx.check(t, ["sent"]);
+    await ctx.later(t, ["sent"]);
+  });
+
+  test(`${k}: the claim expires while a 500 is being saved: held at once`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    ctx.vendor.status = () => 500;
+    const io = await ctx.start({ REPEAT_HOLD: "after-answer:1" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await ctx.ageClaims(t);
+    await waitFor("the row to be unknown", async () => (await ctx.sends(t))[0].status === "UNKNOWN");
+    io.release();
+    await ctx.idle();
+    await ctx.check(t, ["unknown"]);
+    await ctx.later(t, ["unknown"]);
+  });
+
+  test(`${k}: the claim expires while a 429 is being saved: held, never asked again`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    ctx.vendor.status = () => 429;
+    const io = await ctx.start({ REPEAT_HOLD: "after-answer:1" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await ctx.ageClaims(t);
+    await waitFor("the row to be unknown", async () => (await ctx.sends(t))[0].status === "UNKNOWN");
+    io.release();
+    await ctx.idle();
+    ctx.vendor.status = () => 200;
+    await ctx.settle(t);
+    assert.equal(ctx.asked(t.emails[0]), 1);
+    assert.deepEqual((await ctx.attempts(t)).map((a) => a.state), ["UNKNOWN"]);
+    assert.equal(await ctx.used(t), 1);
+    t.kind.assertHeld((await ctx.rows(t))[0], "expired");
+  });
+
+  // ===================================================================
+  // 4. What Resend answers (criteria 3, 5, 9)
+  // ===================================================================
+
+  const UNCLEAR = {
+    "a 500": { status: 500 },
+    "a 503": { status: 503 },
+    "a cut connection": { status: "cut" },
+    "a 200 without an id": { status: "noid" },
+    "no answer within the time limit": { hold: true, env: { REPEAT_VENDOR_TIMEOUT_MS: "800" } },
+  };
+  for (const [what, { status, hold, env }] of Object.entries(UNCLEAR)) {
+    test(`${k}: ${what}: one request, unknown, nothing later`, async (ctx) => {
+      const t = await ctx.seed(kind);
+      if (status) ctx.vendor.status = () => status;
+      if (hold) ctx.vendor.holdIf = () => true;
+      await ctx.start(env);
+      await ctx.tick(kind);
+      ctx.vendor.status = () => 200;
+      ctx.vendor.release();
+      // First what the person receives, then what was written down.
+      await ctx.later(t, ["unknown"]);
+      await ctx.check(t, ["unknown"]);
+      assert.equal(ctx.billing.reports.length, 0, "billed an email we can't confirm");
+    });
+  }
+
+  /** No claim held and no unit; due again in about 30 minutes; then sent once. */
+  async function triedLater(ctx, t, requestsAtFirst) {
+    assert.equal(ctx.asked(t.emails[0]), requestsAtFirst);
+    assert.deepEqual((await ctx.attempts(t)).map((a) => [a.state, a.units]), [["RELEASED", 0]]);
+    assert.equal(await ctx.used(t), 0);
+    assert.deepEqual(await ctx.sends(t), []);
+    const [row] = await ctx.rows(t);
+    const minutes = (row[kind.dueField] - Date.now()) / 60_000;
+    assert.ok(row.status === "ACTIVE" && minutes > 28 && minutes <= 30, `due again in ${minutes} minutes`);
+  }
+  async function thenSentOnce(ctx, t) {
+    await ctx.makeDue(t);
+    await ctx.tick(kind);
+    await ctx.check(t, ["sent"]);
+    await ctx.later(t, ["sent"]);
+  }
+
+  for (const status of [429, 401, 403]) {
+    test(`${k}: a ${status}: nothing kept, then sent once`, async (ctx) => {
+      const t = await ctx.seed(kind);
+      ctx.vendor.status = () => status;
+      await ctx.start();
+      await ctx.tick(kind);
+      await triedLater(ctx, t, 1);
+      ctx.vendor.status = () => 200;
+      await thenSentOnce(ctx, t);
+    });
+  }
+
+  test(`${k}: a refused connection: nothing kept, then sent once`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    await ctx.start();
+    await ctx.vendor.down();
+    await ctx.tick(kind);
+    await ctx.vendor.up();
+    await triedLater(ctx, t, 0);
+    await thenSentOnce(ctx, t);
+  });
+
+  test(`${k}: our Resend key can't be read: nothing kept, then sent once`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    const io = await ctx.start({ RESEND_API_KEY: "" });
+    await ctx.tick(kind);
+    await triedLater(ctx, t, 0);
+    await io.kill();
+    await ctx.start();
+    await thenSentOnce(ctx, t);
+  });
+
+  test(`${k}: a 422: refused for good, unit back, not asked again`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    ctx.vendor.status = () => 422;
+    await ctx.start();
+    await ctx.tick(kind);
+    ctx.vendor.status = () => 200;
+    await ctx.check(t, ["refused"]);
+    await ctx.later(t, ["refused"]);
+    assert.equal(ctx.asked(t.emails[0]), 1);
+  });
+
+  // ===================================================================
+  // 5. Refused between the job and the send (criterion 6)
+  // ===================================================================
+
+  const CHANGES = {
+    "the allowance is used up": (ctx, t) =>
+      ctx.db.plan.update({ where: { id: t.planId }, data: { maxEmailsPerMonth: 0 } }),
+    "the address opts out": (ctx, t) => ctx.optOut(t.emails[0], t.orgId),
+    "the address opts out of everything": (ctx, t) => ctx.optOut(t.emails[0], null),
+    "the organisation is suspended": (ctx, t) =>
+      ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "SUSPENDED" } }),
+    "the recipient replies": (ctx, t) =>
+      ctx.db[kind.recipients].updateMany({ where: { sequenceId: t.sequence.id }, data: { status: "REPLIED", [kind.dueField]: null } }),
+    "the sequence is paused": (ctx, t) =>
+      ctx.db[kind.sequences].update({ where: { id: t.sequence.id }, data: { status: "PAUSED" } }),
+    "the sequence is deleted": (ctx, t) =>
+      ctx.db[kind.sequences].update({ where: { id: t.sequence.id }, data: { deletedAt: new Date() } }),
+    "the organisation is closed": (ctx, t) =>
+      ctx.db.organization.update({ where: { id: t.orgId }, data: { gdprDeletedAt: new Date() } }),
+  };
+  for (const [what, change] of Object.entries(CHANGES)) {
+    test(`${k}: ${what} between the job and the send`, async (ctx) => {
+      const t = await ctx.seed(kind);
+      const io = await ctx.start({ REPEAT_HOLD: "before-claim:1" });
+      await ctx.addTick(kind);
+      await io.reached();
+      await change(ctx, t);
+      io.release();
+      await ctx.idle();
+      await ctx.check(t, ["none"]);
+      assert.equal(ctx.vendor.requests.length, 0);
+    });
+  }
+
+  test(`${k}: switched off while a send was under way, then restarted`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-claim:1" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.start({ COLD_EMAIL_SENDING_ENABLED: "false" });
+    await ctx.settle(t);
+    await ctx.check(t, ["none", "none", "none"]);
+    assert.equal(ctx.vendor.requests.length, 0);
+    const sequence = await ctx.db[kind.sequences].findUnique({ where: { id: t.sequence.id } });
+    assert.equal(sequence.status, "PAUSED");
+  });
+
+  test(`${k}: opt-outs saved while the process was down`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-claim:2" });
+    await ctx.addTick(kind);
+    await io.reached();
+    await io.kill();
+    await ctx.optOut(t.emails[1], t.orgId);
+    await ctx.optOut(t.emails[2], null);
+    await ctx.start();
+    await ctx.finish(t, ["sent", "none", "none"]);
+  });
+
+  test(`${k}: an opt-out saved while a claimed send waits to be retried`, async (ctx) => {
+    const t = await ctx.seed(kind);
+    ctx.vendor.status = () => 429;
+    const io = await ctx.start();
+    await ctx.tick(kind);
+    await io.kill();
+    await ctx.optOut(t.emails[0], t.orgId);
+    ctx.vendor.status = () => 200;
+    await ctx.start();
+    await ctx.makeDue(t);
+    await ctx.tick(kind);
+    assert.equal(ctx.asked(t.emails[0]), 1, "asked again after the opt-out");
+    assert.equal(await ctx.used(t), 0);
+  });
+
+  // ===================================================================
+  // 6. SIGTERM (criterion 12)
+  // ===================================================================
+
+  test(`${k}: SIGTERM with a request that never answers: unknown, the rest sent once`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    ctx.vendor.holdIf = (_e, n) => n === 1;
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await waitFor("the held request", () => ctx.vendor.held.length === 1);
+    const end = await io.terminate();
+    assert.deepEqual([end.code, end.signal], [0, null], "exit");
+    assert.ok(end.ms < 25_000, `took ${end.ms} ms to exit`);
+    assert.equal((await ctx.attempts(t))[0].state, "UNKNOWN", "saved as unknown before exit");
+    for (const q of ["cold-send", kind.tickQueue]) {
+      assert.equal(await ctx.queue(q).getActiveCount(), 0, `a ${q} job was left to stall`);
+    }
+    ctx.vendor.release();
+    await ctx.start();
+    await ctx.finish(t, ["unknown", "sent", "sent"]);
+  });
+
+  test(`${k}: SIGTERM with an answer two seconds later: it is saved as sent`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    ctx.vendor.holdIf = (_e, n) => n === 1;
+    const io = await ctx.start();
+    await ctx.addTick(kind);
+    await waitFor("the held request", () => ctx.vendor.held.length === 1);
+    const ending = io.terminate();
+    await sleep(2_000);
+    ctx.vendor.release();
+    const end = await ending;
+    assert.deepEqual([end.code, end.signal], [0, null], "exit");
+    assert.ok(end.ms < 12_000, `took ${end.ms} ms to exit`);
+    assert.equal((await ctx.attempts(t))[0].state, "ACCEPTED");
+    await ctx.start();
+    await ctx.finish(t, SENT3);
+  });
+}
+
+// =====================================================================
+// Cold only: one transaction for the result and the recipient.
+// =====================================================================
+
+test("cold: SIGKILL while the result and the recipient are being saved: both or neither", async (ctx) => {
+  const t = await ctx.seed(COLD);
+  // Lets the send's row point at the recipient, but stops the recipient moving.
+  const unlock = await ctx.lockRows("ColdRecipient", t.recipients[0].id, "FOR NO KEY UPDATE");
+  const io = await ctx.start();
+  await ctx.addTick(COLD);
+  await ctx.someoneWaits();
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  assert.deepEqual(
+    [(await ctx.attempts(t))[0].state, (await ctx.sends(t))[0].status, (await ctx.rows(t))[0].currentStep],
+    ["CLAIMED", "QUEUED", 0],
+    "a part of the result was saved",
+  );
+  await ctx.start();
+  await ctx.finish(t, ["unknown"]);
+});
+
+/** A job as `coldSequenceTickWorker` queues it; `old` is the id from before CAL-169. */
+function coldJob(ctx, t, i = 0, { old = false, ...data } = {}) {
+  const recipientId = t.recipients[i].id;
+  const jobId = old ? `cold-send:${recipientId}:0` : `cold-send-${recipientId}-0`;
+  return ctx.queue("cold-send").add(
+    "send",
+    { recipientId, sequenceId: t.sequence.id, organizationId: t.orgId, stepId: t.sequence.steps[0].id, ...data },
+    { jobId, removeOnComplete: true, removeOnFail: true },
+  );
+}
+
+test("cold: the same step queued under the old and the new id, both claiming at once", async (ctx) => {
+  const t = await ctx.seed(COLD);
+  const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+  await ctx.start({ REPEAT_COLD_CONCURRENCY: "4" });
+  await coldJob(ctx, t, 0, { old: true });
+  await coldJob(ctx, t, 0);
+  await ctx.someoneWaits(2);
+  await unlock();
+  await ctx.idle();
+  await ctx.check(t, ["sent"]);
+  assert.equal((await ctx.sends(t)).length, 1);
+  await ctx.later(t, ["sent"]);
+});
+
+test("cold: eight people, each queued twice, over two processes", async (ctx) => {
+  const t = await ctx.seed(COLD, { n: 8 });
+  await ctx.db.coldRecipient.updateMany({ data: { nextSendAt: new Date(Date.now() + 3_600_000) } });
+  await ctx.start({ REPEAT_COLD_CONCURRENCY: "4" });
+  await ctx.start({ REPEAT_COLD_CONCURRENCY: "4" }, ctx.ports.io2);
+  await Promise.all(t.recipients.flatMap((_r, i) => [coldJob(ctx, t, i, { old: true }), coldJob(ctx, t, i)]));
+  await ctx.idle();
+  await ctx.check(t, Array(8).fill("sent"));
+  assert.equal((await ctx.sends(t)).length, 8);
+});
+
+test("cold: a job with the old id, waiting at the deploy, is sent once", async (ctx) => {
+  const t = await ctx.seed(COLD);
+  await coldJob(ctx, t, 0, { old: true });
+  await ctx.start();
+  await ctx.tick(COLD);
+  await ctx.check(t, ["sent"]);
+  await waitFor("the usage report to billing", () => ctx.billing.reports.length === 1);
+  await ctx.later(t, ["sent"]);
+});
+
+test("cold: rows from before the claims: held, also for a queued old job; an older step's row doesn't hold", async (ctx) => {
+  const t = await ctx.seed(COLD, { n: 4 });
+  const old = ["QUEUED", "FAILED", "SENT", "SENT"];
+  for (const [i, status] of old.entries()) {
+    await ctx.db.coldSend.create({
+      data: {
+        sequenceId: t.sequence.id,
+        recipientId: t.recipients[i].id,
+        stepId: t.sequence.steps[0].id,
+        organizationId: t.orgId,
+        email: t.emails[i],
+        subject: STEP_ONE,
+        bodyHtml: BODY,
+        status,
+      },
+    });
+  }
+  // The fourth moved on after its send: its second step is due.
+  await ctx.db.coldRecipient.update({ where: { id: t.recipients[3].id }, data: { currentStep: 1 } });
+  await coldJob(ctx, t, 0, { old: true });
+  await ctx.start();
+  await ctx.tick(COLD);
+  await ctx.makeDue(t, t.recipients.slice(0, 3).map((r) => r.id));
+  await ctx.tick(COLD);
+  assert.deepEqual(t.emails.map((e) => ctx.got(t, e)), [0, 0, 0, 0]);
+  assert.deepEqual(t.emails.map((e) => ctx.got(t, e, STEP_TWO)), [0, 0, 0, 1]);
+  const rows = await ctx.rows(t);
+  rows.slice(0, 3).forEach((r) => COLD.assertHeld(r, "old row"));
+  const sends = await ctx.sends(t);
+  const statusOf = (i) => sends.find((s) => s.recipientId === t.recipients[i].id && s.stepId === t.sequence.steps[0].id).status;
+  assert.deepEqual([0, 1, 2].map(statusOf), ["UNKNOWN", "FAILED", "SENT"]);
+  assert.equal(await ctx.used(t), 1);
+});
+
+// =====================================================================
+// Outreach only: the result is saved, then the recipient moves on.
+// =====================================================================
+
+/**
+ * Kills `io` after the result is committed and before the recipient is written,
+ * which is a second transaction.
+ */
+async function killBeforeMoving(ctx, t, state) {
+  const unlock = await ctx.lockRows("OutreachRecipient", t.recipients[0].id);
+  const io = await ctx.start();
+  await ctx.addTick(OUTREACH);
+  await ctx.someoneWaits();
+  await waitFor(`the attempt to be ${state}`, async () => (await ctx.attempts(t))[0]?.state === state);
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  const [row] = await ctx.rows(t);
+  assert.deepEqual([row.status, row.currentStep], ["ACTIVE", 0], "the recipient was written already");
+}
+
+const BETWEEN = "outreach: SIGKILL after the result is saved, before the recipient moves on";
+
+test(`${BETWEEN}: sent`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  await killBeforeMoving(ctx, t, "ACCEPTED");
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  await ctx.check(t, ["sent"]);
+  const [row] = await ctx.rows(t);
+  assert.equal(row.lastEmailSendId, (await ctx.sends(t))[0].id);
+  await ctx.later(t, ["sent"]);
+});
+
+for (const [what, status, state, outcome] of [
+  ["unknown", 500, "UNKNOWN", "unknown"],
+  ["refused for good", 422, "RELEASED", "refused"],
+]) {
+  test(`${BETWEEN}: ${what}`, async (ctx) => {
+    const t = await ctx.seed(OUTREACH);
+    ctx.vendor.status = () => status;
+    await killBeforeMoving(ctx, t, state);
+    ctx.vendor.status = () => 200;
+    await ctx.start();
+    await ctx.tick(OUTREACH);
+    await ctx.check(t, [outcome]);
+    await ctx.later(t, [outcome]);
+    assert.equal(ctx.asked(t.emails[0]), 1);
+  });
+}
+
+test(`${BETWEEN}: try later`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  ctx.vendor.status = () => 429;
+  await killBeforeMoving(ctx, t, "RELEASED");
+  ctx.vendor.status = () => 200;
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  await ctx.check(t, ["sent"]);
+  await ctx.later(t, ["sent"]);
+});
+
+test(`${BETWEEN}: a reply arrives while the process is down`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  await killBeforeMoving(ctx, t, "ACCEPTED");
+  await ctx.db.outreachRecipient.update({ where: { id: t.recipients[0].id }, data: { status: "REPLIED", nextActionAt: null } });
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  await ctx.makeDue(t);
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.vendor.requests.length, 1);
+  const [row] = await ctx.rows(t);
+  assert.deepEqual([row.status, row.currentStep], ["REPLIED", 0]);
+});
+
+test(`${BETWEEN}: an opt-out saved while the process is down`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  await killBeforeMoving(ctx, t, "ACCEPTED");
+  await ctx.optOut(t.emails[0], t.orgId);
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.vendor.requests.length, 1);
+  const [row] = await ctx.rows(t);
+  assert.deepEqual([row.status, row.currentStep, row.nextActionAt], ["UNSUBSCRIBED", 0, null]);
+});
+
+test(`${BETWEEN}: no spend cap, allowance or sender is needed to move on`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  await killBeforeMoving(ctx, t, "ACCEPTED");
+  ctx.billing.answer = () => 402;
+  await ctx.db.plan.update({ where: { id: t.planId }, data: { maxEmailsPerMonth: 1 } });
+  await ctx.db.coldEmailSender.updateMany({ data: { status: "PAUSED" } });
+  const asked = ctx.billing.asked.length;
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  await ctx.check(t, ["sent"]);
+  assert.equal(ctx.billing.asked.length, asked, "the spend cap was asked again");
+});
+
+test("outreach: two processes tick while the claim is open: one email", async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+  await ctx.start();
+  await ctx.start({}, ctx.ports.io2);
+  await ctx.addTick(OUTREACH);
+  await ctx.someoneWaits(1);
+  // The first worker is busy, so the second process takes this one.
+  await ctx.addTick(OUTREACH);
+  await ctx.someoneWaits(2);
+  await unlock();
+  await ctx.idle();
+  await ctx.check(t, ["sent"]);
+  assert.equal((await ctx.sends(t)).length, 1);
+  await ctx.later(t, ["sent"]);
+});
+
+for (const [what, change] of [
+  ["reply", (ctx, t) => ctx.db.outreachRecipient.updateMany({ where: { sequenceId: t.sequence.id }, data: { status: "REPLIED" } })],
+  ["pause", (ctx, t) => ctx.db.outreachSequence.update({ where: { id: t.sequence.id }, data: { status: "PAUSED" } })],
+]) {
+  test(`outreach: a ${what} while the tick waits for someone else's answer: the others get nothing`, async (ctx) => {
+    const t = await ctx.seed(OUTREACH, { n: 3 });
+    const io = await ctx.start({ REPEAT_HOLD: "before-vendor:1" });
+    await ctx.addTick(OUTREACH);
+    await io.reached();
+    await change(ctx, t);
+    io.release();
+    await ctx.idle();
+    assert.equal(ctx.vendor.requests.length, 1);
+    assert.equal(await ctx.used(t), 1);
+  });
+}
+
+test("marketing off: old campaigns, runs and automations are stopped, and nothing is sent", async (ctx) => {
+  const { orgId } = await ctx.seed(COLD, { n: 0, emails: [] });
+  const campaigns = {};
+  for (const status of ["DRAFT", "SENDING", "SCHEDULED", "SENT"]) {
+    const c = await ctx.db.emailCampaign.create({
+      data: { organizationId: orgId, name: status, status, subject: "s", htmlBody: BODY, fromName: "A", fromEmail: "a@a.test", scheduledAt: past() },
+    });
+    campaigns[status] = c.id;
+  }
+  const automation = await ctx.db.emailAutomation.create({
+    data: { organizationId: orgId, name: "n", trigger: "DEAL_WON", active: true, sequence: [{ kind: "SEND_EMAIL", templateId: "x" }] },
+  });
+  const run = await ctx.db.emailAutomationRun.create({
+    data: { organizationId: orgId, automationId: automation.id, status: "RUNNING", context: { email: "x@y.test" } },
+  });
+  const io = await ctx.start();
+  await io.sweptAgain();
+  await ctx.idle();
+  const status = async (id) => (await ctx.db.emailCampaign.findUnique({ where: { id } })).status;
+  assert.deepEqual(
+    [await status(campaigns.DRAFT), await status(campaigns.SENDING), await status(campaigns.SCHEDULED), await status(campaigns.SENT)],
+    ["DRAFT", "PAUSED", "PAUSED", "SENT"],
+  );
+  assert.equal((await ctx.db.emailAutomation.findUnique({ where: { id: automation.id } })).active, false);
+  assert.equal((await ctx.db.emailAutomationRun.findUnique({ where: { id: run.id } })).status, "PAUSED");
+  assert.equal(await ctx.db.auditLog.count({ where: { organizationId: orgId, action: "WORK_PAUSED_EMAIL_OFF" } }), 4);
+  assert.equal(ctx.vendor.requests.length, 0);
+});
+
+for (const kind of KINDS) {
+  test(`${kind.name}: one person whose data looks like spam doesn't stop the others`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const steps = kind === COLD ? ctx.db.coldSequenceStep : ctx.db.outreachStep;
+    await steps.updateMany({
+      where: { sequenceId: t.sequence.id },
+      data: { subjectTemplate: "{{businessName}}", bodyTemplate: `<p>Hi {{businessName}}, act now?</p>${BODY}` },
+    });
+    await ctx.db[kind.recipients].updateMany({ where: { sequenceId: t.sequence.id }, data: { vars: { businessName: "Elm Bakery" } } });
+    await ctx.db[kind.recipients].update({ where: { id: t.recipients[0].id }, data: { vars: { businessName: "Viagra Direct" } } });
+    await ctx.start();
+    await ctx.tick(kind);
+    assert.deepEqual(t.emails.map((e) => ctx.asked(e)), [0, 1, 1]);
+    assert.equal((await ctx.rows(t))[0].status, kind === COLD ? "SKIPPED" : "STOPPED");
+    assert.equal((await ctx.db[kind.sequences].findUnique({ where: { id: t.sequence.id } })).status, "RUNNING");
+    assert.equal(await ctx.used(t), 2);
+  });
+}
+
+test("timer: unknown sends say so, only of the attempt's own organisation, within 7 days", async (ctx) => {
+  const a = await ctx.seed(COLD, { n: 4 });
+  const b = await ctx.seed(COLD);
+  await ctx.db.coldRecipient.updateMany({ data: { nextSendAt: null } });
+  const campaign = await ctx.db.emailCampaign.create({
+    data: { organizationId: a.orgId, name: "c", subject: "s", htmlBody: BODY, fromName: "A", fromEmail: "a@a.test" },
+  });
+  const attempt = (id, claimedAt = past()) =>
+    ctx.db.contactAttempt.create({
+      data: { organizationId: a.orgId, channel: "EMAIL", stepKey: id, destination: "x@y.test", recipientId: id, state: "UNKNOWN", claimedAt },
+    });
+  const send = (id, t, i, status = "QUEUED") =>
+    ctx.db.coldSend.create({
+      data: {
+        id, status, sequenceId: t.sequence.id, recipientId: t.recipients[i].id, stepId: t.sequence.steps[0].id,
+        organizationId: t.orgId, email: t.emails[i], subject: "s", bodyHtml: BODY,
+      },
+    });
+  await send("mine", a, 0);
+  await send("sent", a, 1, "SENT");
+  await send("old", a, 2);
+  await send("no-attempt", a, 3);
+  await send("foreign", b, 0);
+  await ctx.db.emailSend.create({ data: { id: "campaign", campaignId: campaign.id, organizationId: a.orgId, email: "x@y.test" } });
+  for (const id of ["mine", "sent", "foreign", "campaign"]) await attempt(id);
+  await attempt("old", past(8 * 86_400_000));
+
+  const io = await ctx.start();
+  await io.sweptAgain();
+  const statuses = async (t) => Object.fromEntries((await ctx.sends(t)).map((s) => [s.id, s.status]));
+  assert.deepEqual(await statuses(a), { mine: "UNKNOWN", sent: "SENT", old: "QUEUED", "no-attempt": "QUEUED" });
+  assert.deepEqual(await statuses(b), { foreign: "QUEUED" });
+  assert.equal((await ctx.db.emailSend.findUnique({ where: { id: "campaign" } })).status, "UNKNOWN");
+});
+
+test("outreach: two rows with one address get one email, and both move on", async (ctx) => {
+  const email = "twice@prospect.test";
+  const t = await ctx.seed(OUTREACH, { emails: [email, email] });
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.got(t, email), 1);
+  assert.equal(await ctx.used(t), 1);
+  assert.deepEqual((await ctx.rows(t)).map((r) => r.currentStep), [1, 1]);
+});
+
+test("outreach: rows from before the claims: UNKNOWN, nothing sent", async (ctx) => {
+  const t = await ctx.seed(OUTREACH, { n: 3 });
+  const shadow = await ctx.db.coldSequence.create({
+    data: {
+      id: `osh_${t.sequence.id}`,
+      organizationId: t.orgId,
+      name: "__outreach_shadow__",
+      personaFromName: "Alex",
+      status: "RUNNING",
+    },
+  });
+  const step = await ctx.db.coldSequenceStep.create({
+    data: { sequenceId: shadow.id, order: 0, subjectTemplate: STEP_ONE, bodyTemplate: BODY },
+  });
+  for (const [i, status] of ["QUEUED", "FAILED", "SENT"].entries()) {
+    const recipient = await ctx.db.coldRecipient.create({
+      data: { sequenceId: shadow.id, organizationId: t.orgId, email: t.emails[i], status: "ACTIVE" },
+    });
+    await ctx.db.coldSend.create({
+      data: {
+        sequenceId: shadow.id,
+        recipientId: recipient.id,
+        stepId: step.id,
+        organizationId: t.orgId,
+        email: t.emails[i],
+        subject: STEP_ONE,
+        bodyHtml: BODY,
+        status,
+      },
+    });
+  }
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  (await ctx.rows(t)).forEach((r) => OUTREACH.assertHeld(r, "old row"));
+  await ctx.makeDue(t);
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.vendor.requests.length, 0);
+  const sends = await ctx.sends(t);
+  assert.deepEqual(t.emails.map((e) => sends.find((s) => s.email === e).status), ["UNKNOWN", "FAILED", "SENT"]);
+  assert.equal(await ctx.used(t), 0);
+});
+
+// =====================================================================
+// What the pages read, and other organisations (criteria 13, 14 for cold)
+// =====================================================================
+
+test("pages: the cold recipients list says when an unknown send was made, to its owner only", async (ctx) => {
+  const a = await ctx.seed(COLD, { n: 3 });
+  const b = await ctx.seed(COLD, { emails: [a.emails[0]] });
+  await ctx.db.coldRecipient.updateMany({
+    where: { organizationId: b.orgId },
+    data: { nextSendAt: new Date(Date.now() + 3_600_000) },
+  });
+  // The first gets no clear answer, the second is killed before it is asked for.
+  ctx.vendor.status = (e) => (e.to === a.emails[0] ? 500 : 200);
+  const io = await ctx.start({ REPEAT_HOLD: "before-vendor:2" });
+  await ctx.addTick(COLD);
+  await io.reached();
+  await io.kill();
+  await ctx.start();
+  await ctx.settle(a);
+  await ctx.check(a, ["unknown", "missed", "sent"]);
+
+  const path = `/api/cold-email/sequences/${a.sequence.id}/recipients`;
+  const own = await ctx.api(a, path);
+  assert.equal(own.status, 200);
+  const sends = await ctx.sends(a);
+  const at = (i) => own.body.items.find((r) => r.id === a.recipients[i].id).unknownSendAt;
+  const made = (i) => sends.find((s) => s.recipientId === a.recipients[i].id).createdAt.toISOString();
+  assert.deepEqual([at(0), at(1), at(2)], [made(0), made(1), null]);
+
+  assert.equal((await ctx.api(b, path)).status, 404, "B read A's recipients");
+  const theirs = await ctx.api(b, `/api/cold-email/sequences/${b.sequence.id}/recipients`);
+  assert.deepEqual(theirs.body.items.map((r) => [r.id, r.unknownSendAt]), [[b.recipients[0].id, null]]);
+});
+
+test("cold: another organisation's id in a job or an opt-out changes nothing of A's", async (ctx) => {
+  const shared = "shared@prospect.test";
+  const a = await ctx.seed(COLD, { emails: [shared] });
+  const b = await ctx.seed(COLD, { emails: [shared] });
+  await ctx.db.coldRecipient.updateMany({ data: { nextSendAt: new Date(Date.now() + 3_600_000) } });
+  await ctx.start();
+  const state = async () => [await ctx.rows(a), await ctx.attempts(a), await ctx.sends(a), await ctx.used(a)];
+  const before = await state();
+  // B's organisation for A's recipient, and A's step for B's recipient.
+  await coldJob(ctx, a, 0, { organizationId: b.orgId });
+  await ctx.idle();
+  await coldJob(ctx, b, 0, { stepId: a.sequence.steps[0].id, sequenceId: a.sequence.id });
+  await ctx.idle();
+  assert.deepEqual(await state(), before);
+  assert.equal(ctx.vendor.requests.length, 0);
+
+  await ctx.optOut(shared, b.orgId);
+  await ctx.makeDue(a);
+  await ctx.makeDue(b);
+  await ctx.tick(COLD);
+  assert.equal(ctx.asked(shared), 1);
+  assert.equal(ctx.got(a, shared), 1);
+  assert.deepEqual([await ctx.used(a), await ctx.used(b)], [1, 0]);
+});
+
+test("outreach: A's unknown email neither holds nor stops B for the same address", async (ctx) => {
+  const shared = "shared@prospect.test";
+  const a = await ctx.seed(OUTREACH, { emails: [shared] });
+  ctx.vendor.status = () => 500;
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  ctx.vendor.status = () => 200;
+  const before = [await ctx.rows(a), await ctx.attempts(a), await ctx.sends(a), await ctx.used(a)];
+  await ctx.optOut(shared, a.orgId);
+  const b = await ctx.seed(OUTREACH, { emails: [shared] });
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.asked(shared), 2, "one request for each organisation");
+  await ctx.check(b, ["sent"]);
+  assert.deepEqual([await ctx.rows(a), await ctx.attempts(a), await ctx.sends(a), await ctx.used(a)], before);
+});
+
+// =====================================================================
+// Marketing campaigns (CAL-169 PR 3). The switch is on in these processes only.
+// =====================================================================
+
+const CAMPAIGNS = "email-campaign-dispatch";
+
+const CAMPAIGN = {
+  name: "campaign",
+  /** One list with these people, and a draft campaign from the organisation's own domain. */
+  async seed(ctx, orgId, emails) {
+    const sender = await ctx.db.coldEmailSender.findFirst({ where: { domain: { organizationId: orgId } } });
+    const list = await ctx.db.emailRecipientList.create({ data: { organizationId: orgId, name: "everyone" } });
+    await ctx.db.emailRecipientListMember.createMany({
+      data: emails.map((email) => ({ listId: list.id, email, source: "CSV_IMPORT" })),
+    });
+    const campaign = await ctx.db.emailCampaign.create({
+      data: {
+        organizationId: orgId,
+        name: "news",
+        subject: STEP_ONE,
+        htmlBody: BODY,
+        fromName: "Alex",
+        fromEmail: sender.fromEmail,
+        recipientLists: { create: { listId: list.id } },
+      },
+    });
+    return { sequence: campaign, recipients: [], listId: list.id };
+  },
+};
+
+/** `n` addresses in the order the campaign takes them. */
+const people = (n) => {
+  const id = randomUUID().slice(0, 8);
+  return Array.from({ length: n }, (_v, i) => `p${String(i + 1).padStart(3, "0")}-${id}@prospect.test`);
+};
+
+/** `[[100, "sent"], [50, "missed"]]` → one outcome a person. */
+const spans = (...parts) => parts.flatMap(([n, outcome]) => Array(n).fill(outcome));
+
+/** Adds the campaign's helpers to a case. */
+function campaigns(ctx) {
+  const { db } = ctx;
+  const seed = async (n = 250, options = {}) => {
+    const emails = people(n);
+    const t = await ctx.seed(CAMPAIGN, { emails, ...options });
+    const link = await db.emailCampaignList.findFirst({ where: { campaignId: t.sequence.id } });
+    return { ...t, id: t.sequence.id, listId: link.listId };
+  };
+  const start = (env = {}, port) => ctx.start({ REPEAT_CAMPAIGNS: "1", ...env }, port);
+  const call = (t, action, body) => ctx.api(t, `/api/email-marketing/campaigns/${t.id}/${action}`, { method: "POST", body });
+  const act = async (t, action, body) => {
+    const res = await call(t, action, body);
+    assert.equal(res.status, 200, `${action}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const row = (t) => db.emailCampaign.findUnique({ where: { id: t.id } });
+  const status = async (t) => (await row(t)).status;
+  const hasStatus = (t, wanted) => waitFor(`the campaign to be ${wanted}`, async () => (await status(t)) === wanted);
+  const jobs = async (states = ["active", "waiting", "prioritized", "delayed"]) => ctx.queue(CAMPAIGNS).getJobs(states);
+  /** No campaign job waits or runs, also none left behind by a killed process. */
+  const idle = (states) => waitFor("no campaign job", async () => (await jobs(states)).length === 0);
+  /** A job as the routes queue it. */
+  const queue = (t, data = {}, options = {}) => {
+    const run = Date.now();
+    const full = { campaignId: t.id, organizationId: t.orgId, run, ...data };
+    return ctx.queue(CAMPAIGNS).add("dispatch", full, {
+      jobId: `dispatch-${full.campaignId}-${full.run ?? `old${run}`}`,
+      attempts: 3,
+      backoff: { type: "fixed", delay: 300 },
+      removeOnComplete: true,
+      removeOnFail: true,
+      ...options,
+    });
+  };
+  const sends = (t) => db.emailSend.findMany({ where: { campaignId: t.id } });
+  /** As two minutes later, for the timer. */
+  const age = (t) =>
+    db.$executeRaw`UPDATE "EmailCampaign" SET "updatedAt" = "updatedAt" - interval '2 minutes' WHERE "id" = ${t.id}`;
+  /** Claims a dead process left are unknown, and their rows say so. */
+  const expire = async (t) => {
+    await ctx.ageClaims(t);
+    await ctx.noOpenClaim(t);
+    await waitFor("no row left QUEUED", async () => (await sends(t)).every((s) => s.status !== "QUEUED"));
+  };
+  const RUNNING = ["active", "waiting", "prioritized"];
+  /** The job ran again after a restart, waits for what is under way, and then finishes or gives up. */
+  const settle = async (t) => {
+    await idle(RUNNING);
+    await expire(t);
+    await idle();
+  };
+  /** Its job is gone: the timer pauses the campaign and starts nothing. */
+  const pausedByTimer = async (t) => {
+    const asked = ctx.vendor.calls.length;
+    await age(t);
+    await hasStatus(t, "PAUSED");
+    await sleep(500);
+    assert.equal(ctx.vendor.calls.length, asked, "the timer sent");
+    assert.deepEqual(await jobs(), [], "the timer queued");
+  };
+
+  /**
+   * Every person's outcome (as `ctx.check`, and "none" also for a claim given
+   * back), one row each, units for accepted and unknown only, and the campaign
+   * SENT or PAUSED.
+   */
+  const check = async (t, expected, { campaign = "SENT", usedBefore = 0 } = {}) => {
+    assert.equal(expected.length, t.emails.length, "one expected outcome a person");
+    const attempts = await ctx.attempts(t);
+    const rows = await sends(t);
+    ctx.assertNobodyTwice();
+    const got = {};
+    for (const r of ctx.vendor.requests) {
+      if (r.from.includes(t.from) && !REFUSALS.includes(r.code)) got[r.to] = (got[r.to] ?? 0) + 1;
+    }
+    const by = (list, key) => list.reduce((m, x) => m.set(key(x), [...(m.get(key(x)) ?? []), x]), new Map());
+    const rowsOf = by(rows, (r) => r.email);
+    const attemptsOf = by(attempts, (a) => a.destination);
+    const wrong = [];
+    for (const [i, outcome] of expected.entries()) {
+      const email = t.emails[i].toLowerCase();
+      const state = { sent: "ACCEPTED", unknown: "UNKNOWN", missed: "UNKNOWN", refused: "RELEASED" }[outcome];
+      const rowStatus = { sent: "SENT", unknown: "UNKNOWN", missed: "UNKNOWN", refused: "FAILED" }[outcome];
+      const own = (attemptsOf.get(email) ?? []).map((a) => a.state);
+      const seen = {
+        emails: got[t.emails[i]] ?? got[email] ?? 0,
+        claim: outcome === "none" ? own.filter((s) => s !== "RELEASED").join() : own.join(),
+        row: (rowsOf.get(email) ?? []).map((r) => r.status).join(),
+      };
+      const want = {
+        emails: outcome === "sent" || outcome === "unknown" ? 1 : 0,
+        claim: state ?? "",
+        row: rowStatus ?? "",
+      };
+      if (JSON.stringify(seen) !== JSON.stringify(want)) wrong.push({ person: i + 1, outcome, seen });
+    }
+    assert.equal(wrong.length, 0, `${wrong.length} people are wrong, first: ${JSON.stringify(wrong.slice(0, 3))}`);
+    const accepted = attempts.filter((a) => a.state === "ACCEPTED").length;
+    const counted = accepted + attempts.filter((a) => a.state === "UNKNOWN").length;
+    assert.equal(await ctx.used(t), usedBefore + counted, "emailsSent and accepted plus unknown attempts");
+    assert.equal(attempts.reduce((n, a) => n + a.units, 0), counted, "units on the attempts");
+    const now = await row(t);
+    assert.equal(now.status, campaign, "campaign status");
+    assert.equal(now.totalSent, accepted, "totalSent");
+    if (campaign === "SENT") assert.equal(now.totalRecipients, rows.length, "totalRecipients and rows");
+  };
+
+  /** Holds every write of `table` that matches `when` until the returned function is called. */
+  const holdWrites = async (table, event, when) => {
+    assert.match(table, /^[A-Za-z]+$/);
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION hold_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF ${when} THEN PERFORM pg_advisory_xact_lock(169); END IF;
+        RETURN NEW;
+      END $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER hold_write BEFORE ${event} ON "${table}" FOR EACH ROW EXECUTE FUNCTION hold_write()`);
+    return ctx.lockWith((tx) => tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(169)::text"));
+  };
+  /** Holds the job between its look at the lists and its claim: it reads the contacts there. */
+  const holdBeforeClaim = () => ctx.lockWith((tx) => tx.$executeRawUnsafe('LOCK TABLE "Contact" IN ACCESS EXCLUSIVE MODE'));
+
+  /** Holds the answer to the Nth request, and waits for that request. */
+  const holdAnswer = (n) => {
+    ctx.vendor.holdIf = (_e, call) => call === n;
+    return () => waitFor(`request ${n}`, () => ctx.vendor.held.length === 1);
+  };
+
+  return {
+    seed, start, call, act, row, status, hasStatus, jobs, idle, queue, sends, age, expire, settle,
+    pausedByTimer, check, holdWrites, holdBeforeClaim, holdAnswer,
+  };
+}
+
+const campaignTest = (name, run) => test(`campaign: ${name}`, (ctx) => run(ctx, campaigns(ctx)));
+campaignTest.knownFailure = (name, run) => test.knownFailure(`campaign: ${name}`, (ctx) => run(ctx, campaigns(ctx)));
+
+const ALL = spans([250, "sent"]);
+const secondChunk = (outcome) => spans([100, "sent"], [100, outcome], [50, "sent"]);
+
+// ---- SIGKILL at each point (criteria 1, 2, 3, 10) -----------------------
+
+/** Kills `io` where `hold` stops it, restarts, and waits for the job to run again. */
+async function killAndRestart(ctx, c, t, io, unlock) {
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock?.();
+  ctx.vendor.release();
+  await c.start();
+  await c.settle(t);
+}
+
+campaignTest("sent in chunks of 100, one request each, then SENT", async (ctx, c) => {
+  const t = await c.seed();
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  assert.deepEqual(ctx.vendor.calls.map((x) => x.length), [100, 100, 50]);
+  await c.check(t, ALL);
+});
+
+campaignTest("SIGKILL before the first claim", async (ctx, c) => {
+  const t = await c.seed();
+  const unlock = await c.holdBeforeClaim();
+  const io = await c.start();
+  await c.act(t, "send");
+  await ctx.someoneWaits();
+  await killAndRestart(ctx, c, t, io, unlock);
+  await c.check(t, ALL);
+});
+
+campaignTest("SIGKILL between two chunks", async (ctx, c) => {
+  const t = await c.seed();
+  const held = c.holdAnswer(1);
+  const io = await c.start();
+  await c.act(t, "send");
+  await held();
+  const unlock = await c.holdBeforeClaim();
+  ctx.vendor.release();
+  await ctx.someoneWaits();
+  assert.equal((await c.sends(t)).filter((s) => s.status === "SENT").length, 100);
+  await killAndRestart(ctx, c, t, io, unlock);
+  await c.check(t, ALL);
+});
+
+campaignTest("SIGKILL while a chunk's claim is open, before the charge", async (ctx, c) => {
+  const t = await c.seed();
+  const held = c.holdAnswer(1);
+  const io = await c.start();
+  await c.act(t, "send");
+  await held();
+  const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+  ctx.vendor.release();
+  await ctx.someoneWaits();
+  assert.equal(ctx.vendor.calls.length, 1, "asked before the claim committed");
+  await killAndRestart(ctx, c, t, io, unlock);
+  await c.check(t, ALL);
+});
+
+campaignTest("SIGKILL after a chunk's charge, before the claim commits: no unit is kept", async (ctx, c) => {
+  const t = await c.seed();
+  const unlock = await c.holdWrites("EmailSend", "INSERT", `NEW.email = '${t.emails[149]}'`);
+  const io = await c.start();
+  await c.act(t, "send");
+  await ctx.someoneWaits();
+  await io.kill();
+  await ctx.endWaiting();
+  await unlock();
+  assert.deepEqual(
+    [(await ctx.attempts(t)).length, (await c.sends(t)).length, await ctx.used(t)],
+    [100, 100, 100],
+    "a part of the second claim was kept",
+  );
+  await c.start();
+  await c.settle(t);
+  await c.check(t, ALL);
+});
+
+for (const [what, hold, outcome] of [
+  ["before the request", "before-vendor:2", "missed"],
+  ["after the answer, before it is saved", "after-answer:2", "unknown"],
+]) {
+  campaignTest(`SIGKILL ${what}`, async (ctx, c) => {
+    const t = await c.seed();
+    const io = await c.start({ REPEAT_HOLD: hold });
+    await c.act(t, "send");
+    await io.reached();
+    await killAndRestart(ctx, c, t, io);
+    await c.check(t, secondChunk(outcome));
+  });
+}
+
+campaignTest("SIGKILL while Resend holds a batch", async (ctx, c) => {
+  const t = await c.seed();
+  const held = c.holdAnswer(2);
+  const io = await c.start();
+  await c.act(t, "send");
+  await held();
+  await killAndRestart(ctx, c, t, io);
+  await c.check(t, secondChunk("unknown"));
+});
+
+campaignTest("SIGKILL halfway through saving a chunk's 100 results", async (ctx, c) => {
+  const t = await c.seed();
+  const unlock = await c.holdWrites("EmailSend", "UPDATE", `NEW.status = 'SENT' AND NEW.email = '${t.emails[149]}'`);
+  const io = await c.start();
+  await c.act(t, "send");
+  await ctx.someoneWaits();
+  assert.equal((await c.sends(t)).filter((s) => s.status === "SENT").length, 149);
+  await killAndRestart(ctx, c, t, io, unlock);
+  await c.check(t, spans([149, "sent"], [51, "unknown"], [50, "sent"]));
+});
+
+campaignTest("SIGKILL after the last chunk, before SENT", async (ctx, c) => {
+  const t = await c.seed();
+  const unlock = await c.holdWrites("EmailCampaign", "UPDATE", `NEW.status = 'SENT'`);
+  const io = await c.start();
+  await c.act(t, "send");
+  await ctx.someoneWaits();
+  assert.equal(await c.status(t), "SENDING");
+  await killAndRestart(ctx, c, t, io, unlock);
+  await c.check(t, ALL);
+});
+
+campaignTest("killed twice: the job gives up, the timer pauses, and a resume mails only the rest", async (ctx, c) => {
+  const t = await c.seed();
+  const first = await c.start({ REPEAT_HOLD: "before-vendor:2" });
+  await c.act(t, "send");
+  await first.reached();
+  await first.kill();
+  const second = await c.start({ REPEAT_HOLD: "after-answer:1" });
+  await second.reached();
+  await second.kill();
+  await c.start();
+  await c.idle();
+  await c.expire(t);
+  await c.pausedByTimer(t);
+  await c.act(t, "resume");
+  await c.hasStatus(t, "SENT");
+  await c.check(t, spans([100, "sent"], [100, "missed"], [50, "unknown"]));
+});
+
+campaignTest("SIGKILL, then Redis is emptied: PAUSED, and a resume mails only the rest", async (ctx, c) => {
+  const t = await c.seed();
+  const io = await c.start({ REPEAT_HOLD: "before-vendor:2" });
+  await c.act(t, "send");
+  await io.reached();
+  await io.kill();
+  await ctx.redis.flushdb();
+  await c.start();
+  await c.expire(t);
+  await c.pausedByTimer(t);
+  await c.check(t, spans([100, "sent"], [100, "missed"], [50, "none"]), { campaign: "PAUSED" });
+  await c.act(t, "resume");
+  await c.hasStatus(t, "SENT");
+  await c.check(t, secondChunk("missed"));
+});
+
+// ---- A write that fails after the send ----------------------------------
+
+async function failSaving(ctx, when, times) {
+  await ctx.db.$executeRawUnsafe(`CREATE SEQUENCE injected_failures`);
+  await ctx.db.$executeRawUnsafe(`CREATE FUNCTION inject_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF ${when} THEN
+        IF nextval('injected_failures') <= ${times} THEN RAISE EXCEPTION 'injected'; END IF;
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await ctx.db.$executeRawUnsafe(
+    `CREATE TRIGGER inject_failure BEFORE UPDATE ON "EmailSend" FOR EACH ROW EXECUTE FUNCTION inject_failure()`,
+  );
+}
+
+campaignTest("saving one result fails twice, then works", async (ctx, c) => {
+  const t = await c.seed(150);
+  await failSaving(ctx, `NEW.status = 'SENT' AND NEW.email = '${t.emails[49]}'`, 2);
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+});
+
+campaignTest("saving one result always fails: the others are saved, that one ends unknown", async (ctx, c) => {
+  const t = await c.seed(150);
+  await failSaving(ctx, `NEW.status = 'SENT' AND NEW.email = '${t.emails[49]}'`, 1_000_000);
+  await c.start();
+  await c.act(t, "send");
+  await waitFor("all but one to be saved", async () => (await c.sends(t)).filter((s) => s.status === "SENT").length === 149);
+  await sleep(1_500);
+  assert.equal(await c.status(t), "SENDING", "finished with an email under way");
+  assert.equal((await ctx.attempts(t)).filter((a) => a.state === "CLAIMED").length, 1);
+  await c.expire(t);
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([49, "sent"], [1, "unknown"], [100, "sent"]));
+  assert.equal(ctx.vendor.calls.length, 2);
+});
+
+// ---- What Resend answers (criteria 3, 5) --------------------------------
+
+for (const [what, { code, outcome, env }] of Object.entries({
+  "a 500": { code: 500, outcome: "unknown" },
+  "a 503": { code: 503, outcome: "unknown" },
+  "a cut connection": { code: "cut", outcome: "unknown" },
+  "a 2xx without a list": { code: "noid", outcome: "unknown" },
+  "a 2xx with one id too few": { code: "short", outcome: "unknown" },
+  "a 422": { code: 422, outcome: "refused" },
+  "no answer within the time limit": { outcome: "unknown", env: { REPEAT_VENDOR_TIMEOUT_MS: "800" } },
+})) {
+  campaignTest(`${what} for one chunk: asked once, the others are sent`, async (ctx, c) => {
+    const t = await c.seed();
+    if (code) ctx.vendor.status = (e) => (e.call === 2 ? code : 200);
+    else ctx.vendor.holdIf = (_e, n) => n === 2;
+    await c.start(env);
+    await c.act(t, "send");
+    await c.hasStatus(t, "SENT");
+    await c.idle();
+    await c.check(t, secondChunk(outcome));
+    assert.equal(ctx.vendor.calls.length, 3);
+  });
+}
+
+campaignTest("a list with one id missing: only that person is unknown", async (ctx, c) => {
+  const t = await c.seed(150);
+  ctx.vendor.status = (e) => (e.call === 2 ? "hole" : 200);
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([100, "sent"], [1, "unknown"], [49, "sent"]));
+});
+
+for (const code of [429, 401, 403]) {
+  campaignTest(`a ${code} for one chunk: nothing kept, the job is tried again, each mailed once`, async (ctx, c) => {
+    const t = await c.seed();
+    ctx.vendor.status = (e) => (e.call === 2 ? code : 200);
+    await c.start();
+    await c.act(t, "send");
+    await c.hasStatus(t, "SENT");
+    await c.idle();
+    await c.check(t, ALL);
+    assert.equal(ctx.vendor.calls.length, 4);
+  });
+}
+
+campaignTest("a 429 that lasts: three tries, PAUSED with nothing held or charged, sent on resume", async (ctx, c) => {
+  const t = await c.seed(150);
+  ctx.vendor.status = () => 429;
+  await c.start();
+  await c.act(t, "send");
+  await c.idle();
+  assert.equal(ctx.vendor.calls.length, 3, "requests");
+  await c.pausedByTimer(t);
+  await c.check(t, spans([150, "none"]), { campaign: "PAUSED" });
+  assert.deepEqual(await c.sends(t), []);
+  ctx.vendor.status = () => 200;
+  await c.act(t, "resume");
+  await c.hasStatus(t, "SENT");
+  await c.check(t, spans([150, "sent"]));
+});
+
+campaignTest("a refused connection: nothing kept, then each mailed once", async (ctx, c) => {
+  const t = await c.seed(150);
+  await c.start({ REPEAT_RETRY_MS: "1500" });
+  await ctx.vendor.down();
+  await c.act(t, "send");
+  await waitFor("the first try to fail", async () => (await c.jobs(["delayed"])).length === 1);
+  assert.deepEqual([(await c.sends(t)).length, await ctx.used(t)], [0, 0]);
+  await ctx.vendor.up();
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+});
+
+// ---- Two at once, pause and resume (criterion 4) ------------------------
+
+for (const action of ["send", "resume"]) {
+  campaignTest(`two ${action}s at once: one is refused, one email each`, async (ctx, c) => {
+    const t = await c.seed(150);
+    if (action === "resume") await ctx.db.emailCampaign.update({ where: { id: t.id }, data: { status: "PAUSED" } });
+    await c.start();
+    const both = await Promise.all([c.call(t, action), c.call(t, action)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    await c.hasStatus(t, "SENT");
+    await c.idle();
+    await c.check(t, spans([150, "sent"]));
+    assert.equal(ctx.vendor.calls.length, 2);
+  });
+}
+
+campaignTest("two jobs of one campaign claim at once: one email each", async (ctx, c) => {
+  const t = await c.seed(150);
+  await ctx.db.emailCampaign.update({ where: { id: t.id }, data: { status: "SENDING" } });
+  const unlock = await ctx.lockRows("UsageRecord", t.usageId);
+  await c.start();
+  await c.queue(t, { run: Date.now() });
+  await c.queue(t, { run: Date.now() + 1 });
+  await ctx.someoneWaits(2);
+  await unlock();
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+});
+
+/** Run 1 waits for the answer to its first batch while the campaign is paused and resumed. */
+async function pauseAndResumeDuringRequest(ctx, c, t, alsoHold = 0) {
+  ctx.vendor.holdIf = (_e, n) => n === 1 || n === alsoHold;
+  await c.start();
+  await c.act(t, "send");
+  await waitFor("the first request", () => ctx.vendor.held.length === 1);
+  await c.act(t, "pause");
+  await c.act(t, "resume");
+}
+
+campaignTest("pause then resume while a request is out: one email each", async (ctx, c) => {
+  const t = await c.seed();
+  await pauseAndResumeDuringRequest(ctx, c, t);
+  await waitFor("the new run to mail the rest", async () => (await c.sends(t)).filter((s) => s.status === "SENT").length === 150);
+  await sleep(1_500);
+  assert.equal(await c.status(t), "SENDING", "finished with a request out");
+  ctx.vendor.release();
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, ALL);
+});
+
+campaignTest("the held request is refused after the new run mailed the rest: they are mailed too", async (ctx, c) => {
+  const t = await c.seed();
+  await pauseAndResumeDuringRequest(ctx, c, t);
+  await waitFor("the new run to mail the rest", async () => (await c.sends(t)).filter((s) => s.status === "SENT").length === 150);
+  ctx.vendor.status = (e) => (e.call === 1 ? 429 : 200);
+  ctx.vendor.releaseOne();
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, ALL);
+});
+
+campaignTest("the held request is refused while the new run is still sending: nobody is left out", async (ctx, c) => {
+  const t = await c.seed();
+  // Holds run 1's first batch and run 2's last one (the third request).
+  await pauseAndResumeDuringRequest(ctx, c, t, 3);
+  await waitFor("the new run's last batch", () => ctx.vendor.held.length === 2);
+  ctx.vendor.status = () => 429;
+  ctx.vendor.releaseOne(0);
+  await waitFor("the refused rows to go", async () => (await c.sends(t)).length === 150);
+  ctx.vendor.status = () => 200;
+  ctx.vendor.release();
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, ALL);
+});
+
+// ---- Schedules ----------------------------------------------------------
+
+const inSeconds = (s) => new Date(Date.now() + s * 1_000).toISOString();
+
+campaignTest("a schedule sends once when its date comes, not before", async (ctx, c) => {
+  const t = await c.seed(150);
+  await c.start();
+  const at = inSeconds(3);
+  await c.act(t, "schedule", { scheduledAt: at });
+  await c.age(t);
+  await sleep(1_000);
+  assert.deepEqual([ctx.vendor.calls.length, await c.status(t)], [0, "SCHEDULED"], "before the date");
+  await c.hasStatus(t, "SENT");
+  assert.ok(Date.now() >= Date.parse(at), "sent early");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+});
+
+campaignTest("send now on a scheduled campaign: the date's job does nothing", async (ctx, c) => {
+  const t = await c.seed(150);
+  await c.start();
+  await c.act(t, "schedule", { scheduledAt: inSeconds(3) });
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  assert.equal((await c.row(t)).scheduledAt, null);
+  await c.check(t, spans([150, "sent"]));
+  assert.equal(ctx.vendor.calls.length, 2);
+});
+
+campaignTest("a date moved later: the earlier job does nothing", async (ctx, c) => {
+  const t = await c.seed(150);
+  await c.start();
+  await c.act(t, "schedule", { scheduledAt: inSeconds(2) });
+  await c.act(t, "schedule", { scheduledAt: inSeconds(3600) });
+  await waitFor("the first date's job to run", async () => (await c.jobs()).length === 1);
+  await c.age(t);
+  await sleep(600);
+  await c.check(t, spans([150, "none"]), { campaign: "SCHEDULED" });
+});
+
+campaignTest("resumed while its date is still ahead: SCHEDULED again, and sent once then", async (ctx, c) => {
+  const t = await c.seed(150);
+  const at = inSeconds(4);
+  await ctx.db.emailCampaign.update({ where: { id: t.id }, data: { status: "PAUSED", scheduledAt: new Date(at) } });
+  await c.start();
+  const resumed = await c.act(t, "resume");
+  assert.equal(resumed.status, "SCHEDULED");
+  assert.equal(ctx.vendor.calls.length, 0);
+  await c.hasStatus(t, "SENT");
+  assert.ok(Date.now() >= Date.parse(at), "sent early");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+});
+
+campaignTest("a scheduled campaign killed halfway goes on after the restart", async (ctx, c) => {
+  const t = await c.seed();
+  const io = await c.start({ REPEAT_HOLD: "before-vendor:2" });
+  await c.act(t, "schedule", { scheduledAt: inSeconds(1) });
+  await io.reached();
+  await killAndRestart(ctx, c, t, io);
+  await c.check(t, secondChunk("missed"));
+});
+
+// ---- What exists at the deploy ------------------------------------------
+
+campaignTest("jobs from before the claims do nothing; the timer pauses the campaign", async (ctx, c) => {
+  const t = await c.seed(150);
+  await ctx.db.emailCampaign.update({ where: { id: t.id }, data: { status: "SENDING" } });
+  const old = { campaignId: t.id, organizationId: t.orgId };
+  const add = (name, data, jobId) => ctx.queue(CAMPAIGNS).add(name, data, { jobId, removeOnComplete: true });
+  await add("dispatch", old, `dispatch:${t.id}:1`);
+  await add("dispatch", old, `dispatch:${t.id}:resume`);
+  await add("batch", { ...old, memberIds: ["x"], batchIndex: 0 }, `batch-${t.id}-0`);
+  await c.start();
+  await c.idle();
+  await c.check(t, spans([150, "none"]), { campaign: "SENDING" });
+  await c.pausedByTimer(t);
+  await c.check(t, spans([150, "none"]), { campaign: "PAUSED" });
+});
+
+campaignTest("one address on two lists and in other letter case gets one email and one row", async (ctx, c) => {
+  const t = await c.seed(150);
+  const second = await ctx.db.emailRecipientList.create({ data: { organizationId: t.orgId, name: "again" } });
+  await ctx.db.emailCampaignList.create({ data: { campaignId: t.id, listId: second.id } });
+  // The first 50 again, in capitals, on the second list; 25 of them on the first one too.
+  await ctx.db.emailRecipientListMember.createMany({
+    data: t.emails.slice(0, 50).map((e) => ({ listId: second.id, email: e.toUpperCase(), source: "CSV_IMPORT" })),
+  });
+  await ctx.db.emailRecipientListMember.createMany({
+    data: t.emails.slice(0, 25).map((e) => ({ listId: t.listId, email: e[0].toUpperCase() + e.slice(1), source: "CSV_IMPORT" })),
+  });
+  // Ten more are stored with capitals only, as rows from before addresses were lowercased.
+  for (const email of t.emails.slice(100, 110)) {
+    await ctx.db.emailRecipientListMember.updateMany({ where: { listId: t.listId, email }, data: { email: email.toUpperCase() } });
+  }
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([150, "sent"]));
+  assert.equal(ctx.vendor.requests.length, 150);
+});
+
+campaignTest("a reply-to at our reply domain is left out; the customer's own is kept", async (ctx, c) => {
+  const env = { COLD_EMAIL_REPLY_DOMAIN: "reply.callora.test" };
+  await c.start(env);
+  for (const [replyTo, sent] of [["r-someone@reply.callora.test", undefined], ["sales@example.test", "sales@example.test"]]) {
+    const t = await c.seed(1);
+    await ctx.db.emailCampaign.update({ where: { id: t.id }, data: { replyTo } });
+    await c.act(t, "send");
+    await c.hasStatus(t, "SENT");
+    assert.equal(ctx.vendor.requests.at(-1).replyTo, sent);
+  }
+});
+
+// ---- Between the look and the claim (criterion 6) -----------------------
+
+/**
+ * Sends the first chunk, stops the job after its look at the second, makes
+ * `change`, and lets it go on.
+ */
+async function changeBeforeSecondClaim(ctx, c, t, change) {
+  const held = c.holdAnswer(1);
+  await c.start();
+  await c.act(t, "send");
+  await held();
+  const unlock = await c.holdBeforeClaim();
+  ctx.vendor.release();
+  await ctx.someoneWaits();
+  await change();
+  await unlock();
+  await c.idle();
+}
+
+const twoLeftOut = spans([100, "sent"], [2, "none"], [48, "sent"]);
+const setMember = (ctx, t, i, how) => {
+  const where = { listId: t.listId, email: { in: t.emails.slice(i, i + 2) } };
+  return how === "delete"
+    ? ctx.db.emailRecipientListMember.deleteMany({ where })
+    : ctx.db.emailRecipientListMember.updateMany({ where, data: { unsubscribedAt: new Date() } });
+};
+
+for (const [what, change] of Object.entries({
+  "two people opt out": async (ctx, t) => {
+    await ctx.optOut(t.emails[100], t.orgId);
+    await ctx.optOut(t.emails[101], null);
+  },
+  "two people unsubscribe from the list": (ctx, t) => setMember(ctx, t, 100),
+  "two people are removed from the list": (ctx, t) => setMember(ctx, t, 100, "delete"),
+})) {
+  campaignTest(`${what} between the look and the claim`, async (ctx, c) => {
+    const t = await c.seed(150);
+    await changeBeforeSecondClaim(ctx, c, t, () => change(ctx, t));
+    await c.check(t, twoLeftOut);
+  });
+}
+
+campaignTest("the list is deleted between the look and the claim: nobody more", async (ctx, c) => {
+  const t = await c.seed(150);
+  await changeBeforeSecondClaim(ctx, c, t, () =>
+    ctx.db.emailRecipientList.update({ where: { id: t.listId }, data: { deletedAt: new Date() } }));
+  await c.check(t, spans([100, "sent"], [50, "none"]));
+});
+
+const firstOnly = spans([100, "sent"], [50, "none"]);
+
+/** Refused at the second claim: PAUSED; once it is put right, a resume mails only the rest. */
+for (const [what, change, undo] of [
+  ["the campaign is paused", (ctx, c, t) => c.act(t, "pause"), () => {}],
+  [
+    "the allowance is used up",
+    (ctx, c, t) => ctx.db.plan.update({ where: { id: t.planId }, data: { maxEmailsPerMonth: 120 } }),
+    (ctx, t) => ctx.db.plan.update({ where: { id: t.planId }, data: { maxEmailsPerMonth: 150 } }),
+  ],
+  [
+    "the organisation is suspended",
+    (ctx, c, t) => ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "SUSPENDED" } }),
+    (ctx, t) => ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "ACTIVE" } }),
+  ],
+  [
+    "the organisation is closed",
+    (ctx, c, t) => ctx.db.organization.update({ where: { id: t.orgId }, data: { gdprDeletedAt: new Date() } }),
+  ],
+]) {
+  campaignTest(`${what} between the look and the claim: PAUSED, nothing kept`, async (ctx, c) => {
+    const t = await c.seed(150);
+    await changeBeforeSecondClaim(ctx, c, t, () => change(ctx, c, t));
+    await c.check(t, firstOnly, { campaign: "PAUSED" });
+    assert.equal(ctx.vendor.calls.length, 1);
+    if (!undo) return;
+    await undo(ctx, t);
+    await c.act(t, "resume");
+    await c.hasStatus(t, "SENT");
+    await c.idle();
+    await c.check(t, spans([150, "sent"]));
+  });
+}
+
+campaignTest("paused and deleted between the look and the claim: nothing more is sent", async (ctx, c) => {
+  const t = await c.seed(150);
+  await changeBeforeSecondClaim(ctx, c, t, async () => {
+    await c.act(t, "pause");
+    const res = await ctx.api(t, `/api/email-marketing/campaigns/${t.id}`, { method: "DELETE" });
+    assert.equal(res.status, 204);
+  });
+  await c.check(t, firstOnly, { campaign: "PAUSED" });
+});
+
+campaignTest("the sender's domain is suspended while a chunk is out: the next is not sent", async (ctx, c) => {
+  const t = await c.seed(150);
+  const held = c.holdAnswer(1);
+  await c.start();
+  await c.act(t, "send");
+  await held();
+  await ctx.db.coldEmailDomain.update({ where: { id: t.domainId }, data: { status: "SUSPENDED" } });
+  ctx.vendor.release();
+  await c.idle();
+  await c.check(t, firstOnly, { campaign: "PAUSED" });
+});
+
+// ---- The timer ----------------------------------------------------------
+
+campaignTest("the timer pauses a campaign without a job, and leaves those whose job is alive", async (ctx, c) => {
+  const active = await c.seed(1);
+  const later = await c.seed(1);
+  const lost = await c.seed(1);
+  const lostLater = await c.seed(1);
+  const far = new Date(Date.now() + 3_600_000);
+  await ctx.db.emailCampaign.update({ where: { id: lost.id }, data: { status: "SENDING" } });
+  await ctx.db.emailCampaign.update({ where: { id: lostLater.id }, data: { status: "SCHEDULED", scheduledAt: far } });
+  ctx.vendor.holdIf = () => true;
+  const io = await c.start();
+  await c.act(active, "send");
+  await waitFor("the held request", () => ctx.vendor.held.length === 1);
+  await c.act(later, "schedule", { scheduledAt: far.toISOString() });
+  for (const t of [active, later, lost, lostLater]) await c.age(t);
+  await c.hasStatus(lost, "PAUSED");
+  await c.hasStatus(lostLater, "PAUSED");
+  await io.sweptAgain(4);
+  assert.deepEqual([await c.status(active), await c.status(later)], ["SENDING", "SCHEDULED"]);
+  assert.equal(ctx.vendor.calls.length, 1, "the timer started one");
+  assert.equal((await c.jobs()).length, 2, "the timer queued one");
+  ctx.vendor.release();
+  await c.hasStatus(active, "SENT");
+});
+
+// ---- SIGTERM (criterion 12) ---------------------------------------------
+
+for (const [what, answerAfter, first, limit] of [
+  ["answered two seconds later", 2_000, "sent", 12_000],
+  ["never answered", null, "unknown", 25_000],
+]) {
+  campaignTest(`SIGTERM with a batch ${what}: the job is handed back, the rest is sent once`, async (ctx, c) => {
+    const t = await c.seed();
+    const held = c.holdAnswer(1);
+    const io = await c.start();
+    await c.act(t, "send");
+    await held();
+    const ending = io.terminate();
+    if (answerAfter) {
+      await sleep(answerAfter);
+      ctx.vendor.release();
+    }
+    const end = await ending;
+    assert.deepEqual([end.code, end.signal], [0, null], "exit");
+    assert.ok(end.ms < limit, `took ${end.ms} ms to exit`);
+    const [job, ...others] = await c.jobs(["delayed", "waiting"]);
+    assert.ok(job && !others.length, "the job was not handed back");
+    assert.equal(await ctx.queue(CAMPAIGNS).getActiveCount(), 0, "a job was left to stall");
+    assert.equal(ctx.vendor.calls.length, 1, "a chunk was started while stopping");
+    const stalls = () => ctx.redis.hget(`bull:${CAMPAIGNS}:${job.id}`, "stc");
+    assert.equal(Number((await stalls()) ?? 0), 0);
+    ctx.vendor.release();
+    const unlock = await c.holdWrites("EmailCampaign", "UPDATE", `NEW.status = 'SENT'`);
+    await c.start();
+    await ctx.someoneWaits();
+    assert.equal(Number((await stalls()) ?? 0), 0, "stall count");
+    assert.equal(Number((await ctx.redis.hget(`bull:${CAMPAIGNS}:${job.id}`, "atm")) ?? 0), 0, "an attempt was spent");
+    await unlock();
+    await c.hasStatus(t, "SENT");
+    await c.idle();
+    await c.check(t, spans([100, first], [150, "sent"]));
+  });
+}
+
+// ---- Other organisations (criterion 13) ---------------------------------
+
+campaignTest("another organisation's id in a job, a list or a request changes and shows nothing", async (ctx, c) => {
+  const a = await c.seed(150);
+  const b = await c.seed(1);
+  await ctx.db.emailCampaign.update({ where: { id: a.id }, data: { status: "SENDING" } });
+  await c.start();
+  const state = async () => [await c.row(a), await c.sends(a), await ctx.attempts(a), await ctx.used(a)];
+  const before = await state();
+  // B's organisation in a job for A's campaign.
+  await c.queue(a, { organizationId: b.orgId });
+  await c.idle();
+  const asB = { ...b, id: a.id };
+  for (const action of ["send", "pause", "resume"]) assert.equal((await c.call(asB, action)).status, 404, action);
+  assert.equal((await c.call(asB, "schedule", { scheduledAt: inSeconds(3600) })).status, 404);
+  for (const path of ["", "/analytics", "/recipients"]) {
+    assert.equal((await ctx.api(b, `/api/email-marketing/campaigns/${a.id}${path}`)).status, 404, path);
+  }
+  assert.deepEqual(await state(), before);
+  assert.equal(ctx.vendor.calls.length, 0);
+
+  // A's list linked to B's campaign, and B's opt-out of one of A's people.
+  await ctx.db.emailCampaignList.create({ data: { campaignId: b.id, listId: a.listId } });
+  await ctx.optOut(a.emails[0], b.orgId);
+  await c.act(b, "send");
+  await c.hasStatus(b, "SENT");
+  await c.idle();
+  await c.check(b, ["sent"]);
+  assert.deepEqual(await state(), before);
+  await c.queue(a);
+  await c.hasStatus(a, "SENT");
+  await c.check(a, spans([150, "sent"]));
+});
+
+// =====================================================================
+
+async function main() {
+  const admin = new PrismaClient({ datasources: { db: { url: urlFor(databaseUrl, "/postgres") } } });
+  for (let slot = 1; slot <= PARALLEL; slot++) {
+    const redis = new Redis(urlFor(redisUrl, `/${slot}`), { maxRetriesPerRequest: 1 });
+    const size = await redis.dbsize().catch((err) => refuse(`Redis: ${err.message}`));
+    redis.disconnect();
+    if (size !== 0) refuse(`Redis database ${slot} is not empty; this check would delete it`);
+  }
+
+  const only = process.env.REPEAT_ONLY && new RegExp(process.env.REPEAT_ONLY);
+  const queue = cases.map((c, index) => ({ ...c, index })).filter((c) => !only || only.test(c.name));
+  if (!queue.length) refuse("REPEAT_ONLY matches no case");
+  const failures = [];
+  const started = Date.now();
+
+  async function worker(slot) {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const at = Date.now();
+      const took = () => `${((Date.now() - at) / 1000).toFixed(1)}s`;
+      let ctx;
+      let timer;
+      try {
+        ctx = await makeContext(slot, next.index, admin);
+        await Promise.race([
+          next.run(ctx),
+          new Promise((_r, reject) => (timer = setTimeout(() => reject(new Error("case timed out")), CASE_TIMEOUT_MS))),
+        ]);
+        assert.deepEqual(ctx.outsideHosts(), [], "tried to reach another machine");
+        ctx.assertNothingPrivateLogged();
+        if (next.known) {
+          failures.push(next.name);
+          console.log(`FIXED ${next.name}: passes now, so make it an ordinary case`);
+        } else {
+          console.log(`ok    ${next.name} (${took()})`);
+        }
+      } catch (err) {
+        if (next.known) {
+          console.log(`KNOWN FAILURE  ${next.name}: ${err.message}`);
+          continue;
+        }
+        failures.push(next.name);
+        console.log(`FAIL  ${next.name} (${took()})\n${err.stack}`);
+        if (ctx) console.log(`${ctx.logs()}\nrequests to Resend: ${ctx.tally()}`);
+      } finally {
+        clearTimeout(timer);
+        await ctx?.close().catch((err) => console.log(`cleanup of ${next.name}: ${err.message}`));
+      }
+    }
+  }
+
+  const total = queue.length;
+  try {
+    await Promise.all(Array.from({ length: PARALLEL }, (_v, slot) => worker(slot)));
+  } finally {
+    await admin.$disconnect();
+    rmSync(EMPTY_DIR, { recursive: true, force: true });
+  }
+  const took = ((Date.now() - started) / 1000).toFixed(0);
+  if (failures.length) refuse(`${failures.length} of ${total} cases failed in ${took}s: ${failures.join("; ")}`);
+  console.log(`${PREFIX}: PASSED (${total} cases in ${took}s)`);
+  process.exit(0);
+}
+
+await main();

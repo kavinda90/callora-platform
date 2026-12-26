@@ -23,7 +23,7 @@ import marketingRouter from "../routes/emailMarketing.js";
 import { coldSequenceTick } from "../workers/coldSequenceTickWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
-import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
+import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
 import { pauseAutomationRuns, pauseBlockedOrgs, pauseColdSequence, pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { replyAddressFor } from "../lib/replyToken.js";
@@ -40,10 +40,7 @@ const h = vi.hoisted(() => {
   process.env.CALLING_SERVICE_URL = "http://calling.test";
   return {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
-    batch: vi.fn(async (payload: Array<{ to: string }>) => ({
-      data: { data: payload.map((_, i) => ({ id: `b-${i}` })) },
-      error: null,
-    })),
+    batch: vi.fn(async (payload: Array<{ to: string }>) => payload.map((m) => `b-${m.to}`)),
     resend: vi.fn(async (_mail: { to: string }) => ({ id: "re-1" })),
     gemini: vi.fn(async (_prompt: unknown) => ({
       response: { text: () => "Nice shop.", usageMetadata: { totalTokenCount: 10 } },
@@ -81,12 +78,11 @@ vi.mock("@callora/shared", async () => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
-vi.mock("resend", () => ({
-  Resend: class {
-    batch = { send: h.batch };
-  },
+vi.mock("../lib/resendClient.js", () => ({
+  sendResendEmail: h.resend,
+  sendResendBatch: h.batch,
+  ResendError: class extends Error {},
 }));
-vi.mock("../lib/resendClient.js", () => ({ sendResendEmail: h.resend, ResendError: class extends Error {} }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
     getGenerativeModel() {
@@ -250,9 +246,7 @@ function seedCampaign(org: string, status = "SENDING") {
   }
 }
 const dispatchJob = (org: string) =>
-  emailCampaignDispatch({ data: { campaignId: `ec-${org}`, organizationId: org } } as never);
-const batchJob = (org: string, emails = [prospect("one", org), prospect("two", org)]) =>
-  emailCampaignBatch({ data: { campaignId: `ec-${org}`, organizationId: org, emails } } as never);
+  emailCampaignDispatch({ data: { campaignId: `ec-${org}`, organizationId: org, run: Date.now() } } as never);
 
 function seedAutomation(org: string, sequence: Row[] = [{ kind: "SEND_EMAIL", templateId: `tpl-${org}` }]) {
   db.seed("emailAutomation", { id: `au-${org}`, organizationId: org, sequence });
@@ -440,7 +434,7 @@ it("a tick that can't read the status sends and queues nothing", async () => {
 type Sender = [string, (org: string) => void, (org: string) => Promise<void>, keyof typeof PAUSED, string[]];
 const SENDERS: Sender[] = [
   ["cold job", (o) => seedCold(o), coldJob, "cold", ["cold"]],
-  ["marketing batch", (o) => seedCampaign(o), (o) => batchJob(o), "campaign", ["one", "two"]],
+  ["marketing campaign", (o) => seedCampaign(o), (o) => dispatchJob(o), "campaign", ["one", "two"]],
   ["automation tick", (o) => seedAutomation(o), automationJob, "run", ["auto"]],
 ];
 
@@ -520,11 +514,11 @@ describe.each(BLOCKED)("%s, other queued work", (status) => {
     expect(audits()).toEqual([]);
   });
 
-  it.each(["SCHEDULED", "SENT", "DRAFT"])("a late batch leaves a %s campaign as it is", async (campaign) => {
+  it.each(["SENT", "DRAFT"])("a late dispatch leaves a %s campaign as it is", async (campaign) => {
     seedOrg("a", status);
     seedCampaign("a", campaign);
 
-    await batchJob("a");
+    await dispatchJob("a");
 
     expect(statuses("a").campaign).toBe(campaign);
     nothingSent();
@@ -729,8 +723,6 @@ describe.each(BLOCKED)("after %s, ACTIVE again", (status) => {
     await tick();
     await coldJob("a");
     await dispatchJob("a");
-    h.queueAdd.mockClear();
-    await batchJob("a");
     await automationJob("a");
     nothingSent();
 
@@ -743,7 +735,6 @@ describe.each(BLOCKED)("after %s, ACTIVE again", (status) => {
     await tick();
     for (const j of queued("send")) await coldSendDispatch({ data: j } as never);
     await dispatchJob("a");
-    for (const j of queued("batch")) await emailCampaignBatch({ data: j } as never);
     await tick();
 
     expect(mailedTo().sort()).toEqual(
@@ -775,7 +766,7 @@ describe.each(BLOCKED)("B is %s, A is active", (status) => {
     await tick();
     for (const org of ["a", "b"]) {
       await coldJob(org);
-      await batchJob(org);
+      await dispatchJob(org);
       await automationJob(org);
     }
 

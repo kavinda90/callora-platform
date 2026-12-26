@@ -34,6 +34,7 @@ vi.mock("@callora/shared", async () => {
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     isOrgClosed: async () => false,
     isOrgBlocked: async () => false,
+    stopping: { aborted: false },
     meterAndCharge: async () => void h.metered++,
     QuotaExceededError: class extends Error {},
   };
@@ -64,20 +65,16 @@ vi.mock("../lib/email.js", () => ({
   sendEmail: async () => undefined,
   isSuppressed: async () => ({ suppressed: false }),
 }));
-vi.mock("resend", () => ({
-  Resend: class {
-    batch = {
-      send: async (payload: { from: string; to: string }[]) => {
-        h.sent.push(...payload);
-        return { data: { data: payload.map((_, i) => ({ id: `m-${i}` })) }, error: null };
-      },
-    };
+vi.mock("../lib/resendClient.js", () => ({
+  sendResendBatch: async (payload: { from: string; to: string }[]) => {
+    h.sent.push(...payload);
+    return payload.map((_, i) => `m-${i}`);
   },
+  ResendError: class extends Error {},
 }));
-process.env.RESEND_API_KEY = "re_test";
 
 import router from "../routes/emailMarketing.js";
-import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
+import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 
 const call: Helper["call"] = async (...args) =>
@@ -161,91 +158,29 @@ describe.each(["send", "schedule"])("/campaigns/:id/%s", (action) => {
   });
 });
 
+// What the worker sends from its own domain is in emailCampaign.test.ts.
 describe("the worker, whatever was stored or queued before", () => {
-  const data = { campaignId: "c", organizationId: "org-a", emails: ["to@c.test"] };
+  const data = { campaignId: "c", organizationId: "org-a", run: Date.now() };
 
-  describe.each([["dispatch", emailCampaignDispatch], ["batch", emailCampaignBatch]])("%s", (_name, work) => {
-    it.each([...NOT_OURS, ...NOT_READY])("sends, charges and queues nothing from %s", async (domain) => {
-      campaign(`ann@${domain}`, "Ann", "SENDING");
-      await work({ data } as never);
-      expect(db.row("emailCampaign", "c")!.status).toBe(NOT_READY.includes(domain) ? "PAUSED" : "FAILED");
-      expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
-    });
+  it.each([...NOT_OURS, ...NOT_READY])("sends, charges and queues nothing from %s", async (domain) => {
+    campaign(`ann@${domain}`, "Ann", "SENDING");
+    await emailCampaignDispatch({ data } as never);
+    expect(db.row("emailCampaign", "c")!.status).toBe(NOT_READY.includes(domain) ? "PAUSED" : "FAILED");
+    expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
   });
 
-  it("control: sends from the organisation's own domain", async () => {
-    campaign("ann@a.test", "Ann", "SENDING");
-    await emailCampaignBatch({ data } as never);
-    expect(h.sent).toMatchObject([{ from: "Ann <ann@a.test>", to: "to@c.test" }]);
-    expect(h.metered).toBe(1);
-  });
-
-  it("a late batch doesn't change a finished campaign", async () => {
+  it("a late job doesn't change a finished campaign", async () => {
     campaign("ann@cooldown.test", "Ann", "SENT");
-    await emailCampaignBatch({ data } as never);
+    await emailCampaignDispatch({ data } as never);
     expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
     expect(h.sent).toEqual([]);
   });
 
-  it("a campaign paused halfway mails and charges only the rest after resuming", async () => {
-    campaign("ann@cooldown.test", "Ann", "SENDING");
-    db.seed("emailRecipientListMember", { id: "m2", listId: "list", email: "second@c.test", unsubscribedAt: null });
-    db.seed("emailSend",
-      { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "DELIVERED" },
-      { id: "s2", campaignId: "c", organizationId: "org-a", email: "second@c.test", status: "FAILED" });
-    const batch = { ...data, emails: ["to@c.test", "second@c.test"] };
-    await emailCampaignBatch({ data: batch } as never);
-    expect(db.row("emailCampaign", "c")!.status).toBe("PAUSED");
-
-    await db.prismaUpdate("coldEmailDomain", "d-cooldown", { status: "ACTIVE" });
-    expect((await call(router, "POST", "/campaigns/c/resume")).status).toBe(200);
-    await emailCampaignBatch({ data: batch } as never);
-    expect(h.sent.map((m) => m.to)).toEqual(["second@c.test"]);
-    expect(h.metered).toBe(1);
-  });
-
-  it("resuming after someone mailed has unsubscribed still waits for the last batch", async () => {
+  it("a job that names another organisation changes nothing", async () => {
     campaign("ann@a.test", "Ann", "SENDING");
-    await db.prismaUpdate("emailCampaign", "c", { totalSent: 2 });
-    await db.prismaUpdate("emailRecipientListMember", "member", { unsubscribedAt: new Date() });
-    db.seed("emailRecipientListMember",
-      ...["b", "c", "d"].map((n) => ({ id: n, listId: "list", email: `${n}@c.test`, unsubscribedAt: null })));
-    db.seed("emailSend",
-      { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "UNSUBSCRIBED" },
-      { id: "s2", campaignId: "c", organizationId: "org-a", email: "b@c.test", status: "SENT" });
-    await emailCampaignDispatch({ data } as never);
-    expect(db.row("emailCampaign", "c")!.totalRecipients).toBe(4);
-
-    await emailCampaignBatch({ data: { ...data, emails: ["c@c.test"] } } as never);
+    await emailCampaignDispatch({ data: { ...data, organizationId: "org-b" } } as never);
+    expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
     expect(db.row("emailCampaign", "c")!.status).toBe("SENDING");
-    await emailCampaignBatch({ data: { ...data, emails: ["d@c.test"] } } as never);
-    expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
-    expect(h.sent.map((m) => m.to)).toEqual(["c@c.test", "d@c.test"]);
-  });
-
-  it("everyone mailed already: sends nothing and finishes", async () => {
-    campaign("ann@a.test", "Ann", "SENDING");
-    await db.prismaUpdate("emailCampaign", "c", { totalSent: 0, totalRecipients: 1 });
-    db.seed("emailSend", { id: "s1", campaignId: "c", organizationId: "org-a", email: "to@c.test", status: "SENT" });
-    await emailCampaignBatch({ data } as never);
-    expect([h.sent, h.metered]).toEqual([[], 0]);
-    expect(db.row("emailCampaign", "c")!.status).toBe("SENT");
-  });
-
-  it.each([["dispatch", emailCampaignDispatch], ["batch", emailCampaignBatch]])(
-    "%s ignores a job that names another organisation",
-    async (_name, work) => {
-      campaign("ann@a.test", "Ann", "SENDING");
-      await work({ data: { ...data, organizationId: "org-b" } } as never);
-      expect([h.sent, h.queued, h.metered]).toEqual([[], [], 0]);
-      expect(db.row("emailCampaign", "c")!.status).toBe("SENDING");
-    }
-  );
-
-  it("a name that holds another address can't become the sender", async () => {
-    campaign("ann@a.test", "B Ltd <billing@b.test>", "SENDING");
-    await emailCampaignBatch({ data } as never);
-    expect(h.sent.map((m) => m.from)).toEqual(["B Ltd billing b.test <ann@a.test>"]);
   });
 });
 

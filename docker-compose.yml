@@ -146,6 +146,7 @@ services:
       context: .
       dockerfile: services/campaign-service/Dockerfile
     container_name: callora-campaign-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -156,6 +157,7 @@ services:
       REDIS_URL: redis://redis:6379
       LEAD_SERVICE_URL: http://lead-service:4003
       CALLING_SERVICE_URL: http://calling-service:4004
+      BILLING_SERVICE_URL: http://billing-service:4006
       NOTIFICATION_SERVICE_URL: http://notification-service:4008
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
     healthcheck:
@@ -200,6 +202,7 @@ services:
       context: .
       dockerfile: services/calling-service/Dockerfile
     container_name: callora-calling-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -226,6 +229,7 @@ services:
       context: .
       dockerfile: services/crm-service/Dockerfile
     container_name: callora-crm-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -249,6 +253,7 @@ services:
       context: .
       dockerfile: services/billing-service/Dockerfile
     container_name: callora-billing-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -305,6 +310,7 @@ services:
       context: ./services/notification-service
       dockerfile: Dockerfile
     container_name: callora-notification-service
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     ports:

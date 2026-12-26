@@ -5,6 +5,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { ApiError } from "@/lib/api";
 
 export const PLATFORM_COOKIE = "callora_platform_token";
 
@@ -48,7 +49,17 @@ export async function platformFetch<T = any>(
   });
   if (res.status === 401) redirect("/admin/login");
   if (!res.ok) {
-    throw new Error(`platform api ${res.status}: ${await res.text()}`);
+    const text = await res.text();
+    let explanation: unknown;
+    try {
+      explanation = JSON.parse(text)?.explanation;
+    } catch {
+      // Not JSON: there is no text for the reader.
+    }
+    throw new ApiError(
+      `platform api ${res.status}: ${text}`,
+      typeof explanation === "string" ? explanation : undefined
+    );
   }
   return res.json();
 }

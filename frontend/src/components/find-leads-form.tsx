@@ -39,7 +39,7 @@ export function FindLeadsForm({ campaignId }: { campaignId: string }) {
       const created = result.created ?? 0;
       const skipped = result.skipped ?? 0;
       const skippedText = skipped
-        ? ` Skipped ${count(skipped, "result")} with no phone number, on your blacklist or already in your leads.`
+        ? ` Skipped ${count(skipped, "result")} without a number we can call, on your blacklist or already in your leads.`
         : "";
       if (created) toast.success(`Added ${count(created, "lead")}.${skippedText}`);
       else toast(`No new leads found.${skippedText}`);

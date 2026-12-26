@@ -24,8 +24,17 @@ vi.mock("@callora/shared", async () => {
   const helper = await vi.importActual<Helper>("../../../../tests/_helpers/tenantDb");
   const db = helper.createTenantDb();
   h.db = db;
+  // The digit comparison of shared/src/blacklist.ts, which the fake has no SQL for.
+  const $queryRaw = async (_sql: unknown, organizationId: string, digits: string) =>
+    db.rows("blacklist").filter(
+      (b) => b.organizationId === organizationId && String(b.phoneNumber).replace(/[^0-9]+/g, "").includes(digits)
+    );
   return {
-    prisma: db.prisma,
+    // The real phone parser and Blacklist comparison (CAL-097).
+    ...(await vi.importActual<object>("../../../../tests/_stubs/callora-shared")),
+    prisma: new Proxy(db.prisma as Record<string, unknown>, {
+      get: (t, p: string) => (p === "$queryRaw" ? $queryRaw : t[p]),
+    }),
     assertWithinQuota: h.assertWithinQuota,
     // CAL-174: the checks of a search, allowing everything (geminiLimits.test.ts has them).
     assertPlanLimitLeft: async () => undefined,
@@ -83,6 +92,15 @@ describe("POST /scrape", () => {
   it("the organisation's own campaign gets the lead", async () => {
     expect((await scrape("campaign-a")).status).toBe(200);
     expect(db.rows("lead")).toMatchObject([{ campaignId: "campaign-a", organizationId: "org-a" }]);
+  });
+});
+
+describe("POST /blacklist", () => {
+  // Every call reads the list, for all customers on the same database (CAL-097).
+  it.each(["1".repeat(65), { phone: "x" }, 4155550101])("refuses what can't be a phone number", async (phoneNumber) => {
+    const before = db.rows("blacklist").length;
+    expect((await call(blacklistRouter, "POST", "/", { phoneNumber })).status).toBe(400);
+    expect(db.rows("blacklist")).toHaveLength(before);
   });
 });
 

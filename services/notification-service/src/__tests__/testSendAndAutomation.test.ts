@@ -343,7 +343,7 @@ describe("test send", () => {
     ["emailSuppression", "findFirst"],
     ["organization", "findMany"],
     ["subscription", "findUnique"],
-    ["usageRecord", "upsert"],
+    ["usageRecord", "findUnique"],
   ])("a failed %s.%s: 500 without its text, and nothing sent", async (model, op) => {
     seedTestSend();
     db.failOnce(model, op);
@@ -436,7 +436,7 @@ describe("automation send", () => {
     ["organisation deletion", () => db.failOnce("organization", "findUnique")],
     ["suppression", () => db.failOnce("emailSuppression", "findFirst")],
     ["meter's subscription", () => db.failOnce("subscription", "findUnique")],
-    ["meter's counter", () => db.failOnce("usageRecord", "upsert")],
+    ["meter's counter", () => db.failOnce("usageRecord", "findUnique")],
     ["meter and then the status", () => {
       db.failOnce("subscription", "findUnique");
       db.after("organization", "findMany", () => db.failOnce("organization", "findMany"));

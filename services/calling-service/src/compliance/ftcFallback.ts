@@ -10,7 +10,7 @@
 //
 // Until that's wired, this stub returns blocked=false so calls aren't held
 // up. Compliance still goes through the platform `DncEntry` cache and the
-// per-tenant DNCEntry list (see ./dnc.ts).
+// organisation's own lists (see ./optOut.ts).
 
 export interface FtcDncResult {
   blocked: boolean;

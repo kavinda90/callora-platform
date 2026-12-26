@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
     orgVapiNumber: { findUnique: vi.fn() },
     localPresenceNumber: { findFirst: vi.fn(), update: vi.fn() },
     dNCEntry: { findFirst: vi.fn() },
-    dncEntry: { findUnique: vi.fn(), upsert: vi.fn() },
+    dncEntry: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
     callSignal: { create: vi.fn() },
     $queryRaw: vi.fn(),
   },
@@ -20,7 +20,8 @@ const m = vi.hoisted(() => ({
   meterAndCharge: vi.fn(),
 }));
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: m.prisma,
   meterAndCharge: m.meterAndCharge,
   isOrgClosed: async () => false,
@@ -45,6 +46,7 @@ vi.mock("@callora/shared", () => ({
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: m.createCall,
+  assertVapiReady: async () => undefined,
   getCall: vi.fn(),
 }));
 vi.mock("axios", () => ({ default: { post: m.endCall } }));
@@ -68,7 +70,7 @@ beforeEach(() => {
   m.prisma.orgVapiNumber.findUnique.mockResolvedValue(null);
   m.prisma.localPresenceNumber.findFirst.mockResolvedValue(null);
   m.prisma.dNCEntry.findFirst.mockResolvedValue(null);
-  m.prisma.dncEntry.findUnique.mockResolvedValue(null);
+  m.prisma.dncEntry.findMany.mockResolvedValue([]);
   m.prisma.$queryRaw.mockResolvedValue([]);
   m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", phone: "4155550101", consentGiven: true, doNotCall: false });
   m.createCall.mockResolvedValue({ id: "vapi_1" });
@@ -121,17 +123,21 @@ describe("consent and opt-out before a call", () => {
   });
 
   it("refuses when another lead with the same number has opted out", async () => {
-    m.prisma.$queryRaw.mockResolvedValue([{ id: "lead_2" }]);
-    await refused(dial(), "DO_NOT_CALL");
+    m.prisma.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+      sql.join("?").includes('"doNotCall"') ? [{ id: "lead_2" }] : []
+    );
+    await expect(dial()).rejects.toMatchObject({ name: "DNCBlockedError", source: "lead_do_not_call" });
+    expect(m.createCall).not.toHaveBeenCalled();
   });
 
   it.each(["(415) 555-0101", "415.555.0101", "1-415-555-0101", "+1 415 555 0101"])(
-    "looks for opt-outs with and without the leading 1: %s",
+    "looks for opt-outs by the ten digits, in the organisation only: %s",
     async (typed) => {
       await dial(typed);
-      const [, org, numbers] = m.prisma.$queryRaw.mock.calls[0];
-      expect(org).toBe("org_1");
-      expect(numbers).toEqual(["14155550101", "4155550101"]);
+      expect(m.prisma.$queryRaw.mock.calls.length).toBeGreaterThan(0);
+      for (const [, org, digits] of m.prisma.$queryRaw.mock.calls) {
+        expect([org, digits]).toEqual(["org_1", "4155550101"]);
+      }
     }
   );
 
@@ -142,11 +148,9 @@ describe("consent and opt-out before a call", () => {
   });
 
   it("looks the number up on the platform list in E.164", async () => {
-    m.prisma.dncEntry.findUnique.mockImplementation(async (q: { where: { phoneE164: string } }) =>
-      q.where.phoneE164 === "+14155550101"
-        ? { source: "call_hard_stop:stop_calling", expiresAt: null }
-        : null
-    );
+    m.prisma.dncEntry.findMany.mockResolvedValue([
+      { phoneE164: "+14155550101", source: "call_hard_stop:stop_calling" },
+    ]);
     await expect(dial()).rejects.toMatchObject({ name: "DNCBlockedError" });
     expect(m.createCall).not.toHaveBeenCalled();
   });
@@ -172,7 +176,7 @@ describe("a spoken opt-out", () => {
       expect(saved.create.phoneE164).toBe("+14155550101");
 
       await dial("415-555-0101");
-      expect(m.prisma.dncEntry.findUnique.mock.calls[0][0].where).toEqual(saved.where);
+      expect(JSON.stringify(m.prisma.dncEntry.findMany.mock.calls[0][0].where)).toContain('"+14155550101"');
     }
   );
 
@@ -201,5 +205,94 @@ describe("a spoken opt-out", () => {
   it("makes an expired entry block again", async () => {
     await sayStop("4155550101");
     expect(m.prisma.dncEntry.upsert.mock.calls[0][0].update).toEqual({ expiresAt: null });
+  });
+});
+
+// CAL-097: what a spoken opt-out saves, and as whose.
+describe("the entries of a spoken opt-out", () => {
+  type Entry = { source: string; addedAt: Date; expiresAt: Date | null };
+  const list = new Map<string, Entry>();
+  const OLD = new Date("2026-01-01T00:00:00.000Z");
+
+  beforeEach(() => {
+    list.clear();
+    m.prisma.callSignal.create.mockResolvedValue({});
+    m.prisma.lead.update.mockResolvedValue({});
+    m.prisma.dncEntry.upsert.mockImplementation(async ({ where, create, update }) => {
+      const row = list.get(where.phoneE164);
+      if (row) Object.assign(row, update);
+      else list.set(where.phoneE164, { addedAt: new Date(), expiresAt: null, ...create });
+    });
+    m.prisma.dncEntry.updateMany.mockImplementation(async ({ where, data }) => {
+      const row = list.get(where.phoneE164);
+      if (row && !row.source.startsWith(where.NOT.source.startsWith)) Object.assign(row, data);
+    });
+  });
+
+  const say = (words: string, leadPhone: string | null, eventPhone?: string) => {
+    m.prisma.callLog.findUnique.mockResolvedValue({
+      id: "log_1",
+      lead: { id: "lead_1", phone: leadPhone, organizationId: "org_1" },
+    });
+    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: words, eventPhone });
+  };
+
+  it("replaces another source and its date, and ends its expiry", async () => {
+    list.set("+14155550101", { source: "ftc", addedAt: OLD, expiresAt: OLD });
+    await say("Please stop calling me", "4155550101");
+    const row = list.get("+14155550101")!;
+    expect(row).toMatchObject({ source: "call_hard_stop:stop_calling", expiresAt: null });
+    expect(row.addedAt.getTime()).toBeGreaterThan(OLD.getTime());
+  });
+
+  it("keeps the first spoken opt-out's source and date", async () => {
+    list.set("+14155550101", { source: "call_hard_stop:hostile", addedAt: OLD, expiresAt: null });
+    await say("Please stop calling me", "4155550101");
+    expect(list.get("+14155550101")).toEqual({ source: "call_hard_stop:hostile", addedAt: OLD, expiresAt: null });
+  });
+
+  it("still blocks, and warns once without the number, if the source can't be saved", async () => {
+    list.set("+14155550101", { source: "ftc", addedAt: OLD, expiresAt: OLD });
+    m.prisma.dncEntry.updateMany.mockRejectedValueOnce(new Error("Invalid phoneE164: +14155550101"));
+    const { logger } = await import("@callora/shared");
+    await say("Please stop calling me", "4155550101", "+14155550101");
+    expect(list.get("+14155550101")).toMatchObject({ source: "ftc", expiresAt: null });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain("4155550101");
+    expect(m.prisma.lead.update).toHaveBeenCalledOnce();
+  });
+
+  it("saves the event's number and the lead's, if they differ", async () => {
+    await say("Please stop calling me", "415-555-0199", "+14155550101");
+    expect([...list.keys()].sort()).toEqual(["+14155550101", "+14155550199"]);
+  });
+
+  it("saves them once if they are the same number", async () => {
+    await say("Please stop calling me", "(415) 555-0101", "+14155550101");
+    expect([...list.keys()]).toEqual(["+14155550101"]);
+  });
+
+  it.each([null, "020 7946 0958", "ask for Bob"])(
+    "is saved when the lead's number can't be read: %s",
+    async (leadPhone) => {
+      await say("Please stop calling me", leadPhone, "+442079460958");
+      expect([...list.keys()]).toEqual(["+442079460958"]);
+    }
+  );
+
+  it("saves an event number it can't read as it is, and one it reads differently in both forms", async () => {
+    await say("Please stop calling me", null, "+1415555");
+    expect([...list.keys()]).toEqual([]); // fewer than 8 digits
+    await say("Please stop calling me", null, "+141555501015");
+    expect([...list.keys()]).toEqual(["+141555501015"]);
+    list.clear();
+    await say("Please stop calling me", null, "+4402079460958");
+    expect([...list.keys()].sort()).toEqual(["+4402079460958", "+442079460958"]);
+  });
+
+  it("saves the second number when the first can't be written", async () => {
+    m.prisma.dncEntry.upsert.mockRejectedValueOnce(new Error("db down"));
+    await say("Please stop calling me", "4155550199", "+14155550101");
+    expect([...list.keys()]).toEqual(["+14155550199"]);
   });
 });

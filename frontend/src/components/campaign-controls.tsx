@@ -4,6 +4,7 @@ import { startCalls, runFollowUps, cancelCampaign } from "@/app/actions/campaign
 import { useState } from "react";
 import { useRouter, unstable_rethrow } from "next/navigation";
 import toast from "react-hot-toast";
+import { followUpMessage } from "@/lib/follow-up-message";
 import { ConfirmationModal } from "./confirmation-modal";
 import { Button } from "@/components/ui/button";
 import { canStartWork } from "@/lib/campaignStatus";
@@ -12,6 +13,8 @@ interface CampaignControlsProps {
  campaignId: string;
  status: string;
  leadsCount: number;
+ waitingCount: number;
+ postponedCount: number;
  pendingFollowUps?: number;
 }
 
@@ -19,6 +22,8 @@ export function CampaignControls({
  campaignId,
  status,
  leadsCount,
+ waitingCount,
+ postponedCount,
  pendingFollowUps = 0,
 }: CampaignControlsProps) {
  const [loading, setLoading] = useState(false);
@@ -59,7 +64,9 @@ export function CampaignControls({
  setLoading(true);
  try {
  const res = await runFollowUps(campaignId);
- toast.success(`Processed ${res.processed ?? 0} follow-up${res.processed !== 1 ? "s" : ""}.`);
+ const message = followUpMessage(res);
+ if (message.ok) toast.success(message.text);
+ else toast.error(message.text);
  router.refresh();
  } catch (error: unknown) {
  unstable_rethrow(error);
@@ -115,12 +122,22 @@ export function CampaignControls({
  onClose={() => setIsConfirmOpen(false)}
  onConfirm={executeStartCalls}
  title="Start Calls"
- message={`This will initiate calls to ${leadsCount} lead${leadsCount !== 1 ? "s" : ""}. Proceed?`}
+ message={
+ waitingCount === 0
+ ? "No leads are waiting for a call."
+ : `This will call ${waitingCount} ${waitingCount === 1 ? "lead that is" : "leads that are"} waiting for a call. Proceed?`
+ }
  confirmText="Start Calls"
  isLoading={loading}
  />
 
  <div className="flex items-center gap-2">
+ {postponedCount > 0 && (
+ <Button onClick={handleCancel} disabled={loading} variant="outline">
+ {loading ? "Cancelling..." : "Cancel postponed calls"}
+ </Button>
+ )}
+
  {/* Start Calls — visible when leads exist */}
  {leadsCount > 0 && canAction && (
  <Button

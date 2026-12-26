@@ -1,63 +1,41 @@
 import express, { Request, Response } from "express";
-import { prisma, assertWithinQuota, recordUsage, QuotaError } from "@callora/shared";
+import {
+  prisma,
+  assertWithinQuota,
+  recordUsage,
+  QuotaError,
+  reportError,
+  parsePhone,
+  PHONE_NOT_CALLABLE,
+  PHONE_PROBLEMS,
+} from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { callQueue, redisConnection } from "../lib/queue.js";
+import {
+  startable,
+  startCampaignRun,
+} from "../lib/campaignRun.js";
+import { dueFollowUps, runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
+import { callQueue } from "../lib/queue.js";
 
 const router = express.Router();
 
 const LEAD_SERVICE_URL = process.env.LEAD_SERVICE_URL!;
-const CALLING_SERVICE_URL = process.env.CALLING_SERVICE_URL!;
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 
-// --- Follow-up automation helpers ---
+const MAX_REFUSED_LISTED = 100;
 
-function normalizePhone(raw: string): string {
-  if (!raw) return "";
-  let digits = raw.toString().replace(/[^\d+]/g, "");
-  if (digits.startsWith("+1")) digits = digits.slice(2);
-  else if (digits.startsWith("1") && digits.length === 11) digits = digits.slice(1);
-  return digits;
-}
-
-function addHours(date: Date, hours: number): Date {
-  return new Date(date.getTime() + hours * 60 * 60 * 1000);
-}
-
-function addDays(date: Date, days: number): Date {
-  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
-}
-
-function computeNextLeadState(
-  callStatus: string,
-  isQualified: boolean,
-  attemptNumber: number,
-  campaign: { maxRetryAttempts: number; retryDelayHours: number; followUpDelayDays: number }
-): { status: string; nextCallAt: Date | null; followUpAt: Date | null } {
-  const now = new Date();
-
-  if (callStatus === "COMPLETED") {
-    if (isQualified) {
-      return {
-        status: "PENDING_FOLLOWUP",
-        nextCallAt: null,
-        followUpAt: addDays(now, campaign.followUpDelayDays),
-      };
-    }
-    return { status: "CALLED", nextCallAt: null, followUpAt: null };
-  }
-
-  if (
-    (callStatus === "NO_ANSWER" || callStatus === "VOICEMAIL") &&
-    attemptNumber < campaign.maxRetryAttempts
-  ) {
-    return {
-      status: "PENDING_RETRY",
-      nextCallAt: addHours(now, campaign.retryDelayHours),
-      followUpAt: null,
-    };
-  }
-
-  return { status: "CALLED", nextCallAt: null, followUpAt: null };
+/**
+ * The text a lead's number is stored as: ten digits for North America, `+` and
+ * the country code elsewhere. Only a number that needs no interpreting is
+ * imported (CAL-097); otherwise the reason, for the customer.
+ */
+function importedPhone(raw: unknown): { phone: string } | { reason: string } {
+  // A JSON client may send the digits as a number.
+  const parsed = parsePhone(typeof raw === "number" ? String(raw) : raw);
+  if ("problem" in parsed) return { reason: PHONE_PROBLEMS[parsed.problem] };
+  if (!parsed.callable) return { reason: PHONE_NOT_CALLABLE };
+  // No country code but North America's starts with 1.
+  return { phone: parsed.e164[1] === "1" ? parsed.national : parsed.e164 };
 }
 
 router.use(authenticate);
@@ -99,10 +77,25 @@ router.post("/", async (req: Request, res: Response) => {
   }
 });
 
+/** The same limits as the settings form. */
+const FOLLOWUP_LIMITS = {
+  maxRetryAttempts: [0, 10],
+  retryDelayHours: [1, 168],
+  followUpDelayDays: [1, 90],
+} as const;
+
 // PATCH /campaigns/:id/followup-settings
 router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { maxRetryAttempts, retryDelayHours, followUpDelayDays } = req.body;
+  const settings: Partial<Record<keyof typeof FOLLOWUP_LIMITS, number>> = {};
+  for (const [name, [min, max]] of Object.entries(FOLLOWUP_LIMITS)) {
+    const given: unknown = req.body?.[name];
+    if (given === undefined) continue;
+    if (!Number.isInteger(given) || (given as number) < min || (given as number) > max) {
+      return res.status(400).json({ error: `${name} must be a whole number from ${min} to ${max}` });
+    }
+    settings[name as keyof typeof FOLLOWUP_LIMITS] = given as number;
+  }
 
   try {
     const campaign = await prisma.campaign.findUnique({
@@ -112,11 +105,7 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
 
     const updated = await prisma.campaign.update({
       where: { id: req.params.id },
-      data: {
-        ...(maxRetryAttempts !== undefined && { maxRetryAttempts: Number(maxRetryAttempts) }),
-        ...(retryDelayHours !== undefined && { retryDelayHours: Number(retryDelayHours) }),
-        ...(followUpDelayDays !== undefined && { followUpDelayDays: Number(followUpDelayDays) }),
-      },
+      data: settings,
       select: {
         id: true,
         name: true,
@@ -146,7 +135,21 @@ router.get("/:id", async (req: Request, res: Response) => {
       },
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
-    res.json(campaign);
+    // CAL-081: when the lead's current attempt may have reached them.
+    const unknown = await prisma.contactAttempt.findMany({
+      where: { organizationId, campaignId: campaign.id, channel: "CALL", state: "UNKNOWN" },
+      select: { stepKey: true, claimedAt: true },
+    });
+    const since = new Map<string, Date>(
+      unknown.map((a: { stepKey: string; claimedAt: Date }) => [a.stepKey, a.claimedAt]),
+    );
+    res.json({
+      ...campaign,
+      leads: campaign.leads.map((lead: (typeof campaign.leads)[number]) => ({
+        ...lead,
+        unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,
+      })),
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -177,12 +180,20 @@ router.post("/:id/import", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
+    // `row` counts the rows sent, from 1. Never the number itself.
+    const refused: { row: number; reason: string }[] = [];
+    let refusedCount = 0;
+
     const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       let inserted = 0;
-      for (const row of leads) {
-        const rawPhone = row.phone ?? row.number ?? "";
-        const phone = normalizePhone(rawPhone);
-        if (!phone || phone.length < 7) continue;
+      for (const [index, row] of leads.entries()) {
+        const read = importedPhone(row?.phone ?? row?.number);
+        if ("reason" in read) {
+          refusedCount++;
+          if (refused.length < MAX_REFUSED_LISTED) refused.push({ row: index + 1, reason: read.reason });
+          continue;
+        }
+        const { phone } = read;
 
         const businessName = (row.name || row.company || "").trim() || "Unknown";
 
@@ -211,15 +222,18 @@ router.post("/:id/import", async (req: Request, res: Response) => {
         inserted++;
       }
 
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { status: "READY" },
-      });
+      // Nothing saved, nothing changed: this would stop a running campaign.
+      if (inserted > 0) {
+        await tx.campaign.update({
+          where: { id: campaignId },
+          data: { status: "READY" },
+        });
+      }
 
       return inserted;
     });
 
-    res.json({ success: true, count });
+    res.json({ success: true, count, refused, refusedCount });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -322,9 +336,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       where: {
         campaignId,
         organizationId,
-        status: { in: ["NEW", "PENDING_RETRY"] },
+        ...startable(),
       },
-      select: { id: true, phone: true, score: true, createdAt: true },
+      select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true },
       // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.
       orderBy: [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
     });
@@ -333,8 +347,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
     );
 
     if (leads.length === 0) {
-      await prisma.campaign.update({
-        where: { id: campaignId },
+      // Not if another request has started a run meanwhile.
+      await prisma.campaign.updateMany({
+        where: { id: campaignId, organizationId, status: { notIn: ["RUNNING", "CALLING"] } },
         data: { status: "COMPLETED" },
       });
       return res.json({ success: true, message: "No new leads to call", totalLeads: 0 });
@@ -372,23 +387,13 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       }
     }
 
-    await redisConnection.srem("cancelled_campaigns", campaignId);
+    const jobId = await startCampaignRun(campaignId, organizationId, leads);
+    if (!jobId) return res.status(400).json({ error: "Campaign already running" });
 
-    const job = await callQueue.add("processCampaignCalls", {
-      campaignId,
-      organizationId,
-      leadIds: leads.map((l: { id: string }) => l.id),
-    });
-
-    await prisma.campaign.update({
-      where: { id: campaignId },
-      data: { jobId: job.id ?? null, status: "RUNNING" },
-    });
-
-    res.json({ success: true, jobId: job.id, totalLeads: leads.length });
+    res.json({ success: true, jobId, totalLeads: leads.length });
   } catch (error: any) {
-    console.error("Call Enqueue Error:", error);
-    res.status(500).json({ error: error.message });
+    console.error("Call Enqueue Error:", error?.name, error?.code);
+    res.status(500).json({ error: "Could not start the campaign" });
   }
 }
 
@@ -441,7 +446,8 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
-    await redisConnection.sadd("cancelled_campaigns", campaignId);
+    // The worker, the claim and a follow-up run read this before each call. A
+    // follow-up call already being asked for still goes out.
     await prisma.campaign.update({
       where: { id: campaignId },
       data: { status: "CANCELLED" },
@@ -457,16 +463,12 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
 router.get("/:id/followups/pending", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const campaignId = req.params.id;
-  const now = new Date();
 
   try {
+    const due = await dueFollowUps(campaignId, organizationId);
     const [retryCount, followUpCount] = await Promise.all([
-      prisma.lead.count({
-        where: { campaignId, organizationId, status: "PENDING_RETRY", nextCallAt: { lte: now } },
-      }),
-      prisma.lead.count({
-        where: { campaignId, organizationId, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
-      }),
+      prisma.lead.count({ where: due.retries }),
+      prisma.lead.count({ where: due.followUps }),
     ]);
 
     res.json({ retryCount, followUpCount, total: retryCount + followUpCount });
@@ -475,116 +477,40 @@ router.get("/:id/followups/pending", async (req: Request, res: Response) => {
   }
 });
 
-// POST /campaigns/:id/followups — process due retries / follow-ups via downstream services
+/** A long run goes on after this. The frontend gives up after 15 s (lib/api.ts). */
+const FOLLOWUP_ANSWER_MS = 10_000;
+
+// POST /campaigns/:id/followups — start the calls that are due (lib/followUpRun.ts)
 router.post("/:id/followups", async (req: Request, res: Response) => {
-  const { organizationId, userId } = (req as AuthRequest).user!;
-  const campaignId = req.params.id;
-  const now = new Date();
+  const { organizationId } = (req as AuthRequest).user!;
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: req.params.id, organizationId },
+    include: { organization: true },
+  });
+  if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
+  const progress: FollowUpProgress = { processed: 0, outsideHours: 0, notCalled: 0, stopped: null };
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<true>((resolve) => {
+    timer = setTimeout(() => resolve(true), FOLLOWUP_ANSWER_MS);
+  });
+  const run = runFollowUps(campaign, progress).then(() => false);
   try {
-    const campaign = await prisma.campaign.findUnique({
-      where: { id: campaignId, organizationId },
-      include: { organization: true },
-    });
-
-    if (!campaign) {
-      return res.status(404).json({ error: "Campaign not found" });
+    const running = await Promise.race([run, late]);
+    // Nobody waits for the rest of a late run, so report its failure here.
+    if (running) {
+      run.then(
+        () => console.log(`[followUpRun] campaign ${campaign.id} ended late:`, JSON.stringify(progress)),
+        (err) => reportError("job", "campaign-service", err),
+      );
     }
-
-    const retryLeads = await prisma.lead.findMany({
-      where: { campaignId, status: "PENDING_RETRY", nextCallAt: { lte: now } },
-    });
-
-    const followUpLeads = await prisma.lead.findMany({
-      where: { campaignId, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
-    });
-
-    const allLeads = [...retryLeads, ...followUpLeads];
-
-    if (allLeads.length === 0) {
-      return res.json({ success: true, processed: 0, message: "No follow-ups due" });
-    }
-
-    let processed = 0;
-
-    for (const lead of allLeads) {
-      // Start the call via calling-service. Vapi credentials are platform-
-      // owned and read from env on calling-service — never forwarded.
-      const startResp = await fetch(`${CALLING_SERVICE_URL}/internal/call`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          leadId: lead.id,
-          organizationId,
-          aiCallerName: campaign.organization.aiCallerName,
-          aiCallerCompany: campaign.organization.aiCallerCompany,
-          aiCallerPhone: campaign.organization.aiCallerPhone,
-          aiSystemPrompt: campaign.organization.aiSystemPrompt ?? undefined,
-        }),
-      });
-
-      if (!startResp.ok) {
-        console.error(`Follow-up call start failed for lead ${lead.id}: ${startResp.status}`);
-        continue;
-      }
-      const { vapiCallId } = (await startResp.json()) as { callLogId: string; vapiCallId: string };
-
-      // Poll for result
-      let result: any = null;
-      const deadline = Date.now() + 5 * 60 * 1000;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 5000));
-        const pollResp = await fetch(
-          `${CALLING_SERVICE_URL}/internal/call-result/${vapiCallId}?organizationId=${organizationId}`
-        );
-        if (!pollResp.ok) continue;
-        const data: any = await pollResp.json();
-        if (data.status !== "IN_PROGRESS") {
-          result = data;
-          break;
-        }
-      }
-
-      if (!result) {
-        result = { status: "FAILED", duration: 0 };
-      }
-
-      let analysis: any = {
-        interestScore: lead.interestScore,
-        isQualified: false,
-        summary: result.summary ?? "No answer",
-      };
-
-      if (result.status === "COMPLETED" && result.transcript) {
-        const qualifyResp = await fetch(`${LEAD_SERVICE_URL}/internal/qualify`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            leadId: lead.id,
-            organizationId,
-          }),
-        });
-        if (qualifyResp.ok) {
-          analysis = await qualifyResp.json();
-        }
-      }
-
-      await prisma.lead.update({
-        where: { id: lead.id },
-        data: {
-          status: analysis.isQualified ? "QUALIFIED" : "DISQUALIFIED",
-          interestScore: analysis.interestScore ?? lead.interestScore,
-          notes: analysis.summary,
-        },
-      });
-      processed++;
-    }
-
-    res.json({ success: true, processed });
+    res.json({ success: true, ...progress, running });
   } catch (err) {
     // The crash guard answers 500 and reports the error's safe fields.
     console.error("[campaign-service] follow-up run failed");
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 });
 

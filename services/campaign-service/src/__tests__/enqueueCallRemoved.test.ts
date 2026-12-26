@@ -12,7 +12,8 @@ const h = vi.hoisted(() => {
   const add = vi.fn(async (..._args: unknown[]) => ({ id: "job-1" }));
   const rows: Record<string, unknown> = {
     "campaign.findUnique": { id: "camp-a", organizationId: "org-a", status: "DRAFT" },
-    "lead.findMany": [{ id: "lead-a", phone: "+15555550100" }],
+    "lead.findMany": [{ id: "lead-a", phone: "+15555550100", callAttempts: 0 }],
+    "campaign.updateMany": { count: 1 },
   };
   const prisma = new Proxy({} as Record<string, unknown>, {
     get: (_t, model) =>
@@ -98,10 +99,10 @@ describe("POST /internal/enqueue-call is removed", () => {
     const res = await post("/api/campaigns/camp-a/call", {}, { authorization: "Bearer org-a" });
 
     expect(res.status).toBe(200);
-    expect(h.add).toHaveBeenCalledExactlyOnceWith("processCampaignCalls", {
-      campaignId: "camp-a",
-      organizationId: "org-a",
-      leadIds: ["lead-a"],
-    });
+    expect(h.add).toHaveBeenCalledExactlyOnceWith(
+      "processCampaignCalls",
+      { campaignId: "camp-a", organizationId: "org-a", leadIds: ["lead-a"], attempts: [0] },
+      { jobId: expect.any(String) },
+    );
   });
 });

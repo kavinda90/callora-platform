@@ -8,6 +8,7 @@ import {
  MdSwapHoriz,
  MdMail,
 } from "react-icons/md";
+import { callStatusText } from "@/lib/leadStatus";
 
 export type TimelineEvent = {
  type: "CALL" | "NOTE" | "TASK_COMPLETED" | "DEAL_STAGE_CHANGE" | "EMAIL_SENT";
@@ -63,7 +64,7 @@ function TimelineBody({ event }: { event: TimelineEvent }) {
  case "CALL":
  return (
  <p className="mt-1 text-ink-700 ">
- {p.summary || `${p.status} · ${p.duration || 0}s`}
+ {p.summary || `${callStatusText(p.status)} · ${p.duration || 0}s`}
  </p>
  );
  case "NOTE":

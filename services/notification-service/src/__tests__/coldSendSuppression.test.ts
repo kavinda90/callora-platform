@@ -5,27 +5,20 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Job } from "bullmq";
+import { prisma } from "@callora/shared";
 
 const h = vi.hoisted(() => ({
-  db: {
-    coldRecipient: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
-    coldSequence: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    coldSequenceStep: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
-    coldSend: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
-    outreachSequence: { findUnique: vi.fn() },
-  },
-  meterAndCharge: vi.fn(),
   isSuppressed: vi.fn(),
   sendResendEmail: vi.fn(),
   allocateSender: vi.fn(),
 }));
 
-vi.mock("@callora/shared", () => ({
-  prisma: h.db,
-  meterAndCharge: h.meterAndCharge,
-  isOrgBlocked: async () => false,
-  QuotaExceededError: class QuotaExceededError extends Error {},
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
+  prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));
 vi.mock("../lib/email.js", () => ({ isSuppressed: h.isSuppressed }));
 vi.mock("../lib/senderPool.js", () => ({ allocateSender: h.allocateSender, recordSenderUse: vi.fn(async () => undefined) }));
@@ -53,27 +46,36 @@ import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 const EMAIL = "jane@prospect.test";
 process.env.COLD_EMAIL_SENDING_ENABLED = "true";
 
+const ORG = "org-b";
+function seed(sequence: Record<string, unknown> = {}) {
+  db.reset();
+  db.seed("plan", { id: "plan", maxEmailsPerMonth: null });
+  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null });
+  db.seed("subscription", { id: "sub", organizationId: ORG, planId: "plan" });
+  db.seed("coldSequence", { id: "seq-1", organizationId: ORG, deletedAt: null, status: "RUNNING", personaFromName: "Sam", totalSent: 0, ...sequence });
+  db.seed("coldSequenceStep", { id: "step-1", sequenceId: "seq-1", order: 0, subjectTemplate: "Hello", bodyTemplate: "<p>Hi there</p>", textBodyTemplate: null, useAiOpener: false, threadWithPrev: false });
+  db.seed("coldRecipient", { id: "rcpt-1", sequenceId: "seq-1", organizationId: ORG, status: "ACTIVE", currentStep: 0, email: EMAIL, assignedSenderId: null, vars: {} });
+  db.seed("outreachSequence", { id: "out-1", organizationId: ORG, status: "RUNNING", totalSent: 0, personaFromName: "Sam", ...sequence });
+  db.seed("outreachRecipient", { id: "out-rcpt-1", sequenceId: "out-1", organizationId: ORG, email: EMAIL, status: "ACTIVE", currentStep: 0 });
+}
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+const db = prisma as unknown as {
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   h.allocateSender.mockResolvedValue({ sender: { id: "snd-1", fromEmail: "sales@b.test", replyToEmail: null }, domain: { id: "dom-1" } });
   h.sendResendEmail.mockResolvedValue({ id: "resend-1" });
-  h.db.coldSend.create.mockResolvedValue({ id: "cs-1" });
-  h.db.coldRecipient.findUnique.mockResolvedValue({
-    id: "rcpt-1",
-    status: "ACTIVE", currentStep: 0,
-    email: EMAIL,
-    assignedSenderId: null,
-    vars: {},
-    sequence: { id: "seq-1", deletedAt: null, status: "RUNNING", personaFromName: "Sam" },
-  });
-  h.db.coldSequenceStep.findUnique.mockResolvedValue({
-    id: "step-1", order: 0, subjectTemplate: "Hello", bodyTemplate: "<p>Hi</p>", useAiOpener: false,
-  });
-  h.db.coldSequenceStep.findFirst.mockResolvedValue(null);
-  h.db.coldSequenceStep.create.mockResolvedValue({ id: "step-shadow" });
-  h.db.coldSequence.findUnique.mockResolvedValue({ id: "osh_out-1" });
-  h.db.outreachSequence.findUnique.mockResolvedValue({ personaFromName: "Sam" });
+  seed();
 });
+
+/** Units held by the month's usage row. */
+const metered = () => db.rows("usageRecord").reduce((n, r) => n + r.emailsSent, 0);
 
 const sequenceStep = () =>
   coldSendDispatch({
@@ -91,7 +93,7 @@ const outreachStep = () =>
     useAiOpener: false,
     outreachRecipientId: "out-rcpt-1",
     outreachSequenceId: "out-1",
-    isFirstStep: true,
+    stepOrder: 0,
   });
 
 describe("coldSendDispatch", () => {
@@ -101,17 +103,12 @@ describe("coldSendDispatch", () => {
 
     expect(h.isSuppressed).toHaveBeenCalledWith(EMAIL, "org-b");
     expect(h.sendResendEmail).not.toHaveBeenCalled();
-    expect(h.meterAndCharge).not.toHaveBeenCalled();
-    expect(h.db.coldSend.create).toHaveBeenCalledTimes(1);
-    expect(h.db.coldSend.create.mock.calls[0][0].data).toMatchObject({
-      organizationId: "org-b",
-      status: "SKIPPED",
-      skipReason: "suppressed:BOUNCED",
-    });
-    expect(h.db.coldRecipient.update).toHaveBeenCalledWith({
-      where: { id: "rcpt-1" },
-      data: { status: "UNSUBSCRIBED", nextSendAt: null },
-    });
+    expect(metered()).toBe(0);
+    expect(db.rows("contactAttempt")).toEqual([]);
+    expect(db.rows("coldSend")).toEqual([
+      expect.objectContaining({ organizationId: "org-b", status: "SKIPPED", skipReason: "suppressed:BOUNCED" }),
+    ]);
+    expect(db.row("coldRecipient", "rcpt-1")).toMatchObject({ status: "UNSUBSCRIBED", nextSendAt: null });
   });
 
   it("control: the same job sends when the recipient isn't suppressed", async () => {
@@ -125,16 +122,17 @@ describe("dispatchAdhocColdSend", () => {
   it("never sends to a suppressed recipient and creates no ColdSend", async () => {
     h.isSuppressed.mockResolvedValue({ suppressed: true, reason: "BOUNCED" });
 
-    expect(await outreachStep()).toEqual({ ok: false, error: "suppressed:BOUNCED" });
+    expect(await outreachStep()).toEqual({ kind: "suppressed" });
     expect(h.isSuppressed).toHaveBeenCalledWith(EMAIL, "org-b");
     expect(h.sendResendEmail).not.toHaveBeenCalled();
-    expect(h.meterAndCharge).not.toHaveBeenCalled();
-    expect(h.db.coldSend.create).not.toHaveBeenCalled();
+    expect(metered()).toBe(0);
+    expect(db.rows("contactAttempt")).toEqual([]);
+    expect(db.rows("coldSend")).toEqual([]);
   });
 
   it("control: the same input sends when the recipient isn't suppressed", async () => {
     h.isSuppressed.mockResolvedValue({ suppressed: false });
-    expect(await outreachStep()).toEqual({ ok: true, coldSendId: "cs-1" });
+    expect(await outreachStep()).toEqual({ kind: "sent", coldSendId: db.rows("coldSend")[0].id });
     expect(h.sendResendEmail).toHaveBeenCalledTimes(1);
   });
 });

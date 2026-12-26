@@ -1,13 +1,13 @@
 // Public compliance API for calling-service.
 //
-// Every outbound call funnels through `complianceCheck`. Decisions are
+// Every outbound call funnels through `complianceCheck`; opt-outs are checked
+// next to it, by `findOptOut` in ./optOut.ts. Decisions are
 // default-deny on uncertainty (DB error, missing org, invalid format).
 // Logs use a redacted phone (last 4 digits) to avoid leaking PII into
 // log aggregators.
 
 import { prisma } from "@callora/shared";
 
-import { isOnDnc } from "./dnc.js";
 import { classifyNumber } from "./numberPolicy.js";
 import { injectConsentDisclosure } from "./consent.js";
 import { recordingRetentionDays } from "./retention.js";
@@ -96,21 +96,6 @@ export async function complianceCheck(
     }
   }
 
-  // 4. DNC scrub (platform + tenant)
-  const dnc = await isOnDnc(phoneE164, orgId);
-  if (dnc.blocked) {
-    log("warn", "blocked_dnc", {
-      phoneTag,
-      orgId,
-      source: dnc.source,
-      reason: dnc.reason,
-    });
-    return {
-      allowed: false,
-      reason: dnc.reason ?? "dnc_blocked",
-    };
-  }
-
   log("info", "allowed", {
     phoneTag,
     orgId,
@@ -120,26 +105,6 @@ export async function complianceCheck(
   return { allowed: true };
 }
 
-/**
- * addToDnc — admin/complaint-handler helper. Upserts a phone number into
- * the platform-wide DncEntry cache. Does NOT touch the per-tenant list.
- */
-export async function addToDnc(
-  phoneE164: string,
-  source: string
-): Promise<void> {
-  if (!phoneE164 || !source) {
-    throw new Error("addToDnc: phoneE164 and source are required");
-  }
-  await prisma.dncEntry.upsert({
-    where: { phoneE164 },
-    update: { source, addedAt: new Date(), expiresAt: null },
-    create: { phoneE164, source },
-  });
-  log("info", "dnc_added", { phoneTag: redactPhone(phoneE164), source });
-}
-
 export { injectConsentDisclosure, recordingRetentionDays };
 export { classifyNumber } from "./numberPolicy.js";
-export { isOnDnc } from "./dnc.js";
 export { checkFtcDnc } from "./ftcFallback.js";

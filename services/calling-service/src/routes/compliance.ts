@@ -14,11 +14,11 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, phonesToBlock, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { hashPhone, normalizeE164, maskPhone } from "../lib/phone.js";
+import { hashPhone, maskPhone } from "../lib/phone.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -35,8 +35,20 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   const { organizationId } = (req as AuthRequest).user!;
   const { phone, reason } = req.body as { phone: string; reason?: string };
   try {
-    const e164 = normalizeE164(phone);
-    if (!e164) return res.status(400).json({ error: "Invalid phone" });
+    const read = phonesToBlock(phone);
+    if ("problem" in read) {
+      const text = PHONE_PROBLEMS[read.problem];
+      return res.status(400).json({ error: text, explanation: text, problem: read.problem });
+    }
+    const [{ e164 }, ...others] = read.phones;
+    if (others.length > 0) {
+      await prisma.dNCEntry.createMany({
+        data: others.map((o) => ({
+          phoneHash: hashPhone(o.e164), organizationId, source: "TENANT_UPLOAD", reason: reason ?? null,
+        })),
+        skipDuplicates: true,
+      });
+    }
     const phoneHash = hashPhone(e164);
     const row = await prisma.dNCEntry.upsert({
       where: { phoneHash_organizationId: { phoneHash, organizationId } },
@@ -44,7 +56,8 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
       create: { phoneHash, organizationId, source: "TENANT_UPLOAD", reason: reason ?? null },
     });
     await writeAuditLog(req, "DNC_ADDED", "DNCEntry", row.id, { reason: reason ?? null });
-    res.status(201).json({ id: row.id, phoneMasked: maskPhone(e164), reason: row.reason, createdAt: row.createdAt });
+    // `readAs` lets the person see how their text was understood.
+    res.status(201).json({ id: row.id, readAs: e164, phoneMasked: maskPhone(e164), reason: row.reason, createdAt: row.createdAt });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -113,6 +126,7 @@ const upload = multer({
 });
 
 const MAX_DNC_ROWS = 10_000;
+const MAX_REFUSED_LISTED = 100;
 
 router.post(
   "/dnc/import",
@@ -138,6 +152,8 @@ router.post(
     const rows: { phoneHash: string; organizationId: string; source: string; reason: string | null }[] = [];
     let rowCount = 0;
     let skipped = 0;
+    // `row` counts the data rows, from 1. Never the number itself.
+    const refused: { row: number; reason: string }[] = [];
 
     try {
       await new Promise<void>((resolve, reject) => {
@@ -148,17 +164,22 @@ router.post(
             if (rowCount >= MAX_DNC_ROWS) return;
             rowCount++;
             const raw = (row.phone || row.number || "").toString();
-            const e164 = normalizeE164(raw);
-            if (!e164) {
+            const read = phonesToBlock(raw);
+            if ("problem" in read) {
               skipped++;
+              if (refused.length < MAX_REFUSED_LISTED) {
+                refused.push({ row: rowCount, reason: PHONE_PROBLEMS[read.problem] });
+              }
               return;
             }
-            rows.push({
-              phoneHash: hashPhone(e164),
-              organizationId,
-              source: "TENANT_UPLOAD",
-              reason: (row.reason || null) as string | null,
-            });
+            for (const { e164 } of read.phones) {
+              rows.push({
+                phoneHash: hashPhone(e164),
+                organizationId,
+                source: "TENANT_UPLOAD",
+                reason: (row.reason || null) as string | null,
+              });
+            }
           })
           .on("end", () => resolve());
       });
@@ -175,7 +196,7 @@ router.post(
       await writeAuditLog(req, "DNC_BULK_IMPORT", "DNCEntry", null, {
         imported, skipped, total: rowCount,
       });
-      res.json({ imported, skipped, total: rowCount, capped: rowCount >= MAX_DNC_ROWS });
+      res.json({ imported, skipped, refused, total: rowCount, capped: rowCount >= MAX_DNC_ROWS });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

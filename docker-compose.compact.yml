@@ -108,6 +108,7 @@ services:
       dockerfile: bundles/core/Dockerfile
     image: callora/core:latest
     container_name: callora-core
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     expose:
@@ -125,6 +126,7 @@ services:
       CALLING_SERVICE_URL: http://io:4004
       BILLING_SERVICE_URL: http://io:4004
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      BLACKLIST_MAX_ENTRIES: ${BLACKLIST_MAX_ENTRIES:-10000} # CAL-097
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -143,6 +145,7 @@ services:
       dockerfile: bundles/io/Dockerfile
     image: callora/io:latest
     container_name: callora-io
+    stop_grace_period: 30s # CAL-081: time to finish or hand back jobs
     restart: unless-stopped
     logging: *default-logging
     expose:

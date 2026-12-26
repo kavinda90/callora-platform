@@ -34,3 +34,4 @@ answers "not available right now" in production.
 
 - 2026-12-26: built with tests. The page hasn't been viewed in a browser.
 - 2026-12-26: security review PASS WITH NOTES. "Up to" now also limits what Google returns, and so what counts towards the plan.
+- 2026-12-26: PR #62 merged in; the form also shows for stopped and cancelled campaigns, like the button did there.

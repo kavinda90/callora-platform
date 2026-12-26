@@ -300,10 +300,10 @@ describe.each([undefined, "", "false", "1", "TRUE", " true"])("switch %j is off"
       useAiOpener: true,
       outreachRecipientId: "orcpt-a",
       outreachSequenceId: "out-a",
-      isFirstStep: true,
+      stepOrder: 0,
     });
 
-    expect(result).toEqual({ ok: false, error: "cold_email_off" });
+    expect(result).toEqual({ kind: "refused", retry: "soon", error: "cold_email_off" });
     expect(db.writes).toEqual([]);
     nothingHappened();
   });

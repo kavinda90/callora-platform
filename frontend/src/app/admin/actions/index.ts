@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { explained } from "@/lib/explained";
 import { platformFetch } from "@/lib/platformApi";
 
 /* ------------------------------------------------------------------ */
@@ -63,15 +64,21 @@ export async function unsuspendOrgAction(formData: FormData) {
 /* DNC list                                                           */
 /* ------------------------------------------------------------------ */
 
-export async function addDncAction(formData: FormData) {
-  const phoneE164 = String(formData.get("phoneE164") || "").trim();
+export type DncResult = { explanation: string } | { blocked: string[] };
+
+export async function addDncAction(
+  _previous: DncResult | null,
+  formData: FormData
+): Promise<DncResult> {
+  const phoneE164 = String(formData.get("phoneE164") || "");
   const source = String(formData.get("source") || "manual").trim();
-  if (!phoneE164) return;
-  await platformFetch("/dnc", {
+  const result = await explained(platformFetch("/dnc", {
     method: "POST",
     body: JSON.stringify({ phoneE164, source }),
-  });
+  }));
+  if (result.explanation) return { explanation: result.explanation };
   revalidatePath("/admin/dnc");
+  return { blocked: result.blocked };
 }
 
 export async function removeDncAction(formData: FormData) {

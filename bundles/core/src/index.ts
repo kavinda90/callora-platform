@@ -72,7 +72,7 @@ for (const key of ["NEXTAUTH_SECRET"]) {
   }
 }
 
-const server = app.listen(PORT, () => {
+app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);
 });
 
@@ -107,11 +107,3 @@ async function bootWorkers() {
   }
 }
 bootWorkers();
-
-const shutdown = (sig: string) => {
-  logger.info({ sig }, `[${SERVICE}] received ${sig}, draining...`);
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 10_000).unref();
-};
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));

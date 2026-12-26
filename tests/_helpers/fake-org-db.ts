@@ -2,7 +2,9 @@
  * CAL-070 — in-memory Prisma stand-in that HONOURS query filters, so a test fails
  * when a `gdprDeletedAt` filter or a loaded relation is removed. Covers equality,
  * null, in / notIn / not / gt(e) / lt(e), AND / OR / NOT, to-one and to-many
- * relation filters, compound unique keys, include / select, increment.
+ * relation filters, compound unique keys, include / select, increment, startsWith.
+ * A `$transaction` callback that throws takes its own writes back; isolation
+ * between transactions is not imitated.
  * An unknown operator throws instead of silently matching.
  */
 export type Row = Record<string, any>;
@@ -30,13 +32,24 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
     automation: one("emailAutomation", "automationId"),
     organization: one("organization", "organizationId"),
   },
-  emailCampaign: { organization: one("organization", "organizationId") },
+  emailCampaign: {
+    organization: one("organization", "organizationId"),
+    recipientLists: back("emailCampaignList", "campaignId"),
+  },
+  emailCampaignList: { list: one("emailRecipientList", "listId") },
+  emailRecipientListMember: { list: one("emailRecipientList", "listId") },
   webhookDelivery: { webhook: one("tenantWebhook", "webhookId") },
   coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
   coachingDigest: { insights: back("coachingInsight", "digestId") },
 };
 
-const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte"];
+const UNIQUE: Record<string, string[]> = {
+  contactAttempt: ["stepKey"],
+  usageRecord: ["organizationId", "periodStart"],
+  dncEntry: ["phoneE164"],
+};
+
+const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte", "startsWith"];
 const isPlain = (v: unknown): v is Row =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
 const same = (a: unknown, b: unknown): boolean =>
@@ -85,6 +98,7 @@ export function createFakeDb() {
         const have = row[field] ?? null;
         if (v === undefined) return true;
         if (op === "equals") return same(have, v);
+        if (op === "startsWith") return typeof have === "string" && have.startsWith(v as string);
         if (op === "in") return (v as unknown[]).includes(have);
         if (op === "notIn") return !(v as unknown[]).includes(have);
         if (op === "not") return isPlain(v) ? !matches(model, row, { [field]: v }) : !same(have, v);
@@ -132,6 +146,7 @@ export function createFakeDb() {
     for (const [k, v] of Object.entries(data)) {
       if (v === undefined) continue;
       if (isPlain(v) && typeof v.increment === "number") row[k] = (row[k] ?? 0) + v.increment;
+      else if (isPlain(v) && typeof v.decrement === "number") row[k] = (row[k] ?? 0) - v.decrement;
       else row[k] = v;
     }
   }
@@ -145,7 +160,24 @@ export function createFakeDb() {
     return row;
   }
 
-  function run(model: string, op: string, args: Row = {}): unknown {
+  /** How to take back a transaction's writes, newest last. */
+  type Undo = Array<() => void>;
+
+  function added(model: string, row: Row, undo?: Undo): Row {
+    undo?.push(() => tables.set(model, table(model).filter((r) => r !== row)));
+    return row;
+  }
+
+  function changed(row: Row, data: Row, undo?: Undo): void {
+    const before = { ...row };
+    apply(row, data);
+    undo?.push(() => {
+      for (const k of Object.keys(row)) delete row[k];
+      Object.assign(row, before);
+    });
+  }
+
+  function run(model: string, op: string, args: Row = {}, undo?: Undo): unknown {
     const pending = failures.get(`${model}.${op}`);
     if (pending?.length) throw pending.shift();
     const found = () => ordered(table(model).filter((r) => matches(model, r, args.where)), args.orderBy);
@@ -162,15 +194,28 @@ export function createFakeDb() {
           .map((r) => shape(model, r, args));
       case "count":
         return found().length;
+      case "groupBy": {
+        // Distinct values of one field, without aggregates.
+        const extra = Object.keys(args).filter((k) => !["by", "where"].includes(k));
+        if (args.by?.length !== 1 || extra.length) throw new Error(`fake db: unsupported groupBy on ${model}`);
+        const [field] = args.by;
+        return [...new Set(found().map((r) => r[field]))].map((value) => ({ [field]: value }));
+      }
       case "create":
-        return shape(model, insert(model, args.data), args);
+        if (UNIQUE[model] && table(model).some((r) => UNIQUE[model].every((k) => same(r[k], args.data[k])))) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
+        return shape(model, added(model, insert(model, args.data), undo), args);
       case "createMany": {
-        // `skipDuplicates` knows the primary key only, which is what the claim on a
-        // Stripe event relies on (CAL-026).
+        // `skipDuplicates` knows the primary key, which is what the claim on a
+        // Stripe event relies on (CAL-026), and the unique keys below (CAL-081).
         let count = 0;
         for (const d of args.data) {
-          if (args.skipDuplicates && d.id !== undefined && table(model).some((r) => r.id === d.id)) continue;
-          insert(model, d);
+          const taken = (r: Row) =>
+            (d.id !== undefined && r.id === d.id) ||
+            (UNIQUE[model] !== undefined && UNIQUE[model].every((k) => same(r[k], d[k])));
+          if (args.skipDuplicates && table(model).some(taken)) continue;
+          added(model, insert(model, d), undo);
           count++;
         }
         return { count };
@@ -178,25 +223,27 @@ export function createFakeDb() {
       case "update": {
         const row = found()[0];
         if (!row) throw Object.assign(new Error(`fake db: ${model} to update not found`), { code: "P2025" });
-        apply(row, args.data);
+        changed(row, args.data, undo);
         return shape(model, row, args);
       }
       case "updateMany": {
         const rows = found();
-        rows.forEach((r) => apply(r, args.data));
+        rows.forEach((r) => changed(r, args.data, undo));
         return { count: rows.length };
       }
       case "upsert": {
         const row = found()[0];
-        if (!row) return shape(model, insert(model, args.create), args);
-        apply(row, args.update);
+        if (!row) return shape(model, added(model, insert(model, args.create), undo), args);
+        changed(row, args.update, undo);
         return shape(model, row, args);
       }
       case "delete":
       case "deleteMany": {
         const rows = found();
+        if (op === "delete" && !rows.length) throw Object.assign(new Error("Record not found"), { code: "P2025" });
         tables.set(model, table(model).filter((r) => !rows.includes(r)));
-        return { count: rows.length };
+        undo?.push(() => table(model).push(...rows));
+        return op === "delete" ? { ...rows[0] } : { count: rows.length };
       }
       default:
         throw new Error(`fake db: unsupported operation ${model}.${op}`);
@@ -237,37 +284,51 @@ export function createFakeDb() {
     onRaw(fn: (sql: string, values: unknown[]) => unknown): void {
       raw = fn;
     },
-    $transaction: async (arg: any): Promise<unknown> =>
-      typeof arg === "function" ? arg(client) : Promise.all(arg),
+    $transaction: async (arg: any): Promise<unknown> => {
+      if (typeof arg !== "function") return Promise.all(arg);
+      const undo: Undo = [];
+      try {
+        return await arg(clientFor(undo));
+      } catch (err) {
+        for (const back of undo.reverse()) back();
+        throw err;
+      }
+    },
     $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
+    $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
     $queryRawUnsafe: async (sql: string, ...values: unknown[]) => raw(sql, values),
   };
 
-  const client: any = new Proxy(control, {
-    get(target, prop: string) {
-      if (prop in target) return (target as any)[prop];
-      if (prop === "then") return undefined;
-      let delegate = delegates.get(prop);
-      if (!delegate) {
-        delegate = new Proxy(
-          {},
-          {
-            get: (_t, op: string) => async (args?: Row) => {
-              const result = run(prop, op, args);
-              const hook = hooks.get(`${prop}.${op}`);
-              if (hook) {
-                hooks.delete(`${prop}.${op}`);
-                hook();
-              }
-              return result;
+  /** The database as seen outside a transaction, or inside the one `undo` belongs to. */
+  function clientFor(undo?: Undo): any {
+    const cache = undo ? new Map<string, unknown>() : delegates;
+    return new Proxy(control, {
+      get(target, prop: string) {
+        if (prop in target) return (target as any)[prop];
+        if (prop === "then") return undefined;
+        let delegate = cache.get(prop);
+        if (!delegate) {
+          delegate = new Proxy(
+            {},
+            {
+              get: (_t, op: string) => async (args?: Row) => {
+                const result = run(prop, op, args, undo);
+                const hook = hooks.get(`${prop}.${op}`);
+                if (hook) {
+                  hooks.delete(`${prop}.${op}`);
+                  hook();
+                }
+                return result;
+              },
             },
-          },
-        );
-        delegates.set(prop, delegate);
-      }
-      return delegate;
-    },
-  });
+          );
+          cache.set(prop, delegate);
+        }
+        return delegate;
+      },
+    });
+  }
+  const client = clientFor();
   return client as typeof control;
 }
 

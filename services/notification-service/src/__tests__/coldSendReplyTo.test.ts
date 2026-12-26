@@ -8,25 +8,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Job } from "bullmq";
 import crypto from "node:crypto";
+import { prisma } from "@callora/shared";
 
 const h = vi.hoisted(() => ({
-  db: {
-    coldRecipient: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
-    coldSequence: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    coldSequenceStep: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
-    coldSend: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
-    outreachSequence: { findUnique: vi.fn() },
-  },
   sendResendEmail: vi.fn(),
   allocateSender: vi.fn(),
 }));
 
-vi.mock("@callora/shared", () => ({
-  prisma: h.db,
-  isOrgBlocked: async () => false,
-  meterAndCharge: vi.fn(async () => undefined),
-  QuotaExceededError: class QuotaExceededError extends Error {},
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
+  prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));
 vi.mock("../lib/senderPool.js", () => ({ allocateSender: h.allocateSender, recordSenderUse: vi.fn(async () => undefined) }));
 vi.mock("../lib/coldEmailBilling.js", () => ({
@@ -50,7 +44,29 @@ import { replyAddressFor, parseReplyToken } from "../lib/replyToken.js";
 
 const KEY = "worker-test-track-secret-0123456789";
 const DOMAIN = "reply.callora-test.example";
-const SEND_ID = "cmworkersend0000000000001"; // cuid-like, 25 chars
+const ORG = "org-1";
+const EMAIL = "jane@prospect.test";
+function seed(sequence: Record<string, unknown> = {}) {
+  db.reset();
+  db.seed("plan", { id: "plan", maxEmailsPerMonth: null });
+  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null });
+  db.seed("subscription", { id: "sub", organizationId: ORG, planId: "plan" });
+  db.seed("coldSequence", { id: "seq-1", organizationId: ORG, deletedAt: null, status: "RUNNING", personaFromName: "Sam", totalSent: 0, ...sequence });
+  db.seed("coldSequenceStep", { id: "step-1", sequenceId: "seq-1", order: 0, subjectTemplate: "Hello", bodyTemplate: "<p>Hi there</p>", textBodyTemplate: null, useAiOpener: false, threadWithPrev: false });
+  db.seed("coldRecipient", { id: "rcpt-1", sequenceId: "seq-1", organizationId: ORG, status: "ACTIVE", currentStep: 0, email: EMAIL, assignedSenderId: null, vars: {} });
+  db.seed("outreachSequence", { id: "out-1", organizationId: ORG, status: "RUNNING", totalSent: 0, personaFromName: "Sam", ...sequence });
+  db.seed("outreachRecipient", { id: "out-rcpt-1", sequenceId: "out-1", organizationId: ORG, email: EMAIL, status: "ACTIVE", currentStep: 0 });
+}
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+const db = prisma as unknown as {
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+};
+/** The id of the ColdSend row the worker wrote. */
+const sendId = () => db.rows("coldSend")[0].id as string;
 const macOf = (id: string) =>
   crypto.createHmac("sha256", KEY).update(`cold-reply:v1:${id}`).digest("hex").slice(0, 24);
 const expectedToken = (id: string) => `r-${id}-${macOf(id)}@${DOMAIN}`;
@@ -66,7 +82,6 @@ function arrange(opts: { personaReplyTo?: string | null; senderReplyTo?: string 
     domain: { id: "dom-1" },
   });
   h.sendResendEmail.mockResolvedValue({ id: "resend-uuid-1" });
-  h.db.coldSend.create.mockResolvedValue({ id: SEND_ID });
 }
 
 let personaName: string;
@@ -86,31 +101,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("coldSendDispatch (sequence step)", () => {
   function arrangeSequence(personaReplyTo: string | null, senderReplyTo: string | null = null) {
     arrange({ senderReplyTo });
-    h.db.coldRecipient.findUnique.mockResolvedValue({
-      id: "rcpt-1",
-      status: "ACTIVE", currentStep: 0,
-      email: "jane@prospect.test",
-      assignedSenderId: null,
-      vars: {},
-      sequence: {
-        id: "seq-1",
-        deletedAt: null,
-        status: "RUNNING",
-        personaFromName: personaName,
-        personaReplyTo,
-        personaSignatureHtml: null,
-      },
-    });
-    h.db.coldSequenceStep.findUnique.mockResolvedValue({
-      id: "step-1",
-      order: 0,
-      subjectTemplate: "Hello",
-      bodyTemplate: "<p>Hi there</p>",
-      textBodyTemplate: null,
-      useAiOpener: false,
-      threadWithPrev: false,
-    });
-    h.db.coldSequenceStep.findFirst.mockResolvedValue(null);
+    seed({ personaFromName: personaName, personaReplyTo, personaSignatureHtml: null });
   }
   const run = () =>
     coldSendDispatch({
@@ -121,33 +112,33 @@ describe("coldSendDispatch (sequence step)", () => {
     arrangeSequence(null);
     await run();
 
-    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(SEND_ID)]);
-    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(SEND_ID);
-    expect((sentReplyTo() as string[])[1]).toBe(replyAddressFor(SEND_ID));
+    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(sendId())]);
+    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(sendId());
+    expect((sentReplyTo() as string[])[1]).toBe(replyAddressFor(sendId()));
   });
 
   it("lists personaReplyTo first, then the token", async () => {
     arrangeSequence("persona@acme.test", "sender-level@acme.test");
     await run();
-    expect(sentReplyTo()).toEqual(["persona@acme.test", expectedToken(SEND_ID)]);
+    expect(sentReplyTo()).toEqual(["persona@acme.test", expectedToken(sendId())]);
   });
 
   it("falls back to the sender's replyToEmail, first, when there is no persona reply-to", async () => {
     arrangeSequence(null, "sender-level@acme.test");
     await run();
-    expect(sentReplyTo()).toEqual(["sender-level@acme.test", expectedToken(SEND_ID)]);
+    expect(sentReplyTo()).toEqual(["sender-level@acme.test", expectedToken(sendId())]);
   });
 
   it("drops a persona reply-to that is another send's token address (AC 5)", async () => {
     arrangeSequence(expectedToken("cmothersend00000000000002"));
     await run();
-    expect(sentReplyTo()).toBe(expectedToken(SEND_ID));
+    expect(sentReplyTo()).toBe(expectedToken(sendId()));
   });
 
   it("drops a persona reply-to on the reply domain (AC 5)", async () => {
     arrangeSequence(`anything@${DOMAIN}`);
     await run();
-    expect(sentReplyTo()).toBe(expectedToken(SEND_ID));
+    expect(sentReplyTo()).toBe(expectedToken(sendId()));
   });
 
   it("with the reply domain unset, Reply-To is exactly today's value", async () => {
@@ -175,15 +166,7 @@ describe("coldSendDispatch (sequence step)", () => {
 describe("dispatchAdhocColdSend (outreach)", () => {
   function arrangeAdhoc(personaReplyTo: string | null, senderReplyTo: string | null = null) {
     arrange({ senderReplyTo });
-    h.db.outreachSequence.findUnique.mockResolvedValue({
-      personaFromName: personaName,
-      personaReplyTo,
-      personaSignatureHtml: null,
-    });
-    h.db.coldSequence.findUnique.mockResolvedValue({ id: "osh_out-seq-1" });
-    h.db.coldSequenceStep.findFirst.mockResolvedValue(null);
-    h.db.coldSequenceStep.create.mockResolvedValue({ id: "step-shadow-1" });
-    h.db.coldRecipient.findUnique.mockResolvedValue({ id: "rcpt-shadow-1" });
+    seed({ personaFromName: personaName, personaReplyTo, personaSignatureHtml: null });
   }
   const run = () =>
     dispatchAdhocColdSend({
@@ -195,35 +178,35 @@ describe("dispatchAdhocColdSend (outreach)", () => {
       textBodyTemplate: null,
       useAiOpener: false,
       outreachRecipientId: "out-rcpt-1",
-      outreachSequenceId: "out-seq-1",
-      isFirstStep: true,
+      outreachSequenceId: "out-1",
+      stepOrder: 0,
     });
 
   it("with nothing configured, sends [sender fromEmail, token of the ColdSend row it just created]", async () => {
     arrangeAdhoc(null);
     const result = await run();
 
-    expect(result).toEqual({ ok: true, coldSendId: SEND_ID });
-    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(SEND_ID)]);
-    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(SEND_ID);
+    expect(result).toEqual({ kind: "sent", coldSendId: sendId() });
+    expect(sentReplyTo()).toEqual(["sales@acme.test", expectedToken(sendId())]);
+    expect(parseReplyToken((sentReplyTo() as string[])[1])).toBe(sendId());
   });
 
   it("lists the outreach persona's reply-to first, then the token", async () => {
     arrangeAdhoc("persona@acme.test");
     await run();
-    expect(sentReplyTo()).toEqual(["persona@acme.test", expectedToken(SEND_ID)]);
+    expect(sentReplyTo()).toEqual(["persona@acme.test", expectedToken(sendId())]);
   });
 
   it("falls back to the sender's replyToEmail, first", async () => {
     arrangeAdhoc(null, "sender-level@acme.test");
     await run();
-    expect(sentReplyTo()).toEqual(["sender-level@acme.test", expectedToken(SEND_ID)]);
+    expect(sentReplyTo()).toEqual(["sender-level@acme.test", expectedToken(sendId())]);
   });
 
   it("drops a persona reply-to that is another send's token address (AC 5)", async () => {
     arrangeAdhoc(expectedToken("cmothersend00000000000002"));
     await run();
-    expect(sentReplyTo()).toBe(expectedToken(SEND_ID));
+    expect(sentReplyTo()).toBe(expectedToken(sendId()));
   });
 
   it("with the reply domain unset, Reply-To is exactly today's value", async () => {

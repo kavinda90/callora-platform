@@ -63,10 +63,11 @@ export async function cancelCampaign(campaignId: string) {
 }
 
 export async function importLeads(campaignId: string, leads: object[]) {
-  const result = await fetchWithAuth(`/campaigns/${campaignId}/import`, {
+  const result = await explained(fetchWithAuth(`/campaigns/${campaignId}/import`, {
     method: "POST",
     body: JSON.stringify({ leads }),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath(`/campaigns/${campaignId}`);
   return result;
 }
@@ -85,7 +86,7 @@ export async function getPendingFollowUps(campaignId: string) {
 
 export async function updateFollowUpSettings(
   campaignId: string,
-  settings: { maxRetryAttempts: number; retryDelayHours: number; followUpDelayDays: number }
+  settings: { maxRetryAttempts?: number; retryDelayHours?: number; followUpDelayDays?: number }
 ) {
   const result = await fetchWithAuth(`/campaigns/${campaignId}/followup-settings`, {
     method: "PATCH",

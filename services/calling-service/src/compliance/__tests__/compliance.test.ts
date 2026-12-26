@@ -25,29 +25,11 @@ import {
 // Mocking @callora/shared.prisma
 // ---------------------------------------------------------------
 const mockState = {
-  platformDnc: new Map<string, { phoneE164: string; source: string; expiresAt: Date | null }>(),
-  tenantDnc: [] as Array<{ phoneHash: string; organizationId: string | null; source: string; createdAt: Date }>,
   subscription: null as null | { plan: { tier: string } },
 };
 
 jest.mock("@callora/shared", () => ({
   prisma: {
-    dncEntry: {
-      findUnique: async ({ where }: any) => mockState.platformDnc.get(where.phoneE164) ?? null,
-      upsert: async () => undefined,
-    },
-    dNCEntry: {
-      findFirst: async ({ where }: any) => {
-        const orgIds: Array<string | null> = (where.OR ?? []).map((c: any) => c.organizationId);
-        return (
-          mockState.tenantDnc.find(
-            (r) =>
-              r.phoneHash === where.phoneHash &&
-              orgIds.includes(r.organizationId)
-          ) ?? null
-        );
-      },
-    },
     subscription: {
       findUnique: async () => mockState.subscription,
     },
@@ -55,10 +37,7 @@ jest.mock("@callora/shared", () => ({
 }));
 
 beforeEach(() => {
-  mockState.platformDnc.clear();
-  mockState.tenantDnc = [];
   mockState.subscription = { plan: { tier: "STARTER" } };
-  process.env.DNC_HASH_PEPPER = "test-pepper";
 });
 
 describe("classifyNumber", () => {
@@ -93,35 +72,6 @@ describe("complianceCheck", () => {
     expect(r.reason).toBe("invalid_phone_format");
   });
 
-  it("blocks platform DNC hits", async () => {
-    mockState.platformDnc.set("+14155551234", {
-      phoneE164: "+14155551234",
-      source: "ftc",
-      expiresAt: null,
-    });
-    const r = await complianceCheck("+14155551234", "org_1");
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toMatch(/dnc_platform/);
-  });
-
-  it("blocks tenant DNC hits", async () => {
-    const crypto = require("node:crypto");
-    const phone = "+14155559999";
-    const hash = crypto
-      .createHash("sha256")
-      .update(`test-pepper|${phone}`)
-      .digest("hex");
-    mockState.tenantDnc.push({
-      phoneHash: hash,
-      organizationId: "org_1",
-      source: "manual",
-      createdAt: new Date(),
-    });
-    const r = await complianceCheck(phone, "org_1");
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toMatch(/dnc_tenant/);
-  });
-
   it("allows a clean standard US number", async () => {
     const r = await complianceCheck("+14155551234", "org_1");
     expect(r.allowed).toBe(true);
@@ -137,16 +87,6 @@ describe("complianceCheck", () => {
   it("allows international on ENTERPRISE plan", async () => {
     mockState.subscription = { plan: { tier: "ENTERPRISE" } };
     const r = await complianceCheck("+447700900123", "org_1");
-    expect(r.allowed).toBe(true);
-  });
-
-  it("ignores expired platform DNC entries", async () => {
-    mockState.platformDnc.set("+14155551234", {
-      phoneE164: "+14155551234",
-      source: "ftc",
-      expiresAt: new Date(Date.now() - 60_000),
-    });
-    const r = await complianceCheck("+14155551234", "org_1");
     expect(r.allowed).toBe(true);
   });
 });

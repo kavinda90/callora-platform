@@ -74,10 +74,11 @@ export async function addOutreachRecipients(
     vars?: Record<string, unknown>;
   }>
 ) {
-  const r = await fetchWithAuth(`${BASE}/${sequenceId}/recipients`, {
+  const r = await explained(fetchWithAuth(`${BASE}/${sequenceId}/recipients`, {
     method: "POST",
     body: JSON.stringify({ recipients }),
-  });
+  }));
+  if (r.explanation) return r;
   revalidatePath(`/outreach/${sequenceId}`);
   return r;
 }

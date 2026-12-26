@@ -38,7 +38,7 @@ it("opener and reply classifier: log the status only and keep their fallbacks", 
   );
   const opener = await generateOpener({ recipientEmail: "a@example.com", vars: { city: "Austin" } }, "org-a");
   const reply = await classifyReply("tell me more", "org-a");
-  expect(opener).toBe("");
+  expect(opener).toBeNull();
   expect(reply).toEqual({ classification: "OTHER", summary: "tell me more" });
   expect(h.lines).toHaveLength(2);
   const logged = inspect(h.lines, { depth: 12, showHidden: true });

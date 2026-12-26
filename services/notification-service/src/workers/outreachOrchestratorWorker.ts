@@ -28,14 +28,23 @@
  * tick — at most one step is fired per recipient per tick. Failures inside
  * EMAIL / CALL surface as logged warnings and the recipient is deferred
  * 5 minutes; the failure is not the orchestrator's job to retry.
+ *
+ * CAL-081: calling-service makes one call per number and step, so asking again
+ * is safe. A call that may have been made leaves the recipient UNKNOWN: no
+ * later step. Every write applies only if the recipient is still ACTIVE on the
+ * step that was read, so a reply or an opt-out during a step stays.
+ *
+ * CAL-169: email steps are claimed the same way (lib/emailClaim.ts), and an
+ * unclear send also leaves the recipient UNKNOWN.
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, stopping, giveUp } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
+import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS } from "../lib/emailClaim.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -50,38 +59,80 @@ type SeqRow = {
   defaultTimezone: string;
 };
 
+type CallStepResult =
+  | { next: "advance"; callLogId?: string }
+  | { next: "unknown" }
+  | { next: "stop"; error: string }
+  | { next: "pause" }
+  | { next: "retry"; error: string };
+
+/** A write that loses to anything which changed the recipient meanwhile. */
+async function updateRecipient(
+  r: { id: string; organizationId: string; currentStep: number },
+  data: Parameters<typeof prisma.outreachRecipient.updateMany>[0]["data"],
+): Promise<void> {
+  await prisma.outreachRecipient.updateMany({
+    where: { id: r.id, organizationId: r.organizationId, status: "ACTIVE", currentStep: r.currentStep },
+    data,
+  });
+}
+
 async function dispatchCallStep(args: {
   recipientId: string;
   organizationId: string;
+  sequenceId: string;
+  step: number;
   phone: string;
   callPrompt: string | null;
   callMaxDurationSec: number;
   vars: Record<string, unknown>;
-}): Promise<{ ok: boolean; callLogId?: string; error?: string }> {
+}): Promise<CallStepResult> {
+  // Cut if a shutdown can't wait; a listener per request, so none pile up.
+  const cut = new AbortController();
+  const abort = () => cut.abort();
+  if (giveUp.aborted) abort();
+  giveUp.addEventListener("abort", abort, { once: true });
   try {
     const res = await fetch(
       `${CALLING_SERVICE_URL}/internal/outreach-call`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: cut.signal,
         body: JSON.stringify({
           organizationId: args.organizationId,
           phone: args.phone,
           prompt: args.callPrompt ?? "",
           maxDurationSec: args.callMaxDurationSec,
           vars: args.vars,
-          source: { kind: "outreach", recipientId: args.recipientId },
+          source: {
+            kind: "outreach",
+            recipientId: args.recipientId,
+            sequenceId: args.sequenceId,
+            step: args.step,
+          },
         }),
       },
     );
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      return { ok: false, error: `calling_${res.status}:${body.slice(0, 200)}` };
+    const body = (await res.json().catch(() => null)) as
+      | { callLogId?: string; error?: string; state?: string }
+      | null;
+    if (res.ok) return { next: "advance", callLogId: body?.callLogId };
+    if (res.status === 409 && body?.state === "ACCEPTED") return { next: "advance" };
+    if ((res.status === 409 && body?.state === "UNKNOWN") || res.status === 504) return { next: "unknown" };
+    // Refused for good, on a do-not-call list, or a number we may never call:
+    // asking again changes nothing (CAL-165).
+    if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {
+      return { next: "stop", error: `calling_${res.status}` };
     }
-    const json = (await res.json().catch(() => ({}))) as { callLogId?: string };
-    return { ok: true, callLogId: json.callLogId };
+    // Left running, the calls would start by themselves after an upgrade.
+    if (res.status === 429 && body?.error === "trial_call_cap_exceeded") return { next: "pause" };
+    // Status only: an error's text can quote the phone number.
+    return { next: "retry", error: `calling_${res.status}` };
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    return { next: "retry", error: (err as Error).name };
+  } finally {
+    giveUp.removeEventListener("abort", abort);
   }
 }
 
@@ -130,16 +181,28 @@ export async function outreachTick(_job: Job): Promise<void> {
   let completed = 0;
 
   for (const r of due) {
+    // A shutdown starts no new step (CAL-081).
+    if (stopping.aborted) break;
     const seq = r.sequence as SeqRow;
+    // A tick can take long. Since the scan they may have replied, or the
+    // sequence may have been paused, here or by the customer.
+    const there = await prisma.outreachRecipient.findFirst({
+      where: {
+        id: r.id,
+        organizationId: r.organizationId,
+        status: "ACTIVE",
+        currentStep: r.currentStep,
+        sequence: { status: "RUNNING", deletedAt: null },
+      },
+      select: { id: true },
+    });
+    if (!there) continue;
     const step = await prisma.outreachStep.findUnique({
       where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
     });
 
     if (!step) {
-      await prisma.outreachRecipient.update({
-        where: { id: r.id },
-        data: { status: "COMPLETED", nextActionAt: null },
-      });
+      await updateRecipient(r, { status: "COMPLETED", nextActionAt: null });
       completed++;
       continue;
     }
@@ -153,12 +216,9 @@ export async function outreachTick(_job: Job): Promise<void> {
 
     // Window check applies to EMAIL only — calls have their own TCPA logic
     // server-side in calling-service. WAIT also bypasses.
-    if (step.kind === "EMAIL" && !isWithinWindow(now, seq, null)) {
-      const next = nextWindowStart(now, seq, null);
-      await prisma.outreachRecipient.update({
-        where: { id: r.id },
-        data: { nextActionAt: next },
-      });
+    if (step.kind === "EMAIL" && !isWithinWindow(new Date(), seq, null)) {
+      const next = nextWindowStart(new Date(), seq, null);
+      await updateRecipient(r, { nextActionAt: next });
       deferred++;
       continue;
     }
@@ -182,10 +242,7 @@ export async function outreachTick(_job: Job): Promise<void> {
       : { nextActionAt: null, status: "COMPLETED" };
 
     if (step.kind === "WAIT") {
-      await prisma.outreachRecipient.update({
-        where: { id: r.id },
-        data: advanceData,
-      });
+      await updateRecipient(r, advanceData);
       dispatched++;
       continue;
     }
@@ -193,10 +250,7 @@ export async function outreachTick(_job: Job): Promise<void> {
     if (step.kind === "EMAIL") {
       if (!r.email) {
         // Recipient has no email — skip the step.
-        await prisma.outreachRecipient.update({
-          where: { id: r.id },
-          data: advanceData,
-        });
+        await updateRecipient(r, advanceData);
         dispatched++;
         continue;
       }
@@ -232,39 +286,39 @@ export async function outreachTick(_job: Job): Promise<void> {
           fromNamePersona: undefined, // resolved inside helper from outreach seq
           outreachRecipientId: r.id,
           outreachSequenceId: seq.id,
-          isFirstStep: step.order === 0,
+          stepOrder: step.order,
         });
-        if (result.ok) {
-          await prisma.outreachRecipient.update({
-            where: { id: r.id },
-            data: {
-              ...advanceData,
-              lastEmailSendId: result.coldSendId ?? null,
-            },
-          });
-          await prisma.outreachSequence.update({
-            where: { id: seq.id },
-            data: { totalSent: { increment: 1 } },
-          });
+        if (result.kind === "sent" || (result.kind === "taken" && result.state === "ACCEPTED")) {
+          await updateRecipient(r, { ...advanceData, lastEmailSendId: result.coldSendId });
+        } else if (result.kind === "unknown" || (result.kind === "taken" && result.state === "UNKNOWN")) {
+          logger.warn({ recipientId: r.id }, "[outreach] EMAIL step result unknown; recipient held");
+          await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+        } else if (result.kind === "gone") {
+          logger.info({ recipientId: r.id }, "[outreach] recipient or sequence changed; not emailed");
+        } else if (result.kind === "pause") {
+          await pauseOutreachSequence(r.organizationId, seq.id, result.action);
+        } else if (result.kind === "suppressed") {
+          // As cold email does. Left ACTIVE, they would be looked at again for good.
+          await updateRecipient(r, { status: "UNSUBSCRIBED", nextActionAt: null });
+        } else if (result.kind === "refused" && result.retry === "never") {
+          logger.warn({ recipientId: r.id }, "[outreach] EMAIL step refused; recipient stopped");
+          await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+        } else if (result.kind === "refused" && result.retry === "later") {
+          await updateRecipient(r, { nextActionAt: new Date(Date.now() + RETRY_AFTER_MS) });
         } else {
           logger.warn(
-            { recipientId: r.id, error: result.error },
+            { recipientId: r.id, error: result.kind === "refused" ? result.error : "claimed" },
             "[outreach] EMAIL step dispatch failed; deferring 5m",
           );
-          await prisma.outreachRecipient.update({
-            where: { id: r.id },
-            data: { nextActionAt: new Date(Date.now() + 5 * 60_000) },
-          });
+          await updateRecipient(r, { nextActionAt: new Date(Date.now() + CLAIMED_RECHECK_MS) });
         }
       } catch (err) {
+        // Name only: the error's text can hold the address.
         logger.warn(
-          { err: (err as Error).message },
-          "[outreach] adhoc cold-send helper unavailable; deferring",
+          { recipientId: r.id, err: (err as Error).name },
+          "[outreach] EMAIL step failed; deferring 30m",
         );
-        await prisma.outreachRecipient.update({
-          where: { id: r.id },
-          data: { nextActionAt: new Date(Date.now() + 30 * 60_000) },
-        });
+        await updateRecipient(r, { nextActionAt: new Date(Date.now() + RETRY_AFTER_MS) });
       }
       dispatched++;
       continue;
@@ -272,38 +326,36 @@ export async function outreachTick(_job: Job): Promise<void> {
 
     if (step.kind === "CALL") {
       if (!r.phone) {
-        await prisma.outreachRecipient.update({
-          where: { id: r.id },
-          data: advanceData,
-        });
+        await updateRecipient(r, advanceData);
         dispatched++;
         continue;
       }
       const result = await dispatchCallStep({
         recipientId: r.id,
         organizationId: r.organizationId,
+        sequenceId: seq.id,
+        step: step.order,
         phone: r.phone,
         callPrompt: step.callPrompt,
         callMaxDurationSec: step.callMaxDurationSec,
         vars: (r.vars as Record<string, unknown>) ?? {},
       });
-      if (result.ok) {
-        await prisma.outreachRecipient.update({
-          where: { id: r.id },
-          data: {
-            ...advanceData,
-            lastCallLogId: result.callLogId ?? null,
-          },
-        });
+      if (result.next === "advance") {
+        await updateRecipient(r, { ...advanceData, lastCallLogId: result.callLogId });
+      } else if (result.next === "unknown") {
+        logger.warn({ recipientId: r.id }, "[outreach] CALL step result unknown; recipient held");
+        await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+      } else if (result.next === "stop") {
+        logger.warn({ recipientId: r.id, error: result.error }, "[outreach] CALL step refused; recipient stopped");
+        await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+      } else if (result.next === "pause") {
+        await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_TRIAL_CALL_CAP");
       } else {
         logger.warn(
           { recipientId: r.id, error: result.error },
           "[outreach] CALL step dispatch failed; deferring 5m",
         );
-        await prisma.outreachRecipient.update({
-          where: { id: r.id },
-          data: { nextActionAt: new Date(Date.now() + 5 * 60_000) },
-        });
+        await updateRecipient(r, { nextActionAt: new Date(Date.now() + 5 * 60_000) });
       }
       dispatched++;
       continue;

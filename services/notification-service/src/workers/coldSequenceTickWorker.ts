@@ -98,7 +98,7 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
     }
 
     // Idempotent jobId so a re-tick won't double-enqueue.
-    const jobId = `cold-send:${r.id}:${r.currentStep}`;
+    const jobId = `cold-send-${r.id}-${r.currentStep}`;
 
     // Add small jitter (0–60s) to spread bursts.
     const jitter = Math.floor(Math.random() * 60_000);

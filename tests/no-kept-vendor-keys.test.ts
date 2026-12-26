@@ -162,7 +162,6 @@ const STILL_KEPT: string[] = [
   // A Google access token kept until it expires. The daily warm-up job uses it.
   "services/notification-service/src/lib/postmaster.ts: cachedToken",
   // CAL-074.
-  "services/notification-service/src/workers/emailCampaignWorker.ts: _resend",
 ];
 
 describe("the check", () => {

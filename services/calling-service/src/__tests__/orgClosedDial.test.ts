@@ -52,7 +52,7 @@ const VAPI_DIAL = "axios.post https://api.vapi.ai/call";
 const ROUTES = [
   ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful." }],
   // A number that already has a consented lead: the stub lead for a new one has no consent.
-  ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", recipientId: "r1" } }],
+  ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } }],
 ] as const;
 
 describe.each(ROUTES)("POST %s", (path, body) => {
@@ -84,7 +84,7 @@ describe.each(ROUTES)("POST %s", (path, body) => {
         expect(vi.getTimerCount()).toBe(1);
       } else {
         expect(vendor).toEqual([VAPI_DIAL]);
-        expect(db.written()).toContain("usageRecord.update");
+        expect(db.written()).toContain("usageRecord.updateMany");
       }
     });
   });
@@ -114,12 +114,12 @@ describe.each(ROUTES)("POST %s", (path, body) => {
 });
 
 describe("/internal/outreach-call stub records", () => {
-  const body = { organizationId: ORG, phone: "+14155553000" };
+  const body = { organizationId: ORG, phone: "+14155553000", source: { kind: "outreach", sequenceId: "seq-1", step: 0 } };
 
   it("marked: no stub campaign and no stub lead", async () => {
     mark();
     await app.post("/internal/outreach-call", body);
-    expect(db.table("campaign")).toEqual([]);
+    expect(db.table("campaign").map((c) => c.id)).toEqual(["camp-1"]);
     expect(db.table("lead").map((l) => l.id)).toEqual(["lead-1"]);
   });
 
@@ -128,7 +128,8 @@ describe("/internal/outreach-call stub records", () => {
     expect(res.status).toBe(451);
     expect(res.body.error).toBe("consent_required");
     expect(vendor).toEqual([]);
-    expect(db.table("campaign")).toEqual([expect.objectContaining({ name: "__outreach__" })]);
+    expect(db.table("campaign")).toContainEqual(expect.objectContaining({ name: "__outreach__" }));
+    expect(db.table("campaign")).toHaveLength(2);
     expect(db.table("lead")).toHaveLength(2);
   });
 });
@@ -138,7 +139,7 @@ describe("the mark is checked first; consent and do-not-call are unchanged", () 
   const lead = () => db.row("lead", "lead-1");
   const BLOCKS: [string, () => void, string][] = [
     ["no consent", () => void (lead().consentGiven = false), "consent_required"],
-    ["doNotCall", () => void (lead().doNotCall = true), "consent_required"],
+    ["doNotCall", () => void (lead().doNotCall = true), "dnc_blocked"],
     ["the platform do-not-call list", () => db.seed("dncEntry", { id: "d1", phoneE164: LEAD_PHONE, source: "x", expiresAt: null }), "dnc_blocked"],
     [
       "the tenant do-not-call list",
@@ -152,6 +153,17 @@ describe("the mark is checked first; consent and do-not-call are unchanged", () 
       "dnc_blocked",
     ],
   ];
+
+  it.each([
+    ["/internal/call", ROUTES[0][1]],
+    ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", sequenceId: "seq-1", step: 0 } }],
+  ])("%s: a do-not-call list that can't be read blocks, but not for good", async (path, body) => {
+    lead().consentGiven = true;
+    db.failures.set("dncEntry.findMany", new Error("down"));
+    const res = await app.post(path, body);
+    expect(res).toMatchObject({ status: 503, body: { error: "compliance_check_failed" } });
+    expect(vendor).toEqual([]);
+  });
 
   it.each(BLOCKS)("not marked: %s still blocks with 451 before any request or charge", async (_name, block, error) => {
     block();
@@ -298,7 +310,7 @@ it("a sandbox dial logs no prospect phone number", async () => {
 describe("who may be called", () => {
   const call = (leadId = "lead-1") => app.post("/internal/call", { leadId, organizationId: ORG, aiSystemPrompt: "x" });
   const outreach = (phone: string) =>
-    app.post("/internal/outreach-call", { organizationId: ORG, phone, source: { kind: "outreach", recipientId: "r1" } });
+    app.post("/internal/outreach-call", { organizationId: ORG, phone, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } });
   const seedLead = (row: Record<string, unknown>) =>
     db.seed("lead", { organizationId: ORG, campaignId: "camp-1", businessName: "Other", consentGiven: true, doNotCall: false, ...row });
   const refused = (res: { status: number }) => {

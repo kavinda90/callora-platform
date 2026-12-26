@@ -30,6 +30,7 @@ export { httpMetricsMiddleware } from "./httpMetrics";
 export {
   initSentry,
   captureError,
+  closeSentry,
   sentryRequestHandler,
   sentryErrorHandler,
 } from "./sentry";

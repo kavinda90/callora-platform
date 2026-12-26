@@ -5,9 +5,11 @@ const mocks = vi.hoisted(() => {
     $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
     callLog: { count: vi.fn() },
+    contactAttempt: { count: vi.fn().mockResolvedValue(0) },
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
+    dncEntry: { findMany: vi.fn().mockResolvedValue([]) },
     // Wave F4 local-presence rotation: no local number → falls through to org/pool number.
     localPresenceNumber: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -18,7 +20,6 @@ const mocks = vi.hoisted(() => {
     prisma,
     meterAndCharge: vi.fn().mockResolvedValue(undefined),
     complianceCheck: vi.fn().mockResolvedValue({ allowed: true }),
-    isOnDNC: vi.fn().mockResolvedValue({ onDnc: false }),
     pickPoolNumber: vi.fn().mockResolvedValue({
       vapiPhoneNumberId: "ph_pool",
       e164: "+14155551111",
@@ -27,7 +28,8 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: mocks.prisma,
   meterAndCharge: mocks.meterAndCharge,
   isOrgClosed: async () => false,
@@ -55,12 +57,6 @@ vi.mock("../compliance/index.js", () => ({
   recordingRetentionDays: vi.fn(),
   classifyNumber: vi.fn(),
 }));
-vi.mock("../compliance/dnc.js", () => ({
-  isOnDNC: mocks.isOnDNC,
-  DNCBlockedError: class DNCBlockedError extends Error {
-    name = "DNCBlockedError";
-  },
-}));
 vi.mock("../compliance/consent.js", () => ({
   ConsentRequiredError: class ConsentRequiredError extends Error {
     name = "ConsentRequiredError";
@@ -68,6 +64,7 @@ vi.mock("../compliance/consent.js", () => ({
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: mocks.createCall,
+  assertVapiReady: async () => undefined,
   getCall: vi.fn(),
   purchaseNumber: vi.fn(),
   releaseNumber: vi.fn(),
@@ -114,6 +111,20 @@ describe("trial-org call cap", () => {
     await expect(
       svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.createCall).not.toHaveBeenCalled();
+  });
+
+  it("counts calls that may have been made and have no log yet", async () => {
+    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
+    mocks.prisma.callLog.count.mockResolvedValue(19);
+    mocks.prisma.contactAttempt.count.mockResolvedValueOnce(1);
+
+    await expect(
+      new VapiService().initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
+    ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+    expect(mocks.prisma.contactAttempt.count).toHaveBeenCalledWith({
+      where: { organizationId: "org_trial", channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
+    });
     expect(mocks.createCall).not.toHaveBeenCalled();
   });
 

@@ -48,6 +48,7 @@ const h = vi.hoisted(() => {
 vi.mock("@callora/shared", async () => {
   const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession">>("@callora/shared");
   return {
+    ...(await (await import("./helpers/realPhone")).realPhone()),
     prisma: h.prisma,
     checkTenantSession: stub.checkTenantSession,
     meterAndCharge: h.effects.meterAndCharge,

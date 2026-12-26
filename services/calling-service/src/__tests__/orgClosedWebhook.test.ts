@@ -40,7 +40,7 @@ import {
   resetWorld, mark, failOrgLookup, logText, serve, axiosMock,
 } from "./helpers/closedOrg";
 import webhookRouter from "../routes/webhook.js";
-import { isOnDnc } from "../compliance/dnc.js";
+import { findOptOut } from "../compliance/optOut.js";
 
 let app: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
@@ -163,7 +163,7 @@ describe("spoken opt-out for a marked organisation", () => {
     await say(STOP, extra);
     expect(vendor).toEqual([END_CALL]);
     expect(dnc()).toEqual([EVENT_PHONE]);
-    await expect(isOnDnc(EVENT_PHONE, "org-other")).resolves.toMatchObject({ blocked: true });
+    await expect(findOptOut(db.prisma, EVENT_PHONE, "org-other")).resolves.not.toBeNull();
   });
 
   const BAD_NUMBERS: [string, Record<string, unknown>][] = [
@@ -218,11 +218,12 @@ describe("spoken opt-out controls and failures", () => {
     }
   );
 
-  it("control: not marked, the event's number is not used when the lead has none", async () => {
+  // CAL-097: the signed event's number is saved for every organisation.
+  it("control: not marked, the event's number is listed when the lead has none", async () => {
     lead().phone = null;
     await say(STOP, { customer: { number: EVENT_PHONE } });
     expect(vendor).toEqual([END_CALL]);
-    expect(dnc()).toEqual([]);
+    expect(dnc()).toEqual([EVENT_PHONE]);
   });
 
   it("organisation lookup fails: still ends the call, lists the number, stores no words", async () => {
@@ -313,6 +314,28 @@ describe("end-of-call report", () => {
     expect(db.written()).toContain("callSignal.create"); // talk-ratio alert
   });
 
+  it.each([
+    ["User: not interested", false, "NOT_INTERESTED"],
+    ["User: I'm interested", false, "INTERESTED"],
+    ["User: Tuesday at ten", true, "BOOKED"],
+    ["User: who is this?", false, "OTHER"],
+    ["User: Tuesday at ten", "CANCELED", "OTHER"],
+  ])("tells outreach the result: %s, booking %s: %s", async (transcript, booked, disposition) => {
+    const sent: string[] = [];
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).includes("/call-result")) sent.push(JSON.parse(String(init?.body)).disposition);
+      return real(url, init);
+    });
+    // Another call's booking, and another organisation's, are not this one's.
+    db.seed("calendarBooking", { id: "b0", organizationId: ORG, bookedByCallId: "call-0", status: "CONFIRMED" });
+    db.seed("calendarBooking", { id: "b1", organizationId: "org-other", bookedByCallId: "call-1", status: "CONFIRMED" });
+    if (booked) db.seed("calendarBooking", { id: "b2", organizationId: ORG, bookedByCallId: "call-1", status: booked === true ? "CONFIRMED" : booked });
+    await app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, durationSeconds: 5, transcript: `AI: Shall we book a demo?\n${transcript}` });
+    await settle();
+    expect(sent).toEqual([disposition]);
+  });
+
   it("a failed organisation lookup answers 500 (Vapi retries) and stores nothing", async () => {
     failOrgLookup();
     const res = await endOfCall();
@@ -371,7 +394,7 @@ describe("a demo call", () => {
     asDemo();
     await app.webhook({ type: "transcript", role: "user", transcript: "stop calling me", call: { id: "call-1" } });
     await settle();
-    expect((await isOnDnc(LEAD_PHONE, ORG)).blocked).toBe(true);
+    expect(await findOptOut(db.prisma, LEAD_PHONE, ORG)).not.toBeNull();
   });
 });
 
@@ -382,7 +405,7 @@ describe("a spoken opt-out on a call that isn't saved yet", () => {
   it("reaches the list from the signed event and ends the call", async () => {
     await say("please stop calling me");
     await settle();
-    expect((await isOnDnc("+14155550188", ORG)).blocked).toBe(true);
+    expect(await findOptOut(db.prisma, "+14155550188", ORG)).not.toBeNull();
     expect(vendor).toEqual([expect.stringContaining("/call/call-new/control")]);
     expect(logText()).not.toContain("+14155550188");
   });
