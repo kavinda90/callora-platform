@@ -19,7 +19,7 @@ import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue, emailAutomationQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
-import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
+import { renderMergeTags, renderSubject, buildMergeContext } from "../lib/mergeTags.js";
 import { sendEmail, isSuppressed } from "../lib/email.js";
 import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
@@ -70,12 +70,15 @@ function emailLower(s: string): string {
 // Campaigns
 // =====================================================================
 
+/** A hundred of these are built at once (workers/emailCampaignWorker.ts). */
+const MAX_BODY = 500_000;
+
 const campaignCreateSchema = z.object({
   name: z.string().min(1).max(200),
   subject: z.string().min(1).max(998),
   previewText: z.string().max(500).nullish(),
-  htmlBody: z.string().min(1),
-  textBody: z.string().nullish(),
+  htmlBody: z.string().min(1).max(MAX_BODY),
+  textBody: z.string().max(MAX_BODY).nullish(),
   fromName: z.string().min(1).max(200),
   fromEmail: z.string().email().max(320),
   replyTo: z.string().email().max(320).nullish(),
@@ -520,7 +523,7 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
       email: recipient,
       contact: { businessName: "Test Recipient", email: recipient },
     });
-    const subject = `[TEST] ${renderMergeTags(campaign.subject, ctx)}`;
+    const subject = `[TEST] ${renderSubject(campaign.subject, ctx)}`;
     const html = renderMergeTags(campaign.htmlBody, ctx);
     const log = { organizationId, recipient, subject };
 

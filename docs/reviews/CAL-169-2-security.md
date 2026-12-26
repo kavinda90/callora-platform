@@ -84,3 +84,4 @@ This part does what it should: with marketing email off, old campaigns and autom
 - **2 fixed.** A paused campaign can be deleted, on the page too.
 - **3 fixed.** Tests for deleted campaigns and automations.
 - The three counts before a switch is turned on, and the note about old `dispatch` jobs, are in the backlog (CAL-169).
+- **Checked by security-reviewer (84c82b3): all three findings are closed.** Read, and the new tests pass; the timer now goes on after a failure per campaign, organisation and table.

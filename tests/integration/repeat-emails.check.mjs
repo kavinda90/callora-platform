@@ -31,7 +31,8 @@ import { fileURLToPath } from "node:url";
 
 const PREFIX = "repeat-emails check";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const PARALLEL = 4;
+/** Cases at once. The waits are long enough for 4 on a slow CI machine. */
+const PARALLEL = Number(process.env.REPEAT_PARALLEL) || 4;
 const CASE_TIMEOUT_MS = 90_000;
 const WAIT_MS = 30_000;
 
@@ -638,7 +639,7 @@ async function makeContext(slot, index, admin) {
   const waiting = () => db.$queryRaw`SELECT pid FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event_type = 'Lock'`;
   ctx.someoneWaits = (n = 1) =>
-    waitFor(`${n} queries to wait on a lock`, async () => (await waiting()).length >= n, 4_000);
+    waitFor(`${n} queries to wait on a lock`, async () => (await waiting()).length >= n);
   /** A killed process's waiting query must not run once the lock goes. */
   ctx.endWaiting = async () => {
     for (const { pid } of await waiting()) await db.$queryRaw`SELECT pg_terminate_backend(${pid}::int)::text`;

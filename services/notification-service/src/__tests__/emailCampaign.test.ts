@@ -284,6 +284,83 @@ describe("the dispatch job", () => {
     expect([mailed(), campaign().status]).toEqual([[address(2)], "SENDING"]);
   });
 
+  it.each([
+    ["unknown", 503, "UNKNOWN", 200],
+    ["refused for good", 422, "FAILED", 0],
+  ])("two whole batches in a row %s: paused, the rest is mailed on resume", async (_what, status, row, charged) => {
+    seedCampaign(350);
+    h.batch.mockRejectedValue(resendError(status));
+    await dispatch();
+    expect(h.batch).toHaveBeenCalledTimes(2);
+    expect(sends().map((s) => s.status)).toEqual(Array(200).fill(row));
+    expect([units(), campaign().status, audits()]).toEqual([charged, "PAUSED", ["WORK_PAUSED_EMAIL_SEND_FAILED"]]);
+
+    h.batch.mockImplementation(async (mails: unknown[]) => mails.map(() => `re-${++ids}`));
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch({ run: Date.now() + 1000 });
+    expect([campaign().status, campaign().totalSent]).toEqual(["SENT", row === "FAILED" ? 350 : 150]);
+  });
+
+  it("failed batches with a good one between them don't pause", async () => {
+    seedCampaign(300);
+    h.batch.mockRejectedValueOnce(resendError(503));
+    h.batch.mockImplementationOnce(async (mails: unknown[]) => mails.map(() => `re-${++ids}`));
+    h.batch.mockRejectedValueOnce(resendError(503));
+    await dispatch();
+    expect([campaign().status, campaign().totalSent]).toEqual(["SENT", 100]);
+  });
+
+  it("try later after a chunk that worked: put back, so that it uses up no try", async () => {
+    seedCampaign(150);
+    h.batch.mockImplementationOnce(async (mails: unknown[]) => mails.map(() => `re-${++ids}`));
+    h.batch.mockRejectedValueOnce(resendError(429));
+    const run = job();
+    await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect(run.moveToDelayed).toHaveBeenCalledTimes(1);
+    expect([sends().length, units(), campaign().status]).toEqual([100, 100, "SENDING"]);
+    await emailCampaignDispatch(run as never);
+    expect([campaign().status, campaign().totalSent]).toEqual(["SENT", 150]);
+  });
+
+  it("large emails go out in smaller batches, each person once, also with opt-outs", async () => {
+    seedCampaign(25, { htmlBody: "x".repeat(490_000) });
+    for (let n = 1; n <= 9; n++) db.seed("emailSuppression", { id: `o${n}`, organizationId: "a", email: address(n), reason: "UNSUBSCRIBED" });
+    await dispatch();
+    expect(h.batch.mock.calls.every((c) => c[0].length <= 8)).toBe(true);
+    expect(mailed()).toEqual(Array.from({ length: 16 }, (_v, i) => address(i + 10)));
+    expect([units(), campaign().status]).toEqual([16, "SENT"]);
+  });
+
+  it("an email that merge tags make too large: paused, nothing claimed or sent", async () => {
+    seedCampaign(2, { htmlBody: "{{company}}".repeat(18_000) });
+    db.seed("contact", { id: "k", organizationId: "a", email: address(1), businessName: "&".repeat(100_000) });
+    await dispatch();
+    expect([attempts(), sends(), mailed(), units()]).toEqual([[], [], [], 0]);
+    expect([campaign().status, audits()]).toEqual(["PAUSED", ["WORK_PAUSED_EMAIL_TOO_LARGE"]]);
+  });
+
+  it("merges the organisation's own contact, never another's at the same address", async () => {
+    seedCampaign(1, { htmlBody: "<p>{{company}}|{{phone}}{{contact.phone}}</p>" });
+    db.seed("contact", { id: "theirs", organizationId: "b", email: address(1), businessName: "Theirs", phone: "222" });
+    await dispatch();
+    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ subject: "Hi", html: "<p>|</p>" });
+
+    db.seed("contact", { id: "ours", organizationId: "a", email: address(2), businessName: "Ours <1>", phone: "111" });
+    db.seed("contact", { id: "theirs2", organizationId: "b", email: address(2), businessName: "Theirs", phone: "222" });
+    db.seed("emailRecipientListMember", { id: "m2", listId: "list", email: address(2), unsubscribedAt: null });
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch();
+    expect(h.batch.mock.calls[1][0][0]).toMatchObject({ html: "<p>Ours &lt;1&gt;|111</p>" });
+    expect(sends().map((s) => s.contactId)).toEqual([null, "ours"]);
+  });
+
+  it("the subject is one line of plain text", async () => {
+    seedCampaign(1, { subject: "Hi {{company}}" });
+    db.seed("contact", { id: "k", organizationId: "a", email: address(1), businessName: "Jane\r\nBcc: x@y.test <b>&\u2028Co" });
+    await dispatch();
+    expect(h.batch.mock.calls[0][0][0].subject).toBe("Hi Jane Bcc: x@y.test <b>& Co");
+  });
+
   it("rows from before there were claims count as mailed, also failed ones", async () => {
     seedCampaign(3);
     db.seed("emailSend",
@@ -565,6 +642,28 @@ describe("send, schedule, pause and resume", () => {
     const res = await api("POST", `/campaigns/c/${action}`, body);
     expect(res).toMatchObject({ status: 503, body: { error: "queue_unavailable" } });
     expect(campaign().status).toBe("PAUSED");
+  });
+
+  it.each([
+    ["moved to another date", { scheduledAt: new Date(Date.now() + 7_200_000) }],
+    ["deleted", { deletedAt: new Date() }],
+  ])("%s between the look and the change: 409, nothing queued or changed", async (_what, meanwhile) => {
+    seedCampaign(2, { status: "SCHEDULED", scheduledAt: LATER() });
+    // The fake database writes before the first await, so this is done in time.
+    db.after("emailCampaign", "findFirst", () => void prisma.emailCampaign.updateMany({ where: { id: "c" }, data: meanwhile }));
+    expect((await api("POST", "/campaigns/c/send")).status).toBe(409);
+    expect(queued()).toEqual([]);
+    expect(campaign()).toMatchObject({ status: "SCHEDULED", ...meanwhile });
+  });
+
+  it("queueing fails after the campaign has changed: it is left alone", async () => {
+    seedCampaign(2, { status: "DRAFT" });
+    h.add.mockImplementationOnce(async () => {
+      await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENT" } });
+      throw new Error("redis down");
+    });
+    expect((await api("POST", "/campaigns/c/send")).status).toBe(503);
+    expect(campaign().status).toBe("SENT");
   });
 
   it.each(["send", "schedule", "resume", "pause"])("%s of a deleted campaign, or another organisation's: 404", async (action) => {

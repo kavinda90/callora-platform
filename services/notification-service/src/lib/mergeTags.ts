@@ -27,19 +27,43 @@ function lookupPath(ctx: any, path: string): unknown {
   return cur;
 }
 
+/** A contact's fields have no limit of their own. */
+const MAX_FIELD = 500;
+
+/** The text would be longer than `max`: many tags, each with a long value. */
+export class TooLargeError extends Error {
+  constructor() {
+    super("rendered email is too large");
+    this.name = "TooLargeError";
+  }
+}
+
 export function renderMergeTags(
   template: string,
-  ctx: Record<string, unknown> = {}
+  ctx: Record<string, unknown> = {},
+  { html = true, max = Infinity }: { html?: boolean; max?: number } = {}
 ): string {
   if (!template) return "";
-  return template.replace(TAG_RE, (_match, key: string) => {
+  let length = template.length;
+  if (length > max) throw new TooLargeError();
+  return template.replace(TAG_RE, (match, key: string) => {
     let value = lookupPath(ctx, key);
     if (value === undefined && key.startsWith("contact.")) {
       value = lookupPath(ctx, key.slice("contact.".length));
     }
-    if (value === undefined || value === null) return "";
-    return htmlEscape(String(value));
+    const text = value === undefined || value === null ? "" : String(value);
+    const out = html ? htmlEscape(text) : text;
+    length += out.length - match.length;
+    // Before the text is built, so that it never takes the memory.
+    if (length > max) throw new TooLargeError();
+    return out;
   });
+}
+
+/** Plain text on one line: a contact's name may hold line breaks or `&`. */
+export function renderSubject(template: string, ctx: Record<string, unknown> = {}): string {
+  // eslint-disable-next-line no-control-regex
+  return renderMergeTags(template, ctx, { html: false }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
 }
 
 export function buildMergeContext(opts: {
@@ -52,7 +76,15 @@ export function buildMergeContext(opts: {
   } | null;
   extra?: Record<string, unknown>;
 }): Record<string, unknown> {
-  const c = opts.contact ?? null;
+  const cut = (v: string | null | undefined) => v?.slice(0, MAX_FIELD) ?? null;
+  const c = opts.contact
+    ? {
+        ...opts.contact,
+        businessName: cut(opts.contact.businessName),
+        phone: cut(opts.contact.phone),
+        address: cut(opts.contact.address),
+      }
+    : null;
   const businessName = c?.businessName ?? "";
   const [firstName, ...rest] = businessName.split(" ");
   const lastName = rest.join(" ");
