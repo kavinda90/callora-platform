@@ -18,7 +18,11 @@ export function AutomationsList({ initial }: { initial: Automation[] }) {
 
  async function onToggle(id: string, active: boolean) {
  try {
- await activateAutomation(id, active);
+ const result = await activateAutomation(id, active);
+ if (result.explanation) {
+ showToast("error", result.explanation);
+ return;
+ }
  setItems((prev) => prev.map((a) => (a.id === id ? { ...a, active } : a)));
  showToast("success", active ? "Activated" : "Deactivated");
  } catch (err: any) {

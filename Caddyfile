@@ -15,6 +15,21 @@
 
 {
 	email {$ACME_EMAIL:ops@redot.global}
+	# Errors, such as a service that is down, are logged here and not in the site's
+	# log below: the same filter, or they would show the tokens (CAL-170).
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp [?].* ?...
+				request>headers>Referer regexp [?].* ?...
+				resp_headers>Location regexp [?].* ?...
+				request>headers>X-Api-Key delete
+				request>headers>X-Cold-Email-Admin-Token delete
+				request>headers>X-Internal-Token delete
+			}
+		}
+	}
 	servers {
 		timeouts {
 			read_body   60s
@@ -83,7 +98,19 @@
 
 	log {
 		output stdout
-		format json
+		# Links carry tokens in their query (password reset, unsubscribe, OAuth), and
+		# whoever reads the log could use them: keep only the path (CAL-170).
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp [?].* ?...
+				request>headers>Referer regexp [?].* ?...
+				resp_headers>Location regexp [?].* ?...
+				request>headers>X-Api-Key delete
+				request>headers>X-Cold-Email-Admin-Token delete
+				request>headers>X-Internal-Token delete
+			}
+		}
 		level INFO
 	}
 }

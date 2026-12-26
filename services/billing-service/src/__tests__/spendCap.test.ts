@@ -12,14 +12,21 @@ type CapRow = {
 
 const mocks = vi.hoisted(() => {
   const store = new Map<string, any>();
-  function txClient() {
+  /** Rows locked by a transaction that is still running. */
+  const locks = new Map<string, Promise<void>>();
+  function txClient(done: Promise<void>) {
     return {
+      $queryRaw: async (sql: TemplateStringsArray, orgId: string) => {
+        if (!sql.join("?").includes("FOR UPDATE")) throw new Error("no lock");
+        const before = locks.get(orgId);
+        locks.set(orgId, done);
+        await before;
+        return [];
+      },
       spendCap: {
-        findUnique: async ({ where }: any) =>
-          store.get(where.organizationId) ?? null,
-        create: async ({ data }: any) => {
-          store.set(data.organizationId, { ...data });
-          return { ...data };
+        findUniqueOrThrow: async ({ where }: any) => ({ ...store.get(where.organizationId) }),
+        createMany: async ({ data }: any) => {
+          if (!store.has(data.organizationId)) store.set(data.organizationId, { ...data });
         },
         update: async ({ where, data }: any) => {
           const existing = store.get(where.organizationId);
@@ -31,15 +38,15 @@ const mocks = vi.hoisted(() => {
       },
     };
   }
-  // Mimic Postgres SERIALIZABLE: only one tx runs at a time. Real Prisma
-  // would serialize via row locks; the test verifies that assertSpendCap
-  // wraps its read-modify-write in $transaction, not the underlying lock.
-  let chain: Promise<any> = Promise.resolve();
+  // As in Postgres: transactions run at the same time, and only a row lock makes them wait.
   const prisma = {
-    $transaction: vi.fn((fn: any) => {
-      const next = chain.then(() => fn(txClient()));
-      chain = next.catch(() => undefined);
-      return next;
+    $transaction: vi.fn(async (fn: any) => {
+      let end = () => {};
+      try {
+        return await fn(txClient(new Promise<void>((resolve) => (end = resolve))));
+      } finally {
+        end();
+      }
     }),
     spendCap: {
       findUnique: async ({ where }: any) =>
@@ -90,7 +97,7 @@ describe("assertSpendCap", () => {
     expect(out.dayCents).toBe(200);
   });
 
-  it("is race-safe via prisma.$transaction (parallel calls counted exactly once each)", async () => {
+  it("counts checks at the same time once each, and stops them at the cap", async () => {
     const calls = await Promise.all([
       assertSpendCap("org_d", 100),
       assertSpendCap("org_d", 100),
@@ -98,7 +105,9 @@ describe("assertSpendCap", () => {
     ]);
     const finalDay = Math.max(...calls.map((c) => c.dayCents));
     expect(finalDay).toBe(300);
-    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(3);
+    const more = await Promise.allSettled(Array.from({ length: 10 }, () => assertSpendCap("org_d", 100)));
+    expect(more.filter((c) => c.status === "fulfilled")).toHaveLength(7);
+    expect(mocks.store.get("org_d").currentDayCents).toBe(1000);
   });
 
   it("peekSpendCap reports zero for a fresh org without mutating", async () => {
