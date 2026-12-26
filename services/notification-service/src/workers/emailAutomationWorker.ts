@@ -17,6 +17,7 @@ import { emailAutomationQueue } from "../lib/queue.js";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
 import { describeVendorError } from "../lib/vendorError.js";
+import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 
 interface TickJobData {
   runId: string;
@@ -48,6 +49,7 @@ async function runToTick(runId: string) {
 }
 
 export async function emailAutomationTick(job: Job<TickJobData>, token?: string): Promise<void> {
+  if (!EMAIL_AUTOMATIONS_ENABLED) return;
   // Outside the try below: a failed lookup leaves the run RUNNING for the retry,
   // not FAILED (CAL-124). After the last attempt nothing would run it again.
   let run: Awaited<ReturnType<typeof runToTick>>;
