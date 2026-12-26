@@ -64,22 +64,27 @@ export async function resetPassword(token: string, newPassword: string) {
 // Verifies an email-verification token. The verify-email endpoint is public
 // (no auth required) so we hit the API directly rather than via the
 // session-bound `fetchWithAuth` wrapper.
-export async function verifyEmail(token: string) {
+export async function verifyEmail(token: string, password: string) {
   if (!token) {
     return { error: "Missing verification token." };
   }
 
-  const res = await fetch(
-    `${API_URL}/auth/verify-email?token=${encodeURIComponent(token)}`,
-    {
-      method: "GET",
-      headers: await clientIpHeader(),
-      cache: "no-store",
-    }
-  );
+  const res = await fetch(`${API_URL}/auth/verify-email`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await clientIpHeader()) },
+    body: JSON.stringify({ token, password }),
+    cache: "no-store",
+  });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 429) return { error: TOO_MANY };
+  if (data.error === "WRONG_PASSWORD") {
+    return { error: data.message as string };
+  }
   if (!res.ok) {
-    return { error: data.error || "Verification failed." };
+    // 400: this link will never work. Anything else can be tried again.
+    return res.status === 400
+      ? { error: (data.error as string) || "Verification failed.", linkInvalid: true }
+      : { error: "Something went wrong. Please try again." };
   }
   return {
     success: true,
