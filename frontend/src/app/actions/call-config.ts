@@ -174,16 +174,6 @@ export async function deleteLocalPresence(id: string) {
   return r;
 }
 
-// Wave F4 — Transcript RAG search -----------------------------------------
-export async function searchTranscripts(q: string, outcome?: "WON" | "LOST" | "OPEN" | "UNKNOWN", k = 10) {
-  const params = new URLSearchParams({ q, k: String(k) });
-  if (outcome) params.set("outcome", outcome);
-  return explained(fetchWithAuth(`${BASE}/transcript-search?${params.toString()}`));
-}
-export async function reindexTranscript(callLogId: string) {
-  return fetchWithAuth(`${BASE}/transcript-search/reindex/${callLogId}`, { method: "POST" });
-}
-
 // Wave F6 — Real-time signals + reputation ----------------------------
 export async function listCallSignals(kind?: string) {
   const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";

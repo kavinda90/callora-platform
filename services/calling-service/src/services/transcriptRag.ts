@@ -29,6 +29,7 @@ import {
 } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { describeVendorError } from "../lib/vendorError.js";
+import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
 
 const EMBED_MODEL = "text-embedding-004";
 const CHUNK_SIZE = 1200;
@@ -103,6 +104,7 @@ export async function indexCallTranscript(
   callLogId: string,
   { again = false }: { again?: boolean } = {}
 ): Promise<{ chunks: number }> {
+  if (!TRANSCRIPT_SEARCH_ENABLED) return { chunks: 0 };
   const call = await prisma.callLog.findUnique({
     where: { id: callLogId },
     include: { lead: { select: { id: true, organizationId: true } } },
@@ -181,6 +183,7 @@ export async function searchTranscripts(
   args: SearchArgs,
   { checkTimeoutMs }: { checkTimeoutMs?: number } = {}
 ): Promise<SimilarCallHit[]> {
+  if (!TRANSCRIPT_SEARCH_ENABLED) return [];
   const budget = await reserveGemini(args.organizationId, { timeoutMs: checkTimeoutMs });
   const v = await embedOne(budget, args.organizationId, args.query);
   if (!v) return [];

@@ -6,11 +6,11 @@
  * launcher dials high-score leads first.
  *
  * Falls back to a heuristic score (rating + review count + intent weight)
- * when Gemini is unavailable so dial ordering still improves over random.
+ * when Gemini is unavailable or refused so dial ordering still improves over random.
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { meterAndCharge, logger, prisma } from "@callora/shared";
+import { geminiTokens, logger, type GeminiBudget } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import type { Enrichment } from "./enrichment.js";
 import { describeVendorError } from "../lib/vendorError.js";
@@ -54,10 +54,6 @@ Heuristics:
 
 Return ONLY JSON: {"score": <int 0-100>, "reason": "<one sentence>"}`;
 
-function tokenEstimate(prompt: string, response: string): number {
-  return Math.max(1, Math.ceil((prompt.length + response.length) / 4));
-}
-
 function heuristicScore(input: ScoreInput): ScoreResult {
   let s = 40;
   const reviews = input.enrichment?.reviewSummary;
@@ -70,7 +66,12 @@ function heuristicScore(input: ScoreInput): ScoreResult {
   return { score: s, reason: "heuristic — Gemini unavailable" };
 }
 
-export async function scoreLead(input: ScoreInput): Promise<ScoreResult> {
+/** With no `budget` (nothing was reserved) Gemini isn't asked. */
+export async function scoreLead(
+  input: ScoreInput,
+  budget: GeminiBudget | null,
+): Promise<ScoreResult> {
+  if (!budget) return heuristicScore(input);
   const model = await getModel();
   if (!model) return heuristicScore(input);
 
@@ -97,10 +98,10 @@ export async function scoreLead(input: ScoreInput): Promise<ScoreResult> {
   const prompt = `${SYSTEM}\n\nLead:\n${facts.join("\n")}\n\nJSON:`;
 
   try {
+    await budget.next();
     const result = await model.generateContent(prompt);
+    await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim();
-    const tokens =
-      result.response.usageMetadata?.totalTokenCount ?? tokenEstimate(prompt, text);
 
     const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
     const match = cleaned.match(/\{[\s\S]*\}/);
@@ -117,26 +118,5 @@ export async function scoreLead(input: ScoreInput): Promise<ScoreResult> {
       "[lead-scorer] Gemini failed — falling back to heuristic",
     );
     return heuristicScore(input);
-  } finally {
-    /* metering happens at the call site so we can charge the org id */
   }
-
-  // Note: token charging is intentionally deferred to the caller because
-  // GeminiService here doesn't know the organizationId. The lead route
-  // wrapper does `meterAndCharge(orgId, 'GEMINI_TOKEN', est)` separately.
-}
-
-/**
- * Helper used by the route layer to charge tokens after a scoreLead call.
- */
-export async function chargeScoreTokens(
-  orgId: string,
-  estTokens: number,
-): Promise<void> {
-  try {
-    await meterAndCharge(orgId, "GEMINI_TOKEN", estTokens);
-  } catch {
-    /* metering failure is non-fatal */
-  }
-  void prisma; // keep module shape; quota/audit live elsewhere
 }

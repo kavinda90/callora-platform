@@ -159,12 +159,7 @@ function inspectSource(source: string, path = "f.ts"): { unchecked: string[]; im
 }
 
 /** Requests without the check today. A later part of CAL-174 takes its own off. */
-const GAPS: string[] = [
-  "services/lead-service/src/lib/validateApiKeys.ts: validateGeminiKey generativelanguage.googleapis.com",
-  // Checked by lib/geminiGate.ts until part 4.
-  "services/lead-service/src/services/gemini.ts: callGemini generateContent",
-  "services/lead-service/src/services/leadScorer.ts: scoreLead generateContent",
-];
+const GAPS: string[] = [];
 
 /** Files that may import a Google AI library. A new one needs a reason to be here. */
 const LIBRARY_FILES: string[] = [

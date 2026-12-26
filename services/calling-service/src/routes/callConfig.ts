@@ -12,7 +12,8 @@
  * All endpoints scope to req.user.organizationId.
  */
 
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
+import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
 import crypto from "crypto";
 import { z } from "zod";
 import {
@@ -614,6 +615,11 @@ router.delete("/local-presence/:id", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------
 // Wave F4 — Transcript RAG search
 // ---------------------------------------------------------------------
+
+router.use("/transcript-search", (_req: Request, res: Response, next: NextFunction) => {
+  if (TRANSCRIPT_SEARCH_ENABLED) return next();
+  res.status(409).json({ error: "transcript_search_unavailable", explanation: "Transcript search isn't available yet." });
+});
 
 router.get("/transcript-search", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;

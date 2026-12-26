@@ -29,6 +29,8 @@ vi.mock("@callora/shared", () => {
     refusalAnswer: () => null,
   };
 });
+// Off for launch (transcriptSearch.test.ts); the code behind it stays tested.
+vi.mock("../lib/transcriptSearch.js", () => ({ TRANSCRIPT_SEARCH_ENABLED: true }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {

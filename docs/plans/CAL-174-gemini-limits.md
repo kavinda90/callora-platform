@@ -197,3 +197,5 @@ None needs #50; it also changes `quota/index.ts`, `shared/src/index.ts` and the 
 - 2026-12-25 architect: spec and technical plan written, by reading only; `shared/src` change signed off
 - 2026-12-26 main session: plan accepted. Part 1 is built on `cal-174-shared`, from `main`; it merges only if #50 keeps merging without a conflict. Parts 4 and 6 wait for questions 2 and 1
 - 2026-12-26 backend-dev, main session: parts 1, 2, 3 and 5 built on `cal-174-shared` as one PR, with the refusal messages on the coaching and Call config pages. The opt-out words overrule Gemini. The live search gives up after 1.8 seconds
+- 2026-12-26 Kavinda: questions 1 and 2 answered yes (D-016)
+- 2026-12-26 backend-dev, main session: parts 4 and 6 built on `cal-174b-lead-search`. Beyond the plan: `maxResults` is held to 1 to 20, the scrape body takes strings only, the search box's component is removed rather than hidden, and the guard's list of gaps is empty

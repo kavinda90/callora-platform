@@ -27,6 +27,11 @@ vi.mock("@callora/shared", async () => {
   return {
     prisma: db.prisma,
     assertWithinQuota: h.assertWithinQuota,
+    // CAL-174: the checks of a search, allowing everything (geminiLimits.test.ts has them).
+    assertPlanLimitLeft: async () => undefined,
+    reserveSpend: async () => undefined,
+    reserveGemini: async () => null,
+    refusalAnswer: () => null,
     recordUsage: async () => undefined,
     isOrgClosed: async () => false,
     QuotaError: class extends Error {},

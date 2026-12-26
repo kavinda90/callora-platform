@@ -2,22 +2,23 @@ import express, { Request, Response } from "express";
 import {
   prisma,
   assertWithinQuota,
+  assertPlanLimitLeft,
+  reserveSpend,
+  reserveGemini,
+  refusalAnswer,
   recordUsage,
   QuotaError,
   QuotaExceededError,
   isOrgClosed,
+  type GeminiBudget,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
-import {
-  assertGeminiAllowed,
-  SpendCapCheckError,
-  SpendCapRefusedError,
-} from "../lib/geminiGate.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import { enrichLead } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
+import { scoringBudget } from "../lib/scoringBudget.js";
 import { predictBestTime } from "../services/bestTimePredictor.js";
 
 const router = express.Router();
@@ -28,6 +29,25 @@ const router = express.Router();
 // Qualification may set the status of these only. Any other, one added later
 // included, stays: an opt-out, a scheduled follow-up or a call still to come.
 const QUALIFIABLE_STATUSES = ["CALLED", "QUALIFIED", "DISQUALIFIED", "FAILED"];
+
+// Reserved for one Places search before Google is asked.
+const SEARCH_CENTS = 5;
+// Google answers one search with at most 20 places.
+const MAX_RESULTS = 20;
+
+/** Answers a refused limit or spend check. False for any other error. */
+function sendRefusal(res: Response, error: unknown): boolean {
+  const refusal = refusalAnswer(error);
+  if (!refusal) return false;
+  const { status, ...body } = refusal;
+  let facts = {};
+  if ((error as Error).name === "QuotaExceededError") {
+    const { message, kind, current, limit, units } = error as QuotaExceededError;
+    facts = { message, kind, current, limit, units };
+  }
+  res.status(status).json({ ...body, ...facts });
+  return true;
+}
 
 /**
  * POST /internal/qualify
@@ -81,14 +101,14 @@ router.post("/qualify", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "No transcript available to qualify" });
     }
 
-    await assertGeminiAllowed(lead.organizationId);
+    const budget = await reserveGemini(lead.organizationId);
 
     const gemini = new GeminiService();
     geminiStarted = true;
     const analysis = await gemini.qualifyLead(
       transcript,
       lead.businessName,
-      lead.organizationId
+      budget
     );
 
     const newStatus = analysis.isQualified ? "QUALIFIED" : "CALLED";
@@ -123,22 +143,7 @@ router.post("/qualify", async (req: Request, res: Response) => {
         message: error.message,
       });
     }
-    if (error instanceof QuotaExceededError || error?.name === "QuotaExceededError") {
-      return res.status(429).json({
-        error: "quota_exceeded",
-        message: error.message,
-        kind: error.kind,
-        current: error.current,
-        limit: error.limit,
-        units: error.units,
-      });
-    }
-    if (error instanceof SpendCapRefusedError) {
-      return res.status(429).json({ error: "spend_cap_exceeded" });
-    }
-    if (error instanceof SpendCapCheckError) {
-      return res.status(503).json({ error: "spend_cap_check_failed" });
-    }
+    if (sendRefusal(res, error)) return;
     if (!geminiStarted) {
       // The name only: a database error's text can quote the query.
       console.error("[lead-service] /internal/qualify failed before the request:", error?.name);
@@ -158,21 +163,35 @@ router.post("/qualify", async (req: Request, res: Response) => {
  * Uses the platform Google Maps + Gemini keys to discover and filter leads,
  * persists them to DB under organizationId, and returns
  * { created: number, skipped: number, leadIds: string[] }.
+ *
+ * A refusal is never that answer. 402 (blocked organisation, lead quota), 429
+ * (Places limit or spend cap) and 503 (spend check failed) with an `error` code
+ * mean that Google wasn't asked. A refusal of the scores alone refuses nothing:
+ * they are then worked out without Gemini.
  */
 router.post("/scrape", async (req: Request, res: Response) => {
   const { organizationId, keyword, location, maxResults, campaignId } = req.body as {
     organizationId?: string;
     keyword?: string;
     location?: string;
-    maxResults?: number;
+    maxResults?: unknown;
     campaignId?: string;
   };
 
-  if (!organizationId || !keyword || !location) {
+  // Strings only: an object here would be read as a query filter.
+  if (
+    typeof organizationId !== "string" || !organizationId ||
+    typeof keyword !== "string" || !keyword ||
+    typeof location !== "string" || !location ||
+    (campaignId && typeof campaignId !== "string")
+  ) {
     return res
       .status(400)
       .json({ error: "organizationId, keyword, and location are required" });
   }
+
+  const wanted = Math.floor(Number(maxResults));
+  const max = wanted >= 1 ? Math.min(wanted, MAX_RESULTS) : MAX_RESULTS;
 
   try {
     // Leads may only be added to the organisation's own campaign (CAL-103).
@@ -183,15 +202,20 @@ router.post("/scrape", async (req: Request, res: Response) => {
       });
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
     }
+    // Also refuses a blocked or closed organisation.
     await assertWithinQuota(organizationId, "lead");
+    await assertPlanLimitLeft(organizationId, "PLACES");
+    await reserveSpend(organizationId, SEARCH_CENTS);
 
     const places = new PlacesService();
     const query = `${keyword} in ${location}`;
     const results = await places.findLeads(query, organizationId);
-    const limited = results.slice(0, maxResults ?? 20);
+    const limited = results.slice(0, max);
 
     const created: string[] = [];
     let skipped = 0;
+    // One reservation for all the scores, made for the first lead added.
+    let scoring: Promise<GeminiBudget | null> | undefined;
 
     for (const place of limited) {
       if (!place.phone) { skipped++; continue; }
@@ -221,6 +245,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
       });
       created.push(lead.id);
       await recordUsage(organizationId, "lead", 1);
+      scoring ??= scoringBudget(organizationId, limited.length);
 
       // Wave F1 — fire-and-forget enrichment + scoring + best-time predict.
       // Non-blocking so /internal/scrape stays fast. Failures are logged
@@ -238,13 +263,14 @@ router.post("/scrape", async (req: Request, res: Response) => {
             orderBy: { occurredAt: "desc" },
             take: 5,
           });
+          const budget = await scoring!;
           const score = await scoreLead({
             businessName: place.name,
             phone: place.phone ?? null,
             notes: place.notes ?? null,
             enrichment,
             recentIntent: intent.map((i: typeof intent[number]) => ({ kind: i.kind, weight: i.weight })),
-          });
+          }, budget);
           const best = await predictBestTime({
             organizationId,
             industry: enrichment.industry ?? null,
@@ -264,10 +290,11 @@ router.post("/scrape", async (req: Request, res: Response) => {
             },
           });
         } catch (err) {
-          console.warn(
-            `[lead-service] F1 enrichment failed for ${lead.id}:`,
-            (err as Error).message,
-          );
+          // Not the error's text: it can quote the lead.
+          console.warn("[lead-service] F1 enrichment failed", {
+            organizationId,
+            code: describeVendorError(err).code,
+          });
         }
       })();
     }
@@ -277,6 +304,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
     if (error instanceof QuotaError) {
       return res.status(402).json({ error: "quota_exceeded", message: error.message });
     }
+    if (sendRefusal(res, error)) return;
     if (error instanceof VendorUnavailableError || error?.name === "VendorUnavailableError") {
       return res.status(503).json({
         error: "vendor_unavailable",
@@ -284,17 +312,11 @@ router.post("/scrape", async (req: Request, res: Response) => {
         message: error.message,
       });
     }
-    if (error instanceof QuotaExceededError || error?.name === "QuotaExceededError") {
-      return res.status(429).json({
-        error: "quota_exceeded",
-        message: error.message,
-        kind: error.kind,
-        current: error.current,
-        limit: error.limit,
-        units: error.units,
-      });
-    }
-    console.error("[lead-service] /internal/scrape error:", error);
+    // Not the error itself: a failed query's text can quote the search or a lead.
+    console.error("[lead-service] /internal/scrape error:", {
+      organizationId,
+      ...describeVendorError(error),
+    });
     res.status(500).json({ error: "Scrape failed" });
   }
 });

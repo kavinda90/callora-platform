@@ -48,6 +48,8 @@ vi.mock("@google/generative-ai", () => ({
     }
   },
 }));
+// Off for launch (transcriptSearch.test.ts); the code behind it stays tested.
+vi.mock("../lib/transcriptSearch.js", () => ({ TRANSCRIPT_SEARCH_ENABLED: true }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() }, redisConnection: {} }));
 vi.mock("../middleware/requireAuth.js", () => ({

@@ -1,5 +1,5 @@
 import axios from "axios";
-import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
+import { recordUsage, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
 import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
@@ -45,10 +45,10 @@ async function loadKey(): Promise<string> {
 
 export class PlacesService {
   /**
-   * When `organizationId` is supplied, every returned result is metered
-   * against the org's PLACES quota via `meterAndCharge`. Throws
-   * QuotaExceededError on overage and VendorUnavailableError when the
-   * Places circuit breaker is OPEN.
+   * When `organizationId` is supplied, every returned result is recorded as
+   * PLACES usage, also above the plan's limit: Google is paid for it. The caller
+   * checks the limit and the spend cap first. Throws VendorUnavailableError when
+   * the Places circuit breaker is OPEN.
    */
   async findLeads(query: string, organizationId?: string): Promise<Lead[]> {
     const apiKey = await loadKey();
@@ -89,7 +89,15 @@ export class PlacesService {
     }));
 
     if (organizationId && results.length > 0) {
-      await meterAndCharge(organizationId, "PLACES", results.length);
+      try {
+        await recordUsage(organizationId, "place", results.length);
+      } catch (error) {
+        // The results are paid for: a failed count doesn't lose them.
+        logger.error(
+          { organizationId, code: describeVendorError(error).code },
+          "[lead-service] Places results not recorded"
+        );
+      }
     }
 
     return results;

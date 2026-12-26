@@ -50,6 +50,8 @@ vi.mock("@callora/shared", async () => {
     meterAndCharge: h.effects.meterAndCharge,
     recordUsage: h.effects.recordUsage,
     assertWithinQuota: h.effects.assertWithinQuota,
+    // CAL-174: /enrich reserves before it scores.
+    reserveGemini: async () => null,
     QuotaError: class extends Error {},
     QuotaExceededError: class extends Error {},
   };

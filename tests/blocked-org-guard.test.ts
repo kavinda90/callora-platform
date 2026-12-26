@@ -46,7 +46,6 @@ const FILES: Record<string, Entry> = {
   "campaign-service/src/workers/trialExpiryWorker.ts": OWN_EMAIL,
   "crm-service/src/services/ghlClient.ts": goesOn("signed-in routes, or the result of a call that took place"),
   "crm-service/src/workers/webhookDeliveryWorker.ts": by("isOrgBlocked"),
-  "lead-service/src/lib/validateApiKeys.ts": NO_CUSTOMER,
   "lead-service/src/services/enrichment.ts": SIGNED_IN,
   "lead-service/src/services/gemini.ts": goesOn("signed-in routes, a call that took place, or leads just found"),
   "lead-service/src/services/leadScorer.ts": goesOn("signed-in routes, or leads just found"),
