@@ -79,6 +79,8 @@ async function resendFetch<T>(
   } catch {
     throw new ResendNotSentError();
   }
+  // `fetch` would quote it in its error, which is stored with the send (CAL-115).
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new ResendNotSentError();
 
   // Cut after the time limit, or when a shutdown can't wait any longer.
   const cut = new AbortController();

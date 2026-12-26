@@ -104,3 +104,14 @@ describe("POST /campaigns/:id/scrape", () => {
     expect(JSON.stringify([res.body, errorLog.mock.calls])).not.toContain("lead.internal");
   });
 });
+
+describe("POST /campaigns", () => {
+  it.each(["__DEMO__", "__outreach__", " __x"])("the app's own kind of name %j is refused (CAL-100)", async (name) => {
+    const res = await call(router, "POST", "/", { name });
+    expect(res).toMatchObject({ status: 400, body: { error: "invalid_name", explanation: expect.any(String) } });
+  });
+
+  it("other names are fine", async () => {
+    expect((await call(router, "POST", "/", { name: "_Spring__sale" })).status).toBe(201);
+  });
+});

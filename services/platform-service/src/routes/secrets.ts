@@ -60,7 +60,16 @@ router.get("/", async (req: Request, res: Response) => {
 });
 
 // PUT /api/platform/secrets/:key { value }
-const putSchema = z.object({ value: z.string().min(1).max(8192) });
+// Pasted with a line break, a key would end up in the text of the vendor client's
+// error (CAL-115).
+const putSchema = z.object({
+  value: z
+    .string()
+    .trim()
+    .min(1)
+    .max(8192)
+    .regex(/^\P{Cc}+$/u, "The value contains a line break or another control character."),
+});
 
 router.put("/:key", requireSuperAdmin, async (req: Request, res: Response) => {
   const key = req.params.key;
@@ -73,6 +82,10 @@ router.put("/:key", requireSuperAdmin, async (req: Request, res: Response) => {
   }
 
   const meta = getSecretMeta(key)!;
+  // Some mail passwords have spaces; no vendor key has.
+  if (!meta.cleartext && meta.group !== "smtp" && !/^[\x21-\x7e]+$/.test(parsed.data.value)) {
+    return res.status(400).json({ error: "The key contains a space or a character that no key has." });
+  }
   let valueEncrypted: string;
   try {
     valueEncrypted = encryptSecret(parsed.data.value);

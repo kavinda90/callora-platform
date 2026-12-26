@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
 import { authOptions } from "./auth";
+import { apiUrl } from "./apiUrl";
 import { endDeadSession, isDeadSession } from "./deadSession";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
@@ -89,7 +90,7 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await rawRequest(`${API_URL}${path}`, {
+  const res = await rawRequest(apiUrl(API_URL, path), {
     method: (options.method as string) || "GET",
     headers,
     body: options.body as string | undefined,

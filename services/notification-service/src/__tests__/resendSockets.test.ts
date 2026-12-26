@@ -154,3 +154,14 @@ describe("Resend over a real socket", () => {
     expect(requests).toBe(0);
   });
 });
+
+it.each(["re_SECRET\nx", "re_SECRET x", "re_SECRET\u200b", ""])(
+  "a badly pasted key %j: nothing is sent, and the stored reason doesn't quote it (CAL-115)",
+  async (key) => {
+    h.key.mockImplementation(async () => key);
+    const err = await sendResendEmail({ from: "a@b.test", to: "c@d.test", subject: "s", html: "h" }).catch((e) => e);
+    expect(String(err)).not.toContain("SECRET");
+    expect(outcomeOf(err)).toMatchObject(LATER);
+    expect(requests).toBe(0);
+  },
+);

@@ -235,3 +235,24 @@ it.each([
   expect(res).toMatchObject({ status: 409, body: { error: "email_campaigns_unavailable" } });
   nothingStarted(before);
 });
+
+it("deleted campaigns, lists and templates aren't listed or found (CAL-105)", async () => {
+  const row = (id: string, deletedAt: Date | null) => ({ id, organizationId: "org-a", name: id, status: "DRAFT", createdAt: new Date(), deletedAt });
+  const LISTS: [string, string][] = [
+    ["emailCampaign", "/campaigns"],
+    ["emailRecipientList", "/lists"],
+    ["emailTemplate", "/templates"],
+  ];
+  db.reset();
+  for (const [model] of LISTS) db.seed(model, row("live", null), row("gone", new Date()));
+  for (const [, path] of LISTS) {
+    const { items } = (await call(router, "GET", path)).body as { items: Row[] };
+    expect(items.map((i) => i.id), path).toEqual(["live"]);
+  }
+  for (const path of ["/campaigns/gone", "/campaigns/gone/analytics", "/campaigns/gone/recipients", "/lists/gone"]) {
+    expect((await call(router, "GET", path)).status, path).toBe(404);
+    expect((await call(router, "GET", path.replace("gone", "live"))).status, path).not.toBe(404);
+  }
+  expect((await call(router, "PATCH", "/campaigns/gone", { name: "x" })).status).toBe(404);
+  expect((await call(router, "DELETE", "/campaigns/gone")).status).toBe(404);
+});

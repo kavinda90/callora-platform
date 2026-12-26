@@ -608,6 +608,17 @@ describe("the timer", () => {
 });
 
 describe("GET /automations", () => {
+  it("leaves out deleted ones (CAL-105)", async () => {
+    db.reset();
+    db.onRaw(() => []);
+    for (const id of ["live", "gone"]) {
+      db.seed("emailAutomation", { id, organizationId: "a", createdAt: new Date(), deletedAt: id === "gone" ? new Date() : null });
+    }
+    const res = await fetch(`${base}/automations`, { headers: { "x-org": "a" } });
+    const { items } = (await res.json()) as { items: Row[] };
+    expect(items.map((a) => a.id)).toEqual(["live"]);
+  });
+
   it("adds the unknown and failed runs, asked once, for the caller's organisation only", async () => {
     db.seed("emailAutomation", { id: "au", organizationId: "a" }, { id: "quiet", organizationId: "a" }, { id: "au-b", organizationId: "b" });
     const asked = vi.fn((_sql: string, _values: unknown[]) => [

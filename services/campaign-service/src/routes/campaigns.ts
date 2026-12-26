@@ -61,6 +61,10 @@ router.get("/", async (req: Request, res: Response) => {
 router.post("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { name, prompt, type } = req.body;
+  // Such names are the app's own: demo calls and outreach use them (CAL-100).
+  if (typeof name === "string" && name.trim().startsWith("__")) {
+    return res.status(400).json({ error: "invalid_name", explanation: "A campaign's name can't start with two underscores." });
+  }
 
   try {
     const campaign = await prisma.campaign.create({
@@ -72,7 +76,6 @@ router.post("/", async (req: Request, res: Response) => {
         status: "DRAFT",
       },
     });
-    console.log("Created Campaign:", campaign);
     res.status(201).json(campaign);
   } catch (error: any) {
     res.status(500).json({ error: error.message });

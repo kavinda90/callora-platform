@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { endSessionIfDead } from "@/lib/deadSession";
 import { fetchWithAuth } from "@/lib/api";
+import { apiUrl } from "@/lib/apiUrl";
 import { explained } from "@/lib/explained";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
@@ -222,7 +223,7 @@ export async function importListCsv(id: string, formData: FormData) {
   const forward = new FormData();
   forward.append("file", file, file.name);
 
-  const res = await fetch(`${API_URL}${BASE}/lists/${id}/import`, {
+  const res = await fetch(apiUrl(API_URL, `${BASE}/lists/${id}/import`), {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: forward,
