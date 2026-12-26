@@ -93,8 +93,10 @@ export class VapiBusyError extends VapiCallError {
  * given back yet (CAL-188), so nobody asks again for 30 seconds, then a minute,
  * up to five.
  */
-const busy = { until: 0, refusals: 0 };
+export const busy = { until: 0, refusals: 0 };
 export function setBusy(refused: boolean): void {
+  // The answer to a request sent before the last refusal changes nothing.
+  if (Date.now() < busy.until) return;
   busy.refusals = refused ? busy.refusals + 1 : 0;
   busy.until = refused ? Date.now() + Math.min(30_000 * 2 ** (busy.refusals - 1), 300_000) : 0;
 }

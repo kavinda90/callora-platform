@@ -419,6 +419,15 @@ describe("worker: the answers of calling-service", () => {
     expect(campaignStatus()).toBe("RUNNING");
   });
 
+  it("too many calls at once after one that was made: the empty rounds start again", async () => {
+    seed();
+    answer = (_body, n) => (n === 1 ? ok() : Response.json({ error: "vendor_busy" }, { status: 503 }));
+
+    await expect(run({ emptyRounds: 19 })).rejects.toThrow(DelayedError);
+
+    expect(updateData).toHaveBeenCalledWith(expect.objectContaining({ emptyRounds: 0 }));
+  });
+
   it.each(["findFirst", "updateMany"])("a database error (lead.%s) never marks a lead FAILED", async (op) => {
     seed();
     answer = reply(451, "dnc_blocked");

@@ -80,3 +80,44 @@ Every kind of call now passes one calling-hours check before anything is claimed
 - **4** fixed: the area code's hours and those of the lead's state must both allow the call; an unknown state is ignored.
 - **5** fixed: tests check that nothing is reserved. **8** fixed.
 - **6** accepted in the plan. **7** goes with CAL-192 (other customers get a turn).
+
+## Re-review
+
+Commit `fde71b8`, against `b71d49e`. Reviewer: security-reviewer · 2026-12-26
+
+**Verdict:** PASS WITH NOTES
+
+Nothing is left to fix before merging. Findings 1, 4, 5 and 8 are fixed. Findings 2 and 3 are fixed as far as they can be without CAL-188: at Vapi's limit one refusal still reserves 50 cents, but at most one every 30 seconds, then up to five minutes apart, unless requests run at the same time.
+
+### The points asked
+
+1. **States and hours: correct.** *Run.*
+   - A Hawaiian number never gets earlier hours than Hawaii's, whatever is stored: `NY`, `Hawaii`, `""`, `constructor`, `__proto__`, `DEFAULT`, lower case and spaces. A Californian number with `NY` needs both states.
+   - Every pair of states has hours in common. The tightest are Guam or the Northern Marianas with Florida or Massachusetts, with two hours or less a day. For those and seven more pairs, checked every five hours for a year, `nextAt` was always open, never in the past and never more than 24 hours away.
+2. **The busy time: safe.** *Run.*
+   - It always ends, after five minutes at most, and is kept in memory only.
+   - Only a 429, or a 400 that names concurrency, starts it. A 500 stays unknown, even if it names concurrency, so no call that may have been made is treated as not sent.
+   - While it lasts nothing is reserved, claimed or charged on any route, because all go through `assertVapiReady` first (*read*; tested for `/internal/call`).
+3. **The breaker: correct.** *Run.* A refusal in HALF_OPEN closes the breaker, which is right, because Vapi did answer. The busy time then holds the calls back.
+4. **The campaign's "busy": correct.** *Read, and partly run.* It can wait without end, as intended, in steps of 30 seconds and without holding the worker. Each round checks again for a cancel, a newer run, a shutdown, the quota and the calling hours. A blocked organisation is paused before the round and by the sweep.
+5. **Exit codes: 0** for calling-service (879 tests), campaign-service (416) and notification-service (2,000). *Run.*
+
+### Notes, all low, for later
+
+- **A. Refusals at the same time count as several.** `services/calling-service/src/services/vapiClient.ts:98`. *Run:* two together block everyone for 60 seconds, five together for 300, instead of 30. *Fix:* don't raise the count while `busy.until` is still ahead.
+- **B. A call already on its way can end the busy time early.** `vapiClient.ts:278`. *Run:* four refusals, then the answer to an older request: from 240 seconds to 0. It costs one more reservation. *Fix:* ignore a success whose request began before the last refusal.
+- **C. The empty rounds aren't reset by a round that ended busy.** `services/campaign-service/src/workers/campaignWorker.ts:422`. *Run:* with 19 empty rounds, a round that made a call and then met "busy" left the count at 19, and the next `vendor_unavailable` stopped the campaign. *Fix:* set `emptyRounds` to 0 there if `handled > 0`.
+- **D. The test doesn't prove that the breaker stays closed.** `services/calling-service/src/__tests__/callClaim.test.ts:498`. *Run:* when I let refusals count as failures of the breaker, all 879 tests passed, because the waits are longer than the breaker's 30 seconds. *Fix:* check the breaker's state in that test.
+- **E. An area code missing from our list, with a stored state, gets that state's hours alone.** `shared/src/callWindow.ts:132`. *Run* with 416 and `NY`. A newer Californian area code with `NY` could be called at 5:00. Nothing writes `Lead.state` today; decide this before anything does.
+
+### What I ran
+
+In a new copy, now removed: the tests above, `tests/phone-formatters.test.ts`, scripts for points 1 to 4, and five changes to the code. Four were noticed; the fifth is note D. calling-, campaign- and notification-service typecheck. Not run: the whole test suite, the frontend, anything with Postgres, Redis or Vapi.
+
+### Summary for the human
+
+This can be merged. A call now needs the hours of both the area code and the lead's state, and when Vapi is full everyone waits a short while instead of using up spend caps or stopping campaigns. What Vapi really answers at its limit must still be seen in the first test with real calls.
+
+### After the re-review (main session)
+
+**A to D** fixed with tests. **E** is noted in CAL-173.

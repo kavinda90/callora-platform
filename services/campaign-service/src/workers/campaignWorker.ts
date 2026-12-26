@@ -419,7 +419,10 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
         console.warn(`[campaignWorker] campaign ${campaignId} paused: ${outcome}`);
         return { status: "PAUSED_QUOTA", processed: index };
       }
-      if (outcome === "busy") return await handBack(job, token, RETRY_MS);
+      if (outcome === "busy") {
+        if (handled > 0) await job.updateData({ ...job.data, emptyRounds: 0 });
+        return await handBack(job, token, RETRY_MS);
+      }
       if (outcome === "unavailable") return await retryRound(job, token, handled);
       if (outcome === "handled" || outcome === "called") handled++;
       else leftovers++;

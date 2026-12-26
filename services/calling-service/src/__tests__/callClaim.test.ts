@@ -89,7 +89,7 @@ import { prisma } from "@callora/shared";
 import { serve } from "./helpers/closedOrg";
 import internalRouter from "../routes/internal.js";
 import webhookRouter from "../routes/webhook.js";
-import { setBusy } from "../services/vapiClient.js";
+import { busy, createCall } from "../services/vapiClient.js";
 import { claimCall, settleAccepted, settleReleased } from "../services/callClaim.js";
 
 type Row = Record<string, any>;
@@ -150,7 +150,7 @@ beforeEach(() => {
   process.env.DNC_HASH_PEPPER = "test-pepper";
   h.keyFails = false;
   h.reserve.mockClear();
-  setBusy(false);
+  Object.assign(busy, { until: 0, refusals: 0 });
   h.now = new Date("2027-01-15T20:00:00Z"); // noon in California
   h.giveUp.controller = new AbortController();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
@@ -509,12 +509,31 @@ describe("what Vapi answers", () => {
         expect(h.post).toHaveBeenCalledTimes(refusals);
         expect(h.reserve).toHaveBeenCalledTimes(refusals);
         now += 1;
+        expect(h.breakers.map((b) => (b as { failures: number }).failures)).toEqual(h.breakers.map(() => 0));
       }
       h.post.mockResolvedValue({ data: { id: "vapi-call-2" } });
       expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("answers that arrive together count as one refusal, and a late success ends nothing", async () => {
+    let refuse!: () => void;
+    let accept!: () => void;
+    const refused = new Promise<never>((_ok, fail) => (refuse = () => fail(tooMany)));
+    const accepted = new Promise((ok) => (accept = () => ok({ data: { id: "vapi-call-3" } })));
+    h.post.mockReturnValueOnce(refused).mockReturnValueOnce(refused).mockReturnValueOnce(accepted);
+    const input = { phoneNumberId: "pn", toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
+    const results = Promise.allSettled([createCall(input), createCall(input), createCall(input)]);
+    await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(3));
+    refuse();
+    await vi.waitFor(() => expect(busy.until).toBeGreaterThan(0));
+    const { until } = busy;
+    accept();
+    expect((await results).map((r) => r.status)).toEqual(["rejected", "rejected", "fulfilled"]);
+    expect(busy).toEqual({ until, refusals: 1 });
+    expect(until - Date.now()).toBeLessThanOrEqual(30_000);
   });
 
   it("a released step is claimed again for one more request", async () => {
