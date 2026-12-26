@@ -34,6 +34,12 @@ vi.mock("@callora/shared", async () => {
     setCircuitBreakerState: () => undefined,
   };
 });
+// The checks before Gemini have their own tests (qualifyGate.test.ts).
+vi.mock("../lib/geminiGate.js", () => ({
+  assertGeminiAllowed: async () => undefined,
+  SpendCapCheckError: class extends Error {},
+  SpendCapRefusedError: class extends Error {},
+}));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("axios", () => ({ default: { post: h.post } }));
 vi.mock("@google/generative-ai", () => ({
