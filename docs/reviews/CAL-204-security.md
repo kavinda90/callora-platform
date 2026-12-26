@@ -77,3 +77,21 @@ Paying for a plan now changes the limits, and I found no way to get a higher pla
   guide says when the portal works.
 - **4** added to the deploy guide.
 - **7** goes with CAL-205.
+
+## Re-review
+
+Commit 748880e, `git diff 0f8e8e2..748880e` · security-reviewer · 2026-12-26
+
+**Verdict:** PASS
+
+Findings 1, 2, 5, 6, 8 and 9 are fixed, and 3 and 4 are in the deploy guide. CAL-205 now blocks go-live if metered prices are used: until then no subscriber can change plan.
+
+- **Order of events (*run*):** A→B→C handled in both orders ends on C. A→B→A ends on A, one after the other and with a slow first handler. A→B→C→A with a slow first handler ends on A.
+- **`pricesBefore`:** an added meter or a renewal that names the items leaves an operator's plan alone. A real price change replaces it, also when the customer changes back, as criterion 3 says. A `previous_attributes` that is wrong can only decide whether we look; the plan itself always comes from Stripe's current price.
+- **"Did not settle":** by reading, `save` is refused only if the stored plan or subscription changed since it was read, and each round reads again. It takes four such changes in a row; then the event answers 500 and Stripe sends it again.
+
+*Later, low:* **a failed second look can leave the plan in between** (`services/billing-service/src/lib/subscriptionSync.ts`, `purchase`).
+*Run:* the customer changes A→B→A. The slow first handler saves B, and its second look at Stripe fails. When Stripe sends the event again, the price is A, which was there before, so it no longer counts as a purchase. B stays stored while the customer pays for A, until the next price change. It needs a fast change back, a slow handler and a failed request together.
+Fix: let CAL-205's report of stored plans that differ from the price find it.
+
+Run: the billing suite, 651 of 651, `tsc`, and 7 experiments, in a copy that is removed. Not run: real Stripe, Postgres.
