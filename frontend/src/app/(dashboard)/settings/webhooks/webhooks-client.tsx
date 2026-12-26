@@ -77,8 +77,8 @@ export default function WebhooksClient({
  async function onTest(id: string) {
  startTransition(async () => {
  try {
- await testWebhook(id);
- alert("Test ping queued. Check the deliveries page in a few seconds.");
+ const result = await testWebhook(id);
+ alert(result?.explanation ?? "Test ping queued. Check the deliveries page in a few seconds.");
  } catch (err: any) {
  unstable_rethrow(err);
  alert(err.message);

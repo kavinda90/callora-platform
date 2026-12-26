@@ -157,6 +157,23 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Tenant-managed webhooks — auth required for all routes below.
 // ---------------------------------------------------------------------------
+const NOT_QUEUED = { error: "not_queued", explanation: "The webhook couldn't be sent. Try again in a few minutes." };
+
+/** False if the queue didn't take it; the delivery then says so. */
+async function queueDelivery(deliveryId: string): Promise<boolean> {
+  try {
+    await tenantWebhookQueue.add("deliver", { deliveryId }, { jobId: `delivery-${deliveryId}` });
+    return true;
+  } catch (err) {
+    console.error("[webhooks] delivery not queued:", (err as Error)?.name);
+    await prisma.webhookDelivery.update({
+      where: { id: deliveryId },
+      data: { status: "FAILED", responseBody: "could not be queued" },
+    });
+    return false;
+  }
+}
+
 router.use(authenticate);
 
 router.post(
@@ -348,11 +365,7 @@ router.post(
         status: "PENDING",
       },
     });
-    await tenantWebhookQueue.add(
-      "deliver",
-      { deliveryId: fresh.id },
-      { jobId: `delivery:${fresh.id}` }
-    );
+    if (!(await queueDelivery(fresh.id))) return res.status(503).json(NOT_QUEUED);
     await writeAuditLog(req, "WEBHOOK_REDELIVER", "WebhookDelivery", fresh.id, {
       sourceDeliveryId: old.id,
     });
@@ -382,11 +395,7 @@ router.post(
         status: "PENDING",
       },
     });
-    await tenantWebhookQueue.add(
-      "deliver",
-      { deliveryId: fresh.id },
-      { jobId: `delivery:${fresh.id}` }
-    );
+    if (!(await queueDelivery(fresh.id))) return res.status(503).json(NOT_QUEUED);
     await writeAuditLog(req, "WEBHOOK_TEST", "TenantWebhook", wh.id);
     res.status(202).json({ deliveryId: fresh.id });
   }

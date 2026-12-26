@@ -160,7 +160,7 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     expect(m.queueAdd).toHaveBeenCalledWith(
       "callCompleted",
       expect.objectContaining({ vapiCallId: "call-7", callLogId: "cl-1" }),
-      { jobId: "callCompleted:call-7" }
+      { jobId: "callCompleted-call-7-report", attempts: 3, backoff: { type: "exponential", delay: 60_000 } }
     );
   });
 
@@ -172,7 +172,18 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     const wheres = m.callLog.upsert.mock.calls.map((c: any[]) => c[0].where);
     expect(wheres).toEqual([{ vapiCallId: "call-8" }, { vapiCallId: "call-8" }]);
     const jobIds = m.queueAdd.mock.calls.map((c: any[]) => c[2].jobId);
-    expect(new Set(jobIds)).toEqual(new Set(["callCompleted:call-8"]));
+    expect(new Set(jobIds)).toEqual(new Set(["callCompleted-call-8-report"]));
+  });
+
+  it("an early \"ended\" doesn't take the report's place, and BullMQ accepts both (CAL-037)", async () => {
+    const ended = JSON.stringify({ message: { type: "status-update", call: { id: "call-9", status: "ended" } } });
+    const report = endOfCall("call-9");
+    await deliver(ended, hmac(ended));
+    await deliver(report, hmac(report));
+    const options = m.queueAdd.mock.calls.map((c: any[]) => c[2]);
+    expect(options.map((o) => o.jobId)).toEqual(["callCompleted-call-9-ended", "callCompleted-call-9-report"]);
+    const { acceptedByBullMQ } = await vi.importActual<any>("../../../../tests/_helpers/bullmq-accepts");
+    for (const o of options) expect(acceptedByBullMQ(o)).toBe(true);
   });
 
   it("a booking that can't be looked up: 500 before anything is written, so Vapi sends it again", async () => {

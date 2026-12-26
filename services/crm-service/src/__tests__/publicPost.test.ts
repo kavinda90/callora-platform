@@ -4,6 +4,7 @@
  * the real ones refuse loopback; no name here is ever looked up for real.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import dns from "node:dns";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import zlib from "node:zlib";
@@ -301,5 +302,38 @@ describe("errors name a code only", () => {
       },
     });
     await expect(post("http://localhost/", request)).rejects.toMatchObject({ message: "ENOTFOUND" });
+  });
+});
+
+describe("the real name lookup (CAL-037)", () => {
+  const error = (code: string) => Object.assign(new Error("dns"), { code });
+  const answers = (four: string[] | Error, six: string[] | Error) => {
+    const say = (value: string[] | Error) => async () => {
+      if (value instanceof Error) throw value;
+      return value;
+    };
+    vi.spyOn(dns.promises.Resolver.prototype, "resolve4").mockImplementation(say(four) as never);
+    vi.spyOn(dns.promises.Resolver.prototype, "resolve6").mockImplementation(say(six) as never);
+  };
+  const post = (port: number, isPublic = loopbackAllowed) =>
+    createPublicPost({ isPublic, isPublicName: () => true, timeoutMs: 2000 })(`http://localhost:${port}/`, request);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("asks DNS itself, never the lookup that shares Node's four threads", async () => {
+    const threads = vi.spyOn(dns.promises, "lookup");
+    const port = await serve((_req, res) => res.end("ok"));
+    answers(["127.0.0.1"], error("ENODATA"));
+    await expect(post(port)).resolves.toEqual({ status: 200, text: "ok" });
+    expect(threads).not.toHaveBeenCalled();
+  });
+
+  it("judges the IPv6 answers too", async () => {
+    answers(["127.0.0.1"], ["fd00::1"]);
+    await expect(post(8080)).rejects.toBeInstanceOf(DestinationNotAllowedError);
+  });
+
+  it("no address at all: the code only", async () => {
+    answers(error("ENOTFOUND"), error("ENOTFOUND"));
+    await expect(post(8080)).rejects.toMatchObject({ code: "ENOTFOUND", message: "ENOTFOUND" });
   });
 });

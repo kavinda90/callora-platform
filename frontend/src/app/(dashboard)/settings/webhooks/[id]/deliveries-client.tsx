@@ -22,8 +22,8 @@ export default function DeliveriesClient({
  function onRedeliver(deliveryId: string) {
  startTransition(async () => {
  try {
- await redeliverWebhookDelivery(webhook.id, deliveryId);
- alert("Redelivery queued.");
+ const result = await redeliverWebhookDelivery(webhook.id, deliveryId);
+ alert(result?.explanation ?? "Redelivery queued.");
  } catch (err: any) {
  unstable_rethrow(err);
  alert(err.message);

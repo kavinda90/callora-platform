@@ -32,6 +32,7 @@ export async function emitTenantEvent(
 
     const enriched = { event, organizationId, ...payload, emittedAt: new Date().toISOString() };
 
+    let delivered = 0;
     for (const wh of webhooks) {
       const delivery = await prisma.webhookDelivery.create({
         data: {
@@ -42,13 +43,19 @@ export async function emitTenantEvent(
           status: "PENDING",
         },
       });
-      await tenantWebhookQueue.add(
-        "deliver",
-        { deliveryId: delivery.id },
-        { jobId: `delivery:${delivery.id}` }
-      );
+      try {
+        await tenantWebhookQueue.add("deliver", { deliveryId: delivery.id }, { jobId: `delivery-${delivery.id}` });
+        delivered++;
+      } catch (err) {
+        // The customer's other webhooks still get theirs.
+        console.error("[notification-service] webhook not queued:", describeVendorError(err));
+        await prisma.webhookDelivery.update({
+          where: { id: delivery.id },
+          data: { status: "FAILED", responseBody: "could not be queued" },
+        });
+      }
     }
-    return { delivered: webhooks.length };
+    return { delivered };
   } catch (err) {
     console.error("[notification-service] emitTenantEvent failed:", describeVendorError(err));
     return { delivered: 0 };

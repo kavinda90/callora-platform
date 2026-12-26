@@ -340,7 +340,12 @@ router.post(
         .add(
           "callCompleted",
           { vapiCallId: callId, callLogId: existing.id, leadId: existing.leadId },
-          { jobId: `callCompleted:${callId}` }
+          {
+            // "ended" can come before the report, and must not take its place.
+            jobId: `callCompleted-${callId}-${event?.type === "end-of-call-report" ? "report" : "ended"}`,
+            attempts: 3,
+            backoff: { type: "exponential", delay: 60_000 },
+          }
         )
         .catch((err) => {
           console.error(
