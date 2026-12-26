@@ -1,0 +1,383 @@
+/**
+ * CAL-174 — scorecards and coaching digests ask Gemini only after the token limit
+ * and the spend cap have passed, and count the tokens. Real workers, route, shared
+ * check and `recordUsage` on a fake database; billing-service and
+ * notification-service are a stubbed `fetch`.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import express from "express";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
+import jwt from "jsonwebtoken";
+import { prisma } from "@callora/shared";
+import coachingRouter from "../routes/coaching.js";
+import { coachingDigestWorker } from "../workers/coachingDigestWorker.js";
+import { scorecardWorker } from "../workers/scorecardWorker.js";
+
+const TOKENS = 12;
+const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
+  process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
+  process.env.COACHING_MIN_CALLS = "2";
+  return { gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[] };
+});
+
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => {
+  const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
+  const gemini = await vi.importActual<any>("../../../../shared/src/quota/gemini");
+  const log = (...a: unknown[]) => void h.lines.push(a);
+  return {
+    ...(await vi.importActual<object>("@callora/shared")),
+    prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+    isOrgBlocked: quota.isOrgBlocked,
+    reserveGemini: gemini.reserveGemini,
+    geminiTokens: gemini.geminiTokens,
+    refusalAnswer: gemini.refusalAnswer,
+    logger: { info: log, warn: log, error: log, debug: log },
+    getSecret: async () => "dummy",
+  };
+});
+vi.mock("@google/generative-ai", () => ({
+  GoogleGenerativeAI: class {
+    getGenerativeModel() {
+      return { generateContent: h.gemini };
+    }
+  },
+}));
+
+// The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
+type Row = Record<string, any>;
+interface FakeDb {
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
+  failOnce(model: string, op: string, error?: Error): void;
+}
+const db = prisma as unknown as FakeDb;
+
+const DAY = 86_400_000;
+const TRANSCRIPT = "Customer: PRIVATE-WORDS";
+
+const answer = (text: string) => ({
+  response: { text: () => text, usageMetadata: { totalTokenCount: TOKENS } },
+});
+const goodAnswer = async (input: unknown) =>
+  answer(
+    JSON.stringify(input).includes("sales coach")
+      ? JSON.stringify({ headline: "h", summary: "s", insights: [{ kind: "ACTION_ITEM", title: "t", body: "b" }] })
+      : JSON.stringify({ score: 60, pacingScore: 60, interruptionScore: 60, objectionScore: 60, confirmationScore: 60, followThroughScore: 60, critique: "c" }),
+  );
+
+const realFetch = globalThis.fetch;
+const emails: string[] = [];
+let server: Server;
+let url = "";
+
+beforeAll(async () => {
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/internal/spend-cap/check")) return h.billing(JSON.parse(String(init?.body)));
+    if (input.endsWith("/internal/send-email")) {
+      emails.push(JSON.parse(String(init?.body)).to);
+      return Response.json({ ok: true });
+    }
+    return realFetch(input, init);
+  });
+  for (const m of ["log", "warn", "error", "info"] as const) {
+    vi.spyOn(console, m).mockImplementation((...a) => void h.lines.push(a));
+  }
+  const app = express();
+  app.use(express.json());
+  app.use("/api/coaching", coachingRouter);
+  server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/coaching/generate`;
+});
+afterAll(() => {
+  server.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  db.reset();
+  emails.length = 0;
+  h.lines.length = 0;
+  h.gemini.mockReset().mockImplementation(goodAnswer);
+  h.billing.mockReset().mockImplementation(async () => Response.json({ ok: true }));
+});
+
+function seedOrg(id: string, { limit = null as number | null, used = 0 } = {}) {
+  db.seed("organization", { id, status: "ACTIVE", gdprDeletedAt: null });
+  db.seed("plan", { id: `plan-${id}`, maxGeminiTokensPerMonth: limit, maxPlacesPerMonth: null });
+  db.seed("subscription", { id: `sub-${id}`, organizationId: id, planId: `plan-${id}`, status: "ACTIVE" });
+  db.seed("user", {
+    id: `u-${id}`, organizationId: id, role: "ADMIN", email: `owner@customer-${id}.test`, name: "Owner",
+    tokenVersion: 0, emailVerified: true, createdAt: new Date(), organization: { status: "ACTIVE", gdprDeletedAt: null },
+  });
+  if (used) {
+    const now = new Date();
+    const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    db.seed("usageRecord", { id: `usage-${id}`, organizationId: id, periodStart, periodEnd, aiTokens: used });
+  }
+}
+
+function seedCalls(org: string, count: number, { createdAt = new Date(Date.now() - 60_000), transcript = TRANSCRIPT } = {}) {
+  db.seed("lead", { id: `lead-${org}`, organizationId: org, assignedToId: `u-${org}`, businessName: "PRIVATE-NAME", status: "CALLED" });
+  for (let n = 1; n <= count; n++) {
+    db.seed("callLog", { id: `call-${org}-${n}`, leadId: `lead-${org}`, status: "COMPLETED", transcript, duration: 90, createdAt });
+  }
+}
+
+const tokens = (org: string): number =>
+  db.rows("usageRecord").find((r) => r.organizationId === org)?.aiTokens ?? 0;
+const reserved = () => h.billing.mock.calls.map(([body]) => body);
+const scorecardOrgs = () => db.rows("callScorecard").map((r) => r.organizationId);
+const runScorecards = () => scorecardWorker({} as never);
+
+/** Every way the check can say no, for organisation "a". */
+const REFUSALS: Array<[string, () => void, { limit: number; used: number } | undefined]> = [
+  ["the spend cap is reached", () => h.billing.mockImplementation(async () => new Response("{}", { status: 402 })), undefined],
+  ["billing answers 500", () => h.billing.mockImplementation(async () => new Response("{}", { status: 500 })), undefined],
+  ["billing is unreachable", () => h.billing.mockRejectedValue(new Error("ECONNREFUSED")), undefined],
+  ["the token limit is used up", () => undefined, { limit: 100, used: 100 }],
+  ["the limit can't be read", () => db.failOnce("subscription", "findUnique"), undefined],
+];
+
+describe("daily scorecards", () => {
+  it("reserves once for a customer's 30 calls and counts every answer", async () => {
+    seedOrg("a");
+    seedCalls("a", 30);
+
+    await expect(runScorecards()).resolves.toMatchObject({ scored: 30 });
+
+    expect(reserved()).toEqual([{ orgId: "a", costCents: 2 }]);
+    expect(tokens("a")).toBe(30 * TOKENS);
+  });
+
+  it.each(REFUSALS)("asks Gemini nothing when %s", async (_why, refuse, plan) => {
+    seedOrg("a", plan);
+    seedCalls("a", 3);
+    refuse();
+
+    await expect(runScorecards()).resolves.toEqual({ scored: 0, flagged: 0 });
+
+    expect(h.gemini).not.toHaveBeenCalled();
+    expect(db.rows("callScorecard")).toEqual([]);
+  });
+
+  it.each(REFUSALS)("still scores the next customer when %s for the first", async (_why, refuse, plan) => {
+    seedOrg("a", plan);
+    seedOrg("b");
+    seedCalls("a", 3);
+    seedCalls("b", 2);
+    refuse();
+    const all = h.billing.getMockImplementation()!;
+    // Billing's refusals are for "a" only.
+    h.billing.mockImplementation(async (body: Row) => (body.orgId === "a" ? all(body) : Response.json({ ok: true })));
+
+    await expect(runScorecards()).resolves.toMatchObject({ scored: 2 });
+
+    expect(scorecardOrgs()).toEqual(["b", "b"]);
+    expect(tokens("b")).toBe(2 * TOKENS);
+  });
+
+  it("stops a customer whose limit is reached midway", async () => {
+    seedOrg("a", { limit: 20, used: 0 });
+    seedOrg("b");
+    seedCalls("a", 5);
+    seedCalls("b", 1);
+
+    await runScorecards();
+
+    expect(scorecardOrgs()).toEqual(["a", "a", "b"]);
+    expect(h.gemini).toHaveBeenCalledTimes(3);
+    expect(tokens("a")).toBe(2 * TOKENS);
+  });
+
+  it("asks nothing for a call whose later limit read fails, and goes on with the next", async () => {
+    seedOrg("a");
+    seedCalls("a", 3);
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      db.failOnce("subscription", "findUnique");
+      return goodAnswer(input);
+    });
+
+    // The second call is left out; the first and third are scored.
+    await expect(runScorecards()).resolves.toMatchObject({ scored: 2 });
+
+    expect(h.gemini).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts an answer that can't be read", async () => {
+    seedOrg("a");
+    seedCalls("a", 1);
+    h.gemini.mockImplementation(async () => answer("not JSON"));
+
+    await runScorecards();
+
+    expect(tokens("a")).toBe(TOKENS);
+  });
+
+  it("reserves nothing when there is nothing to score", async () => {
+    seedOrg("a");
+    seedOrg("b");
+    seedCalls("a", 1);
+    seedCalls("b", 1, { transcript: "" });
+    db.seed("callScorecard", { id: "s1", organizationId: "a", callLogId: "call-a-1", score: 60 });
+
+    await runScorecards();
+
+    expect(reserved()).toEqual([]);
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it("logs the organisation and a code, nothing from the call", async () => {
+    seedOrg("a");
+    seedCalls("a", 1);
+    db.failOnce("callScorecard", "upsert", Object.assign(new Error(`bad row ${TRANSCRIPT}`), { code: "P2000" }));
+
+    await runScorecards();
+
+    expect(inspect(h.lines, { depth: 8 })).toContain("P2000");
+    expect(inspect(h.lines, { depth: 8 })).not.toContain("PRIVATE");
+  });
+});
+
+const weekStart = () => {
+  const d = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * DAY);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+};
+/** Last week's calls of one user, enough for a digest. */
+function seedCoaching(org: string, plan?: { limit: number; used: number }, calls = 2) {
+  seedOrg(org, plan);
+  seedCalls(org, calls, { createdAt: new Date(weekStart().getTime() + 12 * 3_600_000) });
+}
+const userRows = () => db.onRaw((_sql, values) => [{ user_id: `u-${values[0]}` }]);
+/** The real database refuses a null user in the upsert's unique key (CAL-085). */
+const noOrgWideDigest = () => db.failOnce("coachingDigest", "upsert");
+const digests = (org: string) => db.rows("coachingDigest").filter((r) => r.organizationId === org);
+const runDigests = () => coachingDigestWorker({} as never);
+
+describe("weekly coaching digest", () => {
+  beforeEach(userRows);
+
+  it("reserves a cent, counts the answer and emails the user", async () => {
+    seedCoaching("a");
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      noOrgWideDigest();
+      return goodAnswer(input);
+    });
+
+    await runDigests();
+
+    expect(reserved()).toEqual([{ orgId: "a", costCents: 1 }]);
+    expect(tokens("a")).toBe(TOKENS);
+    // The org-wide digest still sends nothing.
+    expect(emails).toEqual(["owner@customer-a.test"]);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts an answer that can't be read", async () => {
+    seedCoaching("a");
+    h.gemini.mockImplementation(async () => answer("not JSON"));
+
+    await runDigests();
+
+    expect(tokens("a")).toBe(h.gemini.mock.calls.length * TOKENS);
+    expect(digests("a")[0]).toMatchObject({ status: "FAILED", errorMessage: "gemini_generation_failed" });
+  });
+
+  it.each(REFUSALS)("asks nothing and emails nothing when %s", async (_why, refuse, plan) => {
+    seedCoaching("a", plan);
+    refuse();
+    noOrgWideDigest();
+
+    await runDigests();
+
+    expect(h.gemini).not.toHaveBeenCalled();
+    expect(emails).toEqual([]);
+    expect(digests("a")[0]).toMatchObject({ status: "FAILED", errorMessage: "ai_limit_reached" });
+    expect(inspect(h.lines, { depth: 8 })).not.toContain("PRIVATE");
+  });
+
+  it.each(REFUSALS)("still serves the next customer when %s for the first", async (_why, refuse, plan) => {
+    seedCoaching("a", plan);
+    seedCoaching("b");
+    refuse();
+    const all = h.billing.getMockImplementation()!;
+    h.billing.mockImplementation(async (body: Row) => (body.orgId === "a" ? all(body) : Response.json({ ok: true })));
+
+    await runDigests();
+
+    expect(digests("a").find((d) => d.userId === "u-a")).toMatchObject({ status: "FAILED" });
+    expect(digests("b")[0]).toMatchObject({ status: "EMAILED" });
+    expect(emails).toContain("owner@customer-b.test");
+  });
+
+  it("reserves nothing for too few calls", async () => {
+    seedCoaching("a", undefined, 1);
+
+    await runDigests();
+
+    expect(reserved()).toEqual([]);
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it("doesn't generate or send an emailed digest again", async () => {
+    seedCoaching("a");
+    const emailedAt = new Date();
+    db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "EMAILED", emailedAt });
+    noOrgWideDigest();
+
+    await runDigests();
+
+    expect(reserved()).toEqual([]);
+    expect(h.gemini).not.toHaveBeenCalled();
+    expect(emails).toEqual([]);
+    expect(digests("a")).toEqual([expect.objectContaining({ id: "d1", status: "EMAILED", emailedAt })]);
+  });
+});
+
+describe("POST /api/coaching/generate", () => {
+  const generate = () => {
+    const token = jwt.sign({ userId: "u-a", organizationId: "a", role: "ADMIN", tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
+    return realFetch(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "u-a" }),
+    });
+  };
+
+  it.each([
+    [429, "quota_exceeded", REFUSALS[3]],
+    [429, "spend_cap_exceeded", REFUSALS[0]],
+    [503, "spend_cap_check_failed", REFUSALS[1]],
+  ] as const)("answers %i %s with the reason", async (status, error, [, refuse, plan]) => {
+    seedCoaching("a", plan);
+    refuse();
+
+    const res = await generate();
+
+    expect(res.status).toBe(status);
+    await expect(res.json()).resolves.toEqual({ error, explanation: expect.any(String) });
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it("generates when the check passes", async () => {
+    seedCoaching("a");
+
+    const res = await generate();
+
+    await expect(res.json()).resolves.toMatchObject({ status: "READY" });
+    expect(reserved()).toEqual([{ orgId: "a", costCents: 1 }]);
+    expect(tokens("a")).toBe(TOKENS);
+    expect(emails).toEqual([]);
+  });
+});

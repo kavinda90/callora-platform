@@ -11,7 +11,7 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { prisma, getSecret, logger } from "@callora/shared";
+import { prisma, getSecret, logger, geminiTokens, type GeminiBudget } from "@callora/shared";
 import { describeVendorError } from "../lib/vendorError.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
@@ -35,7 +35,7 @@ interface Scorecard {
   critique: string;
 }
 
-async function scoreOne(transcript: string): Promise<Scorecard | null> {
+async function scoreOne(transcript: string, budget: GeminiBudget): Promise<Scorecard | null> {
   const sys = `You are a sales call quality reviewer. Score the AI cold-caller's performance across 5 dimensions (each 0..100) and give a composite 0..100 score. Reply ONLY with JSON:
 {
   "score": <composite 0-100>,
@@ -47,9 +47,13 @@ async function scoreOne(transcript: string): Promise<Scorecard | null> {
   "critique": "1-2 sentences, concrete + tactical"
 }
 Be honest — the median call should land 50-65, not 80+.`;
+  const sent = transcript.slice(0, TRANSCRIPT_CHAR_CAP);
+  // Outside the try: a refusal is for the caller, which stops asking for this customer.
+  await budget.next();
   try {
     const model = await getModel();
-    const r = await model.generateContent([{ text: sys }, { text: transcript.slice(0, TRANSCRIPT_CHAR_CAP) }]);
+    const r = await model.generateContent([{ text: sys }, { text: sent }]);
+    await budget.record(geminiTokens(r, sys + sent));
     const parsed = JSON.parse(r.response.text().trim()) as Scorecard;
     return parsed;
   } catch (err) {
@@ -58,7 +62,8 @@ Be honest — the median call should land 50-65, not 80+.`;
   }
 }
 
-export async function scoreCall(callLogId: string): Promise<{ ok: boolean }> {
+/** `budget` is the call's organisation's. Throws if it allows no further request. */
+export async function scoreCall(callLogId: string, budget: GeminiBudget): Promise<{ ok: boolean }> {
   const call = await prisma.callLog.findUnique({
     where: { id: callLogId },
     select: {
@@ -68,7 +73,7 @@ export async function scoreCall(callLogId: string): Promise<{ ok: boolean }> {
   });
   if (!call?.transcript || !call.lead) return { ok: false };
 
-  const sc = await scoreOne(call.transcript);
+  const sc = await scoreOne(call.transcript, budget);
   if (!sc) return { ok: false };
 
   await prisma.callScorecard.upsert({

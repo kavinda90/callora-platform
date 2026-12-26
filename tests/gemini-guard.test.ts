@@ -116,9 +116,6 @@ function inspectSource(source: string, path = "f.ts"): { unchecked: string[]; im
 const GAPS: string[] = [
   "services/calling-service/src/services/promptShadow.ts: evalOne generateContent",
   "services/calling-service/src/services/transcriptRag.ts: embedOne embedContent",
-  "services/campaign-service/src/lib/validateApiKeys.ts: validateGeminiKey generativelanguage.googleapis.com",
-  "services/campaign-service/src/services/callScorecard.ts: scoreOne generateContent",
-  "services/campaign-service/src/services/coachingAnalyzer.ts: generateInsights generateContent",
   "services/lead-service/src/lib/validateApiKeys.ts: validateGeminiKey generativelanguage.googleapis.com",
   // Checked by lib/geminiGate.ts until part 4.
   "services/lead-service/src/services/gemini.ts: callGemini generateContent",

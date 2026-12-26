@@ -18,7 +18,14 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { prisma, getSecret, logger } from "@callora/shared";
+import {
+  prisma,
+  getSecret,
+  logger,
+  reserveGemini,
+  geminiTokens,
+  type GeminiBudget,
+} from "@callora/shared";
 import { describeVendorError } from "../lib/vendorError.js";
 
 const MIN_CALLS_FOR_DIGEST = Number(process.env.COACHING_MIN_CALLS || 10);
@@ -169,7 +176,7 @@ async function generateInsights(args: {
   topQuartileRate: number | null;
   transcripts: Array<{ callLogId: string; outcome: string; transcript: string }>;
   isOrgWide: boolean;
-}): Promise<ParsedDigest | null> {
+}, budget: GeminiBudget): Promise<ParsedDigest | null> {
   const repRate = args.stats.callsTotal ? args.stats.callsQualified / args.stats.callsTotal : 0;
   const sys = `You are a sales coach analysing AI-driven cold call transcripts. Reply ONLY with JSON matching:
 {
@@ -186,9 +193,12 @@ Rules: 3-5 insights total. Always include at least one ACTION_ITEM. Reference re
     transcripts: args.transcripts,
   });
 
+  // Outside the try: a refusal is for the caller.
+  await budget.next();
   try {
     const model = await getModel();
     const r = await model.generateContent([{ text: sys }, { text: user }]);
+    await budget.record(geminiTokens(r, sys + user));
     const text = r.response.text().trim();
     const parsed = JSON.parse(text) as ParsedDigest;
     if (!parsed?.insights?.length) return null;
@@ -247,13 +257,27 @@ export async function generateDigest(args: {
     return { digestId: digest.id, status: "SKIPPED" };
   }
 
-  const parsed = await generateInsights({
-    stats,
-    orgRate: benchmarks.orgRate,
-    topQuartileRate: benchmarks.topQuartileRate,
-    transcripts,
-    isOrgWide: !args.userId,
-  });
+  let parsed: ParsedDigest | null;
+  try {
+    const budget = await reserveGemini(args.organizationId);
+    parsed = await generateInsights(
+      {
+        stats,
+        orgRate: benchmarks.orgRate,
+        topQuartileRate: benchmarks.topQuartileRate,
+        transcripts,
+        isOrgWide: !args.userId,
+      },
+      budget,
+    );
+  } catch (err) {
+    // Refused, or the check couldn't be completed (CAL-174).
+    await prisma.coachingDigest.update({
+      where: { id: digest.id },
+      data: { status: "FAILED", errorMessage: "ai_limit_reached", generatedAt: new Date() },
+    });
+    throw err;
+  }
   if (!parsed) {
     await prisma.coachingDigest.update({
       where: { id: digest.id },
