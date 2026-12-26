@@ -1,75 +1,58 @@
 /**
- * Email Campaign worker.
+ * Email Campaign worker: one `dispatch` job per run, which works through the
+ * members of the campaign's lists in address order, 100 at a time (CAL-169).
  *
- *   dispatch job → fans out into N batch jobs (100 emails each)
- *   batch job    → renders + sends via Resend.batch.send, writes EmailSend rows
+ * Before each chunk: still SENDING, organisation, sender domain and who is on the
+ * lists. For each chunk:
+ *   1. Leave out who has an `EmailSend` row, unless that was a refusal in an
+ *      earlier run.
+ *   2. In one transaction: opt-outs, claim, EMAIL units and the rows in QUEUED.
+ *   3. One request to Resend.
+ *   4. Each result: SENT; FAILED (refused for good); row removed and the job
+ *      tried again (certainly not sent); UNKNOWN, never mailed again.
  *
- * Pause-aware: between batches the dispatch job re-reads campaign.status; if
- * PAUSED, it requeues itself with a 30s delay rather than continuing.
- *
- * Quota: meterAndCharge runs per BATCH so quota exhaustion is a clean failure
- * point at a batch boundary.
+ * Nobody left: SENT. A paused campaign's job ends; nothing queues itself. The
+ * allowance used up: PAUSED, so that it can be resumed. A shutdown puts the job
+ * back.
  */
-import type { Job } from "bullmq";
-import { Resend } from "resend";
-import { prisma, meterAndCharge, isOrgBlocked, QuotaExceededError, logger } from "@callora/shared";
-import { emailCampaignQueue } from "../lib/queue.js";
+import { DelayedError, type Job } from "bullmq";
+import {
+  prisma,
+  isOrgBlocked,
+  releaseStep,
+  logger,
+  reportError,
+  stopping,
+} from "@callora/shared";
 import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
-import { isSuppressed } from "../lib/email.js";
+import { sendResendBatch, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
+import { isReservedReplyAddress } from "../lib/replyToken.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
+import type { DispatchJobData } from "../lib/campaignJob.js";
+import {
+  claimEmails,
+  marketingStepKey,
+  newSendId,
+  outcomeOf,
+  settleEmail,
+  StepGoneError,
+  type Outcome,
+  type Tx,
+} from "../lib/emailClaim.js";
 
-const BATCH_SIZE = 100;
+const CHUNK_SIZE = 100;
+const HAND_BACK_MS = 1_000;
 
-interface DispatchJobData {
-  campaignId: string;
+interface Campaign {
+  id: string;
   organizationId: string;
-}
-interface BatchJobData {
-  campaignId: string;
-  organizationId: string;
-  emails: string[];
-}
-
-let _resend: Resend | null = null;
-function getResend(): Resend | null {
-  if (_resend) return _resend;
-  const key = process.env.RESEND_API_KEY;
-  if (!key) return null;
-  _resend = new Resend(key);
-  return _resend;
-}
-
-async function gatherRecipients(
-  campaignId: string,
-  organizationId: string
-): Promise<string[]> {
-  // Only the organisation's own lists, whatever links are stored (CAL-103).
-  const lists = await prisma.emailCampaignList.findMany({
-    where: { campaignId, list: { organizationId } },
-    select: { listId: true },
-  });
-  if (!lists.length) return [];
-  const members = await prisma.emailRecipientListMember.findMany({
-    where: {
-      listId: { in: lists.map((l: { listId: string }) => l.listId) },
-      list: { organizationId },
-      unsubscribedAt: null,
-    },
-    select: { email: true },
-  });
-  const distinct: string[] = Array.from(
-    new Set<string>(
-      members.map((m: { email: string }) => m.email.toLowerCase())
-    )
-  );
-  const allowed: string[] = [];
-  for (const e of distinct) {
-    const sup = await isSuppressed(e, organizationId);
-    if (!sup.suppressed) allowed.push(e);
-  }
-  return allowed;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string | null;
+  subject: string;
+  htmlBody: string;
 }
 
 /**
@@ -77,16 +60,12 @@ async function gatherRecipients(
  * (CAL-119): paused when the domain is theirs but not ready, so they can resume
  * it, failed otherwise.
  */
-async function stoppedForSender(campaign: {
-  id: string;
-  organizationId: string;
-  fromEmail: string;
-}): Promise<boolean> {
+async function stoppedForSender(campaign: Campaign): Promise<boolean> {
   const { id, organizationId, fromEmail } = campaign;
   if (await ownsSenderAddress(organizationId, fromEmail, { verified: true })) return false;
   const theirs = await ownsSenderAddress(organizationId, fromEmail, { verified: false });
   logger.warn({ campaignId: id, theirs }, "[email-campaign] sender domain can't be used");
-  // Only a running campaign: a late batch must not change a finished one.
+  // Only a running campaign: a late job must not change a finished one.
   await prisma.emailCampaign.updateMany({
     where: { id, organizationId, status: "SENDING" },
     data: { status: theirs ? "PAUSED" : "FAILED" },
@@ -94,262 +73,288 @@ async function stoppedForSender(campaign: {
   return true;
 }
 
-/** Who of these, or of the whole campaign, was mailed already: resuming starts from the full list. */
-async function mailedAlready(campaignId: string, emails?: string[]): Promise<Set<string>> {
-  const sends = await prisma.emailSend.findMany({
-    where: { campaignId, email: emails && { in: emails }, status: { not: "FAILED" } },
-    select: { email: true },
-  });
-  return new Set(sends.map((s: { email: string }) => s.email));
-}
+/** Still on one of these lists. Only the organisation's own, whatever links are stored (CAL-103). */
+const onLists = (organizationId: string, listIds: string[]) => ({
+  listId: { in: listIds },
+  list: { organizationId, deletedAt: null },
+  unsubscribedAt: null,
+});
 
-export async function emailCampaignDispatch(
-  job: Job<DispatchJobData>
-): Promise<void> {
+export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: string): Promise<void> {
   if (!EMAIL_CAMPAIGNS_ENABLED) return;
-  const { campaignId, organizationId } = job.data;
-  const campaign = await prisma.emailCampaign.findFirst({
-    where: { id: campaignId, organizationId },
-  });
-  if (!campaign) {
-    logger.warn({ campaignId }, "[email-campaign] dispatch: campaign not found");
-    return;
-  }
-  // Organisation blocked or being deleted: a paused campaign must not requeue
-  // for ever (CAL-070, CAL-124).
+  const { campaignId, organizationId, run, scheduledAt } = job.data;
+  // Queued before there were claims.
+  if (typeof run !== "number") return;
+  const own = { id: campaignId, organizationId, deletedAt: null };
+
+  const campaign = await prisma.emailCampaign.findFirst({ where: own });
+  if (!campaign) return;
+  if (scheduledAt !== undefined && campaign.scheduledAt?.getTime() !== scheduledAt) return;
+  // Organisation blocked or being deleted: store no addresses (CAL-070, CAL-124).
   if (await isOrgBlocked(organizationId)) {
     await pauseEmailCampaign(organizationId, campaignId, ["SENDING", "SCHEDULED"]);
     return;
   }
-  if (campaign.status === "PAUSED") {
-    await emailCampaignQueue.add("dispatch", job.data, {
-      jobId: `dispatch:${campaignId}:${Date.now()}`,
-      delay: 30_000,
+  if (campaign.status === "SCHEDULED" && scheduledAt !== undefined) {
+    const { count } = await prisma.emailCampaign.updateMany({
+      where: { ...own, status: "SCHEDULED", scheduledAt: new Date(scheduledAt) },
+      data: { status: "SENDING", sentAt: new Date() },
     });
-    return;
-  }
-  if (campaign.status !== "SENDING") {
-    logger.info(
-      { campaignId, status: campaign.status },
-      "[email-campaign] dispatch: not in SENDING — skip"
-    );
+    if (!count) return;
+  } else if (campaign.status !== "SENDING") {
     return;
   }
 
-  if (await stoppedForSender(campaign)) return;
-
-  const mailed = await mailedAlready(campaignId);
-  const recipients = (await gatherRecipients(campaignId, organizationId)).filter((e) => !mailed.has(e));
-  if (!recipients.length) {
-    await prisma.emailCampaign.update({
-      where: { id: campaignId },
-      data: { status: "SENT", sentAt: new Date() },
-    });
-    return;
-  }
-
-  await prisma.emailCampaign.update({
-    where: { id: campaignId },
-    data: { totalRecipients: mailed.size + recipients.length },
-  });
-
-  for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-    const slice = recipients.slice(i, i + BATCH_SIZE);
-    await emailCampaignQueue.add(
-      "batch",
-      { campaignId, organizationId, emails: slice } satisfies BatchJobData
-    );
-  }
-}
-
-export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> {
-  if (!EMAIL_CAMPAIGNS_ENABLED) return;
-  const { campaignId, organizationId } = job.data;
-
-  const campaign = await prisma.emailCampaign.findFirst({
-    where: { id: campaignId, organizationId },
-  });
-  if (!campaign) return;
-  if (campaign.status === "PAUSED" || campaign.status === "FAILED") return;
-  // Organisation blocked or being deleted: store no addresses either (CAL-070, CAL-124).
-  if (await isOrgBlocked(organizationId)) {
-    await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
-    return;
-  }
-  // Again for every batch: the domain can be removed or paused in between.
-  if (await stoppedForSender(campaign)) return;
-
-  const mailed = await mailedAlready(campaignId, job.data.emails);
-  const emails = job.data.emails.filter((e) => !mailed.has(e));
-  if (!emails.length) return finishIfDone(campaignId, organizationId);
-
-  try {
-    await meterAndCharge(organizationId, "EMAIL", emails.length);
-  } catch (err: any) {
-    if (
-      err instanceof QuotaExceededError ||
-      err?.name === "QuotaExceededError"
-    ) {
-      // Blocked since the check above: a failed campaign can't be resumed (CAL-124).
-      if (err.blocked) {
-        await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
-        return;
-      }
-      await prisma.emailCampaign.update({
-        where: { id: campaignId },
-        data: { status: "FAILED" },
-      });
-      for (const e of emails) {
-        await prisma.emailSend
-          .create({
-            data: {
-              campaignId,
-              organizationId,
-              email: e,
-              status: "FAILED",
-              failedAt: new Date(),
-              errorMessage: `quota_exceeded: ${err.message}`,
-            },
-          })
-          .catch(() => {});
-      }
+  let after: string | undefined;
+  for (;;) {
+    if (stopping.aborted) {
+      // The same job, so that no attempt or stall is spent.
+      await job.moveToDelayed(Date.now() + HAND_BACK_MS, token);
+      throw new DelayedError();
+    }
+    const current = await prisma.emailCampaign.findFirst({ where: { ...own, status: "SENDING" } });
+    if (!current) return;
+    if (await isOrgBlocked(organizationId)) {
+      await pauseEmailCampaign(organizationId, campaignId, ["SENDING"]);
       return;
     }
-    throw err;
-  }
+    // Again for every chunk: the domain can be removed or paused in between.
+    if (await stoppedForSender(current)) return;
 
-  const contacts = await prisma.contact.findMany({
-    where: { organizationId, email: { in: emails } },
-    select: {
-      id: true,
-      email: true,
-      businessName: true,
-      phone: true,
-      address: true,
-    },
-  });
-  type ContactRow = (typeof contacts)[number];
-  const contactsByEmail = new Map<string, ContactRow>(
-    contacts
-      .filter((c: ContactRow) => !!c.email)
-      .map((c: ContactRow) => [c.email!.toLowerCase(), c])
-  );
-
-  const client = getResend();
-  const sentRows: Array<{
-    email: string;
-    messageId: string | null;
-    error: string | null;
-    contactId: string | null;
-  }> = [];
-
-  if (!client) {
-    for (const e of emails) {
-      sentRows.push({
-        email: e,
-        messageId: null,
-        error: "RESEND_API_KEY not configured",
-        contactId: contactsByEmail.get(e)?.id ?? null,
-      });
-    }
-  } else {
-    const FROM = formatFrom(campaign.fromName, campaign.fromEmail);
-    const payload = emails.map((e) => {
-      const contact = contactsByEmail.get(e) ?? null;
-      const ctx = buildMergeContext({ email: e, contact });
-      return {
-        from: FROM,
-        to: e,
-        subject: renderMergeTags(campaign.subject, ctx),
-        html: renderMergeTags(campaign.htmlBody, ctx),
-        ...(campaign.replyTo ? { reply_to: campaign.replyTo } : {}),
-      };
+    const lists = await prisma.emailCampaignList.findMany({
+      where: { campaignId, list: { organizationId, deletedAt: null } },
+      select: { listId: true },
     });
-
-    try {
-      const { data, error } = await (client as any).batch.send(payload);
-      if (error) {
-        for (const e of emails) {
-          sentRows.push({
-            email: e,
-            messageId: null,
-            error: (error as any)?.message ?? "batch_failed",
-            contactId: contactsByEmail.get(e)?.id ?? null,
-          });
-        }
-      } else {
-        const ids: any[] = (data as any)?.data ?? data ?? [];
-        emails.forEach((e, i) => {
-          sentRows.push({
-            email: e,
-            messageId: ids?.[i]?.id ?? null,
-            error: null,
-            contactId: contactsByEmail.get(e)?.id ?? null,
-          });
-        });
-      }
-    } catch (err: any) {
-      for (const e of emails) {
-        sentRows.push({
-          email: e,
-          messageId: null,
-          error: err?.message ?? "send_failed",
-          contactId: contactsByEmail.get(e)?.id ?? null,
-        });
-      }
-    }
+    const listIds: string[] = lists.map((l: { listId: string }) => l.listId);
+    const members: Array<{ email: string }> = listIds.length
+      ? await prisma.emailRecipientListMember.findMany({
+          where: { ...onLists(organizationId, listIds), ...(after !== undefined && { email: { gt: after } }) },
+          orderBy: { email: "asc" },
+          take: CHUNK_SIZE,
+          select: { email: true },
+        })
+      : [];
+    if (!members.length) break;
+    after = members[members.length - 1].email;
+    if (!(await sendChunk(current, run, listIds, members))) return;
   }
 
-  let successCount = 0;
-  for (const r of sentRows) {
-    await prisma.emailSend
-      .create({
-        data: {
-          campaignId,
-          organizationId,
-          email: r.email,
-          contactId: r.contactId,
-          status: r.error ? "FAILED" : "SENT",
-          providerMessageId: r.messageId,
-          sentAt: r.error ? null : new Date(),
-          failedAt: r.error ? new Date() : null,
-          errorMessage: r.error,
-        },
-      })
-      .catch(() => {});
-    if (!r.error) successCount++;
-  }
-
-  await prisma.emailCampaign.update({
-    where: { id: campaignId },
-    data: { totalSent: { increment: successCount } },
-  });
-  await finishIfDone(campaignId, organizationId);
+  await finish(campaignId, organizationId);
 }
 
-/** Counts the stored sends, because `totalSent` misses some if a batch stops halfway. */
-async function finishIfDone(campaignId: string, organizationId: string): Promise<void> {
-  const updated = await prisma.emailCampaign.findUnique({
-    where: { id: campaignId },
+/** False when the run ends here. Throws when the chunk has to be tried again. */
+async function sendChunk(
+  campaign: Campaign,
+  run: number,
+  listIds: string[],
+  members: Array<{ email: string }>,
+): Promise<boolean> {
+  const { id: campaignId, organizationId } = campaign;
+  /** Lower-case address → as stored on the lists. */
+  const stored = new Map<string, string[]>();
+  for (const { email } of members) {
+    const lower = email.toLowerCase();
+    stored.set(lower, [...(stored.get(lower) ?? []), email]);
+  }
+
+  const rows: Array<{ email: string; status: string; failedAt: Date | null }> = await prisma.emailSend.findMany({
+    where: { campaignId, organizationId, email: { in: [...stored.keys()] } },
+    select: { email: true, status: true, failedAt: true },
   });
-  if (
-    updated &&
-    updated.status === "SENDING" &&
-    (await mailedAlready(campaignId)).size >= updated.totalRecipients
-  ) {
-    await prisma.emailCampaign.update({
-      where: { id: campaignId },
-      data: { status: "SENT", sentAt: new Date() },
-    });
-    try {
-      const { enqueueAutomationRun } = await import(
-        "../routes/emailMarketing.js"
+  const refusedEarlier = (r: { status: string; failedAt: Date | null }) =>
+    r.status === "FAILED" && r.failedAt !== null && r.failedAt.getTime() < run;
+  const mailed = new Set(rows.filter((r) => !refusedEarlier(r)).map((r) => r.email));
+  const again = rows.filter((r) => !mailed.has(r.email)).map((r) => r.email);
+  // Only a released claim says it certainly didn't go out. A row from before
+  // there were claims counts as mailed, also a failed one.
+  const released = new Set<string>(
+    again.length
+      ? (
+          await prisma.contactAttempt.findMany({
+            where: {
+              organizationId,
+              stepKey: { in: again.map((e) => marketingStepKey(campaignId, e)) },
+              state: "RELEASED",
+            },
+            select: { stepKey: true },
+          })
+        ).map((a: { stepKey: string }) => a.stepKey)
+      : [],
+  );
+  const withRow = new Set(rows.map((r) => r.email));
+  const todo = [...stored.keys()].filter(
+    (e) => !withRow.has(e) || (!mailed.has(e) && released.has(marketingStepKey(campaignId, e))),
+  );
+  if (!todo.length) return true;
+
+  // Everything that can fail is done before the claim.
+  const contacts = await prisma.contact.findMany({
+    where: { organizationId, email: { in: todo } },
+    select: { id: true, email: true, businessName: true, phone: true, address: true },
+  });
+  type ContactRow = (typeof contacts)[number];
+  const contactOf = new Map<string, ContactRow>(
+    contacts.filter((c: ContactRow) => !!c.email).map((c: ContactRow) => [c.email!.toLowerCase(), c]),
+  );
+  const from = formatFrom(campaign.fromName, campaign.fromEmail);
+  // Nobody may point replies at another send's token address (CAL-129).
+  const replyTo = campaign.replyTo && !isReservedReplyAddress(campaign.replyTo) ? campaign.replyTo : undefined;
+  const mails = new Map<string, SendEmailInput>(
+    todo.map((to) => {
+      const ctx = buildMergeContext({ email: to, contact: contactOf.get(to) ?? null });
+      return [
+        to,
+        {
+          from,
+          to,
+          subject: renderMergeTags(campaign.subject, ctx),
+          html: renderMergeTags(campaign.htmlBody, ctx),
+          reply_to: replyTo,
+        },
+      ];
+    }),
+  );
+  const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: newSendId() }));
+
+  let kept: Array<(typeof items)[number] & { attemptId: string }> = [];
+  try {
+    await claimEmails(organizationId, items, async (tx: Tx, won) => {
+      const running = await tx.emailCampaign.findFirst({
+        where: { id: campaignId, organizationId, status: "SENDING", deletedAt: null },
+        select: { id: true },
+      });
+      if (!running) throw new StepGoneError();
+      const addresses = won.map((w) => w.to);
+      const there = new Set(
+        (
+          await tx.emailRecipientListMember.findMany({
+            where: { ...onLists(organizationId, listIds), email: { in: addresses.flatMap((a) => stored.get(a) ?? []) } },
+            select: { email: true },
+          })
+        ).map((m: { email: string }) => m.email.toLowerCase()),
       );
-      await enqueueAutomationRun(organizationId, "CAMPAIGN_COMPLETE", {
-        data: { campaignId },
+      // Refused by another copy of this run since we looked.
+      const failed = await tx.emailSend.findMany({
+        where: { campaignId, organizationId, email: { in: addresses }, status: "FAILED" },
+        select: { email: true, failedAt: true, status: true },
+      });
+      const refusedNow = new Set(
+        failed.filter((r: (typeof rows)[number]) => !refusedEarlier(r)).map((r: { email: string }) => r.email),
+      );
+      kept = [];
+      for (const w of won) {
+        if (there.has(w.to) && !refusedNow.has(w.to)) kept.push(w);
+        else await releaseStep(tx, w.attemptId);
+      }
+      if (!kept.length) return;
+      // One row per person: an earlier refusal makes way.
+      await tx.emailSend.deleteMany({
+        where: { campaignId, organizationId, status: "FAILED", email: { in: kept.map((k) => k.to) } },
+      });
+      await tx.emailSend.createMany({
+        data: kept.map((k) => ({
+          id: k.recipientId,
+          campaignId,
+          organizationId,
+          email: k.to,
+          contactId: contactOf.get(k.to)?.id ?? null,
+          status: "QUEUED" as const,
+        })),
+      });
+    });
+  } catch (err) {
+    if (err instanceof StepGoneError) return false;
+    if ((err as { name?: string })?.name !== "QuotaExceededError") throw err;
+    // Paused, not failed: what is left can be sent later.
+    await pauseEmailCampaign(
+      organizationId,
+      campaignId,
+      ["SENDING"],
+      (err as { blocked?: boolean }).blocked ? undefined : "WORK_PAUSED_EMAIL_QUOTA",
+    );
+    return false;
+  }
+  if (!kept.length) return true;
+
+  let ids: Array<string | null> = [];
+  let failure: unknown;
+  let notSent: Outcome | undefined;
+  try {
+    ids = await sendResendBatch(kept.map((k) => mails.get(k.to)!));
+  } catch (err) {
+    failure = err;
+    notSent = outcomeOf(err);
+  }
+
+  let unsaved: unknown;
+  let unconfirmed = 0;
+  for (const [i, k] of kept.entries()) {
+    const id = ids[i];
+    const outcome: Outcome = notSent ?? (id ? { kind: "sent", vendorId: id } : { kind: "unknown" });
+    if (outcome.kind !== "sent") unconfirmed++;
+    const row = { id: k.recipientId, organizationId };
+    try {
+      await settleEmail(k.attemptId, outcome, async (tx) => {
+        if (outcome.kind === "sent") {
+          await tx.emailSend.updateMany({
+            where: row,
+            data: { status: "SENT", sentAt: new Date(), providerMessageId: outcome.vendorId },
+          });
+          await tx.emailCampaign.updateMany({
+            where: { id: campaignId, organizationId },
+            data: { totalSent: { increment: 1 } },
+          });
+        } else if (outcome.kind === "refused" && outcome.retry) {
+          await tx.emailSend.deleteMany({ where: row });
+          // Another copy finished the campaign while these were out: they are
+          // still owed it, and a person can resume it.
+          await tx.emailCampaign.updateMany({
+            where: { id: campaignId, organizationId, status: "SENT" },
+            data: { status: "PAUSED" },
+          });
+        } else {
+          await tx.emailSend.updateMany({
+            where: row,
+            data:
+              outcome.kind === "unknown"
+                ? { status: "UNKNOWN", errorMessage: "result_unknown" }
+                : {
+                    status: "FAILED",
+                    failedAt: new Date(),
+                    // The status only: a vendor's text can quote the address.
+                    errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
+                  },
+          });
+        }
       });
     } catch (err) {
-      logger.warn({ err }, "[email-campaign] CAMPAIGN_COMPLETE trigger failed");
+      // The claim expires to unknown. The others are still saved.
+      unsaved = err;
     }
+  }
+
+  if (unconfirmed) {
+    if (failure) reportError("job", "notification-service", failure);
+    logger.warn({ campaignId, count: unconfirmed }, "[email-campaign] not confirmed as sent");
+  }
+  if (unsaved) throw unsaved;
+  // The queue tries the job 3 times; after that the timer pauses the campaign.
+  if (notSent?.kind === "refused" && notSent.retry) throw new Error("campaign batch not sent, try later");
+  return true;
+}
+
+/** Nobody left. Only the copy that changes the status triggers automations. */
+async function finish(campaignId: string, organizationId: string): Promise<void> {
+  const totalRecipients = await prisma.emailSend.count({ where: { campaignId, organizationId } });
+  const { count } = await prisma.emailCampaign.updateMany({
+    where: { id: campaignId, organizationId, status: "SENDING", deletedAt: null },
+    data: { status: "SENT", sentAt: new Date(), totalRecipients },
+  });
+  if (!count) return;
+  try {
+    const { enqueueAutomationRun } = await import("../routes/emailMarketing.js");
+    await enqueueAutomationRun(organizationId, "CAMPAIGN_COMPLETE", { data: { campaignId } });
+  } catch (err) {
+    logger.warn({ name: (err as Error)?.name }, "[email-campaign] CAMPAIGN_COMPLETE trigger failed");
   }
 }

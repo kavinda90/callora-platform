@@ -25,7 +25,7 @@ const h = vi.hoisted(() => {
   return {
     db: undefined as unknown,
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
-    batchSend: vi.fn(async (_payload: unknown) => ({ data: { data: [{ id: "m-1" }] }, error: null })),
+    batchSend: vi.fn(async (_payload: unknown) => ["m-1"]),
     sendEmail: vi.fn(async (..._a: unknown[]) => undefined),
     metered: vi.fn(async (..._a: unknown[]) => undefined),
     processors: new Map<string, Processor>(),
@@ -70,11 +70,7 @@ vi.mock("../lib/email.js", () => ({
   SendCheckError: class extends Error {},
   isSuppressed: async () => ({ suppressed: false }),
 }));
-vi.mock("resend", () => ({
-  Resend: class {
-    batch = { send: h.batchSend };
-  },
-}));
+vi.mock("../lib/resendClient.js", () => ({ sendResendBatch: h.batchSend, ResendError: class extends Error {} }));
 // The processors as the queue would call them, for jobs that are already stored.
 vi.mock("bullmq", async () => ({
   ...(await vi.importActual<object>("bullmq")),
@@ -89,7 +85,7 @@ vi.mock("bullmq", async () => ({
 }));
 
 import router, { enqueueAutomationRun } from "../routes/emailMarketing.js";
-import { emailCampaignBatch, emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
+import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
 import { EMAIL_AUTOMATIONS_ENABLED, EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
 import "../workers/index.js";
@@ -155,14 +151,13 @@ it("both switches are off", () => {
 });
 
 describe.each(["SENDING", "SCHEDULED", "PAUSED"])("a queued campaign job, campaign %s", (status) => {
-  const data = { campaignId: status, organizationId: "org-a" };
+  const data = { campaignId: status, organizationId: "org-a", run: Date.now() };
 
   it.each([
     ["dispatch", () => emailCampaignDispatch({ data } as never)],
-    ["batch", () => emailCampaignBatch({ data: { ...data, emails: ["p@prospect.test"] } } as never)],
     ["dispatch, through the queue's worker", () =>
       h.processors.get("email-campaign-dispatch")!({ name: "dispatch", data })],
-    ["batch, through the queue's worker", () =>
+    ["an old batch job, through the queue's worker", () =>
       h.processors.get("email-campaign-dispatch")!({ name: "batch", data: { ...data, emails: ["p@prospect.test"] } })],
   ])("%s does nothing", async (_name, work) => {
     const before = state();

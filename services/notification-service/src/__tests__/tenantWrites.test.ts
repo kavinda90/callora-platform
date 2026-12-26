@@ -56,7 +56,7 @@ vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_AUTOMATIONS_ENABLED: true,
 }));
 vi.mock("../lib/queue.js", () => {
-  const queue = { add: async (name: string, data: { emails?: string[] }) => void h.queued.push({ name, data }) };
+  const queue = { add: async () => undefined };
   return { emailCampaignQueue: queue, emailAutomationQueue: queue, coldSendQueue: queue, coldReplyQueue: queue };
 });
 vi.mock("../lib/email.js", () => ({
@@ -71,7 +71,6 @@ import coldRouter from "../routes/coldEmailSequences.js";
 import outreachRouter from "../routes/outreachSequences.js";
 import marketingRouter from "../routes/emailMarketing.js";
 import { senderRouter } from "../routes/coldEmailDomains.js";
-import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { coldReplyClassify } from "../workers/coldReplyWorker.js";
 
 const call: Helper["call"] = async (...args) =>
@@ -80,7 +79,6 @@ const db = h.db as Db;
 
 beforeEach(() => {
   db.reset();
-  h.queued.length = 0;
   for (const [org, o] of [["org-a", "a"], ["org-b", "b"]]) {
     db.seed("contact", { id: `contact-${o}`, organizationId: org, email: `c@${o}.test` });
     db.seed("lead", { id: `lead-${o}`, organizationId: org });
@@ -210,14 +208,6 @@ describe("email campaign lists", () => {
     storeForeignLink();
     const res = await call(marketingRouter, "POST", `${path()}/send`);
     expect(res).toEqual({ status: 400, body: { error: "no_lists" } });
-  });
-
-  it("the worker mails only the organisation's own list members", async () => {
-    storeForeignLink();
-    await call(marketingRouter, "POST", `${path()}/send`);
-    h.queued.length = 0;
-    await emailCampaignDispatch({ data: { campaignId: "campaign-a", organizationId: "org-a" } } as never);
-    expect(h.queued.map((j) => j.data.emails)).toEqual([["member@a.test"]]);
   });
 });
 

@@ -32,14 +32,10 @@ const CAL_037 = [
 
 /** Off today. A new id is only safe together with the claims of CAL-169. */
 const CAL_169 = [
-  "services/notification-service/src/routes/emailMarketing.ts dispatch:${}",
-  "services/notification-service/src/routes/emailMarketing.ts dispatch:${}",
-  "services/notification-service/src/routes/emailMarketing.ts dispatch:${}:resume:${}",
   "services/notification-service/src/routes/emailMarketing.ts tick:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}",
   "services/notification-service/src/workers/emailAutomationWorker.ts tick:${}:${}:${}",
-  "services/notification-service/src/workers/emailCampaignWorker.ts dispatch:${}:${}",
 ];
 
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {

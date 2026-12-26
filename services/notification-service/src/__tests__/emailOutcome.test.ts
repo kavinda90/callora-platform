@@ -8,7 +8,7 @@ import net from "node:net";
 import type { AddressInfo } from "node:net";
 import nodemailer from "nodemailer";
 import { outcomeOf } from "../lib/emailClaim.js";
-import { sendResendEmail } from "../lib/resendClient.js";
+import { sendResendBatch, sendResendEmail } from "../lib/resendClient.js";
 
 const h = vi.hoisted(() => ({ key: vi.fn(async () => "re_test") }));
 vi.mock("../config.js", () => ({ getServiceSecret: h.key }));
@@ -227,5 +227,38 @@ describe("mail server", () => {
     for (const err of [new Error("x"), null, undefined, { code: "ESOCKET", command: "CONN" }]) {
       expect(outcomeOf(err)).toEqual(UNKNOWN);
     }
+  });
+});
+
+describe("Resend batch (same request, time limit and outcomes as one email)", () => {
+  const mail = (to: string, reply_to?: string) => ({ from: "a@b.test", to, subject: "s", html: "h", reply_to });
+  const batch = () => sendResendBatch([mail("c@d.test", "r@b.test"), mail("e@d.test")]);
+
+  it("one request to the batch endpoint; ids in order", async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ data: [{ id: "1" }, { id: "2" }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await batch()).toEqual(["1", "2"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe("https://api.resend.com/emails/batch");
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual([
+      { from: "a@b.test", to: "c@d.test", subject: "s", html: "h", reply_to: "r@b.test" },
+      { from: "a@b.test", to: "e@d.test", subject: "s", html: "h" },
+    ]);
+    expect(h.key).toHaveBeenCalledWith("RESEND_API_KEY");
+  });
+
+  it.each([
+    ["no body", null, [null, null]],
+    ["no list", { data: { id: "1" } }, [null, null]],
+    ["a list of another length", { data: [{ id: "1" }] }, [null, null]],
+    ["one id missing", { data: [{ id: "1" }, { id: "" }] }, ["1", null]],
+  ])("2xx with %s: those are unknown", async (_what, body, ids) => {
+    answers(200, body);
+    expect(await batch()).toEqual(ids);
+  });
+
+  it.each([[422, REFUSED], [429, LATER], [500, UNKNOWN]])("%i: %j for the whole batch", async (status, outcome) => {
+    answers(status);
+    expect(await batch().catch(outcomeOf)).toEqual(outcome);
   });
 });

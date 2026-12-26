@@ -32,7 +32,12 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
     automation: one("emailAutomation", "automationId"),
     organization: one("organization", "organizationId"),
   },
-  emailCampaign: { organization: one("organization", "organizationId") },
+  emailCampaign: {
+    organization: one("organization", "organizationId"),
+    recipientLists: back("emailCampaignList", "campaignId"),
+  },
+  emailCampaignList: { list: one("emailRecipientList", "listId") },
+  emailRecipientListMember: { list: one("emailRecipientList", "listId") },
   webhookDelivery: { webhook: one("tenantWebhook", "webhookId") },
   coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
   coachingDigest: { insights: back("coachingInsight", "digestId") },
@@ -189,6 +194,13 @@ export function createFakeDb() {
           .map((r) => shape(model, r, args));
       case "count":
         return found().length;
+      case "groupBy": {
+        // Distinct values of one field, without aggregates.
+        const extra = Object.keys(args).filter((k) => !["by", "where"].includes(k));
+        if (args.by?.length !== 1 || extra.length) throw new Error(`fake db: unsupported groupBy on ${model}`);
+        const [field] = args.by;
+        return [...new Set(found().map((r) => r[field]))].map((value) => ({ [field]: value }));
+      }
       case "create":
         if (UNIQUE[model] && table(model).some((r) => UNIQUE[model].every((k) => same(r[k], args.data[k])))) {
           throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });

@@ -16,6 +16,7 @@ export type PauseAction =
   | "WORK_PAUSED_COLD_EMAIL_OFF"
   | "WORK_PAUSED_TRIAL_CALL_CAP"
   | "WORK_PAUSED_EMAIL_OFF"
+  | "WORK_PAUSED_EMAIL_JOB_LOST"
   | "WORK_PAUSED_EMAIL_QUOTA"
   | "WORK_PAUSED_SPAM_CHECK";
 
@@ -77,9 +78,11 @@ export async function pauseEmailCampaign(
   id: string,
   from: Array<"SENDING" | "SCHEDULED">,
   action?: PauseAction,
+  /** Leaves a campaign alone that changed after this. */
+  unchangedSince?: Date,
 ): Promise<void> {
   const { count } = await prisma.emailCampaign.updateMany({
-    where: { id, organizationId, status: { in: from } },
+    where: { id, organizationId, status: { in: from }, updatedAt: unchangedSince && { lte: unchangedSince } },
     data: { status: "PAUSED" },
   });
   if (count) await audit(organizationId, "EmailCampaign", id, undefined, action);

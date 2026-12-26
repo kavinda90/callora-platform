@@ -305,3 +305,4 @@ PR 1, then 2, then 3, then 4: 2 to 4 share the timer's file, 3 and 4 share the r
 - 2026-12-26 main session (after the re-review): its four points fixed. The crash check has 99 cases
 - 2026-12-26 main session (PR 2): `lib/marketingReset.ts`, run by the timer: while a switch is off, `SENDING` and `SCHEDULED` campaigns and `RUNNING` runs become `PAUSED` and active automations not active, with audit rows. One more case in the crash check (100)
 - 2026-12-26 main session (after the review of PR 2): its three findings fixed
+- 2026-12-26 backend-dev (PR 3): campaigns are claimed per chunk in one `dispatch` job per run, send/schedule/pause/resume are compare-and-sets, the timer pauses a campaign without a job, and the `resend` package is gone. Beyond the plan: a try-later refusal after another copy finished sets the campaign back to `PAUSED`; deleted lists are not mailed. Kill and restart cases for campaigns are still to be written (the check has 100 cases and passes)

@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 
 const RECIPIENT_STATUSES = [
  "",
- "PENDING",
+ "QUEUED",
  "SENT",
  "DELIVERED",
  "OPENED",
@@ -33,7 +33,12 @@ const RECIPIENT_STATUSES = [
  "UNSUBSCRIBED",
  "COMPLAINED",
  "FAILED",
+ "UNKNOWN",
 ];
+
+/** The send may have gone out, so this campaign never mails the person again. */
+const statusLabel = (status: string) =>
+ status === "UNKNOWN" ? "Result unknown: may have been sent" : status;
 
 export function CampaignDetailClient({
  campaign,
@@ -259,6 +264,14 @@ export function CampaignDetailClient({
  />
  </div>
 
+ {t.unknown > 0 && (
+ <p className="text-sm text-ink-600">
+ {t.unknown === 1
+ ? "For 1 person we don't know whether the email went out. They won't be emailed again by this campaign."
+ : `For ${t.unknown.toLocaleString()} people we don't know whether the email went out. They won't be emailed again by this campaign.`}
+ </p>
+ )}
+
  {/* Trend */}
  <div className="bg-white border border-ink-200 rounded-xl p-5">
  <h3 className="text-sm font-semibold text-ink-900 mb-3">
@@ -298,7 +311,7 @@ export function CampaignDetailClient({
  >
  {RECIPIENT_STATUSES.map((s) => (
  <option key={s} value={s}>
- {s || "All statuses"}
+ {s ? statusLabel(s) : "All statuses"}
  </option>
  ))}
  </select>
@@ -333,7 +346,7 @@ export function CampaignDetailClient({
  recipients.map((r) => (
  <tr key={r.id}>
  <td className="px-6 py-2 text-sm text-ink-900 ">{r.email}</td>
- <td className="px-6 py-2 text-xs text-ink-700 ">{r.status}</td>
+ <td className="px-6 py-2 text-xs text-ink-700 ">{statusLabel(r.status)}</td>
  <td className="px-6 py-2 text-xs text-ink-500 ">
  {r.sentAt ? format(new Date(r.sentAt), "MMM d HH:mm") : "—"}
  </td>

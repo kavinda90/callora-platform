@@ -1,0 +1,567 @@
+/**
+ * CAL-169 — marketing campaigns are never mailed twice: the real worker, routes,
+ * timer, claims and quota on a fake database. Resend and the queue are fakes.
+ * Kill and restart are checked on Postgres.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import express from "express";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createHash } from "node:crypto";
+import { prisma } from "@callora/shared";
+import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
+import { emailSweep } from "../workers/emailSweep.js";
+import router from "../routes/emailMarketing.js";
+
+const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
+  process.env.COLD_EMAIL_REPLY_DOMAIN = "reply.callora-test.example";
+  return {
+    batch: vi.fn(),
+    add: vi.fn(),
+    getJobs: vi.fn(),
+    reportError: vi.fn(),
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    stopping: { aborted: false },
+  };
+});
+
+vi.mock("../../../../shared/src/prisma/index", async () => ({
+  default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+}));
+vi.mock("@callora/shared", async () => {
+  const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
+  return {
+    ...(await vi.importActual<object>("@callora/shared")),
+    prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+    isOrgBlocked: quota.isOrgBlocked,
+    QuotaExceededError: quota.QuotaExceededError,
+    reportError: h.reportError,
+    logger: h.log,
+    stopping: h.stopping,
+  };
+});
+vi.mock("../lib/resendClient.js", () => ({
+  sendResendBatch: h.batch,
+  sendResendEmail: vi.fn(),
+  ResendError: class extends Error {
+    status = 0;
+  },
+}));
+vi.mock("../lib/marketingSwitches.js", () => ({
+  EMAIL_CAMPAIGNS_ENABLED: true,
+  EMAIL_AUTOMATIONS_ENABLED: false,
+}));
+vi.mock("../lib/queue.js", () => ({
+  emailCampaignQueue: { add: h.add, getJobs: h.getJobs },
+  emailAutomationQueue: {},
+}));
+vi.mock("../middleware/requireAuth.js", () => ({
+  authenticate: (req: any, _res: unknown, next: () => void) => {
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role: "ADMIN" };
+    next();
+  },
+}));
+vi.mock("../middleware/orgRateLimit.js", () => ({
+  orgRateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock("../middleware/campaignsUnavailable.js", () => ({
+  campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
+type Row = Record<string, any>;
+const db = prisma as unknown as {
+  reset(): void;
+  seed(model: string, ...rows: Row[]): void;
+  rows(model: string): Row[];
+  row(model: string, id: string): Row | undefined;
+  snapshot(): Record<string, Row[]>;
+  failOnce(model: string, op: string, error?: Error): void;
+  after(model: string, op: string, fn: () => void): void;
+  onRaw(fn: () => unknown): void;
+};
+
+const OLD = () => new Date(Date.now() - 5 * 60_000);
+const address = (n: number) => `p${String(n).padStart(4, "0")}@prospect.test`;
+const keyOf = (to: string, campaign = "c") => `marketing:${campaign}:${createHash("sha256").update(to).digest("hex")}`;
+
+function seedOrg(org: string, limit: number | null = null) {
+  db.seed("plan", { id: `plan-${org}`, maxEmailsPerMonth: limit });
+  db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null });
+  db.seed("subscription", { id: `sub-${org}`, organizationId: org, planId: `plan-${org}` });
+}
+function seedCampaign(people = 2, over: Row = {}) {
+  db.seed("coldEmailDomain", { id: "dom", organizationId: "a", domain: "a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
+  db.seed("emailCampaign", {
+    id: "c", organizationId: "a", status: "SENDING", deletedAt: null, scheduledAt: null, fromName: "Ann", fromEmail: "ann@a.test",
+    replyTo: null, subject: "Hi {{firstName}}", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: people, updatedAt: OLD(), ...over,
+  });
+  db.seed("emailRecipientList", { id: "list", organizationId: "a", deletedAt: null });
+  db.seed("emailCampaignList", { campaignId: "c", listId: "list" });
+  for (let n = 1; n <= people; n++) {
+    db.seed("emailRecipientListMember", { id: `m${n}`, listId: "list", email: address(n), unsubscribedAt: null });
+  }
+}
+
+const RUN = () => Date.now();
+function job(data: Row = {}) {
+  return {
+    data: { campaignId: "c", organizationId: "a", run: RUN(), ...data },
+    moveToDelayed: vi.fn(async () => undefined),
+  };
+}
+const dispatch = (data: Row = {}) => emailCampaignDispatch(job(data) as never);
+
+const campaign = () => db.row("emailCampaign", "c")!;
+const sends = () => db.rows("emailSend");
+const attempts = () => db.rows("contactAttempt");
+const units = () => db.rows("usageRecord").reduce((n, r) => n + r.emailsSent, 0);
+const mailed = (): string[] => h.batch.mock.calls.flatMap((c) => c[0].map((m: Row) => m.to));
+const audits = () => db.rows("auditLog").map((r) => r.action);
+const resendError = (status: number) => Object.assign(new Error(`private text about ${address(1)}`), { name: "ResendError", status });
+let ids = 0;
+
+let server: Server;
+let base = "";
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use(router);
+  server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+async function api(method: string, path: string, body?: unknown, org = "a") {
+  const res = await fetch(base + path, {
+    method,
+    headers: { "x-org": org, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: (await res.json().catch(() => null)) as Row };
+}
+
+beforeEach(() => {
+  db.reset();
+  db.onRaw(() => []);
+  vi.clearAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  h.stopping.aborted = false;
+  h.batch.mockImplementation(async (mails: unknown[]) => mails.map(() => `re-${++ids}`));
+  h.add.mockResolvedValue(undefined);
+  h.getJobs.mockResolvedValue([]);
+  seedOrg("a");
+});
+
+describe("the dispatch job", () => {
+  it("claim, unit and row before the request; chunks of 100; then SENT", async () => {
+    seedCampaign(250);
+    h.batch.mockImplementationOnce(async (mails: unknown[]) => {
+      expect(attempts()).toHaveLength(100);
+      expect(sends().every((s) => s.status === "QUEUED")).toBe(true);
+      expect(units()).toBe(100);
+      return mails.map(() => `re-${++ids}`);
+    });
+    await dispatch();
+
+    expect(h.batch.mock.calls.map((c) => c[0].length)).toEqual([100, 100, 50]);
+    expect(new Set(mailed()).size).toBe(250);
+    expect(attempts().every((a) => a.state === "ACCEPTED" && a.units === 1 && !a.campaignId)).toBe(true);
+    expect(attempts().map((a) => a.recipientId).sort()).toEqual(sends().map((s) => s.id).sort());
+    expect(sends().every((s) => s.status === "SENT" && s.providerMessageId)).toBe(true);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 250, totalRecipients: 250 });
+    expect(units()).toBe(250);
+    expect(h.add).not.toHaveBeenCalled();
+  });
+
+  it("two copies at once: one email each, one unit each", async () => {
+    seedCampaign(150);
+    await Promise.all([dispatch(), dispatch({ run: RUN() + 1 })]);
+    expect(mailed()).toHaveLength(150);
+    expect(new Set(mailed()).size).toBe(150);
+    expect([sends().length, units(), campaign().totalSent]).toEqual([150, 150, 150]);
+    expect(campaign().status).toBe("SENT");
+  });
+
+  it.each([
+    ["a 500", () => h.batch.mockRejectedValueOnce(resendError(500))],
+    ["a cut connection", () => h.batch.mockRejectedValueOnce(new TypeError("fetch failed"))],
+    ["a 2xx without ids", () => h.batch.mockResolvedValueOnce([null, null])],
+  ])("%s: UNKNOWN, units kept, SENT, and never mailed again", async (_what, arrange) => {
+    seedCampaign(2);
+    arrange();
+    await dispatch();
+    expect(sends().map((s) => [s.status, s.errorMessage])).toEqual([["UNKNOWN", "result_unknown"], ["UNKNOWN", "result_unknown"]]);
+    expect(attempts().every((a) => a.state === "UNKNOWN")).toBe(true);
+    expect([units(), campaign().totalSent, campaign().status]).toEqual([2, 0, "SENT"]);
+
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch();
+    expect(h.batch).toHaveBeenCalledTimes(1);
+    expect(units()).toBe(2);
+  });
+
+  it("refused for good: FAILED, units back, the next chunk goes on, asked again only in a later run", async () => {
+    seedCampaign(150);
+    h.batch.mockRejectedValueOnce(resendError(422));
+    const run = RUN();
+    await dispatch({ run });
+    expect(h.batch).toHaveBeenCalledTimes(2);
+    expect(sends().filter((s) => s.status === "FAILED")).toHaveLength(100);
+    expect(JSON.stringify(sends().map((s) => s.errorMessage))).not.toContain("private");
+    expect([units(), campaign().status, campaign().totalSent]).toEqual([50, "SENT", 50]);
+
+    // The same run again, for example after a restart.
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch({ run });
+    expect(h.batch).toHaveBeenCalledTimes(2);
+
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch({ run: Date.now() + 1000 });
+    expect(h.batch).toHaveBeenCalledTimes(3);
+    expect(sends()).toHaveLength(150);
+    expect(sends().every((s) => s.status === "SENT")).toBe(true);
+    expect([units(), campaign().totalSent]).toEqual([150, 150]);
+  });
+
+  it.each([429, 401])("%i: no row, no unit, the job fails for BullMQ to retry, then each once", async (status) => {
+    seedCampaign(2);
+    h.batch.mockRejectedValueOnce(resendError(status));
+    const run = RUN();
+    await expect(dispatch({ run })).rejects.toThrow("campaign batch not sent, try later");
+    expect([sends(), units()]).toEqual([[], 0]);
+    expect(attempts().every((a) => a.state === "RELEASED")).toBe(true);
+    expect(campaign().status).toBe("SENDING");
+
+    await dispatch({ run });
+    expect(sends().map((s) => s.status)).toEqual(["SENT", "SENT"]);
+    expect([units(), campaign().status]).toEqual([2, "SENT"]);
+  });
+
+  it("try later after another copy finished the campaign: paused, so they can still be mailed", async () => {
+    seedCampaign(2);
+    h.batch.mockImplementationOnce(async () => {
+      await dispatch({ run: RUN() + 1 });
+      expect(campaign().status).toBe("SENT");
+      throw resendError(429);
+    });
+    await expect(dispatch()).rejects.toThrow();
+    expect([sends(), campaign().status]).toEqual([[], "PAUSED"]);
+  });
+
+  it("rows from before there were claims count as mailed, also failed ones", async () => {
+    seedCampaign(3);
+    db.seed("emailSend",
+      { id: "s1", campaignId: "c", organizationId: "a", email: address(1), status: "FAILED", failedAt: OLD() },
+      { id: "s2", campaignId: "c", organizationId: "a", email: address(2), status: "SENT", failedAt: null });
+    await dispatch();
+    expect(mailed()).toEqual([address(3)]);
+    expect(db.row("emailSend", "s1")!.status).toBe("FAILED");
+    expect(campaign().status).toBe("SENT");
+  });
+
+  it("an attempt that is taken but has no row is not mailed", async () => {
+    seedCampaign(2);
+    db.seed("contactAttempt", { id: "x", organizationId: "a", stepKey: keyOf(address(1)), state: "UNKNOWN" });
+    await dispatch();
+    expect(mailed()).toEqual([address(2)]);
+    expect(campaign().status).toBe("SENT");
+  });
+
+  it("opt-outs, people who left and other organisations' members get nothing", async () => {
+    seedCampaign(3);
+    db.seed("emailSuppression", { id: "o", organizationId: null, email: address(1), reason: "UNSUBSCRIBED" });
+    await prisma.emailRecipientListMember.update({ where: { id: "m2" }, data: { unsubscribedAt: new Date() } });
+    db.seed("emailRecipientList", { id: "theirs", organizationId: "b", deletedAt: null });
+    db.seed("emailCampaignList", { campaignId: "c", listId: "theirs" });
+    db.seed("emailRecipientListMember", { id: "t", listId: "theirs", email: "x@theirs.test", unsubscribedAt: null });
+    await dispatch();
+    expect(mailed()).toEqual([address(3)]);
+    expect([units(), campaign().totalRecipients, campaign().status]).toEqual([1, 1, "SENT"]);
+  });
+
+  it.each([
+    ["leaves the list", () => prisma.emailRecipientListMember.update({ where: { id: "m1" }, data: { unsubscribedAt: new Date() } }), [address(2)]],
+    ["is removed", () => prisma.emailRecipientListMember.delete({ where: { id: "m1" } }), [address(2)]],
+    ["opts out", async () => db.seed("emailSuppression", { id: "o", organizationId: "a", email: address(1), reason: "UNSUBSCRIBED" }), [address(2)]],
+  ])("someone who %s between the look and the claim is not mailed", async (_what, change, expected) => {
+    seedCampaign(2);
+    db.after("contact", "findMany", () => void change());
+    await dispatch();
+    expect(mailed()).toEqual(expected);
+    expect([units(), sends().length, campaign().status]).toEqual([1, 1, "SENT"]);
+  });
+
+  it.each([
+    ["paused", { status: "PAUSED" }],
+    ["deleted", { deletedAt: new Date() }],
+  ])("a campaign %s between the look and the claim: nothing sent or kept", async (_what, data) => {
+    seedCampaign(2);
+    db.after("contact", "findMany", () => void prisma.emailCampaign.update({ where: { id: "c" }, data: data as never }));
+    await dispatch();
+    expect([mailed(), attempts(), sends(), units()]).toEqual([[], [], [], 0]);
+  });
+
+  it("paused between two chunks: the job ends and nothing queues itself", async () => {
+    seedCampaign(150);
+    h.batch.mockImplementationOnce(async (mails: unknown[]) => {
+      await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "PAUSED" } });
+      return mails.map(() => `re-${++ids}`);
+    });
+    await dispatch();
+    expect([mailed().length, campaign().status, campaign().totalSent]).toEqual([100, "PAUSED", 100]);
+    expect(h.add).not.toHaveBeenCalled();
+  });
+
+  it("allowance used up: PAUSED with an audit row, nothing claimed; resumed, only the rest", async () => {
+    db.reset();
+    seedOrg("a", 100);
+    seedCampaign(150);
+    await dispatch();
+    expect([mailed().length, units(), attempts().length, campaign().status]).toEqual([100, 100, 100, "PAUSED"]);
+    expect(audits()).toEqual(["WORK_PAUSED_EMAIL_QUOTA"]);
+
+    await prisma.plan.update({ where: { id: "plan-a" }, data: { maxEmailsPerMonth: 150 } });
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch();
+    expect([new Set(mailed()).size, mailed().length, units(), campaign().status]).toEqual([150, 150, 150, "SENT"]);
+  });
+
+  it.each(["SUSPENDED", "CANCELED"])("organisation %s: paused, nothing kept", async (status) => {
+    seedCampaign(2);
+    await prisma.organization.update({ where: { id: "a" }, data: { status: status as never } });
+    await dispatch();
+    expect([mailed(), attempts(), campaign().status]).toEqual([[], [], "PAUSED"]);
+  });
+
+  it("shutting down: the same job is put back, and nothing is claimed", async () => {
+    seedCampaign(2);
+    h.stopping.aborted = true;
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toThrow();
+    expect(queued.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "token");
+    expect([mailed(), attempts(), campaign().status]).toEqual([[], [], "SENDING"]);
+  });
+
+  it("a result that can't be saved for one person doesn't stop the others' being saved", async () => {
+    seedCampaign(3);
+    for (let i = 0; i < 3; i++) db.failOnce("emailSend", "updateMany");
+    await expect(dispatch()).rejects.toThrow("database unavailable");
+    expect(sends().map((s) => s.status).sort()).toEqual(["QUEUED", "SENT", "SENT"]);
+    await dispatch();
+    expect(h.batch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["deleted", { deletedAt: new Date() }],
+    ["DRAFT", { status: "DRAFT" }],
+    ["PAUSED", { status: "PAUSED" }],
+    ["SENT", { status: "SENT" }],
+  ])("a %s campaign: nothing", async (_what, over) => {
+    seedCampaign(2, over);
+    const before = db.snapshot();
+    await dispatch();
+    expect(db.snapshot()).toEqual(before);
+    expect(mailed()).toEqual([]);
+  });
+
+  it("a job without a run time, from before claims, does nothing", async () => {
+    seedCampaign(2);
+    await dispatch({ run: undefined });
+    expect(mailed()).toEqual([]);
+  });
+
+  it("a scheduled job starts only at the date the row still has", async () => {
+    const at = Date.now() - 1000;
+    seedCampaign(2, { status: "SCHEDULED", scheduledAt: new Date(at) });
+    await dispatch({ run: at - 60_000, scheduledAt: at - 60_000 });
+    await dispatch();
+    expect([mailed(), campaign().status]).toEqual([[], "SCHEDULED"]);
+    await dispatch({ run: at, scheduledAt: at });
+    expect([mailed().length, campaign().status]).toEqual([2, "SENT"]);
+  });
+
+  it("a scheduled job does nothing after 'send now' cleared the date", async () => {
+    seedCampaign(2);
+    await dispatch({ run: 1, scheduledAt: 1 });
+    expect(mailed()).toEqual([]);
+  });
+
+  it("a reply-to that is one of our own reply addresses is dropped", async () => {
+    seedCampaign(1, { replyTo: "anything@reply.callora-test.example" });
+    await dispatch();
+    expect(h.batch.mock.calls[0][0][0].reply_to).toBeUndefined();
+  });
+
+  it("the customer's own reply-to is used", async () => {
+    seedCampaign(1, { replyTo: "sales@a.test" });
+    await dispatch();
+    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ reply_to: "sales@a.test", from: "Ann <ann@a.test>" });
+  });
+
+  it("logs no address, step key or vendor text", async () => {
+    seedCampaign(2);
+    h.batch.mockRejectedValueOnce(resendError(500));
+    await dispatch();
+    const logged = JSON.stringify(Object.values(h.log).flatMap((f) => f.mock.calls));
+    expect(logged).not.toMatch(/prospect|private text|marketing:/);
+    expect(h.reportError).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("send, schedule, pause and resume", () => {
+  const LATER = () => new Date(Date.now() + 3_600_000);
+  const queued = () => h.add.mock.calls.map((c) => ({ data: c[1] as Row, opts: c[2] as Row }));
+
+  it("send twice at once: one job, the other gets 409", async () => {
+    seedCampaign(2, { status: "DRAFT" });
+    const both = await Promise.all([api("POST", "/campaigns/c/send"), api("POST", "/campaigns/c/send")]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(queued()).toHaveLength(1);
+    const [{ data, opts }] = queued();
+    expect(data).toEqual({ campaignId: "c", organizationId: "a", run: expect.any(Number) });
+    expect(opts.jobId).toBe(`dispatch-c-${data.run}`);
+    const { acceptedByBullMQ } = await vi.importActual<{ acceptedByBullMQ(o: Row): boolean }>(
+      "../../../../tests/_helpers/bullmq-accepts",
+    );
+    expect(acceptedByBullMQ(opts)).toBe(true);
+    expect(campaign()).toMatchObject({ status: "SENDING", scheduledAt: null });
+  });
+
+  it("schedule stores its time in the job; the same date again is 409", async () => {
+    seedCampaign(2, { status: "DRAFT" });
+    const scheduledAt = LATER().toISOString();
+    expect((await api("POST", "/campaigns/c/schedule", { scheduledAt })).status).toBe(200);
+    expect((await api("POST", "/campaigns/c/schedule", { scheduledAt })).status).toBe(409);
+    const at = Date.parse(scheduledAt);
+    expect(queued()).toHaveLength(1);
+    expect(queued()[0].data).toMatchObject({ run: at, scheduledAt: at });
+    expect(queued()[0].opts.jobId).toBe(`dispatch-c-${at}`);
+    expect(queued()[0].opts.delay).toBeGreaterThan(3_500_000);
+  });
+
+  it("resume with the date still ahead schedules again; with a date passed it sends now", async () => {
+    const ahead = LATER();
+    seedCampaign(2, { status: "PAUSED", scheduledAt: ahead });
+    expect((await api("POST", "/campaigns/c/resume")).body.status).toBe("SCHEDULED");
+    expect(queued()[0].data).toMatchObject({ scheduledAt: ahead.getTime() });
+
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "PAUSED", scheduledAt: OLD() } });
+    expect((await api("POST", "/campaigns/c/resume")).body.status).toBe("SENDING");
+    expect(queued()[1].data.scheduledAt).toBeUndefined();
+  });
+
+  it("resume twice at once: one job, the other gets 409", async () => {
+    seedCampaign(2, { status: "PAUSED" });
+    const both = await Promise.all([api("POST", "/campaigns/c/resume"), api("POST", "/campaigns/c/resume")]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(queued()).toHaveLength(1);
+  });
+
+  it.each([
+    ["send", "DRAFT", undefined],
+    ["schedule", "DRAFT", { scheduledAt: LATER().toISOString() }],
+    ["resume", "PAUSED", undefined],
+  ])("%s: the job can't be queued, so PAUSED and 503", async (action, status, body) => {
+    seedCampaign(2, { status });
+    h.add.mockRejectedValueOnce(new Error("redis down"));
+    const res = await api("POST", `/campaigns/c/${action}`, body);
+    expect(res).toMatchObject({ status: 503, body: { error: "queue_unavailable" } });
+    expect(campaign().status).toBe("PAUSED");
+  });
+
+  it.each(["send", "schedule", "resume", "pause"])("%s of a deleted campaign, or another organisation's: 404", async (action) => {
+    seedCampaign(2, { status: "PAUSED", deletedAt: new Date() });
+    seedOrg("b");
+    const before = db.snapshot();
+    const body = { scheduledAt: LATER().toISOString() };
+    expect((await api("POST", `/campaigns/c/${action}`, body)).status).toBe(404);
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { deletedAt: null } });
+    before.emailCampaign[0].deletedAt = null;
+    expect((await api("POST", `/campaigns/c/${action}`, body, "b")).status).toBe(404);
+    expect(db.snapshot()).toEqual(before);
+    expect(h.add).not.toHaveBeenCalled();
+  });
+
+  it("pause doesn't reopen a campaign that finished in between", async () => {
+    seedCampaign(2);
+    db.after("emailCampaign", "findFirst", () =>
+      void prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENT" } }));
+    expect((await api("POST", "/campaigns/c/pause")).status).toBe(409);
+    expect(campaign().status).toBe("SENT");
+  });
+
+  it("analytics counts the unknown results of the caller's campaign", async () => {
+    seedCampaign(2);
+    db.seed("emailSend",
+      { id: "u", campaignId: "c", organizationId: "a", email: address(1), status: "UNKNOWN" },
+      { id: "s", campaignId: "c", organizationId: "a", email: address(2), status: "SENT" });
+    expect((await api("GET", "/campaigns/c/analytics")).body.totals.unknown).toBe(1);
+    expect((await api("GET", "/campaigns/c/analytics", undefined, "b")).status).toBe(404);
+  });
+});
+
+describe("the timer and campaigns without a job", () => {
+  const AT = new Date(Date.now() + 3_600_000);
+  const jobFor = (data: Row) => ({ data: { campaignId: "c", organizationId: "a", ...data } });
+
+  it.each([
+    ["SENDING", null],
+    ["SCHEDULED", AT],
+  ])("%s without a job: PAUSED with an audit row, nothing queued or sent", async (status, scheduledAt) => {
+    seedCampaign(2, { status, scheduledAt });
+    await emailSweep();
+    expect(campaign().status).toBe("PAUSED");
+    expect(audits()).toEqual(["WORK_PAUSED_EMAIL_JOB_LOST"]);
+    expect(h.add).not.toHaveBeenCalled();
+    expect(mailed()).toEqual([]);
+  });
+
+  it.each([
+    ["SENDING", null, { run: 5 }],
+    ["SENDING", AT, { run: AT.getTime(), scheduledAt: AT.getTime() }],
+    ["SCHEDULED", AT, { run: AT.getTime(), scheduledAt: AT.getTime() }],
+  ])("%s with its job: left alone", async (status, scheduledAt, data) => {
+    seedCampaign(2, { status, scheduledAt });
+    h.getJobs.mockResolvedValue([jobFor(data)]);
+    await emailSweep();
+    expect(campaign().status).toBe(status);
+  });
+
+  it.each([
+    ["a job from before claims", "SENDING", null, {}],
+    ["the job of an earlier date", "SCHEDULED", AT, { run: 1, scheduledAt: 1 }],
+    ["a job to send now, for a date ahead", "SCHEDULED", AT, { run: 1 }],
+    ["another organisation's job", "SENDING", null, { run: 1, organizationId: "b" }],
+  ])("%s doesn't count", async (_what, status, scheduledAt, data) => {
+    seedCampaign(2, { status, scheduledAt });
+    h.getJobs.mockResolvedValue([jobFor(data)]);
+    await emailSweep();
+    expect(campaign().status).toBe("PAUSED");
+  });
+
+  it("changed less than a minute ago: left alone", async () => {
+    seedCampaign(2, { updatedAt: new Date() });
+    await emailSweep();
+    expect(campaign().status).toBe("SENDING");
+  });
+
+  it("the queue can't be read: nothing is paused, and it is reported", async () => {
+    seedCampaign(2);
+    h.getJobs.mockRejectedValue(new Error("redis down"));
+    await emailSweep();
+    expect(campaign().status).toBe("SENDING");
+    expect(h.reportError).toHaveBeenCalledTimes(1);
+  });
+
+  it("one failure doesn't keep the other campaigns running", async () => {
+    seedCampaign(2);
+    db.seed("emailCampaign", { id: "d", organizationId: "b", status: "SENDING", scheduledAt: null, updatedAt: OLD() });
+    db.failOnce("emailCampaign", "updateMany");
+    await emailSweep();
+    expect([campaign().status, db.row("emailCampaign", "d")!.status].sort()).toEqual(["PAUSED", "SENDING"]);
+  });
+});

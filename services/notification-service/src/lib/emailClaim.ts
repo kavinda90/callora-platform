@@ -34,6 +34,8 @@ export interface EmailItem {
 const sha256 = (address: string) => createHash("sha256").update(address.toLowerCase()).digest("hex");
 
 export const coldStepKey = (recipientId: string, order: number) => `cold:${recipientId}:${order}`;
+export const marketingStepKey = (campaignId: string, address: string) =>
+  `marketing:${campaignId}:${sha256(address)}`;
 export const outreachStepPrefix = (sequenceId: string) => `outreach:${sequenceId}:`;
 export const outreachStepKey = (sequenceId: string, order: number, address: string) =>
   `${outreachStepPrefix(sequenceId)}${order}:${sha256(address)}`;

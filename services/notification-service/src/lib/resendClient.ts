@@ -9,6 +9,7 @@
  *     GET  /domains/:id
  *     POST /domains/:id/verify
  *     POST /emails
+ *     POST /emails/batch
  * - Returns plain JSON; consumers decide how to map errors (route-level
  *   try/catch is fine — we deliberately surface the upstream message).
  *
@@ -194,29 +195,49 @@ export interface SendEmailResponse {
   id: string;
 }
 
-export async function sendResendEmail(
-  input: SendEmailInput,
-): Promise<SendEmailResponse> {
+function emailBody(input: SendEmailInput) {
   const headers: Record<string, string> = { ...(input.headers ?? {}) };
   if (input.in_reply_to) headers["In-Reply-To"] = input.in_reply_to;
   if (input.references) headers["References"] = input.references;
+  return {
+    from: input.from,
+    to: input.to,
+    subject: input.subject,
+    html: input.html,
+    ...(input.text ? { text: input.text } : {}),
+    ...(input.reply_to ? { reply_to: input.reply_to } : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(input.tags?.length ? { tags: input.tags } : {}),
+  };
+}
 
+export async function sendResendEmail(
+  input: SendEmailInput,
+): Promise<SendEmailResponse> {
   const sent = await resendFetch<SendEmailResponse | null>("/emails", {
     method: "POST",
-    body: {
-      from: input.from,
-      to: input.to,
-      subject: input.subject,
-      html: input.html,
-      ...(input.text ? { text: input.text } : {}),
-      ...(input.reply_to ? { reply_to: input.reply_to } : {}),
-      ...(Object.keys(headers).length ? { headers } : {}),
-      ...(input.tags?.length ? { tags: input.tags } : {}),
-    },
+    body: emailBody(input),
   });
   // A 2xx without an id can't be told from a send: the status makes it unknown.
   if (typeof sent?.id !== "string" || !sent.id) throw new ResendError(200, null);
   return sent;
+}
+
+/**
+ * Up to 100 emails in one request, which Resend takes or refuses as a whole.
+ * The id of each, in order; null where the answer doesn't say (result unknown).
+ */
+export async function sendResendBatch(inputs: SendEmailInput[]): Promise<Array<string | null>> {
+  const sent = await resendFetch<{ data?: unknown } | null>("/emails/batch", {
+    method: "POST",
+    body: inputs.map(emailBody),
+  });
+  // Ids are matched by position, so a list of another length says nothing.
+  const data = Array.isArray(sent?.data) && sent.data.length === inputs.length ? sent.data : [];
+  return inputs.map((_, i) => {
+    const id = (data[i] as { id?: unknown } | undefined)?.id;
+    return typeof id === "string" && id ? id : null;
+  });
 }
 
 export { ResendError, ResendNotSentError };

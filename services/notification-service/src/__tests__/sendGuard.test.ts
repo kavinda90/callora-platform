@@ -1,9 +1,6 @@
 /**
  * CAL-169 (plan section 9) — nothing sends a tenant's email past the claim. A
  * new sender has to be listed here, with its claim.
- *
- * `emailCampaignWorker.ts` still sends batches through the Resend client of its
- * own: campaigns are switched off, and PR 3 of the plan replaces it.
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
@@ -27,16 +24,24 @@ const using = (pattern: RegExp) =>
   [...code].filter(([, text]) => pattern.test(text)).map(([file]) => file).sort();
 
 const CLAIMING_SENDERS = ["workers/coldSendAdhoc.ts", "workers/coldSendWorker.ts"];
+const BATCH_SENDER = "workers/emailCampaignWorker.ts";
 
 describe("who may send", () => {
   it("sendResendEmail: the two claiming senders", () => {
     expect(using(/\bsendResendEmail\b/)).toEqual(["lib/resendClient.ts", ...CLAIMING_SENDERS]);
   });
 
-  it.each(CLAIMING_SENDERS)("%s claims before it sends and saves the result after", (file) => {
+  it("sendResendBatch: the campaign worker", () => {
+    expect(using(/\bsendResendBatch\b/)).toEqual(["lib/resendClient.ts", BATCH_SENDER]);
+  });
+
+  it.each([
+    ...CLAIMING_SENDERS.map((file) => [file, "sendResendEmail"]),
+    [BATCH_SENDER, "sendResendBatch"],
+  ])("%s claims before it sends and saves the result after", (file, sender) => {
     const text = code.get(file)!;
-    expect(text.match(/\bsendResendEmail\(/g)).toHaveLength(1);
-    const send = text.indexOf("await sendResendEmail(");
+    expect(text.match(new RegExp(`\\b${sender}\\(`, "g"))).toHaveLength(1);
+    const send = text.indexOf(`await ${sender}(`);
     expect(text.indexOf("await claimEmails(")).toBeGreaterThan(-1);
     expect(text.indexOf("await claimEmails(")).toBeLessThan(send);
     expect(text.lastIndexOf("await settleEmail(")).toBeGreaterThan(send);
@@ -51,9 +56,7 @@ describe("who may send", () => {
     expect(using(/["']nodemailer["']|\.sendMail\(/)).toEqual(["lib/email.ts"]);
   });
 
-  it("Resend's own package is used only by the campaign worker (until PR 3)", () => {
-    expect(using(/from\s+["']resend["']|require\(["']resend["']\)|import\(["']resend["']\)|\bbatch\.send\b/)).toEqual([
-      "workers/emailCampaignWorker.ts",
-    ]);
+  it("Resend's own package isn't used", () => {
+    expect(using(/from\s+["']resend["']|require\(["']resend["']\)|import\(["']resend["']\)|\bbatch\.send\b/)).toEqual([]);
   });
 });

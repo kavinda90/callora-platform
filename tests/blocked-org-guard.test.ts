@@ -12,7 +12,7 @@ const ROOT = resolve(__dirname, "..");
 
 /** Requests to our own services are left out, except for sending an email. */
 const CONTACT =
-  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|purchaseNumber|postPublic)\(|\/internal\/send-email`/;
+  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic)\(|\/internal\/send-email`/;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
