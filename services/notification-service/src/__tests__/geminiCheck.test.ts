@@ -156,6 +156,31 @@ describe("when the check passes", () => {
     expect(tokens()).toBe(0);
   });
 
+  const loose = "Interested, but I don't want to get locked into a long contract.";
+
+  it("lets Gemini's answer stand over a loose phrase", async () => {
+    seedOrg();
+    h.gemini.mockResolvedValue(says("INTERESTED"));
+    await expect(classifyReply(loose, ORG)).resolves.toMatchObject({ classification: "INTERESTED" });
+  });
+
+  it.each([
+    ["fails", () => h.gemini.mockRejectedValue(new Error("down"))],
+    ["gives text that isn't JSON", () => h.gemini.mockResolvedValue(answer(() => "no idea"))],
+    ["gives a class we don't know", () => h.gemini.mockResolvedValue(says("MAYBE"))],
+  ])("decides by a loose phrase when Gemini %s", async (_what, arrange) => {
+    seedOrg();
+    arrange();
+    await expect(classifyReply(loose, ORG)).resolves.toEqual({ classification: "UNSUBSCRIBE", summary: loose });
+  });
+
+  it("decides by a loose phrase when the spend cap is reached", async () => {
+    seedOrg();
+    h.billing.mockResolvedValue(new Response("{}", { status: 402 }));
+    await expect(classifyReply(loose, ORG)).resolves.toMatchObject({ classification: "UNSUBSCRIBE" });
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
   it("doesn't let Gemini overrule an opt-out", async () => {
     seedOrg();
     h.gemini.mockResolvedValue(says("INTERESTED"));

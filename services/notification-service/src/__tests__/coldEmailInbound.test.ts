@@ -18,6 +18,7 @@ import { coldReplyQueue } from "../lib/queue.js";
 import { signTrackingHash } from "../lib/coldEmailRender.js";
 import { replyAddressFor } from "../lib/replyToken.js";
 import inboundRouter from "../routes/coldEmailInbound.js";
+import { htmlToText } from "../lib/htmlToText.js";
 
 vi.mock("@callora/shared", async () => ({
   prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
@@ -25,6 +26,10 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn() }));
 vi.mock("../lib/queue.js", () => ({ coldReplyQueue: { add: vi.fn() } }));
+vi.mock("../lib/htmlToText.js", async (original) => {
+  const real = await original<typeof import("../lib/htmlToText.js")>();
+  return { ...real, htmlToText: vi.fn(real.htmlToText) };
+});
 
 const PATH = "/api/cold-email/inbound/resend";
 const SECRETS: Record<string, string> = {
@@ -901,5 +906,21 @@ describe("an HTML-only reply", () => {
     await send(payload({ html: "<div>Hi</div><div>remove me</div><div>Jane</div>" }));
 
     expect(String(replies()[0].bodyText).split("\n").filter(Boolean)).toEqual(["Hi", "remove me", "Jane"]);
+  });
+});
+
+describe("HTML of a mail that isn't attributed", () => {
+  it.each([
+    ["no token", { to: ["replies@reply.callora-test.example"] }],
+    ["a send that doesn't exist", { to: [] as string[] }],
+  ])("is not converted: %s (CAL-174)", async (_what, data) => {
+    const to = data.to.length ? data.to : [tokenFor(SEND_B)];
+    seedSequence();
+    vi.mocked(htmlToText).mockClear();
+
+    const res = await send(payload({ to, html: "<div>remove me</div>" }));
+
+    expect(res.body).toMatchObject({ matched: false });
+    expect(htmlToText).not.toHaveBeenCalled();
   });
 });

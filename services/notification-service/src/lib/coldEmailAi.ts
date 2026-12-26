@@ -10,19 +10,20 @@
  *
  * Both call the same `gemini-2.5-flash-lite` model used by lead-service for
  * cost parity. Each request is reserved first and its tokens recorded (CAL-174).
- * A reply that asks to opt out is decided by its words, without Gemini.
+ * A clear request to opt out is decided by its words, without Gemini.
  *
  * A refusal or failure falls back gracefully:
  *   - opener: if Gemini fails, returns "" so render uses the raw template
  *     (no aiOpener interpolation). Send goes through.
- *   - classifier: if Gemini fails, returns OTHER + the start of the body as summary
- *     so the reply is still recorded and surfaced for manual review.
+ *   - classifier: without a readable answer from Gemini, the opt-out words, loose
+ *     ones too, decide between UNSUBSCRIBE and OTHER. The start of the body is the
+ *     summary, so the reply is still recorded and surfaced for manual review.
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { geminiTokens, logger, reserveGemini } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
-import { asksToOptOut } from "./optOut.js";
+import { asksToOptOut, mayAskToOptOut } from "./optOut.js";
 import { describeVendorError } from "./vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
@@ -124,18 +125,17 @@ export async function classifyReply(
 ): Promise<ClassifiedReply> {
   // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
   if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
-  // An opt-out must not depend on a model, a limit or billing, and Gemini can't overrule it.
-  if (asksToOptOut(bodyText)) {
-    return { classification: "UNSUBSCRIBE", summary: bodyText.slice(0, 200) };
-  }
+  const summary = bodyText.slice(0, 200);
+  // Such a request must not depend on a model, a limit or billing, and Gemini can't overrule it.
+  if (asksToOptOut(bodyText)) return { classification: "UNSUBSCRIBE", summary };
+  // Without an answer from Gemini, looser words count too.
+  const byWords = (): ClassifiedReply => ({
+    classification: mayAskToOptOut(bodyText) ? "UNSUBSCRIBE" : "OTHER",
+    summary,
+  });
 
   const model = await getModel();
-  if (!model) {
-    return {
-      classification: "OTHER",
-      summary: bodyText.slice(0, 200),
-    };
-  }
+  if (!model) return byWords();
 
   const prompt = `${CLASSIFY_SYSTEM}\n\nReply:\n${bodyText.slice(0, 4000)}`;
 
@@ -157,18 +157,16 @@ export async function classifyReply(
       "QUESTION",
       "OTHER",
     ].includes(cls);
+    if (!valid) return byWords();
     return {
-      classification: valid ? cls : "OTHER",
+      classification: cls,
       summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 500) : "",
     };
   } catch (err) {
     logger.warn(
       { err: describeVendorError(err), organizationId },
-      "[cold-ai] reply classification failed — defaulting to OTHER",
+      "[cold-ai] reply classification failed — deciding by words",
     );
-    return {
-      classification: "OTHER",
-      summary: bodyText.slice(0, 200),
-    };
+    return byWords();
   }
 }
