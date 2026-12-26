@@ -222,6 +222,14 @@ describe("automations", () => {
   });
 });
 
+it.each([["DRAFT", 204], ["SCHEDULED", 204], ["PAUSED", 204], ["SENDING", 409]])(
+  "deleting a %s campaign answers %i",
+  async (id, status) => {
+    expect((await call(router, "DELETE", `/campaigns/${id}`)).status).toBe(status);
+    expect(Boolean(db.row("emailCampaign", id)?.deletedAt)).toBe(status === 204);
+  },
+);
+
 it.each([
   ["send", "DRAFT", undefined],
   ["schedule", "DRAFT", { scheduledAt: "2999-01-01T00:00:00.000Z" }],

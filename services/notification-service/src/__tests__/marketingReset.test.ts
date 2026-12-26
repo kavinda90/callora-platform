@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@callora/shared";
 import { stopMarketingWhileOff } from "../lib/marketingReset.js";
 
-const h = vi.hoisted(() => ({ campaigns: false, automations: false }));
+const h = vi.hoisted(() => ({ campaigns: false, automations: false, reportError: vi.fn() }));
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+  reportError: h.reportError,
 }));
 vi.mock("../lib/marketingSwitches.js", () => ({
   get EMAIL_CAMPAIGNS_ENABLED() {
@@ -23,6 +24,7 @@ const db = prisma as unknown as {
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
   snapshot(): Record<string, Row[]>;
+  failOnce(model: string, op: string, error?: Error): void;
 };
 const DATE = new Date("2027-01-10T09:00:00Z");
 const CAMPAIGNS = ["DRAFT", "SCHEDULED", "SENDING", "PAUSED", "SENT", "FAILED"];
@@ -31,6 +33,7 @@ const by = (model: string, field: string) => Object.fromEntries(db.rows(model).m
 
 beforeEach(() => {
   h.campaigns = h.automations = false;
+  h.reportError.mockClear();
   db.reset();
   for (const org of ["a", "b"]) {
     for (const status of CAMPAIGNS) {
@@ -59,6 +62,37 @@ describe("both off", () => {
     expect(Object.values(by("emailAutomation", "active"))).toEqual([false, false, false, false]);
     expect(db.rows("emailCampaign").every((c) => c.scheduledAt === DATE && c.subject === "s")).toBe(true);
     expect(db.rows("emailAutomationRun").every((r) => r.currentStep === 2)).toBe(true);
+  });
+
+  it("deleted campaigns and automations are stopped too: their jobs don't look at the deletion", async () => {
+    db.reset();
+    db.seed("emailCampaign", { id: "c", organizationId: "a", status: "SENDING", deletedAt: DATE });
+    db.seed("emailAutomation", { id: "au", organizationId: "a", active: true, deletedAt: DATE });
+    await stopMarketingWhileOff();
+    expect(by("emailCampaign", "status")).toEqual({ c: "PAUSED" });
+    expect(by("emailAutomation", "active")).toEqual({ au: false });
+  });
+
+  it.each([
+    ["emailCampaign", "findMany"],
+    ["emailCampaign", "updateMany"],
+    ["emailAutomation", "findMany"],
+    ["emailAutomation", "updateMany"],
+    ["emailAutomationRun", "updateMany"],
+  ])("%s.%s fails once: reported, and everything else is still stopped", async (model, op) => {
+    db.failOnce(model, op);
+    await stopMarketingWhileOff();
+    expect(h.reportError).toHaveBeenCalledTimes(1);
+    const running = [
+      ...db.rows("emailCampaign").filter((c) => ["SENDING", "SCHEDULED"].includes(c.status)),
+      ...db.rows("emailAutomation").filter((a) => a.active),
+      ...db.rows("emailAutomationRun").filter((r) => r.status === "RUNNING"),
+    ];
+    // A failed read misses one table, a failed write one organisation's rows.
+    expect(running).toHaveLength(op === "findMany" ? (model === "emailCampaign" ? 4 : 2) : 1);
+    await stopMarketingWhileOff();
+    expect(db.rows("emailCampaign").some((c) => ["SENDING", "SCHEDULED"].includes(c.status))).toBe(false);
+    expect(db.rows("emailAutomation").some((a) => a.active)).toBe(false);
   });
 
   it("one audit row per change and organisation, and none the second time", async () => {

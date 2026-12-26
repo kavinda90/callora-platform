@@ -38,7 +38,7 @@ export async function emailSweep(): Promise<void> {
   // Each part runs even if another fails. `core` expires claims too; both may.
   await expireClaims(CLAIM_EXPIRY_MS).catch(report);
   await markUnknownSends().catch(report);
-  await stopMarketingWhileOff().catch(report);
+  await stopMarketingWhileOff();
 }
 
 export function startEmailSweep(): void {

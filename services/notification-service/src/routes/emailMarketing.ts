@@ -236,7 +236,7 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
       where: { id: req.params.id, organizationId },
     });
     if (!existing) return res.status(404).json({ error: "not_found" });
-    if (!(existing.status === "DRAFT" || existing.status === "SCHEDULED")) {
+    if (!["DRAFT", "SCHEDULED", "PAUSED"].includes(existing.status)) {
       return res
         .status(409)
         .json({ error: "delete_forbidden", message: `Cannot delete a ${existing.status} campaign` });

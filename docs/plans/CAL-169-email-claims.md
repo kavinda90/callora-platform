@@ -304,3 +304,4 @@ PR 1, then 2, then 3, then 4: 2 to 4 share the timer's file, 3 and 4 share the r
 - 2026-12-26 main session (after the security review): findings 1, 2, 4 and 5 fixed, 3 in part; see `docs/reviews/CAL-169-1-security.md`. The crash check has 97 cases
 - 2026-12-26 main session (after the re-review): its four points fixed. The crash check has 99 cases
 - 2026-12-26 main session (PR 2): `lib/marketingReset.ts`, run by the timer: while a switch is off, `SENDING` and `SCHEDULED` campaigns and `RUNNING` runs become `PAUSED` and active automations not active, with audit rows. One more case in the crash check (100)
+- 2026-12-26 main session (after the review of PR 2): its three findings fixed

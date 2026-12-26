@@ -169,7 +169,7 @@ export function CampaignDetailClient({
  campaign.status === "DRAFT" ||
  campaign.status === "SCHEDULED" ||
  campaign.status === "PAUSED";
- const canDelete = campaign.status === "DRAFT" || campaign.status === "SCHEDULED";
+ const canDelete = ["DRAFT", "SCHEDULED", "PAUSED"].includes(campaign.status);
 
  return (
  <div className="space-y-6">
