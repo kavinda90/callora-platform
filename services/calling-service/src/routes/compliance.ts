@@ -37,7 +37,8 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   try {
     const read = phonesToBlock(phone);
     if ("problem" in read) {
-      return res.status(400).json({ error: PHONE_PROBLEMS[read.problem], problem: read.problem });
+      const text = PHONE_PROBLEMS[read.problem];
+      return res.status(400).json({ error: text, explanation: text, problem: read.problem });
     }
     const [{ e164 }, ...others] = read.phones;
     if (others.length > 0) {

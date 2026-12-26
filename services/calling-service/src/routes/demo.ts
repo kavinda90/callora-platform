@@ -83,8 +83,10 @@ router.post("/call", async (req: Request, res: Response) => {
   const { phone, name, description } = validated.data;
   // Before a campaign or lead is created (CAL-097).
   const number = parsePhone(phone);
-  if ("problem" in number) return res.status(400).json({ error: PHONE_PROBLEMS[number.problem] });
-  if (!number.callable) return res.status(400).json({ error: PHONE_NOT_CALLABLE });
+  if ("problem" in number || !number.callable) {
+    const text = "problem" in number ? PHONE_PROBLEMS[number.problem] : PHONE_NOT_CALLABLE;
+    return res.status(400).json({ error: text, explanation: text });
+  }
 
   try {
     // Load org for AI caller config — Vapi keys come from the platform, so

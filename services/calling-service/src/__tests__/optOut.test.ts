@@ -384,6 +384,7 @@ describe("the organisation's do-not-call list", () => {
     const res = await app.post("/api/compliance/dnc", { phone: "020 7946 0958" });
     expect(res).toMatchObject({ status: 400, body: { problem: "no_country_code" } });
     expect(res.body.error).toContain("country code");
+    expect(res.body.explanation).toBe(res.body.error);
     expect(entries()).toEqual([]);
   });
 
