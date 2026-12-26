@@ -96,3 +96,27 @@ This closes the double payment for a normal customer, including one with two tab
 - **5** fixed: the races are forced, and each row of the table has a case.
 - **6, 8** fixed. **9** accepted: Callora isn't live.
 - A test of the crash guard asked its child process for a status before it had started; it waits now.
+
+## Re-review
+
+Commit caef34d, `git diff be8a369..caef34d` · security-reviewer · 2026-12-26
+
+**Verdict:** PASS
+
+Findings 1 to 8 are fixed, and 9 is accepted. I found nothing new that has to be fixed before merging or go-live.
+
+- **Checkout (3, 4, 7), by reading and with the forced races in the tests:** the request that makes its page last lists the pages
+  after that, closes all but one, and only then looks for a subscription. So no order of paying, closing and creating leaves a
+  payable page beside a running subscription. This relies on Stripe listing a paid subscription at once. The exception is Stripe
+  failing while the last page is closed: the answer is 500, and the next checkout closes that page.
+- **Refused for good:** no. If three requests cross, one can answer 500 ("closed by another request"), and trying again works.
+  A customer with a running subscription always gets the portal, also for one an operator made by hand in Stripe.
+- **Customers (2, 3):** the first save wins and both requests read it back. With two customers, checkout uses the
+  subscription's and the card setup uses the saved card's, as the later top-up steps do.
+- **Switch (1, 6, 8):** only subscriptions with this organisation's id count, paid ones first. The caller's own rows still decide the customer.
+- **Undone fixes (*run*):** all ten from finding 5 are now noticed. Of 19 changes in total, 17 are noticed.
+  - One of the other two changes nothing: ignoring "paid" while closing is covered by the subscription check after it.
+  - *Later, low:* if the **last** save of a customer wins instead of the first (`routes/billing.ts`, `stripeCustomerId: null` in
+    `updateMany`), no test fails. Let the second request save after the first has read its customer back.
+
+Run: the billing suite, 631 of 631, and `tsc`, in a copy that is removed. Not run: real Stripe, Postgres.
