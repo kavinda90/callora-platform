@@ -29,7 +29,7 @@ const markedLead: List = async (db, phone, organizationId) => {
     SELECT "id" FROM "Lead"
     WHERE "organizationId" = ${organizationId}
       AND "doNotCall"
-      AND strpos(regexp_replace(normalize("phone", NFKC), '[^0-9]', '', 'g'), ${optOutDigits(phone)}) > 0
+      AND strpos(regexp_replace(normalize(left("phone", 256), NFKC), '[^0-9]', '', 'g'), ${optOutDigits(phone)}) > 0
     LIMIT 1`;
   return rows.length > 0 ? "lead_do_not_call" : null;
 };

@@ -107,6 +107,17 @@ export function parsePhone(raw: unknown): ParsedPhone {
 }
 
 /**
+ * For an opt-out only, never to dial: text around the number doesn't matter
+ * ("415-555-0101 mobile", "tel:+1..."). Refusing it would lose the opt-out.
+ */
+export function parsePhoneToBlock(raw: unknown): ParsedPhone {
+  const parsed = parsePhone(raw);
+  if (!("problem" in parsed) || typeof raw !== "string") return parsed;
+  const digits = parsePhone(raw.slice(0, MAX_LENGTH).normalize("NFKC").replace(/[^0-9+]/g, ""));
+  return "problem" in digits ? parsed : { ...digits, callable: false };
+}
+
+/**
  * The digits an opt-out stored as text must contain to match this number: the
  * national part, or all digits if that is too short to tell numbers apart.
  */

@@ -116,6 +116,7 @@ function northAmerican() {
     { typed: fullWidth(`${a}${e}${l}`), fullWidth: true },
     { typed: `${a}${e}${fullWidth(l)}`, fullWidth: true },
     { typed: `${a}-${e}-${l} mobile` },
+    { typed: `tel:${plain}` },
   ];
   return { name: "North American", plain, neighbour, forms };
 }
@@ -218,7 +219,7 @@ async function child() {
     if (!list.hashed && !list.platform) return [form.typed];
     const out = new Set();
     // Written by the new code: the number as the parser read it.
-    const parsed = shared.parsePhone(form.typed);
+    const parsed = shared.parsePhoneToBlock(form.typed);
     if (!("problem" in parsed)) out.add(parsed.e164);
     // Written by the old code. The plan's "Rows already stored" leaves out a
     // hashed entry with an extension and digits typed partly full-width.
@@ -317,6 +318,19 @@ async function child() {
     await clear(n.plain, A, "removed Blacklist row");
     assert.equal(await shared.isBlacklisted(prisma, A, n.plain), false);
     await prisma.blacklist.delete({ where: { id: row.id } });
+  });
+
+  // normalize() takes quadratic time on a long run of accents: half a minute for this one.
+  check("a huge entry doesn't slow the check down", async () => {
+    const n = northAmerican();
+    const accents = "a" + "\u0316\u0301".repeat(140_000);
+    const removeRow = await listed.Blacklist.add(A, accents);
+    const removeLead = await listed["marked lead"].add(A, accents);
+    const from = Date.now();
+    await clear(n.plain, A, "huge entry");
+    assert.ok(Date.now() - from < 1_000, `took ${Date.now() - from} ms`);
+    await removeRow();
+    await removeLead();
   });
 
   check("a lead that has not opted out blocks nothing", async () => {

@@ -7,6 +7,7 @@ import {
   oldPhoneForms,
   optOutDigits,
   parsePhone,
+  parsePhoneToBlock,
   PHONE_PROBLEMS,
   type ParsedPhone,
   type ReadPhone,
@@ -124,6 +125,23 @@ describe("oldPhoneForms", () => {
     expect(us).toContain("+4155550101");
     expect(us).toContain("+14155550101");
     expect(us).toHaveLength(12);
+  });
+});
+
+// The old code kept the digits of any text, so these blocked before CAL-097.
+describe("parsePhoneToBlock", () => {
+  it.each([
+    "4155550101 (cell)", "tel:+14155550101", "'4155550101", "415-555-0101 mobile", "4155550101\u200b",
+    "Jane: 415 555 0101", "+1 415 555 0101 ext 5",
+  ])("reads %j, but never to call it", (typed) => {
+    expect(of(parsePhoneToBlock(typed))).toEqual(read("+14155550101", false));
+    const strict = parsePhone(typed);
+    expect("callable" in strict && strict.callable).toBe(false);
+  });
+
+  it.each(["", "anonymous", "415-555-0101 / 415-555-0102", "020 7946 0958", null, 4155550101])("still refuses %j", (typed) => {
+    expect(parsePhoneToBlock(typed)).toEqual(parsePhone(typed));
+    expect("problem" in parsePhoneToBlock(typed)).toBe(true);
   });
 });
 

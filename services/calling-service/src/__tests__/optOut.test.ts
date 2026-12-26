@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 const h = vi.hoisted(() => ({
   post: vi.fn(),
   onKey: () => {},
+  warned: [] as unknown[],
 }));
 
 vi.mock("../../../../shared/src/prisma/index", async () => ({
@@ -20,7 +21,7 @@ vi.mock("@callora/shared", async () => {
   const claims = await vi.importActual<any>("../../../../shared/src/claims/index");
   const errors = await vi.importActual<any>("../../../../shared/src/errors");
   const { fakeOrgDb } = await vi.importActual<any>("../../../../tests/_helpers/fake-org-db");
-  const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: () => logger };
+  const logger = { info: () => {}, warn: (...a: unknown[]) => void h.warned.push(a), error: () => {}, debug: () => {}, child: () => logger };
   return {
     ...(await (await import("./helpers/realPhone")).realPhone()),
     ...quota,
@@ -218,7 +219,8 @@ describe("findOptOut", () => {
     expect(raw).toHaveLength(2);
     for (const { sql, values } of raw) {
       expect(sql).toContain('WHERE "organizationId" = ?');
-      expect(sql).toContain("normalize(");
+      // Unlimited, one long entry could hold up every call.
+      expect(sql).toMatch(/normalize\(left\("\w+", 256\), NFKC\)/);
       expect(values).toEqual([ORG, "4155552671"]);
     }
     expect(raw[0].sql).toContain('AND "doNotCall"');
@@ -254,6 +256,11 @@ describe("findOptOut", () => {
     await expect(findOptOut(db, phone, ORG)).resolves.not.toBeNull();
   });
 
+  it("honours a do-not-call entry that belongs to no organisation", async () => {
+    db.seed("dNCEntry", { id: "d", organizationId: null, phoneHash: hash(PHONE), source: "x" });
+    await expect(findOptOut(db, PHONE, ORG)).resolves.toEqual({ source: "dnc_tenant:x" });
+  });
+
   it("honours a platform entry until it expires", async () => {
     db.seed("dncEntry", { id: "p", phoneE164: PHONE, source: "x", expiresAt: new Date(Date.now() + 60_000) });
     await expect(findOptOut(db, PHONE, ORG)).resolves.not.toBeNull();
@@ -265,7 +272,11 @@ describe("findOptOut", () => {
 
   it.each(BREAKS)("counts as blocked when %s can't be read", async (_name, broken, list) => {
     broken();
+    h.warned.length = 0;
     await expect(findOptOut(db, PHONE, ORG)).resolves.toEqual({ source: `compliance_check_failed:${list}` });
+    // One line, without the number or the database's text, which can hold it.
+    expect(h.warned).toHaveLength(1);
+    expect(JSON.stringify(h.warned)).not.toMatch(/4155552671|Invalid|unavailable/);
   });
 
   it("counts as blocked without the pepper, without an organisation or for an unreadable number", async () => {
@@ -376,7 +387,7 @@ describe("the organisation's do-not-call list", () => {
     expect(entries()).toEqual([]);
   });
 
-  it.each(["+1 415 555 2671 ext 5", "0014155552671", TYPED])(
+  it.each(["+1 415 555 2671 ext 5", "0014155552671", "415-555-2671 (cell)", "tel:+14155552671", TYPED])(
     "stores %s in the form old code reads, and says how it was read",
     async (typed) => {
       const res = await app.post("/api/compliance/dnc", { phone: typed });
@@ -412,7 +423,7 @@ describe("the organisation's do-not-call list", () => {
   }
 
   it("imports the good rows and names the refused ones, without their numbers", async () => {
-    const out = await upload("phone\n4155552671\n020 7946 0958\n+1415555\n+442079460958\n");
+    const out = await upload("phone\n4155552671 mobile\n020 7946 0958\n+1415555\n+442079460958\n");
     expect(out).toMatchObject({ imported: 2, skipped: 2, total: 4 });
     expect(out.refused).toEqual([
       { row: 2, reason: expect.stringContaining("country code") },

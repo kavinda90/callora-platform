@@ -81,6 +81,15 @@ describe("POST /scrape", () => {
   });
 });
 
+describe("POST /blacklist", () => {
+  // Every call reads the list, for all customers on the same database (CAL-097).
+  it.each(["1".repeat(65), { phone: "x" }, 4155550101])("refuses what can't be a phone number", async (phoneNumber) => {
+    const before = db.rows("blacklist").length;
+    expect((await call(blacklistRouter, "POST", "/", { phoneNumber })).status).toBe(400);
+    expect(db.rows("blacklist")).toHaveLength(before);
+  });
+});
+
 describe("DELETE /blacklist/:id", () => {
   it("another organisation's entry is 404 and stays", async () => {
     const before = db.rows("blacklist");

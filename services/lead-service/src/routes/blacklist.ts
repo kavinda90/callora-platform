@@ -25,6 +25,10 @@ router.post("/", async (req: Request, res: Response) => {
   const { phoneNumber, reason } = req.body;
 
   if (!phoneNumber) return res.status(400).json({ error: "phoneNumber is required" });
+  // Every call reads this list, so a huge entry would slow calls down (CAL-097).
+  if (typeof phoneNumber !== "string" || phoneNumber.length > 64) {
+    return res.status(400).json({ error: "This is not a phone number." });
+  }
 
   try {
     const existing = await prisma.blacklist.findFirst({

@@ -76,7 +76,8 @@ parsePhone(raw: unknown): ParsedPhone
 | Full-width digits | the normal digits | no |
 | `020 7946 0958`, `8823 0000`, `41555501015` | refused: no country code | no |
 | `+1415555`, `+141555501015`, `+1 (0)415 555 0101` | refused: wrong length | no |
-| `415-555-0101 mobile`, `4.155550101E9`, `anonymous` | refused: not a number | no |
+| `415-555-0101 mobile`, `tel:+14155550101` | the number: text around it doesn't matter on an opt-out list (`parsePhoneToBlock`) | no |
+| `4.155550101E9`, `anonymous` | refused: not a number | no |
 | `415-555-0101 / 415-555-0102` | refused | no |
 
 Rules:
@@ -238,7 +239,7 @@ Fewer calls: leads with an extension, a `(0)`, a trailing word or an impossible 
 - **Blocking too much.** Two numbers can share their last digits across countries. Within one organisation this blocks a call that was allowed; it never allows one.
 - **A slow check holds the campaign's lock.** If an organisation has far more opt-outs than measured, claims get slower. The transaction's time limit then refuses the call. An index needs a migration, so it waits until measurements ask for it.
 - **An import that worked now reports refused rows.** Intended; the message says how to write the number.
-- **Rollback:** revert the PRs in any order. Data needs no change: new entries are stored in forms the old code reads, and old code doesn't call `INVALID_PHONE` leads. The gaps in "What happens today" come back.
+- **Rollback:** revert the PRs in any order. New entries are stored in forms the old code reads, with one exception (review 3): the old code dials a lead typed with an extension or a `(0)` as a wrong number, and an opt-out typed the same way and saved by the new code doesn't stop that. Before a rollback, mark leads whose phone has an extension or a `(0)` as do-not-call. Also, and old code doesn't call `INVALID_PHONE` leads. The gaps in "What happens today" come back.
 
 ## Order
 

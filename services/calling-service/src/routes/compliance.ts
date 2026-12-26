@@ -14,7 +14,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, parsePhone, PHONE_PROBLEMS } from "@callora/shared";
+import { prisma, parsePhoneToBlock, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -35,7 +35,7 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   const { organizationId } = (req as AuthRequest).user!;
   const { phone, reason } = req.body as { phone: string; reason?: string };
   try {
-    const parsed = parsePhone(phone);
+    const parsed = parsePhoneToBlock(phone);
     if ("problem" in parsed) {
       return res.status(400).json({ error: PHONE_PROBLEMS[parsed.problem], problem: parsed.problem });
     }
@@ -155,7 +155,7 @@ router.post(
             if (rowCount >= MAX_DNC_ROWS) return;
             rowCount++;
             const raw = (row.phone || row.number || "").toString();
-            const parsed = parsePhone(raw);
+            const parsed = parsePhoneToBlock(raw);
             if ("problem" in parsed) {
               skipped++;
               if (refused.length < MAX_REFUSED_LISTED) {
