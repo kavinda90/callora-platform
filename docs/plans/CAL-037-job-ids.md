@@ -402,3 +402,5 @@ and 5. Then CAL-088 with CAL-096. PRs 1 to 5 can be merged under D-010; 6, 8 and
 - 2026-12-25 product-owner: spec written
 - 2026-12-25 architect: technical plan written; spec checked against 9312f03; criterion 12 and the email ids proposed for CAL-169
 - 2026-12-25 main session: plan accepted, with criterion 12 and the 9 email ids moved to CAL-169 (all off today; a new id is only safe with its claim). PRs 1 to 4 are built together on `cal-037-checks`, because they touch separate services and switch nothing on; PR 5 follows CAL-081 and PR #53. PRs 6, 8 and 9 wait for questions 1, 2 and 4
+- 2026-12-25 backend-dev, main session: PRs 1 to 4 built on `cal-037-checks`. Differences from the plan: qualification sets the lead's status only from a list of four statuses, so a status added later is protected; webhook URLs with credentials or a port below 1024 other than the scheme's own are refused
+- 2026-12-25 main session: added CAL-175. The spend-cap check had no row lock: on Postgres, 20 checks at once against a cap of 10 cents all passed and 1 was counted. With the lock 10 pass and 10 are counted
