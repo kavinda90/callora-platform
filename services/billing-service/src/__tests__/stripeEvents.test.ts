@@ -13,7 +13,7 @@ import { webhookHandler } from "../routes/billing.js";
 const stripe = vi.hoisted(() => {
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   return {
-    subs: new Map<string, { status: string; created: number; items?: object }>(),
+    subs: new Map<string, { status: string; created: number; metadata?: object; customer?: string; items?: object }>(),
     invoices: new Map<string, { status: string; subscription?: unknown }>(),
     calls: [] as string[],
     /** Runs on each read, before the answer is taken. Throwing fails that read. */
@@ -57,7 +57,7 @@ vi.mock("../services/stripe.js", () => {
     listOpenSubscriptions: async (customer: string) => {
       stripe.calls.push(`list ${customer}`);
       stripe.onRead?.(`list ${customer}`);
-      return [...stripe.subs].filter(([, s]) => s.status !== "canceled").map(([id, s]) => ({ id, ...s }));
+      return [...stripe.subs].filter(([, s]) => s.status !== "canceled").map(([id, s]) => ({ id, metadata: { organizationId: "a" }, ...s }));
     },
     retrieveInvoice: async (id: string) => read("invoice", id),
   };
@@ -560,6 +560,47 @@ describe("two subscriptions", () => {
     expect(orgStatus()).toBe("ACTIVE");
     expect(subRow()).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_2" });
     expect(sent).toEqual([]);
+  });
+
+  it.each([["another organisation's", { organizationId: "b" }], ["one that isn't ours", {}]])(
+    "%s subscription of the same Stripe customer doesn't count",
+    async (_what, metadata) => {
+      seed({ storedId: "sub_1", stripeStatus: "canceled" });
+      stripe.subs.set("sub_2", { status: "active", created: 200, metadata });
+      expect(await subEvent("deleted", "canceled")).toBe(200);
+      expect(orgStatus()).toBe("CANCELED");
+      expect(subRow().stripeSubscriptionId).toBe("sub_1");
+    },
+  );
+
+  it("of several, a paid one comes before an overdue one, then the newest", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    second("active", 50);
+    stripe.subs.set("sub_3", { status: "active", created: 60 });
+    stripe.subs.set("sub_4", { status: "past_due", created: 300 });
+    expect(await subEvent("deleted", "canceled")).toBe(200);
+    expect(subRow().stripeSubscriptionId).toBe("sub_3");
+    expect(orgStatus()).toBe("ACTIVE");
+  });
+
+  it("switching doesn't bring back a cancelled or suspended organisation", async () => {
+    for (const org of ["CANCELED", "SUSPENDED"]) {
+      db.reset();
+      seed({ org, storedId: "sub_1", stripeStatus: "canceled" });
+      second("active", 50);
+      expect(await subEvent("deleted", "canceled")).toBe(200);
+      expect(orgStatus()).toBe(org);
+    }
+  });
+
+  it("finds the other one before the customer is stored", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    await (prisma as any).subscription.update({ where: { id: "s" }, data: { stripeCustomerId: null } });
+    stripe.subs.get("sub_1")!.customer = "cus_a";
+    second("active", 50);
+    expect(await subEvent("deleted", "canceled")).toBe(200);
+    expect(stripe.calls).toContain("list cus_a");
+    expect(subRow().stripeSubscriptionId).toBe("sub_2");
   });
 
   it("the other one isn't paid for: the customer is cut off", async () => {

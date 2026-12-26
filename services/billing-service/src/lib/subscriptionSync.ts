@@ -47,6 +47,8 @@ function liveness(sub: Stripe.Subscription | null): 0 | 1 | 2 {
   return sub.status === "incomplete" ? 1 : 2;
 }
 
+const isPaid = (sub: Stripe.Subscription) => sub.status === "active" || sub.status === "trialing";
+
 /**
  * The plan that was bought (CAL-204), or null to leave the stored one alone: an
  * operator may have given the customer another plan, and that must outlast the
@@ -81,10 +83,15 @@ export async function syncSubscription(
     if (storedId && storedId !== sub.id && !(await replacesStored(organizationId, sub, storedId))) {
       return { kept: false, stripeStatus: sub.status, subscriptionId: sub.id };
     }
-    if (storedId === sub.id && liveness(sub) === 0 && row.stripeCustomerId) {
+    // Not stored until the checkout event arrives.
+    const customer = row.stripeCustomerId ?? (typeof sub.customer === "string" ? sub.customer : sub.customer?.id);
+    if (storedId === sub.id && liveness(sub) === 0 && customer) {
       // The customer may still pay for another one, and must not be cut off (CAL-108).
-      const others = (await listOpenSubscriptions(row.stripeCustomerId)).filter((o) => o.id !== sub.id && liveness(o) === 2);
-      const [other] = others.sort((a, b) => b.created - a.created);
+      // Only one of this organisation: the events of any other don't reach it.
+      const others = (await listOpenSubscriptions(customer)).filter(
+        (o) => o.id !== sub.id && liveness(o) === 2 && o.metadata?.organizationId === organizationId
+      );
+      const [other] = others.sort((a, b) => Number(isPaid(b)) - Number(isPaid(a)) || b.created - a.created);
       const switched = other && (await syncSubscription(organizationId, other.id, "none"));
       if (switched?.kept) return switched;
     }

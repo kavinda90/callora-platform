@@ -181,18 +181,11 @@ export async function listUnpaidInvoices(
   return { invoices, hasMore: pages.some((page) => page.has_more) };
 }
 
-/**
- * A new customer for the organisation. The key makes two requests at the same
- * moment get the same one.
- */
+/** A new customer, which the caller has to save. */
 export async function createCustomer(organizationId: string, email: string): Promise<string> {
   const s = await ensureStripe();
   try {
-    const customer = await s.customers.create(
-      { email, metadata: { organizationId } },
-      { idempotencyKey: `customer:${organizationId}:${email}` }
-    );
-    return customer.id;
+    return (await s.customers.create({ email, metadata: { organizationId } })).id;
   } catch (err: unknown) {
     throw failedStripeRequest("Stripe customer failed", err);
   }
@@ -201,14 +194,31 @@ export async function createCustomer(organizationId: string, email: string): Pro
 /** Paid for, or being paid for: another checkout would charge the customer twice. */
 const RUNNING = new Set<string>(["active", "trialing", "past_due", "unpaid", "paused"]);
 
-const openCheckouts = async (s: Stripe, customer: string) =>
+/** A customer's open checkout pages, the newest first. */
+const openPages = async (s: Stripe, customer: string) =>
   (await s.checkout.sessions.list({ customer, status: "open", limit: 100 })).data
     .filter((session) => session.mode === "subscription")
     .sort((a, b) => b.created - a.created || b.id.localeCompare(a.id));
 
+/** Closes pages. True if one of them has been paid. */
+async function closePages(s: Stripe, pages: Stripe.Checkout.Session[]): Promise<boolean> {
+  let paid = false;
+  for (const { id } of pages) {
+    try {
+      await s.checkout.sessions.expire(id);
+    } catch (err: unknown) {
+      // Paid, or closed by another request, since we listed it.
+      const { status } = await s.checkout.sessions.retrieve(id);
+      if (status === "open") throw err;
+      paid ||= status === "complete";
+    }
+  }
+  return paid;
+}
+
 /**
  * A checkout page, or null if the customer has a subscription already (CAL-108).
- * One customer has one open checkout at a time, or two tabs could each be paid.
+ * One customer has one open page at a time, or two tabs could each be paid.
  */
 export async function createCheckoutSession(params: {
   stripePriceId: string;
@@ -218,23 +228,22 @@ export async function createCheckoutSession(params: {
   cancelUrl: string;
 }): Promise<{ url: string | null } | null> {
   const s = await ensureStripe();
+  const customer = params.stripeCustomerId;
+  const subscribed = async () => (await listOpenSubscriptions(customer)).some((sub) => RUNNING.has(sub.status));
   try {
-    // In this order: a checkout that can no longer be expired was paid, and then
-    // its subscription is on the list.
-    for (const old of await openCheckouts(s, params.stripeCustomerId)) await s.checkout.sessions.expire(old.id);
-    const subs = await listOpenSubscriptions(params.stripeCustomerId);
-    if (subs.some((sub) => RUNNING.has(sub.status))) return null;
+    // Pages first: one paid until then has its subscription on the list after it.
+    if ((await closePages(s, await openPages(s, customer))) || (await subscribed())) return null;
 
-    const created = await timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params));
-    // Another request may have done the same meanwhile: both keep the newest.
-    const [newest, ...older] = await openCheckouts(s, params.stripeCustomerId);
-    for (const old of older) {
-      await s.checkout.sessions.expire(old.id).catch((err: unknown) => {
-        // The other request has just done it.
-        if ((err as { type?: unknown })?.type !== "StripeInvalidRequestError") throw err;
-      });
+    await timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params));
+    // Another request may have done the same meanwhile: both keep the newest page.
+    // Or one of the pages was paid: then none may stay open.
+    const [newest, ...older] = await openPages(s, customer);
+    if ((await closePages(s, older)) || (await subscribed())) {
+      if (newest) await closePages(s, [newest]);
+      return null;
     }
-    return newest ?? created;
+    if (!newest) throw new Error("the new page was closed by another request");
+    return newest;
   } catch (err: unknown) {
     throw failedStripeRequest("Stripe checkout failed", err);
   }
