@@ -93,7 +93,7 @@ router.post(
     });
     if (!plan) return res.status(404).json({ error: "Plan not found" });
 
-    const stripeCustomerId = await findOrCreateStripeCustomer(organizationId, email);
+    const stripeCustomerId = await findOrCreateStripeCustomer(organizationId, email, "subscription");
     const frontend = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     const session = await createCheckoutSession({
       stripePriceId: plan.stripePriceId,
@@ -241,29 +241,33 @@ router.post(
 // ===========================================================================
 
 /**
- * One Stripe customer per organisation, for checkout and top-ups (CAL-108): the
- * subscription's, or else the top-up's, or a new one.
+ * One Stripe customer per organisation, for checkout and top-ups (CAL-108). An
+ * older organisation can have two: the checkout then needs the `subscription`'s,
+ * and a top-up the one its `card` is saved with.
  */
 async function findOrCreateStripeCustomer(
   organizationId: string,
-  email: string
+  email: string,
+  of: "subscription" | "card"
 ): Promise<string> {
-  const [sub, provisioning] = await Promise.all([
+  const topUpCustomer = async () =>
+    (
+      await prisma.tenantProvisioning.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } })
+    )?.stripeCustomerId;
+  const [sub, forCard] = await Promise.all([
     prisma.subscription.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } }),
-    prisma.tenantProvisioning.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } }),
+    topUpCustomer(),
   ]);
-  const stripeCustomerId =
-    sub?.stripeCustomerId || provisioning?.stripeCustomerId || (await createCustomer(organizationId, email));
+  if (forCard) return (of === "subscription" && sub?.stripeCustomerId) || forCard;
 
-  // The top-up reads it there. One with a card saved keeps its own.
-  if (!provisioning?.stripeCustomerId) {
-    await prisma.tenantProvisioning.upsert({
-      where: { organizationId },
-      create: { organizationId, stripeCustomerId },
-      update: { stripeCustomerId },
-    });
-  }
-  return stripeCustomerId;
+  const stripeCustomerId = sub?.stripeCustomerId || (await createCustomer(organizationId, email));
+  // The first of two requests wins, and both use its customer.
+  await prisma.tenantProvisioning.upsert({ where: { organizationId }, create: { organizationId }, update: {} });
+  await prisma.tenantProvisioning.updateMany({
+    where: { organizationId, stripeCustomerId: null },
+    data: { stripeCustomerId },
+  });
+  return (await topUpCustomer()) ?? stripeCustomerId;
 }
 
 router.get(
@@ -295,7 +299,7 @@ router.post(
 
     try {
       const stripe = await ensureStripe();
-      const customerId = await findOrCreateStripeCustomer(organizationId, email);
+      const customerId = await findOrCreateStripeCustomer(organizationId, email, "card");
       const setupIntent = await stripe.setupIntents.create({
         customer: customerId,
         payment_method_types: ["card"],

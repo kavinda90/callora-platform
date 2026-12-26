@@ -144,7 +144,10 @@ function answerFor(r: Recorded): [number, unknown] {
     return [200, { id: "bps_1", object: "billing_portal.session", url: "https://portal.stripe.test/session" }];
   }
   if (r.method === "GET" && ["/v1/subscriptions", "/v1/checkout/sessions"].includes(r.path)) {
-    return [200, { object: "list", data: [], has_more: false }];
+    // The page made by an earlier request is open.
+    const made = r.path !== "/v1/subscriptions" && stripe.requests.some((q) => q.method === "POST" && q.path === r.path);
+    const data = made ? [{ id: "cs_1", created: 1, mode: "subscription", url: "https://checkout.stripe.test/s" }] : [];
+    return [200, { object: "list", data, has_more: false }];
   }
   if (r.path === "/v1/checkout/sessions") return [200, { id: "cs_1", url: "https://checkout.stripe.test/s" }];
   if (r.path === "/v1/setup_intents") return [200, { id: "seti_1", client_secret: "seti_secret" }];
