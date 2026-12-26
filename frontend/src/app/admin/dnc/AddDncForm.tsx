@@ -38,9 +38,9 @@ export function AddDncForm() {
           Not added: {result.explanation}
         </p>
       )}
-      {result && "readAs" in result && (
+      {result && "blocked" in result && (
         <p role="status" className="text-sm text-emerald-700">
-          Blocked for all tenants, read as {result.readAs}.
+          Blocked for all tenants, read as {result.blocked.join(" and ")}.
         </p>
       )}
     </form>

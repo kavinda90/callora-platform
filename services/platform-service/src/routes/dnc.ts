@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -40,24 +40,27 @@ const describe = (err: unknown) => {
 };
 
 type Outcome = "added" | "extended" | "already";
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 /**
  * Block the number until `expiresAt`, or for good if null. An entry it already
  * has is only ever made to last longer; its source and date stay, as the proof
  * of the first request.
  */
-async function block(phoneE164: string, source: string, expiresAt: Date | null): Promise<Outcome> {
-  try {
-    await prisma.dncEntry.create({ data: { phoneE164, source, expiresAt } });
-    return "added";
-  } catch (err: unknown) {
-    if (describe(err).code !== "P2002") throw err;
+async function block(db: Tx, phoneE164: string, source: string, expiresAt: Date | null): Promise<Outcome> {
+  // Not `create`: its error would end the transaction. Again if someone deletes
+  // the entry in between, so that "already" is never said of a free number.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const added = await db.dncEntry.createMany({ data: [{ phoneE164, source, expiresAt }], skipDuplicates: true });
+    if (added.count > 0) return "added";
+    const extended = await db.dncEntry.updateMany({
+      where: { phoneE164, expiresAt: expiresAt ? { lt: expiresAt } : { not: null } },
+      data: { expiresAt },
+    });
+    if (extended.count > 0) return "extended";
+    if (await db.dncEntry.findUnique({ where: { phoneE164 }, select: { id: true } })) return "already";
   }
-  const { count } = await prisma.dncEntry.updateMany({
-    where: { phoneE164, expiresAt: expiresAt ? { lt: expiresAt } : { not: null } },
-    data: { expiresAt },
-  });
-  return count > 0 ? "extended" : "already";
+  throw new Error("The entry kept changing");
 }
 
 router.post("/", async (req: Request, res: Response) => {
@@ -77,23 +80,27 @@ router.post("/", async (req: Request, res: Response) => {
 
   try {
     const actor = (req as PlatformAuthRequest).platformUser!;
-    const outcomes: Outcome[] = [];
-    for (const { e164 } of read.phones) {
-      const outcome = await block(e164, source, expiresAt);
-      outcomes.push(outcome);
-      if (outcome === "already") continue;
-      await writeAudit({
-        actorType: "PLATFORM",
-        actorId: actor.id,
-        action: outcome === "added" ? "dnc_added" : "dnc_extended",
-        target: e164,
-        metadata: { source, expiresAt: expiresAt?.toISOString() ?? null },
-      });
-    }
-    if (outcomes.every((o) => o === "already")) return refuse(409, "This number is already on the list.");
+    // All numbers and their audit rows, or nothing.
+    const outcomes = await prisma.$transaction(async (tx: Tx) => {
+      const done: Outcome[] = [];
+      for (const { e164 } of read.phones) {
+        const outcome = await block(tx, e164, source, expiresAt);
+        done.push(outcome);
+        if (outcome === "already") continue;
+        await writeAuditOrThrow(tx, {
+          actorType: "PLATFORM",
+          actorId: actor.id,
+          action: outcome === "added" ? "dnc_added" : "dnc_extended",
+          target: e164,
+          metadata: { source, expiresAt: expiresAt?.toISOString() ?? null },
+        });
+      }
+      return done;
+    });
+    if (outcomes.every((o: Outcome) => o === "already")) return refuse(409, "This number is already on the list.");
     const readAs = read.phones[0].e164;
     const entry = await prisma.dncEntry.findUnique({ where: { phoneE164: readAs } });
-    res.status(outcomes.includes("added") ? 201 : 200).json({ ...entry, readAs });
+    res.status(outcomes.includes("added") ? 201 : 200).json({ ...entry, readAs, blocked: read.phones.map((phone) => phone.e164) });
   } catch (err: unknown) {
     console.error("[dnc POST] error:", describe(err));
     refuse(500, "The number could not be saved. Please try again.");
@@ -104,13 +111,17 @@ router.post("/", async (req: Request, res: Response) => {
 router.delete("/:phone", async (req: Request, res: Response) => {
   const phone = decodeURIComponent(req.params.phone);
   try {
-    await prisma.dncEntry.delete({ where: { phoneE164: phone } });
     const actor = (req as PlatformAuthRequest).platformUser!;
-    await writeAudit({
-      actorType: "PLATFORM",
-      actorId: actor.id,
-      action: "dnc_removed",
-      target: phone,
+    await prisma.$transaction(async (tx: Tx) => {
+      const removed = await tx.dncEntry.delete({ where: { phoneE164: phone } });
+      await writeAuditOrThrow(tx, {
+        actorType: "PLATFORM",
+        actorId: actor.id,
+        action: "dnc_removed",
+        target: phone,
+        // The entry is gone, and with it the proof of the request.
+        metadata: { source: removed.source, addedAt: removed.addedAt, expiresAt: removed.expiresAt },
+      });
     });
     res.json({ ok: true });
   } catch (err: unknown) {

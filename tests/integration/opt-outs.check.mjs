@@ -62,6 +62,7 @@ function parent() {
       CAL097_CHECK_ROLE: "child",
       NODE_ENV: "test",
       SECRETS_BACKEND: "env",
+      PLATFORM_JWT_SECRET: randomBytes(24).toString("hex"),
       DNC_HASH_PEPPER: randomBytes(24).toString("hex"),
       VAPI_PRIVATE_KEY: `fake-vapi-${randomBytes(12).toString("hex")}`,
     },
@@ -482,6 +483,78 @@ async function child() {
     }
   });
 
+  check("a reply through GoHighLevel stops that person's outreach, and nobody else's", async () => {
+    const { handleInboundMessage } = require("../../services/crm-service/dist/services/ghlSync.js");
+    const sequence = (id, organizationId, stopOnReply = true) =>
+      prisma.outreachSequence.create({ data: { id: `${run}${id}`, organizationId, name: "check", personaFromName: "check", stopOnReply } });
+    await prisma.ghlConnection.create({
+      data: { organizationId: A, ghlLocationId: run, accessToken: "fake", refreshToken: "fake", tokenExpiresAt: new Date() },
+    });
+    await sequence("s1", A);
+    await sequence("s2", A, false);
+    await sequence("s3", B);
+    for (const n of [northAmerican(), british()]) {
+      const contact = await prisma.contact.create({
+        data: { organizationId: A, businessName: "check", ghlContactId: `${run}g${++seq}`, phone: n.forms[2].typed },
+      });
+      const recipient = (seqId, organizationId, phone, status = "ACTIVE") =>
+        prisma.outreachRecipient.create({ data: { sequenceId: `${run}${seqId}`, organizationId, phone, status } });
+      const same = [];
+      for (const [i, typed] of [...new Set(n.forms.filter((f) => shared.phonesToBlock(f.typed).phones).map((f) => f.typed))].entries()) {
+        same.push(await recipient("s1", A, typed, i % 2 ? "PENDING" : "ACTIVE"));
+      }
+      const others = [
+        await recipient("s1", A, n.neighbour), await recipient("s2", A, n.plain),
+        await recipient("s3", B, n.plain), await recipient("s1", A, `${n.plain} `, "COMPLETED"),
+      ];
+      const { stopped } = await handleInboundMessage({ organizationId: A, ghlContactId: contact.ghlContactId, channel: "SMS" });
+      assert.equal(stopped, same.length, n.name);
+      const after = async (rows) => (await prisma.outreachRecipient.findMany({ where: { id: { in: rows.map((r) => r.id) } } })).map((r) => r.status);
+      assert.deepEqual([...new Set(await after(same))], ["REPLIED"]);
+      assert.ok(!(await after(others)).includes("REPLIED"), n.name);
+    }
+  });
+
+  check("the admin list: twelve adds and removals at once, and no answer that isn't true", async () => {
+    const platform = createRequire(require.resolve("../../services/platform-service/package.json"));
+    const express = platform("express");
+    const app = express().use(express.json()).use(require("../../services/platform-service/dist/routes/dnc.js").default);
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((ok) => server.once("listening", ok));
+    const id = `${run}p`;
+    await prisma.platformUser.create({ data: { id, email: `${run}@example.com`, passwordHash: "x" } });
+    const authorization = `Bearer ${platform("jsonwebtoken").sign({ id }, process.env.PLATFORM_JWT_SECRET)}`;
+    const send = (method, path, body) =>
+      fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+        method, headers: { "content-type": "application/json", authorization }, body: body && JSON.stringify(body),
+      }).then((r) => r.status);
+    const audits = (action) => prisma.auditLog.count({ where: { actorId: id, action } });
+    try {
+      const n = northAmerican();
+      platformPhones.add(n.plain);
+      const add = (more) => send("POST", "/", { phoneE164: n.forms[2].typed, source: "manual", ...more });
+      const soon = new Date(Date.now() + 3_600_000).toISOString();
+      const first = await Promise.all(Array.from({ length: 12 }, () => add({ expiresAt: soon })));
+      assert.deepEqual(first.sort(), [201, ...Array(11).fill(409)]);
+      assert.equal(await add(), 200);
+      assert.equal((await entry(n.plain)).expiresAt, null);
+      assert.equal(await add({ expiresAt: soon }), 409);
+      assert.deepEqual([await audits("dnc_added"), await audits("dnc_extended")], [1, 1]);
+      await blockedBy(n.plain, A, /^dnc_platform:manual$/, "admin entry");
+
+      const path = `/${encodeURIComponent(n.plain)}`;
+      const mixed = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? add() : send("DELETE", path))));
+      assert.ok(mixed.every((status) => [200, 201, 404, 409].includes(status)), String(mixed));
+      const left = await prisma.dncEntry.count({ where: { phoneE164: n.plain } });
+      assert.equal((await audits("dnc_added")) - (await audits("dnc_removed")), left, "audit rows and entries differ");
+    } finally {
+      server.close();
+      server.closeAllConnections();
+      await prisma.auditLog.deleteMany({ where: { actorId: id } });
+      await prisma.platformUser.deleteMany({ where: { id } });
+    }
+  });
+
   let failed = 0;
   try {
     for (const org of [A, B]) {
@@ -508,6 +581,10 @@ async function child() {
   } finally {
     try {
       const orgs = { organizationId: { in: [A, B] } };
+      await prisma.ghlSyncEvent.deleteMany({ where: orgs });
+      await prisma.ghlConnection.deleteMany({ where: orgs });
+      await prisma.outreachSequence.deleteMany({ where: orgs });
+      await prisma.contact.deleteMany({ where: orgs });
       await prisma.campaign.deleteMany({ where: orgs });
       await prisma.organization.deleteMany({ where: { id: { in: [A, B] } } });
       // The reads of the fake vendor key by the spoken opt-outs.

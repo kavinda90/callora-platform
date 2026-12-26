@@ -24,6 +24,8 @@ const db = prisma as unknown as {
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
   failOnce(model: string, op: string, error?: Error): void;
+  after(model: string, op: string, fn: () => void): void;
+  $transaction: (run: any) => Promise<unknown>;
 };
 const PHONE = "+14155550101";
 const PAST = new Date("2020-01-01T00:00:00Z");
@@ -46,6 +48,14 @@ beforeEach(() => {
   db.seed("platformUser", { id: "p1", email: "p@example.com", isSuperAdmin: true });
 });
 
+async function remove(phone: string) {
+  const token = jwt.sign({ id: "p1", email: "p@example.com" }, process.env.PLATFORM_JWT_SECRET!);
+  const res = await fetch(`${base}/dnc/${encodeURIComponent(phone)}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  return res.status;
+}
 async function add(phoneE164: unknown, more: Row = {}, login = true) {
   const token = jwt.sign({ id: "p1", email: "p@example.com" }, process.env.PLATFORM_JWT_SECRET!);
   const res = await fetch(`${base}/dnc`, {
@@ -111,10 +121,48 @@ describe("POST /dnc", () => {
 
   it("doesn't say that a number is blocked if saving failed, and logs no number", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    db.failOnce("dncEntry", "create", new Error(`cannot write ${PHONE}`));
+    db.failOnce("dncEntry", "createMany", new Error(`cannot write ${PHONE}`));
     expect((await add(PHONE)).status).toBe(500);
     expect(JSON.stringify(log.mock.calls)).not.toContain("4155550101");
     log.mockRestore();
+  });
+
+  it("blocks and names both numbers of a text that can mean two", async () => {
+    const res = await add("+49 30 1234 ext 5", { source: "complaint", expiresAt: SOON.toISOString() });
+    const stored = db.rows("dncEntry").map((e) => e.phoneE164);
+    expect(stored).toHaveLength(2);
+    expect(res.body.blocked).toEqual(stored);
+    expect(audits()).toEqual(stored.map((phone) => ["dnc_added", phone]));
+    expect(db.rows("auditLog")[0].metadata).toEqual({ source: "complaint", expiresAt: SOON.toISOString() });
+  });
+
+  it("adds the number if its entry is deleted meanwhile", async () => {
+    existing(null);
+    const client = prisma as any;
+    db.after("dncEntry", "updateMany", () => void client.dncEntry.delete({ where: { id: "old" } }));
+    expect((await add(PHONE)).status).toBe(201);
+    expect(db.rows("dncEntry")).toMatchObject([{ phoneE164: PHONE, source: "manual" }]);
+  });
+
+  it.each(["add", "remove"])("doesn't %s without an audit row, in one transaction", async (what) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const transaction = vi.spyOn(db, "$transaction");
+    if (what === "remove") existing(null);
+    db.failOnce("auditLog", "create");
+    expect(what === "add" ? (await add(PHONE)).status : await remove(PHONE)).toBe(500);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    transaction.mockRestore();
+    log.mockRestore();
+  });
+
+  it("removes an entry and keeps its proof in the audit log", async () => {
+    existing(null);
+    expect(await remove(PHONE)).toBe(200);
+    expect(db.rows("dncEntry")).toEqual([]);
+    expect(db.rows("auditLog")).toMatchObject([
+      { action: "dnc_removed", actorId: "p1", target: PHONE, metadata: { source: "spoken", addedAt: PAST } },
+    ]);
+    expect(await remove(PHONE)).toBe(404);
   });
 
   it("needs a platform login", async () => {

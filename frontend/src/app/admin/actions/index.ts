@@ -64,7 +64,7 @@ export async function unsuspendOrgAction(formData: FormData) {
 /* DNC list                                                           */
 /* ------------------------------------------------------------------ */
 
-export type DncResult = { explanation: string } | { readAs: string };
+export type DncResult = { explanation: string } | { blocked: string[] };
 
 export async function addDncAction(
   _previous: DncResult | null,
@@ -78,7 +78,7 @@ export async function addDncAction(
   }));
   if (result.explanation) return { explanation: result.explanation };
   revalidatePath("/admin/dnc");
-  return { readAs: result.readAs };
+  return { blocked: result.blocked };
 }
 
 export async function removeDncAction(formData: FormData) {

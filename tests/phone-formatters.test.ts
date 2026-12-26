@@ -65,6 +65,7 @@ const ALLOWED: Record<string, [lines: number, why: string]> = {
   "shared/src/phone.ts": [7, "parsePhone, phonesToBlock, and its frozen copy of what was dialled before"],
   // Compares digits in SQL. Reads nothing typed into a stored or dialled number.
   "shared/src/blacklist.ts": [1, "digit comparison for the Blacklist"],
+  "services/crm-service/src/services/ghlSync.ts": [1, "digit comparison for a reply through GoHighLevel"],
   "services/calling-service/src/compliance/optOut.ts": [2, "digit comparison for marked leads, and the platform range built from a parsed number"],
 
   // Area code or time zone of an already stored number, to choose a caller number or a call window.

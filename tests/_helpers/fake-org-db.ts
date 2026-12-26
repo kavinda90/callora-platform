@@ -208,8 +208,9 @@ export function createFakeDb() {
       case "delete":
       case "deleteMany": {
         const rows = found();
+        if (op === "delete" && !rows.length) throw Object.assign(new Error("Record not found"), { code: "P2025" });
         tables.set(model, table(model).filter((r) => !rows.includes(r)));
-        return { count: rows.length };
+        return op === "delete" ? { ...rows[0] } : { count: rows.length };
       }
       default:
         throw new Error(`fake db: unsupported operation ${model}.${op}`);

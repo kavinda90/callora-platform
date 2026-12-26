@@ -17,6 +17,8 @@ const db = prisma as unknown as {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
   row(model: string, id: string): Row | undefined;
+  rows(model: string): Row[];
+  onRaw(fn: (sql: string, values: any[]) => unknown): void;
 };
 
 function seed(contact: Row, recipients: Record<string, Row>) {
@@ -34,7 +36,21 @@ function seed(contact: Row, recipients: Record<string, Row>) {
 }
 const reply = () => handleInboundMessage({ organizationId: "a", ghlContactId: "ghl-1", channel: "SMS", body: "hi" });
 const status = (id: string) => db.row("outreachRecipient", id)?.status;
-beforeEach(() => db.reset());
+const digits = (text: string) => text.normalize("NFKC").replace(/[^0-9]+/g, "");
+beforeEach(() => {
+  db.reset();
+  // The query itself runs on Postgres in tests/integration/opt-outs.check.mjs.
+  db.onRaw((_sql, [organizationId, wanted, zero, plain]) =>
+    db.rows("outreachRecipient").filter(
+      (r) =>
+        r.organizationId === organizationId &&
+        ["ACTIVE", "PENDING"].includes(r.status) &&
+        db.row("outreachSequence", r.sequenceId)?.stopOnReply &&
+        r.phone &&
+        digits(r.phone).split(zero).join(plain).includes(wanted)
+    )
+  );
+});
 
 describe("handleInboundMessage", () => {
   it.each([
@@ -42,9 +58,9 @@ describe("handleInboundMessage", () => {
     ["415.555.0101 mobile", "+1 415 555 0101"],
     ["+44 (0)20 7946 0958", "+442079460958"],
   ])("contact %s stops recipient %s", async (phone, typed) => {
-    seed({ phone }, { same: { phone: typed }, other: { phone: "+14155550199" } });
-    expect(await reply()).toEqual({ stopped: 1 });
-    expect([status("same"), status("other")]).toEqual(["REPLIED", "ACTIVE"]);
+    seed({ phone }, { same: { phone: typed }, waiting: { phone: typed, status: "PENDING" }, other: { phone: "+14155550199" } });
+    expect(await reply()).toEqual({ stopped: 2 });
+    expect([status("same"), status("waiting"), status("other")]).toEqual(["REPLIED", "REPLIED", "ACTIVE"]);
   });
 
   it("matches the email without regard to capitals", async () => {
@@ -64,8 +80,19 @@ describe("handleInboundMessage", () => {
     expect([status("foreign"), status("done"), status("keeps")]).toEqual(["ACTIVE", "COMPLETED", "ACTIVE"]);
   });
 
-  it("a contact and recipients without a readable number don't match each other", async () => {
-    seed({ phone: "x" }, { unreadable: { phone: "x" }, empty: {} });
+  it("doesn't stop a number that only ends the same", async () => {
+    seed({ phone: "+354 555 1234" }, { other: { phone: "415-555-1234" } });
+    expect(await reply()).toEqual({ stopped: 0 });
+  });
+
+  it("without a readable number, only the same text matches", async () => {
+    seed({ phone: "020 7946 0958" }, { same: { phone: "020 7946 0958" }, other: { phone: "020 7946 0959" }, empty: {} });
+    expect(await reply()).toEqual({ stopped: 1 });
+    expect(status("same")).toBe("REPLIED");
+  });
+
+  it("ignores another organisation's contact with the same GoHighLevel id", async () => {
+    seed({ phone: "+14155550101", organizationId: "b" }, { r: { phone: "+14155550101" } });
     expect(await reply()).toEqual({ stopped: 0 });
   });
 });
