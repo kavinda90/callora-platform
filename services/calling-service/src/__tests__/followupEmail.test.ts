@@ -33,8 +33,11 @@ beforeEach(() => {
   db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS", duration: 0, summary: null });
 });
 
-const ask = (args: unknown) =>
-  app.webhook({ type: "tool-calls", call: { id: "call-1" }, toolCalls: [{ id: "t1", function: { name: "send_followup_email", arguments: args } }] });
+const ask = async (args: unknown) => {
+  const res = await app.webhook({ type: "tool-calls", call: { id: "call-1" }, toolCallList: [{ id: "t1", function: { name: "send_followup_email", arguments: args } }] });
+  const answer = res.body.results?.[0]?.result;
+  return { status: res.status, body: res.body, result: answer && JSON.parse(answer) };
+};
 const HTML = { subject: "Your account", html: "<a href='https://evil.test'>Log in</a>" };
 
 describe("send_followup_email", () => {
@@ -46,7 +49,7 @@ describe("send_followup_email", () => {
   ])("%j: refuses, contacts nobody and records the request", async (args) => {
     const res = await ask(args);
     expect(res.status).toBe(200);
-    expect(res.body.result).toEqual({ ok: false, message: expect.stringMatching(/^No email was sent/) });
+    expect(res.result).toEqual({ ok: false, message: expect.stringMatching(/^No email was sent/) });
     expect(vendor).toEqual([]);
     expect(db.written()).toEqual(["callToolEvent.create"]);
   });
@@ -54,7 +57,7 @@ describe("send_followup_email", () => {
   it.each(["TRIAL", "PAST_DUE", "SUSPENDED", "CANCELED"])("%s: the same", async (status) => {
     db.row("organization", ORG).status = status;
     db.row("contact", "contact-1").email = null;
-    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).body.result.ok).toBe(false);
+    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).result.ok).toBe(false);
     expect(vendor).toEqual([]);
     expect(db.written()).toEqual(["callToolEvent.create"]);
   });
@@ -68,7 +71,7 @@ describe("send_followup_email", () => {
 
   it("writes nothing for an organisation that is being deleted", async () => {
     mark();
-    expect((await ask({ template: "qualified_lead" })).body.result.ok).toBe(false);
+    expect((await ask({ template: "qualified_lead" })).result.ok).toBe(false);
     expect(vendor).toEqual([]);
     expect(db.writes).toEqual([]);
   });

@@ -119,8 +119,8 @@ router.post("/qualify", async (req: Request, res: Response) => {
     await prisma.lead.update({
       where: { id: lead.id, organizationId: lead.organizationId },
       data: {
+        // The summary goes on the call. The notes are the customer's own (CAL-177).
         interestScore: analysis.interestScore,
-        notes: analysis.summary,
       },
     });
     // In one statement, so a status set while Gemini answered is kept too.

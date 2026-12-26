@@ -70,7 +70,11 @@ export class GeminiService {
         .replace(/```json/g, "")
         .replace(/```/g, "")
         .trim();
-      return JSON.parse(cleanText);
+      const answer = JSON.parse(cleanText) as QualificationResult;
+      // Asked for 1 to 10, but nothing makes the model keep to it.
+      const score = Number(answer.interestScore ?? NaN);
+      if (!Number.isFinite(score)) throw new Error("no score in the answer");
+      return { ...answer, interestScore: Math.min(10, Math.max(1, Math.round(score))) };
     } catch (error) {
       const err = error as { name?: string; message?: string };
       if (err?.name === "QuotaExceededError" || err?.name === "VendorUnavailableError") throw error;

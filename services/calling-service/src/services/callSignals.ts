@@ -22,18 +22,18 @@
  * detection without a model call per turn.
  */
 
-import { prisma, logger, isOrgClosed, phonesToBlock } from "@callora/shared";
+import { prisma, logger, isOrgClosed, phonesToBlock, reportError } from "@callora/shared";
 import axios from "axios";
-import { getServiceSecret } from "../config.js";
-
-const VAPI_BASE = "https://api.vapi.ai";
+import { getCall } from "./vapiClient.js";
+import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
+import { controlUrl } from "../lib/vapiEvent.js";
 
 // ---------------------------------------------------------------------
 // Tunable detectors
 // ---------------------------------------------------------------------
 
 const HARD_STOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
-  { rx: /\b(stop calling( me)?|don'?t call( me)?( again)?|remove me|take me off)\b/i, label: "stop_calling" },
+  { rx: /\b(stop calling( me)?|don'?t call( me)?( again)?(?! (it|that|the shots)\b)|remove me|take me off)\b/i, label: "stop_calling" },
   { rx: /\b(this is a robot|are you (a )?(bot|robot|ai|machine)|fake voice)\b/i, label: "ai_disclosure_demand" },
   { rx: /\bfuck (off|you)\b|\bgo away\b/i, label: "hostile" },
   { rx: /\b(do not call|put me on the dnc|do-?not-?call list)\b/i, label: "dnc_request" },
@@ -71,15 +71,15 @@ function scoreSentiment(text: string): number {
 // Vapi end-call control
 // ---------------------------------------------------------------------
 
-async function endVapiCall(vapiCallId: string, reason: string): Promise<void> {
+/**
+ * Each call has its own address for this. It is on the event, or on the call
+ * itself. It takes no key, so ours is not sent.
+ */
+async function endVapiCall(vapiCallId: string, eventUrl: string | null | undefined): Promise<void> {
   try {
-    const key = await getServiceSecret("VAPI_PRIVATE_KEY");
-    // Vapi exposes POST /call/{id}/control with type=end-call.
-    await axios.post(
-      `${VAPI_BASE}/call/${vapiCallId}/control`,
-      { type: "end-call", reason },
-      { headers: { Authorization: `Bearer ${key}` }, timeout: 5000 },
-    );
+    const url = eventUrl ?? controlUrl(await getCall(vapiCallId));
+    if (!url) throw new Error("no control address");
+    await axios.post(url, { type: "end-call" }, { timeout: 5000, maxRedirects: 0 });
   } catch (err) {
     logger.warn(
       { err: (err as Error).message, vapiCallId },
@@ -115,13 +115,15 @@ async function appendToDnc(args: {
   leadPhone?: string | null;
   eventPhone?: string;
   reason: string;
-}): Promise<void> {
+}): Promise<boolean> {
+  const entries = optOutEntries(args.leadPhone ?? null, args.eventPhone);
+  let saved = entries.length > 0;
   const source = `${SPOKEN}${args.reason}`;
   // No phone number and no error text: Prisma's can repeat the arguments.
   const failed = (err: unknown, message: string) =>
     logger.warn({ err: (err as Error).name, organizationId: args.organizationId }, message);
 
-  for (const phoneE164 of optOutEntries(args.leadPhone ?? null, args.eventPhone)) {
+  for (const phoneE164 of entries) {
     try {
       // This is what blocks, so it comes first. An expired entry blocks again.
       await prisma.dncEntry.upsert({
@@ -131,6 +133,7 @@ async function appendToDnc(args: {
       });
     } catch (err) {
       failed(err, "[callSignals] appendToDnc failed");
+      saved = false;
       continue;
     }
     try {
@@ -144,6 +147,91 @@ async function appendToDnc(args: {
       failed(err, "[callSignals] opt-out saved, but not its source");
     }
   }
+  return saved;
+}
+
+/** A recorded greeting or menu, not a person: "to opt out of recording, press 2". */
+const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b|\byou(?:'ve|\s+have)\s+reached\b|\bif\s+this\s+is\s+an\s+emergency\b/i;
+const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b|\bstop\s+calling\b|\b(?:take|remove)\s+(?:me|us)\b/i;
+const isRecording = (words: string): boolean => RECORDING.test(words) && !PERSONAL.test(words);
+
+/** Why these words clearly are an opt-out, or null. */
+function optOutReason(words: string): string | null {
+  const plain = words.replace(/[\u2018\u2019]/g, "'");
+  return HARD_STOP_PATTERNS.find((p) => p.rx.test(plain))?.label ?? (clearlyAskedToStop(plain) ? "opt_out" : null);
+}
+
+/** The lead of a call that has no call log yet. */
+async function attemptContext(vapiCallId: string): Promise<Omit<ContextRow, "callLogId"> | null> {
+  const attempt = await prisma.contactAttempt.findFirst({
+    where: { vendorId: vapiCallId, channel: "CALL" },
+    select: { organizationId: true, leadId: true },
+  });
+  if (!attempt?.leadId) return null;
+  const lead = await prisma.lead.findFirst({
+    where: { id: attempt.leadId, organizationId: attempt.organizationId },
+    select: { phone: true },
+  });
+  return lead && { organizationId: attempt.organizationId, leadId: attempt.leadId, phone: lead.phone };
+}
+
+/** The number that was dialled, when neither the lead nor the event has it any more. */
+async function dialledNumber(vapiCallId: string): Promise<string | undefined> {
+  const attempt = await prisma.contactAttempt.findFirst({
+    where: { vendorId: vapiCallId, channel: "CALL" },
+    select: { destination: true },
+  });
+  const number: unknown = attempt?.destination || (await getCall(vapiCallId))?.customer?.number;
+  return typeof number === "string" ? number : undefined;
+}
+
+/**
+ * Looks for an opt-out in a finished call, whatever its result: a live turn can
+ * be lost (CAL-096). Throws if one can't be saved, so that nothing else happens
+ * and Vapi sends the report again.
+ *
+ * The person's own clear words block the number for every customer. A summary is
+ * the model's words, a voicemail greeting a menu ("to opt out, press 2"), and some
+ * sentences are only maybe meant so: those block it for this customer only.
+ */
+export async function saveFinalOptOut(ev: {
+  vapiCallId: string;
+  transcript: string | null;
+  summary: string | null;
+  eventPhone?: string;
+  voicemail: boolean;
+}): Promise<void> {
+  const words = personsWords(ev.transcript ?? "");
+  const spoken = optOutReason(words.split("\n").filter((line) => !isRecording(line)).join("\n"));
+  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) ? "opt_out" : null);
+  if (!reason) return;
+
+  const ctx = (await loadContext(ev.vapiCallId)) ?? (await attemptContext(ev.vapiCallId));
+  if (ctx?.leadId) {
+    // One marked during the call keeps its reason and date.
+    await prisma.lead.updateMany({
+      where: { id: ctx.leadId, organizationId: ctx.organizationId, doNotCall: false },
+      data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${reason}`, doNotCallAt: new Date() },
+    });
+    if (!spoken || ev.voicemail) return;
+  }
+  // A call we have no record of at all has no lead to mark, so there an unclear
+  // one goes on the shared list too: the safer mistake.
+
+  const known = optOutEntries(ctx?.phone ?? null, ev.eventPhone).length > 0;
+  const saved = await appendToDnc({
+    organizationId: ctx?.organizationId,
+    leadPhone: ctx?.phone,
+    // If it can't be looked up, there is no number: reported below.
+    eventPhone: known ? ev.eventPhone : await dialledNumber(ev.vapiCallId).catch(() => undefined),
+    reason,
+  });
+  if (!saved) {
+    const err = Object.assign(new Error("a spoken opt-out could not be saved"), { name: "OptOutNotSavedError" });
+    // Counted and alerted on: after Vapi's last try a person has to do it.
+    reportError("job", "calling-service", err);
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -156,6 +244,8 @@ interface TranscriptEvent {
   text: string;
   /** The number on the signed Vapi event, if it carries one. */
   eventPhone?: string;
+  /** Where this call can be ended, if the event says so. */
+  controlUrl?: string | null;
 }
 
 interface ContextRow {
@@ -185,15 +275,16 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   // patterns but they're (hopefully) the AI's own offers, not the prospect's
   // refusals.
   if (ev.role !== "user") return { ended: false, signals: 0 };
+  if (isRecording(ev.text)) return { ended: false, signals: 0 };
 
   const ctx = await loadContext(ev.vapiCallId);
   if (!ctx) {
     // The call isn't saved yet: still act on an opt-out, from the signed event.
-    const stop = HARD_STOP_PATTERNS.find((p) => p.rx.test(ev.text));
-    if (!stop) return { ended: false, signals: 0 };
+    const reason = optOutReason(ev.text);
+    if (!reason) return { ended: false, signals: 0 };
     logger.warn({ vapiCallId: ev.vapiCallId }, "[callSignals] opt-out on an unknown call");
-    await appendToDnc({ eventPhone: ev.eventPhone, reason: stop.label });
-    await endVapiCall(ev.vapiCallId, `hard_stop:${stop.label}`);
+    await appendToDnc({ eventPhone: ev.eventPhone, reason });
+    await endVapiCall(ev.vapiCallId, ev.controlUrl);
     return { ended: true, signals: 0 };
   }
 
@@ -207,47 +298,46 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   let signalsWritten = 0;
 
   // --- Hard stops (highest priority) ---
-  for (const p of HARD_STOP_PATTERNS) {
-    if (p.rx.test(text)) {
-      // Save the opt-out before anything else, so that no other failure can
-      // lose it (CAL-093).
-      // The lead's phone may already be erased for a closed organisation.
-      await appendToDnc({
-        organizationId: ctx.organizationId,
-        leadPhone: ctx.phone,
-        eventPhone: ev.eventPhone,
-        reason: p.label,
-      });
-      // Mark lead so the campaign worker doesn't re-attempt.
-      if (ctx.leadId) {
-        await prisma.lead.update({
-          where: { id: ctx.leadId },
-          data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${p.label}`, doNotCallAt: new Date() },
-        }).catch((err: unknown) =>
-          logger.warn(
-            { err: (err as Error).name, vapiCallId: ev.vapiCallId },
-            "[callSignals] marking the lead do-not-call failed",
-          )
-        );
-      }
-      await endVapiCall(ev.vapiCallId, `hard_stop:${p.label}`);
-      if (!closed) {
-        await prisma.callSignal.create({
-          data: {
-            organizationId: ctx.organizationId,
-            callLogId: ctx.callLogId,
-            vapiCallId: ev.vapiCallId,
-            kind: "HARD_STOP",
-            label: p.label,
-            snippet,
-            action: "ended_call",
-          },
-        });
-        signalsWritten++;
-      }
-      ended = true;
-      return { ended, signals: signalsWritten };
+  const reason = optOutReason(text);
+  if (reason) {
+    // Save the opt-out before anything else, so that no other failure can
+    // lose it (CAL-093).
+    // The lead's phone may already be erased for a closed organisation.
+    await appendToDnc({
+      organizationId: ctx.organizationId,
+      leadPhone: ctx.phone,
+      eventPhone: ev.eventPhone,
+      reason,
+    });
+    // Mark lead so the campaign worker doesn't re-attempt.
+    if (ctx.leadId) {
+      await prisma.lead.update({
+        where: { id: ctx.leadId },
+        data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${reason}`, doNotCallAt: new Date() },
+      }).catch((err: unknown) =>
+        logger.warn(
+          { err: (err as Error).name, vapiCallId: ev.vapiCallId },
+          "[callSignals] marking the lead do-not-call failed",
+        )
+      );
     }
+    await endVapiCall(ev.vapiCallId, ev.controlUrl);
+    if (!closed) {
+      await prisma.callSignal.create({
+        data: {
+          organizationId: ctx.organizationId,
+          callLogId: ctx.callLogId,
+          vapiCallId: ev.vapiCallId,
+          kind: "HARD_STOP",
+          label: reason,
+          snippet,
+          action: "ended_call",
+        },
+      });
+      signalsWritten++;
+    }
+    ended = true;
+    return { ended, signals: signalsWritten };
   }
 
   if (closed) return { ended, signals: signalsWritten };

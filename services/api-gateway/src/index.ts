@@ -61,6 +61,15 @@ const apiLimiter = rateLimit({
   keyGenerator: (req) => rateLimitUser(req) ?? ipKeyGenerator(req.ip ?? ""),
   message: { error: "Rate limit exceeded." },
 });
+// Vapi reports every turn of every customer's calls from a few addresses, and a
+// refused one can be an opt-out. This only stops a flood (CAL-088).
+const vapiWebhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Rate limit exceeded." },
+});
 const platformLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 60,
@@ -154,6 +163,18 @@ const stripeWebhookProxy: Options = {
 app.post(
   "/api/billing/webhook",
   createProxyMiddleware(stripeWebhookProxy) as unknown as RequestHandler
+);
+
+// Vapi's webhook too: signed, so no login, and only this one path (CAL-088).
+const vapiWebhookProxy: Options = {
+  target: CALLING_SERVICE_URL,
+  changeOrigin: true,
+  on: { proxyRes: closeWithUpstream },
+};
+app.post(
+  "/api/vapi/webhook",
+  vapiWebhookLimiter,
+  createProxyMiddleware(vapiWebhookProxy) as unknown as RequestHandler
 );
 
 // ---------------------------------------------------------------------------

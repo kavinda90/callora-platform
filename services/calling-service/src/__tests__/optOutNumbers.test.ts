@@ -158,6 +158,8 @@ describe("consent and opt-out before a call", () => {
   });
 });
 
+const CONTROL = "https://ws.vapi.ai/v1/control";
+
 describe("a spoken opt-out", () => {
   const sayStop = async (phone: string) => {
     m.prisma.callLog.findUnique.mockResolvedValue({
@@ -166,7 +168,7 @@ describe("a spoken opt-out", () => {
     });
     m.prisma.callSignal.create.mockResolvedValue({});
     m.prisma.lead.update.mockResolvedValue({});
-    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: "Please stop calling me" });
+    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: "Please stop calling me", controlUrl: CONTROL });
   };
 
   it.each(["(415) 555-0101", "4155550101", "1-415-555-0101", "+14155550101"])(
@@ -236,7 +238,7 @@ describe("the entries of a spoken opt-out", () => {
       id: "log_1",
       lead: { id: "lead_1", phone: leadPhone, organizationId: "org_1" },
     });
-    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: words, eventPhone });
+    return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: words, eventPhone, controlUrl: CONTROL });
   };
 
   it("replaces another source and its date, and ends its expiry", async () => {

@@ -121,7 +121,7 @@ function seedLead(org: string, status = "CALLED") {
     phone: PHONE,
     status,
     interestScore: 0,
-    notes: null,
+    notes: "the customer's own",
   });
 }
 
@@ -194,7 +194,7 @@ describe("token limit", () => {
 
     expect((await qualify()).status).toBe(200);
     expect(tokens()).toBe(999 + TOKENS);
-    expect(lead()).toMatchObject({ status: "QUALIFIED", interestScore: 9, notes: "keen" });
+    expect(lead()).toMatchObject({ status: "QUALIFIED", interestScore: 9, notes: "the customer's own" });
 
     expect((await qualify()).status).toBe(429);
     expect(h.gemini).toHaveBeenCalledTimes(1);
@@ -302,7 +302,7 @@ describe("before and after the request", () => {
 
     expect((await qualify()).status).toBe(200);
 
-    expect(lead()).toMatchObject({ status: "QUALIFIED", notes: "keen" });
+    expect(lead()).toMatchObject({ status: "QUALIFIED", notes: "the customer's own" });
     expect(inspect(h.lines, { depth: 8 })).toContain("not recorded");
     expectNothingPrivateLogged();
   });
@@ -354,7 +354,7 @@ describe("lead status", () => {
 
     expect((await qualify()).body.status).toBe("CALLED");
 
-    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 2, notes: "keen" });
+    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 2, notes: "the customer's own" });
   });
 
   it.each([
@@ -368,12 +368,27 @@ describe("lead status", () => {
     "SKIPPED_DNC",
     "SKIPPED_NO_CONSENT",
     "A_STATUS_ADDED_LATER",
-  ])("%s stays; score and notes are written", async (status) => {
+  ])("%s stays; the score is written, the notes are the customer's", async (status) => {
     seedLead("a", status);
 
     expect(await qualify()).toEqual({ status: 200, body: { interestScore: 9, summary: "keen", status: "QUALIFIED" } });
 
-    expect(lead()).toMatchObject({ status, interestScore: 9, notes: "keen" });
+    expect(lead()).toMatchObject({ status, interestScore: 9, notes: "the customer's own" });
+  });
+
+  // Above 60 an email would go out that nobody has approved (CAL-177).
+  it.each([[80, 10], [60, 10], [0, 1], [-5, 1], [7.4, 7], ["8", 8]])("a score of %s is kept as %s", async (given, kept) => {
+    seedLead("a");
+    h.gemini.mockResolvedValue(answer(given as number, true));
+    expect((await qualify()).body.interestScore).toBe(kept);
+    expect(lead()?.interestScore).toBe(kept);
+  });
+
+  it.each([null, "high", undefined])("a score of %s is refused, and the lead isn't changed", async (given) => {
+    seedLead("a");
+    h.gemini.mockResolvedValue(answer(given as unknown as number, true));
+    expect((await qualify()).status).toBeGreaterThanOrEqual(500);
+    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 0 });
   });
 
   it("a status set while Gemini answers stays", async () => {

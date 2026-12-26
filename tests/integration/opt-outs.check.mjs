@@ -410,7 +410,7 @@ async function child() {
   // ── A spoken opt-out, with the real upsert (criteria 11 and 12) ──
   const say = (vapiCallId, eventPhone) => {
     if (eventPhone) platformPhones.add(eventPhone);
-    return handleTranscriptTurn({ vapiCallId, role: "user", text: "stop calling me", eventPhone });
+    return handleTranscriptTurn({ vapiCallId, role: "user", text: "stop calling me", eventPhone, controlUrl: "https://ws.vapi.ai/x/control" });
   };
   const entry = (phoneE164) => prisma.dncEntry.findUnique({ where: { phoneE164 } });
   async function calledLead(phone) {

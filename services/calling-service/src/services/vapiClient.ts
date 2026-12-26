@@ -196,6 +196,12 @@ export interface CreateCallInput {
   name?: string;
 }
 
+/**
+ * What Vapi sends our webhook. This replaces Vapi's own list, which has no
+ * transcripts: without them no spoken opt-out arrives during a call (CAL-096).
+ */
+const SERVER_MESSAGES = ['transcript[transcriptType="final"]', "tool-calls", "status-update", "end-of-call-report"];
+
 /** Throws `VapiCallError`, whose `outcome` says whether the person may be tried again. */
 export async function createCall(input: CreateCallInput): Promise<{ id: string }> {
   const key = await requireKey();
@@ -215,6 +221,7 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
               customer: { number: input.toNumber, name: input.customerName },
               assistant: {
                 firstMessage: input.firstMessage,
+                serverMessages: SERVER_MESSAGES,
                 model: {
                   provider: "openai",
                   model: "gpt-4o-mini",

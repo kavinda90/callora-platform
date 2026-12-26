@@ -4,6 +4,8 @@ import crypto from "crypto";
 import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { within } from "../lib/within.js";
+import { signedBody } from "../lib/webhookBody.js";
+import { callSeconds, controlUrl, eventType } from "../lib/vapiEvent.js";
 import { callQueue } from "../lib/queue.js";
 import {
   handleCheckAvailability,
@@ -16,15 +18,14 @@ import {
 } from "../services/callTools.js";
 import { attributePromptOutcome } from "../services/promptResolver.js";
 import { indexCallTranscript } from "../services/transcriptRag.js";
-import { handleTranscriptTurn, rollupTalkRatio } from "../services/callSignals.js";
+import { handleTranscriptTurn, rollupTalkRatio, saveFinalOptOut } from "../services/callSignals.js";
 import { adoptVendorCall } from "../services/callClaim.js";
 
 const router = express.Router();
 
 const WEBHOOK_SECRET = requireEnv("VAPI_WEBHOOK_SECRET");
 
-function verifySignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {
-  if (!signatureHeader) return false;
+function verifySignature(rawBody: Buffer, signatureHeader: string): boolean {
   const expected = crypto
     .createHmac("sha256", WEBHOOK_SECRET!)
     .update(rawBody)
@@ -50,14 +51,10 @@ function verifySignature(rawBody: Buffer, signatureHeader: string | undefined): 
  */
 router.post(
   "/webhook",
-  express.raw({ type: "*/*" }),
+  signedBody("x-vapi-signature", verifySignature),
   async (req: Request, res: Response) => {
+    // Read and verified by signedBody.
     const rawBody = req.body as Buffer;
-    const signature = req.headers["x-vapi-signature"] as string | undefined;
-
-    if (!verifySignature(rawBody, signature)) {
-      return res.status(401).json({ error: "Invalid webhook signature" });
-    }
 
     let event: any;
     try {
@@ -66,6 +63,11 @@ router.post(
     } catch {
       return res.status(400).json({ error: "Invalid JSON" });
     }
+
+    const type = eventType(event);
+    const number: unknown = event?.customer?.number ?? event?.call?.customer?.number;
+    const eventPhone =
+      typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
 
     // CAL-081 — a call whose answer we lost: its `name` is our attempt id. Before
     // everything else, so that its transcript (an opt-out included) and tool
@@ -78,7 +80,7 @@ router.post(
       } catch (err) {
         console.error("[Vapi webhook] attempt not matched:", (err as { code?: unknown }).code);
         // The end of a call is worth a redelivery; a live turn must not wait.
-        const live = /^(transcript|transcript-update|function-call|tool-calls)$/.test(String(event?.type));
+        const live = /^(transcript|transcript-update|function-call|tool-calls)$/.test(type);
         if (!live) return res.status(500).json({ error: "webhook processing failed" });
       }
     }
@@ -92,7 +94,9 @@ router.post(
     // Wave F6 — real-time transcript event handler. Vapi sends one event
     // per transcribed turn; we pattern-match for hard-stops/objections/
     // sentiment and may end the call mid-flight.
-    if (event?.type === "transcript" || event?.type === "transcript-update") {
+    if (type === "transcript" || type === "transcript-update") {
+      // Half a sentence; the whole one follows.
+      if (event?.transcriptType === "partial") return res.status(200).json({ ok: true, ignored: "partial" });
       const vapiCallId: string | undefined = event?.call?.id || event?.callId;
       if (!vapiCallId) return res.status(200).json({ ok: true, ignored: "no_call_id" });
       const role: "assistant" | "user" | "system" | "tool" =
@@ -102,18 +106,16 @@ router.post(
         event?.transcript ||
         event?.text ||
         "";
-      const number: unknown = event?.customer?.number ?? event?.call?.customer?.number;
-      const eventPhone =
-        typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
-      handleTranscriptTurn({ vapiCallId, role, text, eventPhone }).catch((err) =>
+      handleTranscriptTurn({ vapiCallId, role, text, eventPhone, controlUrl: controlUrl(event?.call) }).catch((err) =>
         console.warn("[callSignals] turn failed:", (err as Error).message),
       );
       return res.status(200).json({ ok: true });
     }
 
-    if (event?.type === "function-call" || event?.type === "tool-calls") {
+    if (type === "function-call" || type === "tool-calls") {
       try {
         const toolCalls =
+          event?.toolCallList ??
           event?.toolCalls ??
           (event?.functionCall ? [event.functionCall] : []);
         const vapiCallId: string | undefined =
@@ -127,7 +129,8 @@ router.post(
           const argsRaw = fn?.arguments ?? "{}";
           let args: Record<string, unknown> = {};
           try {
-            args = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw;
+            const parsed: unknown = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw;
+            if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
           } catch {
             args = {};
           }
@@ -160,19 +163,17 @@ router.post(
           results.push({ name, toolCallId: tc?.id, result });
         }
 
-        // Vapi expects { results: [{ toolCallId, result }] } for batched tool
-        // calls; for the single-fn shape we return { result } at top-level.
-        if (results.length === 1) {
-          return res.json({ result: results[0].result });
-        }
+        // The old single shape has no id; everything else is answered by id, as text.
+        if (type === "function-call") return res.json({ result: results[0]?.result });
         return res.json({
           results: results.map((r) => ({
+            name: r.name,
             toolCallId: r.toolCallId,
-            result: r.result,
+            result: JSON.stringify(r.result),
           })),
         });
       } catch (err: any) {
-        console.error("[Vapi tool-call] error:", err?.message);
+        console.error("[Vapi tool-call] error:", err?.name, err?.code);
         return res.status(500).json({ error: "tool_dispatch_failed" });
       }
     }
@@ -180,17 +181,30 @@ router.post(
     const callId: string | undefined = event?.call?.id || event?.callId;
     if (!callId) return res.status(200).json({ ok: true, ignored: true });
 
+    // Only the report has the result. A late "ended" without a reason made an
+    // unanswered call a completed one (CAL-037).
+    if (type !== "end-of-call-report") return res.status(200).json({ ok: true, ignored: true });
+
     try {
+      const transcriptRaw = event?.transcript || event?.artifact?.transcript;
+      const transcript: string | null = transcriptRaw
+        ? typeof transcriptRaw === "string"
+          ? transcriptRaw
+          : JSON.stringify(transcriptRaw)
+        : null;
+      const summary: string | null = event?.analysis?.summary || event?.summary || null;
+
+      const reason = event?.endedReason || event?.call?.endedReason;
+
+      // First of all, also for voicemail, a demo, an unknown call and a closed
+      // organisation: such a person must not become due again (CAL-096).
+      await saveFinalOptOut({ vapiCallId: callId, transcript, summary, eventPhone, voicemail: reason === "voicemail" });
+
       const existing = await prisma.callLog.findUnique({
         where: { vapiCallId: callId },
       });
       if (!existing) return res.status(200).json({ ok: true, unknown: true });
 
-      // Only the report has the result. A late "ended" without a reason made an
-      // unanswered call a completed one (CAL-037).
-      if (event?.type !== "end-of-call-report") return res.status(200).json({ ok: true, ignored: true });
-
-      const reason = event?.endedReason || event?.call?.endedReason;
       let status = "COMPLETED";
       if (reason === "customer-did-not-answer" || reason === "ring-timeout") {
         status = "NO_ANSWER";
@@ -198,15 +212,7 @@ router.post(
         status = "VOICEMAIL";
       }
 
-      const transcriptRaw = event?.transcript || event?.artifact?.transcript;
-      const transcript = transcriptRaw
-        ? typeof transcriptRaw === "string"
-          ? transcriptRaw
-          : JSON.stringify(transcriptRaw)
-        : null;
-      const summary = event?.analysis?.summary || event?.summary || null;
-      const duration =
-        event?.durationSeconds || event?.call?.durationSeconds || existing.duration;
+      const duration = callSeconds(event) ?? existing.duration;
 
       // Wave F7 — extract per-call cost + token breakdown from the
       // Vapi end-of-call event. Vapi reports total cost in $; we store
@@ -383,7 +389,8 @@ router.post(
 
       res.json({ ok: true });
     } catch (err: any) {
-      console.error("[Vapi webhook] error:", err?.message);
+      // Not its text: a database error can quote the transcript or the number.
+      console.error("[Vapi webhook] error:", err?.name, err?.code);
       res.status(500).json({ error: "webhook processing failed" });
     }
   }

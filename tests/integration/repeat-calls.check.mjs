@@ -1302,7 +1302,6 @@ test("opt-out saved while a campaign call waits for its claim: the lead ends SKI
 });
 
 test("opt-out saved while an outreach call waits for its claim: nothing claimed or charged", async (ctx) => {
-  const { t, recipients, get, tick } = await seedOutreach(ctx, 1);
   await ctx.both();
   // Outreach claims without the campaign's lock: hold the attempts table, which
   // the first look only reads.
@@ -1319,7 +1318,11 @@ test("opt-out saved while an outreach call waits for its claim: nothing claimed 
     { timeout: 30_000 },
   );
   await isLocked;
+  let outreach;
   try {
+    // Only now: io's own timer, on the minute, would call before the opt-out.
+    outreach = await seedOutreach(ctx, 1);
+    const { t, tick } = outreach;
     await tick();
     await ctx.someoneWaits();
     await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
@@ -1327,6 +1330,7 @@ test("opt-out saved while an outreach call waits for its claim: nothing claimed 
     unlock();
     await done;
   }
+  const { t, recipients, get } = outreach;
   await waitFor("the recipient to be stopped", async () => !["ACTIVE", "PENDING"].includes((await get(recipients[0])).status));
   await nothingClaimedOrCharged(ctx, t);
 });

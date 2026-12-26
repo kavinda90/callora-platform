@@ -24,6 +24,7 @@
 
 import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
+import { within } from "../lib/within.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
 import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
@@ -94,7 +95,7 @@ async function logEvent(
     });
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, toolName },
+      { err: (err as Error).name, toolName },
       "[callTools] event log write failed",
     );
   }
@@ -241,6 +242,8 @@ export async function handleCheckAvailability(
   return result;
 }
 
+const booked = (start: Date) => `Booked for ${start.toISOString()}. No confirmation is emailed, so don't promise one.`;
+
 interface BookMeetingArgs {
   startIso: string;
   name?: string;
@@ -263,27 +266,65 @@ export async function handleBookMeeting(
     return out;
   }
 
-  // Verify the slot is still open.
+  const refuse = async (message: string) => {
+    const out = { ok: false, message };
+    await logEvent(ctx, "book_meeting", args, out, Date.now() - t0);
+    return out;
+  };
+
+  // Only a time that check_calendar_availability could have offered.
   const rules = await prisma.availabilityRule.findMany({
     where: { organizationId: ctx.organizationId, active: true },
   });
   const isoDow = ((start.getUTCDay() + 6) % 7) + 1;
-  const slotMinutes = rules.find((r: typeof rules[number]) => r.weekday === isoDow)?.slotMinutes ?? 30;
-  const end = new Date(start.getTime() + slotMinutes * 60_000);
+  const slot = rules
+    .filter((r: typeof rules[number]) => r.weekday === isoDow)
+    .flatMap((rule: typeof rules[number]) => [...generateSlots({ date: start, rule, now: new Date() })])
+    .find((s: { start: Date }) => s.start.getTime() === start.getTime());
+  if (!slot) return refuse("That time isn't available. Offer one from check_calendar_availability.");
+  const end = slot.end;
 
-  const conflict = await prisma.calendarBooking.findFirst({
-    where: {
-      organizationId: ctx.organizationId,
-      status: "CONFIRMED",
-      startAt: { lt: end },
-      endAt: { gt: start },
-    },
+  // One organisation books one meeting at a time: Vapi sends a request again when
+  // our answer is slow, and two calls can want the same slot.
+  const taken = await prisma.$transaction(async (tx: Pick<typeof prisma, "$executeRaw" | "calendarBooking">) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`booking:${ctx.organizationId}`}))`;
+    const mine = await tx.calendarBooking.findFirst({
+      where: { organizationId: ctx.organizationId, bookedByCallId: ctx.vapiCallId, status: "CONFIRMED" },
+      select: { id: true, startAt: true },
+    });
+    if (mine) return { mine };
+    const conflict = await tx.calendarBooking.findFirst({
+      where: {
+        organizationId: ctx.organizationId,
+        status: "CONFIRMED",
+        startAt: { lt: end },
+        endAt: { gt: start },
+      },
+      select: { id: true },
+    });
+    if (conflict) return { conflict };
+    const booking = await tx.calendarBooking.create({
+      data: {
+        organizationId: ctx.organizationId,
+        leadId: ctx.leadId,
+        callLogId: ctx.callLogId,
+        bookedByCallId: ctx.vapiCallId,
+        startAt: start,
+        endAt: end,
+        status: "CONFIRMED",
+        notes: args.notes,
+      },
+    });
+    return { booking };
   });
-  if (conflict) {
-    const out = { ok: false, message: "That slot was just taken — try another." };
-    await logEvent(ctx, "book_meeting", args, out, Date.now() - t0);
-    return out;
+  if (taken.mine) {
+    if (taken.mine.startAt.getTime() !== start.getTime()) {
+      return refuse(`This call already booked ${taken.mine.startAt.toISOString()}. Only a colleague can change it.`);
+    }
+    return { ok: true, bookingId: taken.mine.id, message: booked(start) };
   }
+  if (!taken.booking) return refuse("That slot was just taken — try another.");
+  const booking = taken.booking;
 
   // Create the Task + Deal so the rep sees the booking in their normal CRM.
   let taskId: string | null = null;
@@ -321,23 +362,13 @@ export async function handleBookMeeting(
       }
     }
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[callTools] book_meeting CRM create failed");
+    logger.warn({ err: (err as Error).name }, "[callTools] book_meeting CRM create failed");
   }
-
-  const booking = await prisma.calendarBooking.create({
-    data: {
-      organizationId: ctx.organizationId,
-      leadId: ctx.leadId,
-      contactId,
-      taskId,
-      dealId,
-      callLogId: ctx.callLogId,
-      bookedByCallId: ctx.vapiCallId,
-      startAt: start,
-      endAt: end,
-      notes: args.notes,
-    },
-  });
+  if (contactId || taskId || dealId) {
+    await prisma.calendarBooking
+      .update({ where: { id: booking.id }, data: { contactId, taskId, dealId } })
+      .catch((err: unknown) => logger.warn({ err: (err as Error).name }, "[callTools] booking not linked"));
+  }
 
   // Wave G1 — push the booking into the org's GHL calendar (if connected).
   // Fire-and-forget; crm-service skips when no GhlConnection or no
@@ -354,18 +385,20 @@ export async function handleBookMeeting(
   // the local CalendarBooking — the booking row carries syncError so the
   // org can retry from the UI.
   try {
-    await syncBookingToProvider({
+    // The person is waiting on the line. It goes on by itself after that.
+    await within(syncBookingToProvider({
       organizationId: ctx.organizationId,
       bookingId: booking.id,
       startAt: start,
       endAt: end,
       summary: `Meeting — ${args.name ?? "prospect"}`,
-      description: args.notes,
-      attendeeEmail: args.email ?? ctx.leadEmail ?? null,
-    });
+      // Not as an attendee: Google or Outlook would then email them an
+      // invitation, which hasn't been approved (CAL-088).
+      description: [args.notes, args.email && `Email: ${args.email}`].filter(Boolean).join("\n") || undefined,
+    }), 5_000);
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message },
+      { err: (err as Error).name },
       "[callTools] book_meeting external sync failed",
     );
   }
@@ -386,7 +419,7 @@ export async function handleBookMeeting(
   const result = {
     ok: true,
     bookingId: booking.id,
-    message: `Booked for ${start.toISOString()}. A confirmation will be emailed shortly.`,
+    message: booked(start),
   };
   await logEvent(ctx, "book_meeting", args, result, Date.now() - t0);
   return result;
@@ -551,36 +584,45 @@ export async function handleLogFact(
   if (!ctx || !ctx.leadId) return { ok: false, message: "Unable to record." };
 
   try {
-    if (args.field === "email") {
-      const email = args.value.trim().toLowerCase();
+    const value = String(args.value ?? "").trim().slice(0, 1_000);
+    const email = value.toLowerCase();
+    let saved = false;
+    if (args.field === "email" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       const lead = await prisma.lead.findUnique({
         where: { id: ctx.leadId },
-        select: { contactId: true, businessName: true },
+        select: { contactId: true, contact: { select: { email: true } } },
       });
-      if (lead?.contactId) {
-        await prisma.contact.update({
-          where: { id: lead.contactId },
+      // Never over an address the customer has: this one was heard on the phone.
+      if (lead?.contactId && !lead.contact?.email) {
+        const { count } = await prisma.contact.updateMany({
+          where: { id: lead.contactId, organizationId: ctx.organizationId, email: lead.contact?.email ?? null },
           data: { email },
         });
+        saved = count > 0;
       }
-    } else {
-      // Generic facts go into a Note attached to the Lead.
-      await prisma.note.create({
-        data: {
-          organizationId: ctx.organizationId,
-          leadId: ctx.leadId,
-          type: "CALL",
-          content: `[mid-call] ${args.field}: ${args.value}`,
-          authorId: "system",
-        },
-      });
+    }
+    if (!saved) {
+      const content = `[mid-call] ${args.field}: ${value}`;
+      const same = { organizationId: ctx.organizationId, leadId: ctx.leadId, content };
+      // Vapi may send the same request again.
+      if (!(await prisma.note.findFirst({ where: same, select: { id: true } }))) {
+        // A note needs an author who exists: the organisation's first user.
+        const author = await prisma.user.findFirst({
+          where: { organizationId: ctx.organizationId },
+          orderBy: { createdAt: "asc" },
+          select: { id: true },
+        });
+        if (!author) throw new Error("no author");
+        await prisma.note.create({ data: { ...same, type: "CALL", authorId: author.id } });
+      }
     }
     const out = { ok: true, message: "Got it." };
     await logEvent(ctx, "log_fact", args, out, Date.now() - t0);
     return out;
   } catch (err) {
-    const out = { ok: false, message: (err as Error).message };
-    await logEvent(ctx, "log_fact", args, out, Date.now() - t0, (err as Error).message);
+    // The assistant may read this aloud.
+    const out = { ok: false, message: "Unable to record that." };
+    await logEvent(ctx, "log_fact", args, out, Date.now() - t0, (err as Error).name);
     return out;
   }
 }
@@ -661,7 +703,7 @@ const ALL_TOOLS = [
         properties: {
           startIso: { type: "string", description: "ISO-8601 start time, must come from check_calendar_availability output." },
           name: { type: "string", description: "Prospect's name if collected." },
-          email: { type: "string", description: "Prospect's email for the calendar invite." },
+          email: { type: "string", description: "Prospect's email if they offer it. It is only noted: no invitation is sent." },
           notes: { type: "string", description: "Short note about what was discussed." },
         },
       },

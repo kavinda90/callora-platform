@@ -97,13 +97,11 @@ describe("calling-service createApp", () => {
     await expectStillServing();
   });
 
-  it("answers 500 for a Vapi post with a signature header and no body", async () => {
+  it("refuses a Vapi post with a signature header and no body", async () => {
     const res = await send("/api/vapi/webhook", { method: "POST", headers: { "x-vapi-signature": "ab" } });
 
-    expect(res).toEqual({ status: 500, body: FAILED });
+    expect(res.status).toBe(401);
     expectNothingRecorded();
-    expect(h.logLines).toHaveLength(1);
-    expect(JSON.parse(h.logLines[0])).toMatchObject({ app: "calling-service", route: "/api/vapi/webhook" });
     await expectStillServing();
   });
 

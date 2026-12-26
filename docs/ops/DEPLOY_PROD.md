@@ -137,6 +137,17 @@ and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
 
+**Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
+real call. In the Vapi dashboard:
+1. Create a custom credential of the type HMAC: SHA-256, hex, the secret from `VAPI_WEBHOOK_SECRET`, signature header
+   `x-vapi-signature`, payload format `{body}` (no timestamp).
+2. Set the **account-wide** server URL to `https://<PUBLIC_DOMAIN>/api/vapi/webhook` with that credential. Vapi doesn't sign
+   for an address given with a single call, and one set on a phone number replaces the account's.
+3. Switch retries on (`backoffPlan`: exponential, 5 retries, none for 400 and 401). Vapi sends a report only once
+   otherwise, and one that arrives while we restart is lost.
+4. Make one test call to your own phone and say "stop calling me". The call must end, and the number must be on the
+   do-not-call list.
+
 **Optional now (features short-circuit gracefully without them):** Stripe,
 Vapi, Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
 acquire each vendor account.
