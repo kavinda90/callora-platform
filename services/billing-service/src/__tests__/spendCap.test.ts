@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => {
   function txClient(done: Promise<void>) {
     return {
       $queryRaw: async (sql: TemplateStringsArray, orgId: string) => {
-        if (!sql.join("?").includes("FOR UPDATE")) throw new Error("no lock");
+        const text = sql.join("?");
+        if (text.includes("lock_timeout")) return [];
+        if (!/FROM "SpendCap" WHERE "organizationId" = \? FOR UPDATE/.test(text)) throw new Error("no lock");
         const before = locks.get(orgId);
         locks.set(orgId, done);
         await before;
@@ -25,7 +27,8 @@ const mocks = vi.hoisted(() => {
       },
       spendCap: {
         findUniqueOrThrow: async ({ where }: any) => ({ ...store.get(where.organizationId) }),
-        createMany: async ({ data }: any) => {
+        createMany: async ({ data, skipDuplicates }: any) => {
+          if (store.has(data.organizationId) && !skipDuplicates) throw new Error("P2002");
           if (!store.has(data.organizationId)) store.set(data.organizationId, { ...data });
         },
         update: async ({ where, data }: any) => {
@@ -94,7 +97,18 @@ describe("assertSpendCap", () => {
       lastMonthResetAt: yesterday,
     } as CapRow);
     const out = await assertSpendCap("org_c", 200);
-    expect(out.dayCents).toBe(200);
+    expect(out).toMatchObject({ dayCents: 200, monthCents: 200 });
+    expect(mocks.store.get("org_c").lastDayResetAt.getTime()).toBeGreaterThan(yesterday.getTime());
+    // The new day and month are stored, so the next check doesn't start at 0 again.
+    expect(await assertSpendCap("org_c", 200)).toMatchObject({ dayCents: 400, monthCents: 400 });
+  });
+
+  it("blocks at the monthly cap, and counts nothing for a refused check", async () => {
+    await assertSpendCap("org_m", 100);
+    Object.assign(mocks.store.get("org_m"), { currentMonthCents: 9_950 });
+    await expect(assertSpendCap("org_m", 51)).rejects.toMatchObject({ scope: "monthly" });
+    expect(mocks.store.get("org_m")).toMatchObject({ currentDayCents: 100, currentMonthCents: 9_950 });
+    expect(await assertSpendCap("org_m", 50)).toMatchObject({ monthCents: 10_000 });
   });
 
   it("counts checks at the same time once each, and stops them at the cap", async () => {

@@ -64,6 +64,8 @@ export async function assertSpendCap(
   const { daily, monthly } = defaultCaps();
 
   return prisma.$transaction(async (tx: any) => {
+    // A check that can't get the row soon fails, so that it doesn't hold a connection.
+    await tx.$queryRaw`SELECT set_config('lock_timeout', '2s', true)`;
     await tx.spendCap.createMany({
       data: {
         organizationId: orgId,

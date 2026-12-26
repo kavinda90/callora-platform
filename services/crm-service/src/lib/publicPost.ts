@@ -194,7 +194,8 @@ export function createPublicPost(overrides: Partial<PublicPostDependencies> = {}
         // Once the status is here the customer has the event: what goes wrong
         // with the rest of the answer must not send it again.
         if (status !== null) {
-          resolve({ status, text: text.slice(0, ANSWER_TEXT_MAX) });
+          // Postgres can't store half of a character that the cut went through.
+          resolve({ status, text: text.slice(0, ANSWER_TEXT_MAX).replace(/[\ud800-\udbff]$/, "") });
         } else {
           reject(error ?? new PublicPostError("REQUEST_FAILED"));
         }
