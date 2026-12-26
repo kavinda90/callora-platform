@@ -1143,6 +1143,243 @@ test("nine meterAndCharge at once with a limit of 5 pass five", async (ctx) => {
 });
 
 // =====================================================================
+// 7. An opt-out holds however the number is written (CAL-097)
+// =====================================================================
+
+/** The same North American number, typed as people and old files write it. */
+const parts = (e164) => [e164.slice(2, 5), e164.slice(5, 8), e164.slice(8)];
+const written = {
+  brackets: (e) => `(${parts(e)[0]}) ${parts(e)[1]}-${parts(e)[2]}`,
+  zeros: (e) => `00${e.slice(1)}`,
+  dots: (e) => parts(e).join("."),
+  extension: (e) => `+1 ${parts(e).join(" ")} ext 5`,
+};
+const hashOf = (e164) => createHash("sha256").update(`${SECRETS.DNC_HASH_PEPPER}|${e164}`).digest("hex");
+
+/** One opt-out on each list, the two text ones in another form than the lead's. */
+const OPT_OUTS = {
+  Blacklist: (ctx, t, phone) =>
+    ctx.db.blacklist.create({ data: { organizationId: t.orgId, phoneNumber: written.zeros(phone) } }),
+  // Deleted since, and on another campaign: a case may hold the called one.
+  "marked lead": async (ctx, t, phone) => {
+    const { id } = await ctx.db.campaign.create({ data: { name: "older", organizationId: t.orgId } });
+    return ctx.db.lead.create({
+      data: {
+        organizationId: t.orgId,
+        campaignId: id,
+        businessName: "opted out",
+        phone: written.extension(phone),
+        status: "DO_NOT_CALL",
+        doNotCall: true,
+        deletedAt: new Date(),
+      },
+    });
+  },
+  "organisation's list": (ctx, t, phone) =>
+    ctx.db.dNCEntry.create({ data: { organizationId: t.orgId, phoneHash: hashOf(phone), source: "MANUAL" } }),
+  // As code before CAL-097 stored a spoken opt-out for a number typed with 00.
+  "platform list": (ctx, _t, phone) =>
+    ctx.db.dncEntry.create({ data: { phoneE164: written.zeros(phone), source: "call_hard_stop:stop" } }),
+};
+
+const askForCall = (ctx, t, i = 0) =>
+  fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ leadId: t.leads[i].id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+    signal: AbortSignal.timeout(WAIT_MS),
+  }).then(
+    async (r) => ({ status: r.status, body: await r.json().catch(() => null) }),
+    // A case that fails first must not leave this to end the whole run.
+    (err) => ({ status: 0, body: err.name }),
+  );
+
+async function nothingClaimedOrCharged(ctx, t) {
+  assert.equal(ctx.vendor.requests.length, 0, "vendor requests");
+  assert.deepEqual(await ctx.attempts(t), [], "attempts");
+  assert.equal(await ctx.used(t), 0, "units used");
+}
+
+test("opt-out in another form: a campaign calls nobody on any list", async (ctx) => {
+  const t = await ctx.seed({ leads: 5 });
+  await ctx.db.lead.update({ where: { id: t.leads[0].id }, data: { phone: written.brackets(t.phones[0]) } });
+  for (const [i, add] of Object.values(OPT_OUTS).entries()) await add(ctx, t, t.phones[i]);
+  await ctx.both();
+  await ctx.startCampaign(t);
+  await ctx.hasStatus(t, "COMPLETED");
+  await ctx.check(t, {
+    requests: [0, 0, 0, 0, 1],
+    statuses: ["SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "CALLED"],
+  });
+});
+
+test("opt-out in another form: a follow-up run calls nobody on the Blacklist", async (ctx) => {
+  const t = await ctx.seed({ leads: 2, campaign: { status: "COMPLETED" }, lead: DUE_FOLLOWUP });
+  await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
+  await ctx.both();
+  const res = await ctx.api(t, "POST", `/api/campaigns/${t.campaignId}/followups`);
+  assert.equal(res.status, 200);
+  await ctx.check(t, { requests: [0, 1], statuses: ["SKIPPED_DNC", "CALLED"] });
+});
+
+test("opt-out in another form: a postponed call is not made", async (ctx) => {
+  const lead = { status: POSTPONED, nextCallAt: new Date(Date.now() - 60_000), followUpAt: null };
+  const t = await ctx.seed({ leads: 2, campaign: { status: "COMPLETED" }, lead });
+  await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
+  await ctx.both();
+  await waitFor("both postponed leads to be handled", async () =>
+    (await ctx.statuses(t)).every((s) => s !== POSTPONED && s !== "CALLING" && s !== "NEW"));
+  await ctx.check(t, { requests: [0, 1], statuses: ["SKIPPED_DNC", "CALLED"] });
+});
+
+test("opt-out in another form: an outreach call is not made, and its sequence stops", async (ctx) => {
+  const { t, recipients, get, tick } = await seedOutreach(ctx, 2);
+  await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
+  await ctx.both();
+  await tick();
+  await waitFor("the other recipient", async () => (await get(recipients[1])).currentStep === 1);
+  await waitFor("the first to be stopped", async () => !["ACTIVE", "PENDING"].includes((await get(recipients[0])).status));
+  assert.equal(ctx.vendor.count(t.phones[0]), 0);
+  assert.equal(ctx.vendor.count(t.phones[1]), 1);
+  assert.equal(await ctx.used(t), 1);
+});
+
+test("organisation B's opt-outs in other forms don't stop A, and A's don't stop B", async (ctx) => {
+  const a = await ctx.seed({ leads: 3 });
+  const b = await ctx.seed({ leads: 3 });
+  await ctx.db.lead.updateMany({ where: { id: b.leads[0].id }, data: { phone: a.phones[0] } });
+  await ctx.db.lead.updateMany({ where: { id: b.leads[1].id }, data: { phone: a.phones[1] } });
+  await ctx.db.lead.updateMany({ where: { id: b.leads[2].id }, data: { phone: a.phones[2] } });
+  for (const [i, name] of ["Blacklist", "marked lead", "organisation's list"].entries()) {
+    await OPT_OUTS[name](ctx, b, a.phones[i]);
+  }
+  await ctx.both();
+  await ctx.startCampaign(a);
+  await ctx.hasStatus(a, "COMPLETED");
+  assert.deepEqual(await ctx.statuses(a), ["CALLED", "CALLED", "CALLED"]);
+  await ctx.startCampaign(b);
+  await ctx.hasStatus(b, "COMPLETED");
+  assert.deepEqual(await ctx.statuses(b), ["SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC"]);
+  assert.equal(ctx.vendor.requests.length, 3);
+  assert.equal(await ctx.used(a), 3);
+  assert.equal(await ctx.used(b), 0);
+});
+
+// Criterion 10: the first look has passed once the claim waits for the campaign.
+for (const [list, add] of Object.entries(OPT_OUTS)) {
+  test(`opt-out saved while the call waits for its claim: ${list}`, async (ctx) => {
+    const t = await ctx.seed({ leads: 1, campaign: { status: "COMPLETED" } });
+    await ctx.both();
+    const unlock = await ctx.lockRows("Campaign", t.campaignId);
+    const answer = askForCall(ctx, t);
+    await ctx.someoneWaits();
+    await add(ctx, t, t.phones[0]);
+    await unlock();
+    const res = await answer;
+    assert.equal(res.status, 451, JSON.stringify(res.body));
+    assert.equal(res.body.error, "dnc_blocked");
+    await nothingClaimedOrCharged(ctx, t);
+    const [lead] = await ctx.leads(t);
+    assert.deepEqual([lead.status, lead.callAttempts], ["NEW", 0]);
+  });
+}
+
+test("opt-out saved while a campaign call waits for its claim: the lead ends SKIPPED_DNC", async (ctx) => {
+  const t = await ctx.seed({ leads: 2 });
+  const { core } = await ctx.both({ REPEAT_HOLD: "before-call:1" });
+  await ctx.startCampaign(t);
+  await core.reached();
+  const unlock = await ctx.lockRows("Campaign", t.campaignId);
+  core.release();
+  await ctx.someoneWaits();
+  await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
+  await unlock();
+  await ctx.hasStatus(t, "COMPLETED");
+  await ctx.check(t, { requests: [0, 1], statuses: ["SKIPPED_DNC", "CALLED"] });
+});
+
+test("opt-out saved while an outreach call waits for its claim: nothing claimed or charged", async (ctx) => {
+  const { t, recipients, get, tick } = await seedOutreach(ctx, 1);
+  await ctx.both();
+  // Outreach claims without the campaign's lock: hold the attempts table, which
+  // the first look only reads.
+  let unlock;
+  const held = new Promise((r) => (unlock = r));
+  let locked;
+  const isLocked = new Promise((r) => (locked = r));
+  const done = ctx.db.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe('LOCK TABLE "ContactAttempt" IN EXCLUSIVE MODE');
+      locked();
+      await held;
+    },
+    { timeout: 30_000 },
+  );
+  await isLocked;
+  try {
+    await tick();
+    await ctx.someoneWaits();
+    await OPT_OUTS.Blacklist(ctx, t, t.phones[0]);
+  } finally {
+    unlock();
+    await done;
+  }
+  await waitFor("the recipient to be stopped", async () => !["ACTIVE", "PENDING"].includes((await get(recipients[0])).status));
+  await nothingClaimedOrCharged(ctx, t);
+});
+
+// A failed query aborts a Postgres transaction: the claim must not survive it.
+test("a list that can't be read at the second look: 503, nothing claimed or charged", async (ctx) => {
+  const t = await ctx.seed({ leads: 1, campaign: { status: "COMPLETED" } });
+  await ctx.both();
+  const unlock = await ctx.lockRows("Campaign", t.campaignId);
+  const answer = askForCall(ctx, t);
+  await ctx.someoneWaits();
+  await ctx.db.$executeRawUnsafe('ALTER TABLE "Blacklist" RENAME TO "Blacklist_away"');
+  await unlock();
+  const res = await answer;
+  assert.equal(res.status, 503, JSON.stringify(res.body));
+  assert.equal(res.body.error, "compliance_check_failed");
+  await nothingClaimedOrCharged(ctx, t);
+  assert.deepEqual(await ctx.statuses(t), ["NEW"]);
+});
+
+test("twelve calls of one campaign at once, half opted out while they wait: six calls, no deadlock", async (ctx) => {
+  const t = await ctx.seed({ leads: 12, campaign: { status: "COMPLETED" } });
+  await ctx.both();
+  const unlock = await ctx.lockRows("Campaign", t.campaignId);
+  const answers = t.leads.map((_l, i) => askForCall(ctx, t, i));
+  // Those the connection pool lets in wait for the lock, the rest for a connection.
+  await ctx.someoneWaits();
+  const lists = Object.values(OPT_OUTS);
+  for (let i = 0; i < 6; i++) await lists[i % lists.length](ctx, t, t.phones[i]);
+  await unlock();
+  const got = (await Promise.all(answers)).map((r) => r.status);
+  assert.deepEqual(got, [...Array(6).fill(451), ...Array(6).fill(200)]);
+  assert.deepEqual(t.phones.map((p) => ctx.vendor.count(p)), [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]);
+  assert.equal(await ctx.used(t), 6);
+  assert.equal((await ctx.attempts(t)).length, 6);
+});
+
+test("an unreadable lead is not called and the campaign completes", async (ctx) => {
+  const t = await ctx.seed({ leads: 5 });
+  const typed = (p) => [written.extension(p), written.zeros(p), "020 7946 0958", `${p.slice(2)} mobile`];
+  for (const [i, lead] of t.leads.slice(0, 4).entries()) {
+    await ctx.db.lead.update({ where: { id: lead.id }, data: { phone: typed(t.phones[i])[i] } });
+  }
+  await ctx.both();
+  await ctx.startCampaign(t);
+  await ctx.hasStatus(t, "COMPLETED");
+  // TODO CAL-097 task 3: the worker doesn't yet know `unreadable_phone_number`,
+  // so these show as opted out. Then they become INVALID_PHONE.
+  await ctx.check(t, {
+    requests: [0, 0, 0, 0, 1],
+    statuses: ["SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "SKIPPED_DNC", "CALLED"],
+  });
+  assert.equal(ctx.vendor.requests.length, 1, "no other form of those numbers was dialled");
+});
+
+// =====================================================================
 
 async function main() {
   const admin = new PrismaClient({ datasources: { db: { url: urlFor(databaseUrl, "/postgres") } } });

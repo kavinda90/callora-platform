@@ -41,7 +41,7 @@ const TWO_DIGIT_CODES = new Set(
   "20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98".split(" ")
 );
 /** Here a zero after the country code belongs to the number. */
-const ZERO_BELONGS = new Set(["39", "378", "379", "225", "242"]);
+const ZERO_BELONGS = new Set(["39", "378", "379", "225", "229", "242"]);
 
 function countryCodeOf(digits: string): string {
   if (digits[0] === "1" || digits[0] === "7") return digits[0];
@@ -122,7 +122,8 @@ export function oldPhoneForms(phone: ReadPhone): string[] {
   const countryCode = phone.e164.slice(1, phone.e164.length - phone.national.length);
   const bodies = [countryCode + phone.national, `${countryCode}0${phone.national}`];
   const forms = ["+", "", "00", "+00", "011"].flatMap((start) => bodies.map((body) => start + body));
-  if (countryCode === "1") forms.push(`+${phone.national}`);
+  // Ten bare digits: how the campaign import stores a lead, copied to the platform list as it was.
+  if (countryCode === "1") forms.push(`+${phone.national}`, phone.national);
   // Typed as people write it at home. Seven digits or more, as in `optOutDigits`.
   else if (phone.national.length >= 7) forms.push(`0${phone.national}`, phone.national);
   return forms;

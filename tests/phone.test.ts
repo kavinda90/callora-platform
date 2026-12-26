@@ -123,7 +123,24 @@ describe("oldPhoneForms", () => {
     const us = oldPhoneForms(parsePhone("4155550101") as ReadPhone);
     expect(us).toContain("+4155550101");
     expect(us).toContain("+14155550101");
-    expect(us).toHaveLength(11);
+    expect(us).toHaveLength(12);
+  });
+});
+
+describe("known gaps (CAL-097)", () => {
+  // Before CAL-093 a spoken opt-out saved the lead's text as it was on the
+  // platform list, and the campaign import stores a North American number as
+  // its ten digits. Other countries have the bare form; +1 lacks it. Remove
+  // `.fails` once fixed, and raise the count of forms above to 12.
+  it("finds a platform entry stored as the ten digits of the import", () => {
+    expect(oldPhoneForms(parsePhone("+1 415 555 0101") as ReadPhone)).toContain("4155550101");
+  });
+
+  // Since 30 November 2024 every Benin number starts 01, dialled from abroad
+  // too: +229 01 XX XX XX XX. From memory, not checked against the ITU
+  // notice. Today the zero is dropped, so none of them can be called.
+  it("keeps the zero of a Benin number", () => {
+    expect(of(parsePhone("+229 01 97 12 34 56"))).toEqual(read("+2290197123456", true));
   });
 });
 

@@ -84,7 +84,7 @@ Rules:
 - Without `+`, only a North American number (10 digits, or 11 starting with 1) is accepted. Area code and exchange must start with 2 to 9.
 - `+1` needs exactly 10 such digits. Other countries need 8 to 15 digits in total, as E.164 allows.
 - `011` counts as a prefix only with at least 10 digits after it, because `0114 ...` is also a UK area code.
-- A zero after the country code is dropped, except where it belongs to the number: 39, 378, 379, 225 and 242. This list is from memory; qa confirms it against ITU documents. A missing country here means a refused call, not a wrong one, but its opt-outs would be stored without the zero.
+- A zero after the country code is dropped, except where it belongs to the number: 39, 378, 379, 225, 229 and 242. This list is from memory; qa confirms it against ITU documents. A missing country here means a refused call, not a wrong one, but its opt-outs would be stored without the zero.
 
 A prototype gave these results, and on 3 million random inputs every callable number equalled what today's formatter dials, and what the campaign import stores (run).
 
@@ -122,7 +122,7 @@ strpos(regexp_replace(normalize("phone", NFKC), '[^0-9]', '', 'g'), ${national})
 
 If the national part has fewer than 7 digits, use all digits. The comparison can only block more than today, never less. Blacklist rows also need `"deletedAt" IS NULL`, which raw SQL doesn't get from the Prisma extension.
 
-Old forms, for country code `c` and national number `n`: each of `+`, nothing, `00`, `+00`, `011`, followed by `cn` or `c0n`; for North America also `+n`, elsewhere also `0n` and `n` if `n` has 7 digits or more (typed as at home: `020 7946 0958`).
+Old forms, for country code `c` and national number `n`: each of `+`, nothing, `00`, `+00`, `011`, followed by `cn` or `c0n`; for North America also `+n` and `n`, elsewhere also `0n` and `n` if `n` has 7 digits or more (typed as at home: `020 7946 0958`).
 
 The platform range is `phoneE164 >= P AND phoneE164 <= P || '9999999' AND phoneE164 LIKE P || '%'`. `LIKE` alone reads the whole table: 20 ms with a million rows, against 0.02 ms with the range (run).
 
@@ -262,3 +262,4 @@ Suggested PRs: (a) tasks 1, 2, 9 and 10, which close the legal gap; (b) tasks 3,
 ## Log
 - 2026-12-25 backend-dev, main session: tasks 1 and 2 built. Added to the plan: `(+1)` stays callable as today, and entries typed in a country's own form match. The platform range is `gte`/`lte` with a prefix check in code, once with and once without the zero
 - 2026-12-25 architect: spec and plan. Run: today's cases, the parser prototype, both checks patched into a copy of calling-service, query times. Not run: real Vapi, the bundles, Postgres 15, the frontend.
+- 2026-12-26 qa: `opt-outs.check.mjs` (23 cases), 16 cases in `repeat-calls.check.mjs`, `tests/phone-formatters.test.ts`. Every break in criterion 13 fails the check. Found and fixed: platform rows of ten bare digits, and Benin (229), which keeps its zero. The country list is from memory: check it with ITU before calls abroad are sold (CAL-173)
