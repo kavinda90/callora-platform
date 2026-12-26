@@ -90,7 +90,7 @@ interface NetworkError {
   syscall?: string;
   cause?: NetworkError;
   errors?: NetworkError[];
-  response?: { status?: number };
+  response?: { status?: number; data?: { message?: unknown } };
 }
 
 function outcomeOf(err: unknown): CallOutcome {
@@ -99,6 +99,8 @@ function outcomeOf(err: unknown): CallOutcome {
   if (status !== undefined) {
     // Our account, not this person.
     if ([401, 402, 403, 429].includes(status)) return "unavailable";
+    // Too many calls at once: people report a 400 for it, and Vapi doesn't document it.
+    if (status === 400 && /concurren/i.test(String(error.response?.data?.message))) return "unavailable";
     return [400, 404, 422].includes(status) ? "rejected" : "unknown";
   }
   if (!error.code || !NOT_CONNECTED.has(error.code)) return "unknown";

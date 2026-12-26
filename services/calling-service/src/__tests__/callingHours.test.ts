@@ -1,0 +1,40 @@
+// CAL-090: the rule every dialled call must pass.
+import { describe, it, expect, vi } from "vitest";
+import { assertCallingHours, OutsideCallingHoursError } from "../compliance/callingHours.js";
+
+vi.unmock("../compliance/callingHours.js");
+
+const refusal = (phone: string, state: string | null, at: string) => {
+  try {
+    assertCallingHours(phone, state, new Date(at));
+    return null;
+  } catch (err) {
+    return err as OutsideCallingHoursError;
+  }
+};
+
+describe("assertCallingHours", () => {
+  it.each([
+    ["California at 8:00", "+14155552671", null, "2027-01-15T16:00:00Z"],
+    ["California at 20:59", "+14155552671", null, "2027-01-16T04:59:00Z"],
+    ["the lead's state comes before the area code", "+14155552671", "NY", "2027-01-15T13:00:00Z"],
+    ["an unknown area code at 11:00 in New York", "+14165550100", null, "2027-01-15T16:00:00Z"],
+  ])("allowed: %s", (_what, phone, state, at) => expect(refusal(phone, state, at)).toBeNull());
+
+  it.each([
+    ["California at 7:59", "+14155552671", null, "2027-01-15T15:59:00Z", "2027-01-15T16:00:00.000Z"],
+    ["California at 21:00", "+14155552671", null, "2027-01-16T05:00:00Z", "2027-01-16T16:00:00.000Z"],
+    ["Florida stops at 20:00", "+13055550100", null, "2027-01-16T01:00:00Z", "2027-01-16T14:00:00.000Z"],
+    ["an unknown area code at 10:59 in New York", "+14165550100", null, "2027-01-15T15:59:00Z", "2027-01-15T16:00:00.000Z"],
+  ])("refused with the next time: %s", (_what, phone, state, at, next) => {
+    const err = refusal(phone, state, at);
+    expect(err).toBeInstanceOf(OutsideCallingHoursError);
+    expect(err!.nextAt.toISOString()).toBe(next);
+  });
+
+  it("says when, in the time of the number", () => {
+    expect(refusal("+14155552671", null, "2027-01-15T15:00:00Z")!.message.replace(/\s/g, " ")).toBe(
+      "It's outside calling hours for this number. You can call it from Friday, 8:00 AM PST.",
+    );
+  });
+});

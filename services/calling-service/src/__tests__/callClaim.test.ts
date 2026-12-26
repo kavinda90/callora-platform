@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
   return {
     post: vi.fn(),
     keyFails: false,
+    now: new Date("2027-01-15T20:00:00Z"),
     breakers: [] as object[],
     giveUp: { controller: new AbortController() },
   };
@@ -57,6 +58,14 @@ vi.mock("../lib/circuitBreaker.js", async () => {
         h.breakers.push(this);
       }
     },
+  };
+});
+// The real calling hours, at the time a case sets (CAL-090).
+vi.mock("../compliance/callingHours.js", async () => {
+  const real = await vi.importActual<typeof import("../compliance/callingHours")>("../compliance/callingHours");
+  return {
+    ...real,
+    assertCallingHours: (phone: string, state: string | null) => real.assertCallingHours(phone, state, h.now),
   };
 });
 vi.mock("axios", () => ({ default: { post: h.post, get: vi.fn(), delete: vi.fn() } }));
@@ -138,6 +147,7 @@ beforeEach(() => {
   delete process.env.INTERNAL_SERVICE_TOKEN;
   process.env.DNC_HASH_PEPPER = "test-pepper";
   h.keyFails = false;
+  h.now = new Date("2027-01-15T20:00:00Z"); // noon in California
   h.giveUp.controller = new AbortController();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   h.post.mockReset().mockImplementation(async () => ({ data: { id: "vapi-call-1" } }));
@@ -403,7 +413,27 @@ describe("POST /internal/call", () => {
     expect(used()).toBe(0);
   });
 
-  it("sandbox: claimed like any call, with no unit and no request", async () => {
+  it("outside calling hours: 409 with the next time, nothing claimed, charged or asked", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z"); // 7:00 in California
+    const res = await app.post("/internal/call", DIAL);
+    expect(res).toMatchObject({ status: 409, body: { error: "outside_calling_hours", nextAt: "2027-01-15T16:00:00.000Z" } });
+    expect(attempts()).toEqual([]);
+    expect(used()).toBe(0);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
+
+    await setLead({ state: "NY" }); // 10:00 there
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+  });
+
+  it("an opt-out is the answer, whatever the time", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z");
+    await setLead({ doNotCall: true });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(451);
+  });
+
+  it("sandbox: claimed like any call, with no unit and no request, at any time", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z");
     await db.organization.update({ where: { id: ORG }, data: { sandboxMode: true } });
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
@@ -454,6 +484,14 @@ describe("what Vapi answers", () => {
 
   it.each([400, 404, 422])("%s: released, 422, the lead FAILED", async (status) => {
     await released(http4(status), 422, "FAILED");
+  });
+
+  it("400 for too many calls at once: not this person's fault, so they wait", async () => {
+    await released(
+      Object.assign(new Error("vendor"), { response: { status: 400, data: { message: "Over Concurrency Limit." } } }),
+      503,
+      "NEW",
+    );
   });
 
   it("a released step is claimed again for one more request", async () => {
@@ -580,6 +618,14 @@ describe("POST /internal/outreach-call", () => {
     ]);
     expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
     expect(db.rows("callLog")[0].summary).toContain("__outreach_recipient__:r1");
+  });
+
+  it("outside calling hours: 409 with the next time, nothing claimed", async () => {
+    h.now = new Date("2027-01-16T05:00:00Z"); // 21:00 in California
+    const res = await app.post("/internal/outreach-call", body("r1"));
+    expect(res).toMatchObject({ status: 409, body: { error: "outside_calling_hours", nextAt: "2027-01-16T16:00:00.000Z" } });
+    expect(attempts()).toEqual([]);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("calls one number once per step, whichever recipient asks", async () => {

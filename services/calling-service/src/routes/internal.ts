@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
 import { isOrgBlocked, prisma } from "@callora/shared";
+import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
@@ -173,6 +174,8 @@ function sendDialFailure(res: Response, err: unknown): boolean {
     if (err.outcome === "unavailable") res.status(503).json({ error: "vendor_unavailable" });
     else if (err.outcome === "rejected") res.status(422).json({ error: "call_rejected" });
     else res.status(504).json({ error: "result_unknown" });
+  } else if (err instanceof OutsideCallingHoursError) {
+    res.status(409).json({ error: "outside_calling_hours", nextAt: err.nextAt.toISOString() });
   } else if ((err as Error | null)?.name === "SpendCapRefusedError") {
     res.status(429).json({ error: "spend_cap_exceeded" });
   } else if ((err as Error | null)?.name === "SpendCapCheckError") {
@@ -195,6 +198,7 @@ const checkFailed = (err: { source?: unknown }) => String(err.source).startsWith
  *   runId    the campaign's `jobId`, for a campaign run
  * Returns: { callLogId, vapiCallId }
  *   409 { error: "already_handled" | "duplicate" | "run_stopped", state? }
+ *   409 { error: "outside_calling_hours", nextAt }: ask again then
  *   422 / 503 / 504: not sent for good / not sent, try later / unknown
  */
 router.post("/call", async (req: Request, res: Response) => {

@@ -93,7 +93,20 @@ describe("outreach call step", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("outside calling hours: the same step, when they start", async () => {
+    seed();
+    const nextAt = new Date(Date.now() + 90 * 60_000).toISOString();
+    answer = reply(409, { error: "outside_calling_hours", nextAt });
+    await tick();
+    await tick();
+    expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 3 });
+    expect(recipient().nextActionAt.toISOString()).toBe(nextAt);
+    expect(requests).toHaveLength(1);
+  });
+
   it.each([
+    ["409 outside hours without a time", reply(409, { error: "outside_calling_hours" })],
+    ["409 outside hours, already past", reply(409, { error: "outside_calling_hours", nextAt: "2020-01-01T00:00:00Z" })],
     ["409 CLAIMED", reply(409, { error: "already_handled", state: "CLAIMED" })],
     ["409 without a state", reply(409, { error: "already_handled" })],
     ["429", reply(429, { error: "quota_exceeded" })],
