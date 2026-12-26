@@ -29,6 +29,9 @@ export interface WebhookDeliveryJobData {
   deliveryId: string;
 }
 
+/** Written by whoever couldn't queue the delivery (also notification-service). */
+const NOT_QUEUED = "could not be queued";
+
 // Per-attempt delays. Index 0 = first retry (i.e. between attempts 1 & 2).
 const RETRY_DELAYS_MS = [30_000, 5 * 60_000, 30 * 60_000];
 
@@ -48,6 +51,8 @@ export async function webhookDeliveryWorker(
     logger.warn({ deliveryId }, "[tenant-webhook] delivery row missing");
     return { status: "MISSING" };
   }
+  // Its job reached the queue after the person was told that it wouldn't.
+  if (delivery.status === "FAILED" && delivery.responseBody === NOT_QUEUED) return { status: "FAILED" };
   if (
     !delivery.webhook ||
     delivery.webhook.deletedAt ||

@@ -3,6 +3,7 @@ import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
 import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
+import { within } from "../lib/within.js";
 import { callQueue } from "../lib/queue.js";
 import {
   handleCheckAvailability,
@@ -185,10 +186,9 @@ router.post(
       });
       if (!existing) return res.status(200).json({ ok: true, unknown: true });
 
-      const isEnd =
-        event?.type === "end-of-call-report" ||
-        event?.call?.status === "ended";
-      if (!isEnd) return res.status(200).json({ ok: true, ignored: true });
+      // Only the report has the result. A late "ended" without a reason made an
+      // unanswered call a completed one (CAL-037).
+      if (event?.type !== "end-of-call-report") return res.status(200).json({ ok: true, ignored: true });
 
       const reason = event?.endedReason || event?.call?.endedReason;
       let status = "COMPLETED";
@@ -336,23 +336,21 @@ router.post(
       // Enqueue follow-up work (Gemini qualification, lead status flip,
       // qualified-lead email). campaign-service consumes "callCompleted" jobs
       // off the shared "campaign-calls" BullMQ queue.
-      await callQueue
-        .add(
+      // With Redis away the job is queued once it is back; Vapi isn't kept waiting.
+      await within(
+        callQueue.add(
           "callCompleted",
           { vapiCallId: callId, callLogId: existing.id, leadId: existing.leadId },
           {
-            // "ended" can come before the report, and must not take its place.
-            jobId: `callCompleted-${callId}-${event?.type === "end-of-call-report" ? "report" : "ended"}`,
+            jobId: `callCompleted-${callId}`,
             attempts: 3,
             backoff: { type: "exponential", delay: 60_000 },
           }
-        )
-        .catch((err) => {
-          console.error(
-            `[calling-service] failed to enqueue callCompleted for ${callId}:`,
-            err
-          );
-        });
+        ),
+        3_000
+      ).catch((err: unknown) => {
+        console.error(`[calling-service] callCompleted not queued for ${callId}:`, (err as Error)?.message);
+      });
 
       // Wave D — outreach orchestrator callback. The /internal/outreach-call
       // entrypoint stamps the recipient id into CallLog.summary as

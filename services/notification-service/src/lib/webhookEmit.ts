@@ -5,6 +5,7 @@
 import { prisma } from "@callora/shared";
 import { tenantWebhookQueue } from "./queue.js";
 import { describeVendorError } from "./vendorError.js";
+import { within } from "./within.js";
 
 export type TenantWebhookEvent =
   | "LEAD_QUALIFIED"
@@ -44,7 +45,10 @@ export async function emitTenantEvent(
         },
       });
       try {
-        await tenantWebhookQueue.add("deliver", { deliveryId: delivery.id }, { jobId: `delivery-${delivery.id}` });
+        await within(
+          tenantWebhookQueue.add("deliver", { deliveryId: delivery.id }, { jobId: `delivery-${delivery.id}` }),
+          3_000,
+        );
         delivered++;
       } catch (err) {
         // The customer's other webhooks still get theirs.

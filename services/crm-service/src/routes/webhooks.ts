@@ -24,6 +24,7 @@ import { authenticate, AuthRequest, requireRole } from "../middleware/requireAut
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { tenantWebhookQueue } from "../lib/queue.js";
+import { within } from "../lib/within.js";
 
 const router = express.Router();
 
@@ -159,10 +160,12 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 const NOT_QUEUED = { error: "not_queued", explanation: "The webhook couldn't be sent. Try again in a few minutes." };
 
+const OFF = { error: "webhook_off", explanation: "This webhook is switched off, so nothing was sent. Switch it on first." };
+
 /** False if the queue didn't take it; the delivery then says so. */
 async function queueDelivery(deliveryId: string): Promise<boolean> {
   try {
-    await tenantWebhookQueue.add("deliver", { deliveryId }, { jobId: `delivery-${deliveryId}` });
+    await within(tenantWebhookQueue.add("deliver", { deliveryId }, { jobId: `delivery-${deliveryId}` }), 3_000);
     return true;
   } catch (err) {
     console.error("[webhooks] delivery not queued:", (err as Error)?.name);
@@ -347,10 +350,11 @@ router.post(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const wh = await prisma.tenantWebhook.findFirst({
-      where: { id: req.params.id, organizationId },
-      select: { id: true },
+      where: { id: req.params.id, organizationId, deletedAt: null },
+      select: { id: true, active: true },
     });
     if (!wh) return res.status(404).json({ error: "not_found" });
+    if (!wh.active) return res.status(409).json(OFF);
     const old = await prisma.webhookDelivery.findFirst({
       where: { id: req.params.deliveryId, webhookId: wh.id },
     });
@@ -382,6 +386,7 @@ router.post(
       where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!wh) return res.status(404).json({ error: "not_found" });
+    if (!wh.active) return res.status(409).json(OFF);
     const fresh = await prisma.webhookDelivery.create({
       data: {
         webhookId: wh.id,

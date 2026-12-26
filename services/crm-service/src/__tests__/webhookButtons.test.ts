@@ -26,10 +26,11 @@ vi.mock("../lib/queue.js", () => ({ tenantWebhookQueue: { add: h.add } }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: h.audit }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: "u", organizationId: req.headers["x-org"], role: "ADMIN" };
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role: req.headers["x-role"] };
     next();
   },
-  requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireRole: (role: string) => (req: any, res: any, next: () => void) =>
+    req.user.role === role ? next() : res.status(403).json({ error: "forbidden" }),
 }));
 
 const db = prisma as unknown as Db;
@@ -49,10 +50,10 @@ beforeEach(() => {
   db.seed("webhookDelivery", { id: "old", webhookId: "w", organizationId: "org-a", event: "DEAL_WON", payload: { a: 1 }, status: "FAILED" });
 });
 
-const press = async (path: string, org = "org-a") => {
+const press = async (path: string, org = "org-a", role = "ADMIN") => {
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/${path}`, {
     method: "POST",
-    headers: { "x-org": org },
+    headers: { "x-org": org, "x-role": role },
   });
   return { status: res.status, body: (await res.json()) as Row };
 };
@@ -77,9 +78,36 @@ describe.each([["test", "w/test"], ["redeliver", "w/deliveries/old/redeliver"]])
     expect(h.audit).not.toHaveBeenCalled();
   });
 
+  it("Redis away, so that the queue never answers: 503 too", async () => {
+    h.add.mockReturnValue(new Promise(() => undefined));
+    expect((await press(path)).status).toBe(503);
+  });
+
+  it("not an admin: 403, nothing queued", async () => {
+    expect((await press(path, "org-a", "AGENT")).status).toBe(403);
+    expect(h.add).not.toHaveBeenCalled();
+  });
+
+  it.each([["switched off", { active: false }, 409], ["deleted", { deletedAt: new Date() }, 404]])(
+    "a webhook that is %s: nothing queued",
+    async (_label, data, status) => {
+      await (prisma as any).tenantWebhook.updateMany({ where: { id: "w" }, data });
+      expect((await press(path)).status).toBe(status);
+      expect(added()).toEqual([]);
+      expect(h.add).not.toHaveBeenCalled();
+    }
+  );
+
   it("another organisation's webhook: 404, nothing queued", async () => {
     expect((await press(path, "org-b")).status).toBe(404);
     expect(added()).toEqual([]);
     expect(h.add).not.toHaveBeenCalled();
   });
+});
+
+it("redeliver takes only a delivery of that webhook", async () => {
+  db.seed("tenantWebhook", { id: "w-b", organizationId: "org-b", url: "https://b.test", secret: "s", active: true, deletedAt: null, events: [] });
+  db.seed("webhookDelivery", { id: "theirs", webhookId: "w-b", organizationId: "org-b", event: "DEAL_WON", payload: { secret: 1 }, status: "SUCCESS" });
+  expect((await press("w/deliveries/theirs/redeliver")).status).toBe(404);
+  expect(h.add).not.toHaveBeenCalled();
 });

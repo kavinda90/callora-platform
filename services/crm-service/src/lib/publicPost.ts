@@ -113,8 +113,10 @@ function isPublicName(hostname: string): boolean {
  * the process (CAL-037).
  */
 async function resolveApart(hostname: string): Promise<dns.LookupAddress[]> {
-  const resolver = new dns.promises.Resolver({ timeout: 3_000, tries: 2 });
-  const [four, six] = await Promise.allSettled([resolver.resolve4(hostname), resolver.resolve6(hostname)]);
+  const resolver = new dns.promises.Resolver({ timeout: 2_000, tries: 2 });
+  // Some servers never answer for IPv6; that must not use up the request's time.
+  const spare = new dns.promises.Resolver({ timeout: 1_000, tries: 1 });
+  const [four, six] = await Promise.allSettled([resolver.resolve4(hostname), spare.resolve6(hostname)]);
   const addresses = [
     ...(four.status === "fulfilled" ? four.value.map((address) => ({ address, family: 4 })) : []),
     ...(six.status === "fulfilled" ? six.value.map((address) => ({ address, family: 6 })) : []),
