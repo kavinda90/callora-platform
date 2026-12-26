@@ -84,7 +84,7 @@ jobs:
           npm run prisma:generate -w @callora/shared
           npm run build -w @callora/shared
           # Before the copy: crm and lead don't typecheck against the generated client (CAL-043).
-          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service
+          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service -w @callora/calling-service
           # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
           cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
@@ -98,9 +98,7 @@ jobs:
 
       - name: An opt-out holds however the number is written
         timeout-minutes: 2
-        run: |
-          npm run build -w @callora/calling-service
-          node tests/integration/opt-outs.check.mjs
+        run: node tests/integration/opt-outs.check.mjs
 
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
