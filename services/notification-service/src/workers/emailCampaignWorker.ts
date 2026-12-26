@@ -11,7 +11,8 @@
  *   4. Each result: SENT; FAILED (refused for good); row removed and the job
  *      tried again (certainly not sent); UNKNOWN, never mailed again.
  *
- * Nobody left: SENT. A paused campaign's job ends; nothing queues itself. The
+ * Nobody left: SENT. If another run still had someone's email under way, look
+ * again in a moment first: Resend may refuse it, and then they are owed it. A paused campaign's job ends; nothing queues itself. The
  * allowance used up: PAUSED, so that it can be resumed. A shutdown puts the job
  * back.
  */
@@ -44,6 +45,8 @@ import {
 
 const CHUNK_SIZE = 100;
 const HAND_BACK_MS = 1_000;
+/** Ends at the latest once the timer marks an abandoned claim unknown. */
+const LOOK_AGAIN_MS = 30_000;
 
 interface Campaign {
   id: string;
@@ -105,13 +108,16 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     return;
   }
 
+  /** The same job, so that no attempt or stall is spent. */
+  const putBack = async (ms: number): Promise<never> => {
+    await job.moveToDelayed(Date.now() + ms, token);
+    throw new DelayedError();
+  };
+
   let after: string | undefined;
+  let underWay = false;
   for (;;) {
-    if (stopping.aborted) {
-      // The same job, so that no attempt or stall is spent.
-      await job.moveToDelayed(Date.now() + HAND_BACK_MS, token);
-      throw new DelayedError();
-    }
+    if (stopping.aborted) await putBack(HAND_BACK_MS);
     const current = await prisma.emailCampaign.findFirst({ where: { ...own, status: "SENDING" } });
     if (!current) return;
     if (await isOrgBlocked(organizationId)) {
@@ -136,19 +142,25 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
       : [];
     if (!members.length) break;
     after = members[members.length - 1].email;
-    if (!(await sendChunk(current, run, listIds, members))) return;
+    const chunk = await sendChunk(current, run, listIds, members);
+    if (chunk === "stop") return;
+    if (chunk === "underWay") underWay = true;
   }
+  if (underWay) await putBack(LOOK_AGAIN_MS);
 
   await finish(campaignId, organizationId);
 }
 
-/** False when the run ends here. Throws when the chunk has to be tried again. */
+/**
+ * `stop`: the run ends here. `underWay`: another run has someone's email under
+ * way. Throws when the chunk has to be tried again.
+ */
 async function sendChunk(
   campaign: Campaign,
   run: number,
   listIds: string[],
   members: Array<{ email: string }>,
-): Promise<boolean> {
+): Promise<"done" | "underWay" | "stop"> {
   const { id: campaignId, organizationId } = campaign;
   /** Lower-case address → as stored on the lists. */
   const stored = new Map<string, string[]>();
@@ -185,7 +197,8 @@ async function sendChunk(
   const todo = [...stored.keys()].filter(
     (e) => !withRow.has(e) || (!mailed.has(e) && released.has(marketingStepKey(campaignId, e))),
   );
-  if (!todo.length) return true;
+  let done: "done" | "underWay" = rows.some((r) => r.status === "QUEUED") ? "underWay" : "done";
+  if (!todo.length) return done;
 
   // Everything that can fail is done before the claim.
   const contacts = await prisma.contact.findMany({
@@ -218,7 +231,7 @@ async function sendChunk(
 
   let kept: Array<(typeof items)[number] & { attemptId: string }> = [];
   try {
-    await claimEmails(organizationId, items, async (tx: Tx, won) => {
+    const { taken } = await claimEmails(organizationId, items, async (tx: Tx, won) => {
       const running = await tx.emailCampaign.findFirst({
         where: { id: campaignId, organizationId, status: "SENDING", deletedAt: null },
         select: { id: true },
@@ -262,8 +275,9 @@ async function sendChunk(
         })),
       });
     });
+    if (taken.some((t) => t.state === "CLAIMED")) done = "underWay";
   } catch (err) {
-    if (err instanceof StepGoneError) return false;
+    if (err instanceof StepGoneError) return "stop";
     if ((err as { name?: string })?.name !== "QuotaExceededError") throw err;
     // Paused, not failed: what is left can be sent later.
     await pauseEmailCampaign(
@@ -272,9 +286,9 @@ async function sendChunk(
       ["SENDING"],
       (err as { blocked?: boolean }).blocked ? undefined : "WORK_PAUSED_EMAIL_QUOTA",
     );
-    return false;
+    return "stop";
   }
-  if (!kept.length) return true;
+  if (!kept.length) return done;
 
   let ids: Array<string | null> = [];
   let failure: unknown;
@@ -306,12 +320,6 @@ async function sendChunk(
           });
         } else if (outcome.kind === "refused" && outcome.retry) {
           await tx.emailSend.deleteMany({ where: row });
-          // Another copy finished the campaign while these were out: they are
-          // still owed it, and a person can resume it.
-          await tx.emailCampaign.updateMany({
-            where: { id: campaignId, organizationId, status: "SENT" },
-            data: { status: "PAUSED" },
-          });
         } else {
           await tx.emailSend.updateMany({
             where: row,
@@ -340,7 +348,7 @@ async function sendChunk(
   if (unsaved) throw unsaved;
   // The queue tries the job 3 times; after that the timer pauses the campaign.
   if (notSent?.kind === "refused" && notSent.retry) throw new Error("campaign batch not sent, try later");
-  return true;
+  return done;
 }
 
 /** Nobody left. Only the copy that changes the status triggers automations. */

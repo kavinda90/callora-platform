@@ -50,7 +50,8 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async function (input, init) {
   const url = String(input);
   if (url.startsWith(RESEND)) {
-    const send = url === `${RESEND}emails`;
+    // One email, or a campaign's batch.
+    const send = url === `${RESEND}emails` || url === `${RESEND}emails/batch`;
     if (send) await hold("before-vendor");
     const response = await realFetch(`http://127.0.0.1:${VENDOR_PORT}/${url.slice(RESEND.length)}`, init);
     if (send) await hold("after-answer");
@@ -86,18 +87,29 @@ globalThis.setTimeout = function (fn, ms, ...args) {
 };
 
 // ---- BullMQ -------------------------------------------------------------
+// Campaigns are off in the code. A campaign case, and no other, turns them on.
+const campaignsOn = process.env.REPEAT_CAMPAIGNS === "1";
+/** A campaign job that failed is tried again after 30 s in production, then 60 s. */
+const retryMs = Number(process.env.REPEAT_RETRY_MS ?? 300);
 let bullmq;
 const load = Module._load;
 Module._load = function (request, parent, isMain) {
   const exports = load.call(this, request, parent, isMain);
   if (request === "bullmq") return (bullmq ??= patch(exports));
+  if (campaignsOn && request.endsWith("marketingSwitches.js")) exports.EMAIL_CAMPAIGNS_ENABLED = true;
   return exports;
 };
 
 function patch(real) {
   class Worker extends real.Worker {
     constructor(name, processor, options) {
-      super(name, processor, {
+      // A campaign that waits for another run looks again after 30 s.
+      const soon = (job, token) => {
+        const move = job.moveToDelayed.bind(job);
+        job.moveToDelayed = (at, t) => move(Math.min(at, Date.now() + 1_000), t);
+        return processor(job, token);
+      };
+      super(name, name === "email-campaign-dispatch" ? soon : processor, {
         ...options,
         // A killed process's job is taken again after its lock ends.
         lockDuration: 3_000,
@@ -108,6 +120,14 @@ function patch(real) {
     }
   }
   class Queue extends real.Queue {
+    constructor(name, options) {
+      const defaultJobOptions = name === "email-campaign-dispatch" && {
+        ...options.defaultJobOptions,
+        backoff: { type: "fixed", delay: retryMs },
+      };
+      super(name, defaultJobOptions ? { ...options, defaultJobOptions } : options);
+    }
+
     // The tick spreads cold sends over up to a minute.
     add(name, data, options) {
       return super.add(name, data, this.name === "cold-send" && options?.delay ? { ...options, delay: 0 } : options);
