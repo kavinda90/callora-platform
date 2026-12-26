@@ -574,10 +574,13 @@ async function handleStripeEvent(event: Stripe.Event) {
         break;
       }
       const saysActive = sub.status === "active";
+      const before = event.data.previous_attributes as Partial<Stripe.Subscription> | undefined;
       const { kept, stripeStatus, subscriptionId } = await syncSubscription(
         organizationId,
         sub.id,
-        saysActive ? "active" : "none"
+        saysActive ? "active" : "none",
+        undefined,
+        Boolean(before?.items) || before?.status === "incomplete"
       );
       // As for a checkout: marked for deletion while we waited for Stripe.
       if (await isOrgClosed(organizationId)) {

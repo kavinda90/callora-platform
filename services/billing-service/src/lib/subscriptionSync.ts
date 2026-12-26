@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { prisma } from "@callora/shared";
+import { prisma, logger } from "@callora/shared";
 import { retrieveSubscription, listOpenSubscriptions, clearMeterItemCacheForOrg } from "../services/stripe.js";
 
 /**
@@ -47,17 +47,34 @@ function liveness(sub: Stripe.Subscription | null): 0 | 1 | 2 {
   return sub.status === "incomplete" ? 1 : 2;
 }
 
+/**
+ * The plan that was bought (CAL-204), or null to leave the stored one alone: an
+ * operator may have given the customer another plan, and that must outlast the
+ * monthly events.
+ */
+async function boughtPlan(organizationId: string, sub: Stripe.Subscription): Promise<{ id: string; tier: string } | null> {
+  const priceIds = (sub.items?.data ?? []).map((item) => item.price.id);
+  const plan = await prisma.plan.findFirst({
+    where: { stripePriceId: { in: priceIds } },
+    select: { id: true, tier: true },
+  });
+  if (!plan) logger.error({ organizationId, priceIds }, "[billing] subscription with a price of no plan; plan not changed");
+  return plan;
+}
+
+/** `priceChanged`: the event says that another price, or the first payment, came in. */
 export async function syncSubscription(
   organizationId: string,
   subscriptionId: string,
   activation: Activation,
-  stripeCustomerId?: string
+  stripeCustomerId?: string,
+  priceChanged = false
 ): Promise<SyncResult> {
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const sub = await retrieveSubscription(subscriptionId);
     const row = await prisma.subscription.findUnique({
       where: { organizationId },
-      select: { stripeSubscriptionId: true, stripeCustomerId: true },
+      select: { stripeSubscriptionId: true, stripeCustomerId: true, planId: true },
     });
     if (!row) throw new Error(`no subscription row for organization ${organizationId}`);
     const storedId = row.stripeSubscriptionId;
@@ -72,7 +89,10 @@ export async function syncSubscription(
       if (switched?.kept) return switched;
     }
 
-    if (!(await save(organizationId, storedId, sub, activation, stripeCustomerId))) continue;
+    const newPurchase = priceChanged || activation === "checkout" || storedId !== sub.id;
+    const plan = newPurchase && liveness(sub) === 2 ? await boughtPlan(organizationId, sub) : null;
+    const changedPlan = plan && plan.id !== row.planId ? plan : null;
+    if (!(await save(organizationId, storedId, sub, activation, stripeCustomerId, changedPlan))) continue;
     if (storedId !== sub.id) clearMeterItemCacheForOrg(organizationId);
 
     // A slower handler may just have written over newer state: look once more.
@@ -128,21 +148,28 @@ async function save(
   storedId: string | null,
   sub: Stripe.Subscription,
   activation: Activation,
-  stripeCustomerId: string | undefined
+  stripeCustomerId: string | undefined,
+  plan: { id: string; tier: string } | null
 ): Promise<boolean> {
   const status = mapStripeStatus(sub.status);
   const organization = { id: organizationId, gdprDeletedAt: null };
-  return prisma.$transaction(async (tx: Pick<typeof prisma, "subscription" | "organization">) => {
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "subscription" | "organization" | "auditLog">) => {
     const { count } = await tx.subscription.updateMany({
       where: { organizationId, stripeSubscriptionId: storedId },
       data: {
         status,
         stripeSubscriptionId: sub.id,
         stripeCustomerId,
+        planId: plan?.id,
         currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end * 1000) : undefined,
       },
     });
     if (count === 0) return false;
+    if (plan) {
+      await tx.auditLog.create({
+        data: { actorType: "SYSTEM", actorId: "stripe", organizationId, action: "billing.plan.change", target: organizationId, metadata: { planTier: plan.tier } },
+      });
+    }
 
     // No Stripe event changes the status of a SUSPENDED organisation: only an operator
     // lifts a suspension. The condition is part of the write, so that a suspension

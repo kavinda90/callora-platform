@@ -13,7 +13,7 @@ import { webhookHandler } from "../routes/billing.js";
 const stripe = vi.hoisted(() => {
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   return {
-    subs: new Map<string, { status: string; created: number }>(),
+    subs: new Map<string, { status: string; created: number; items?: object }>(),
     invoices: new Map<string, { status: string; subscription?: unknown }>(),
     calls: [] as string[],
     /** Runs on each read, before the answer is taken. Throwing fails that read. */
@@ -119,7 +119,7 @@ const subRow = () => db.row("subscription", "s")!;
 const claims = () => db.rows("stripeWebhookEvent");
 
 let eventNo = 0;
-async function deliver(type: string, object: Row, id = `evt_${++eventNo}`) {
+async function deliver(type: string, object: Row, id = `evt_${++eventNo}`, previous_attributes?: Row) {
   let status = 200;
   let answered!: () => void;
   const done = new Promise<void>((r) => (answered = r));
@@ -128,7 +128,7 @@ async function deliver(type: string, object: Row, id = `evt_${++eventNo}`) {
     json: () => answered(),
     send: () => answered(),
   };
-  await webhookHandler({ headers: {}, body: { id, type, data: { object } } } as never, res as never);
+  await webhookHandler({ headers: {}, body: { id, type, data: { object, previous_attributes } } } as never, res as never);
   await done;
   // The number calls are not waited for by the handler.
   for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
@@ -457,6 +457,22 @@ describe("the order of events doesn't matter", () => {
     expect(await paymentFailed()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("the plan (CAL-204)", () => {
+  it.each<[string, Row | undefined, string]>([
+    ["another price", { items: { data: [] } }, "p-pro"],
+    ["the first payment", { status: "incomplete" }, "p-pro"],
+    ["a new period", { current_period_end: 1 }, "p-old"],
+    ["nothing named", undefined, "p-old"],
+  ])("updated with %s", async (_what, before, planId) => {
+    seed();
+    db.seed("plan", { id: "p-pro", tier: "PRO", stripePriceId: "price_pro" });
+    await (prisma as any).subscription.update({ where: { id: "s" }, data: { planId: "p-old" } });
+    stripe.subs.get("sub_1")!.items = { data: [{ price: { id: "price_pro" } }] };
+    expect(await deliver("customer.subscription.updated", { id: "sub_1", status: "active", ...meta }, undefined, before)).toBe(200);
+    expect(subRow().planId).toBe(planId);
   });
 });
 

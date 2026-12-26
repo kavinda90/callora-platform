@@ -4,12 +4,13 @@ import { prisma } from "@callora/shared";
 import { syncSubscription, type Activation } from "../lib/subscriptionSync.js";
 
 const stripe = vi.hoisted(() => ({
-  subs: new Map<string, { status: string; created: number }>(),
+  subs: new Map<string, { status: string; created: number; items?: object }>(),
 }));
 vi.mock("@callora/shared", async () => ({
   prisma: (
     await vi.importActual<{ fakeOrgDb: () => unknown }>("../../../../tests/_helpers/fake-org-db")
   ).fakeOrgDb(),
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("../services/stripe.js", () => ({
   clearMeterItemCacheForOrg: vi.fn(),
@@ -60,6 +61,52 @@ describe("syncSubscription: the organisation", () => {
     stripe.subs.set("sub_1", { status: stripeStatus, created: 1 });
     await syncSubscription("a", "sub_1", activation);
     expect(org()).toBe(to);
+  });
+});
+
+describe("syncSubscription: the plan (CAL-204)", () => {
+  const price = (...ids: string[]) => ({ data: ids.map((id) => ({ price: { id } })) });
+  const start = (status: string, items: object, storedId: string | null = "sub_1") => {
+    seed("ACTIVE", storedId);
+    db.rows("subscription");
+    db.seed("plan", { id: "p-free", tier: "FREE", stripePriceId: "price_free" });
+    db.seed("plan", { id: "p-pro", tier: "PRO", stripePriceId: "price_pro" });
+    void (prisma as any).subscription.update({ where: { id: "s" }, data: { planId: "p-free" } });
+    stripe.subs.set("sub_1", { status, created: 1, items });
+  };
+  const audit = () => db.rows("auditLog").map((r) => [r.action, r.organizationId, r.metadata]);
+  const changed = [["billing.plan.change", "a", { planTier: "PRO" }]];
+
+  it.each<[string, string | null, Activation, boolean]>([
+    ["a checkout", "sub_1", "checkout", false],
+    ["a first subscription", null, "none", false],
+    ["a price changed in the portal", "sub_1", "none", true],
+  ])("%s: the plan bought is stored, once", async (_what, storedId, activation, priceChanged) => {
+    // Metered prices come first or last; only the plan's own counts.
+    start("active", price("price_minutes", "price_pro"), storedId);
+    await syncSubscription("a", "sub_1", activation, undefined, priceChanged);
+    await syncSubscription("a", "sub_1", activation, undefined, priceChanged);
+    expect(row().planId).toBe("p-pro");
+    expect(audit()).toEqual(changed);
+  });
+
+  it("any other event leaves a plan that an operator gave", async () => {
+    start("active", price("price_pro"));
+    await syncSubscription("a", "sub_1", "active");
+    expect(row().planId).toBe("p-free");
+    expect(audit()).toEqual([]);
+  });
+
+  it.each([
+    ["not paid for yet", "incomplete", price("price_pro")],
+    ["over", "canceled", price("price_pro")],
+    ["with a price of no plan", "active", price("price_other")],
+    ["without items", "active", { data: [] }],
+  ])("a subscription %s: the plan stays", async (_what, status, items) => {
+    start(status, items);
+    await syncSubscription("a", "sub_1", "checkout");
+    expect(row().planId).toBe("p-free");
+    expect(audit()).toEqual([]);
   });
 });
 
