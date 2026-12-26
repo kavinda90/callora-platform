@@ -12,7 +12,7 @@
  * cost parity. Tokens are charged via `meterAndCharge('GEMINI_TOKEN', n)`.
  *
  * Failures fall back gracefully:
- *   - opener: if Gemini fails, returns "" so render uses the raw template
+ *   - opener: if Gemini fails, returns null so render uses the raw template
  *     (no aiOpener interpolation). Send goes through.
  *   - classifier: if Gemini fails, returns OTHER + the raw body as summary
  *     so the reply is still recorded and surfaced for manual review.
@@ -56,12 +56,13 @@ business detail, recent news, location). NO greetings like "I hope this
 finds you well". NO "I came across", "I noticed your business". Max 22 words.
 No emojis. Lowercase casual is OK. Output the sentence and nothing else.`;
 
+/** Null: Gemini couldn't be asked, so ask again next time. An empty answer was paid for: keep it. */
 export async function generateOpener(
   ctx: OpenerContext,
   organizationId: string,
-): Promise<string> {
+): Promise<string | null> {
   const model = await getModel();
-  if (!model) return "";
+  if (!model) return null;
 
   const facts: string[] = [];
   for (const [k, v] of Object.entries(ctx.vars)) {
@@ -92,7 +93,7 @@ export async function generateOpener(
       { err: describeVendorError(err), organizationId },
       "[cold-ai] opener generation failed — sending without aiOpener",
     );
-    return "";
+    return null;
   }
 }
 

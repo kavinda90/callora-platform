@@ -143,3 +143,88 @@ The main promise holds: I couldn't get a cold or outreach email sent twice for t
 - Notes: `Idempotency-Key`, the index on the address and the month change go to the backlog.
 
 The crash check now has 97 cases and passes.
+
+## Re-review
+
+Commit `0bef929`. Reviewer: security-reviewer · 2026-12-26
+
+**Verdict:** PASS WITH NOTES
+
+Findings 1, 2, 4 and 5 are fixed, and 3 in part, as described above. I found no way to email someone after a reply, a pause or a deletion that was saved before the claim. The fix for finding 3 brings a new problem, A: one person's data can stop a whole outreach sequence for good. It harms no recipient, and email is off, so it needn't stop the merge. Fix it before the switch; it takes a few lines, and I tried them.
+
+### Findings
+
+**A. Medium, new for outreach, older for cold email: one person whose data looks like spam blocks the whole sequence.** `services/notification-service/src/workers/coldSendAdhoc.ts:131, 355`, `coldSendWorker.ts:458`
+
+The comment says that everyone else would be refused too. That isn't so if the words come from the person's own data or from the AI opener.
+
+- *Run:* three recipients, a harmless text with `{{businessName}}`, and the first business is called "Viagra Direct". The sequence was paused. I resumed it four times: nobody got an email, the same person was looked at first each time, and each round reserved the spend cap. The result was the same for cold email.
+- **Failure case:** a customer mails 500 businesses, and one name plus the text reaches the spam limit. The other 499 get neither emails nor calls. Resuming doesn't help, and there is no route to remove that one person. Before this commit, outreach put that person off for 5 minutes and went on with the others (read).
+- **Fix:** if the check blocks, check the text again without the person's data (`vars: {}`). If it is blocked then too, pause the sequence. If not, only stop this person (`STOPPED` for outreach, `SKIPPED` for cold email). Tried: the other two got their email, the sequence went on running, and all 1,472 unit tests passed. Add a case for it.
+
+**B. Low, new: a short Gemini outage removes the opener for good.** `coldSendWorker.ts:342`, `coldSendAdhoc.ts:226`, `lib/coldEmailAi.ts`
+
+`generateOpener` also returns an empty text if our key can't be read or Gemini fails. That is now kept too.
+- *Run:* Gemini answers 503 once. The first email goes out without an opener, as before. The second step doesn't ask Gemini again, although it is back.
+- **Failure case:** ten bad minutes at Gemini, and everyone handled in that time gets all their later emails without the personal sentence the customer chose. The customer isn't told.
+- **Fix:** return `null` for "couldn't ask" and don't keep that. Keep an empty text only if Gemini answered.
+
+**C. Low, new: the notification service no longer typechecks once the generated client is in `shared/dist`.** `src/__tests__/emailClaim.test.ts:128`
+- *Run:* `npm run build` in the service ends with an error (TS2349), because `updateMany` is called on one of two different tables. Without the copied client it passes. CI and the Docker images copy the client after the build, so they aren't affected.
+- **Failure case:** a developer prepares the crash check as its header says, builds again, and gets an error.
+- **Fix:** write the two `updateMany` calls separately.
+
+**D. Low, new: two gaps in the tests.**
+- The unit test "the timer … marks only QUEUED rows of the same organisation" now tests its own helper, not the SQL. Five breaks of the SQL passed it. The crash check noticed the ones for organisation, state and status, so the proof is there, but not in the unit test. Its name should say so. A time that is 9 hours off went unnoticed by both; with a limit of 7 days it hardly matters.
+- Nothing notices if the sending window is again checked with the time the tick started. Emails could then go out after closing time in a long tick.
+
+### Notes, no change needed
+
+- **An out-of-office reply during the checks** moves a cold recipient 7 days ahead, but the job under way still sends at once (run). If the job fails instead, the new catch sets 30 minutes in place of the 7 days (run). Replies arrive without their text today, so they are never recognised as out-of-office. To close it, also compare the date with the one the job read, in the claim and in the catch.
+- **A used-up email allowance now stops the calls of a mixed sequence too,** until someone resumes it. That is safe, but the outreach page doesn't say why it is paused; only the audit log does (read). Worth telling the customer.
+- **If the database fails in the new catch,** its error replaces the first one in the report. Something is always reported.
+- **A call** is ordered right after the new look at the recipient. calling-service checks the do-not-call list and the organisation, but not the recipient's status. A reply in that last moment is missed (read).
+
+### The questions
+
+**1. The new look at the recipient** (run)
+- Reply, pause and deletion between the checks and the claim: no email, no claim, no unit.
+- A reply or a pause while a tick waits for someone else's answer: nobody after that is emailed or called, and `WAIT` steps don't move on.
+- Paused in the middle of a tick and resumed: all four people got each email once. The call and the `WAIT` step also went on after resuming.
+- Two rows with one address still get one email, and both move on.
+- The look comes last in the transaction, after the wait for the usage row, so it sees changes saved during that wait.
+
+**2. The new catch**
+- It can't touch a later step, a held recipient or someone who has replied: it needs `ACTIVE`, the same step and a date. Removing the check for a date is noticed by a unit test, and so is hiding the error.
+- If saving a result fails three times, the recipient is due again after 30 minutes. By then the claim is unknown and holds them.
+
+**3. The two updates**
+- 2,000 late "sent" results while two timers ran without a pause: none lost, no deadlock, no error (run). The timer locks only the send's row, and looks at its status again after waiting.
+- The time is right: with Postgres set to Tokyo time, all 97 cases pass. The status texts fit the column types.
+- With 400,000 sends and 100,000 unknown attempts: 4 s to mark them all, then 0.1 s a minute.
+
+**4. Pausing the sequence:** finding A. With a used-up allowance, resuming pauses it again at the next tick with one audit row each time. Nothing is reserved or generated (run).
+
+**5. Keeping an empty opener:** finding B. An empty answer that was paid for isn't paid for again.
+
+**6. The tests:** finding D. `$executeRaw` in the fake database only passes the text on, so it proves nothing about the SQL. The other new unit tests do what they say: six of the twelve breaks were noticed by them, among them each of the three new looks at the recipient.
+
+### What was run and what was only read
+
+- **Run:** the built bundle on Postgres 17 and Redis with fake vendors; the crash check (97 of 97, 54 s); 12 cases of my own; the race and size tests of the timer; 12 breaks; the fix for A; `npm run test:all` (passes).
+- **Only read:** the pages, and the fixes for B, C and D.
+- **Not checked:** the real Resend, Gemini and Vapi, Node 20, CI on GitHub, and Linux memory. For the call steps I counted the requests to a stand-in for calling-service.
+
+The databases, Redis and the scratch copy are deleted.
+
+### Summary for the human
+
+The important gap is closed: after a reply, a pause or a deletion, the next email isn't sent and the next call isn't ordered. The cleanup timer now copes with very large outages. One new problem should be fixed before email is turned on: if a single person's data looks like spam, the whole outreach sequence stops, and resuming doesn't help. The fix is small, and I tried it. The rest is minor: a short Gemini outage costs people their personal opening sentence, and a few tests need tidying.
+
+## After the re-review (main session)
+
+- **A fixed** as proposed: if the text is harmless without the person's own data, only that person is stopped. A case for cold and outreach in the crash check (99 cases now, all pass).
+- **B fixed.** An opener is kept only if Gemini answered.
+- **C fixed.** The service typechecks with and without the copied client.
+- **D fixed.** The unit test's name and comment say what it proves, and a test closes the sending window in the middle of a tick.
+- From the notes, for the backlog (CAL-191): the outreach page doesn't say why a sequence is paused; an out-of-office reply during the checks (matters once replies arrive with their text, CAL-181).

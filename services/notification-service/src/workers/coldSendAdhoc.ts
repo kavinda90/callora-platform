@@ -228,11 +228,13 @@ export async function dispatchAdhocColdSend(
       { recipientEmail: input.recipientEmail, vars },
       organizationId,
     );
-    vars = { ...vars, aiOpener };
-    await prisma.outreachRecipient.updateMany({
-      where: { id: input.outreachRecipientId, organizationId },
-      data: { vars: vars as never },
-    });
+    if (aiOpener !== null) {
+      vars = { ...vars, aiOpener };
+      await prisma.outreachRecipient.updateMany({
+        where: { id: input.outreachRecipientId, organizationId },
+        data: { vars: vars as never },
+      });
+    }
   }
 
   // Shadow rows (so ColdSend FKs satisfy). The step is written with the claim.
@@ -352,7 +354,11 @@ export async function dispatchAdhocColdSend(
         },
       });
     });
-    return { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" };
+    // Harmless without this person's own data: stop only them.
+    const withoutData = lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep });
+    return withoutData.shouldBlock
+      ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" }
+      : { kind: "refused", retry: "never", error: "spam_check" };
   }
 
   // Send

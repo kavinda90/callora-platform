@@ -344,11 +344,13 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
       { recipientEmail: recipient.email, vars },
       organizationId,
     );
-    vars = { ...vars, aiOpener };
-    await prisma.coldRecipient.updateMany({
-      where: { id: recipient.id, organizationId },
-      data: { vars: vars as never },
-    });
+    if (aiOpener !== null) {
+      vars = { ...vars, aiOpener };
+      await prisma.coldRecipient.updateMany({
+        where: { id: recipient.id, organizationId },
+        data: { vars: vars as never },
+      });
+    }
   }
 
   // Everything that can fail is done before the claim.
@@ -454,6 +456,15 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
         },
       });
     });
+    // Harmless without this person's own data: stop only them, or they would
+    // stop everyone else again after each resume.
+    if (!lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep }).shouldBlock) {
+      await prisma.coldRecipient.updateMany({
+        where: stillThere(at),
+        data: { status: "SKIPPED", nextSendAt: null },
+      });
+      return;
+    }
     // Hard stop — pause sequence so the tenant sees + edits before more sends.
     await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPAM_CHECK");
     return;

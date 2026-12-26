@@ -125,15 +125,16 @@ const resendError = (status: number) => Object.assign(new Error(`private text ab
 async function markUnknown(sql: string): Promise<number> {
   const table = /UPDATE "(ColdSend|EmailSend)"/.exec(sql)?.[1];
   if (!table) return 0;
-  const { count } = await (table === "ColdSend" ? prisma.coldSend : prisma.emailSend).updateMany({
+  const args = {
     where: {
-      status: "QUEUED",
+      status: "QUEUED" as const,
       OR: attempts()
         .filter((a) => a.state === "UNKNOWN")
         .map((a) => ({ id: a.recipientId, organizationId: a.organizationId })),
     },
-    data: { status: "UNKNOWN" },
-  });
+    data: { status: "UNKNOWN" as const },
+  };
+  const { count } = table === "ColdSend" ? await prisma.coldSend.updateMany(args) : await prisma.emailSend.updateMany(args);
   return count;
 }
 
@@ -391,6 +392,25 @@ describe("cold email", () => {
     expect(db.row("coldSequence", "seq")!.status).toBe("PAUSED");
   });
 
+  it("spam lint blocks only because of this person's data: only they are stopped", async () => {
+    h.lint.mockReturnValueOnce({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(units()).toBe(0);
+    expect(recipient()).toMatchObject({ status: "SKIPPED", nextSendAt: null });
+    expect(db.row("coldSequence", "seq")!.status).toBe("RUNNING");
+  });
+
+  it("no opener because Gemini couldn't be asked: asked again next time", async () => {
+    await prisma.coldSequenceStep.update({ where: { id: "s0" }, data: { useAiOpener: true } });
+    h.opener.mockResolvedValueOnce(null);
+    h.resend.mockRejectedValueOnce(resendError(429));
+    await job();
+    await job();
+    expect(h.opener).toHaveBeenCalledTimes(2);
+    expect(recipient().vars).toEqual({ aiOpener: "Nice shop." });
+  });
+
   it("the result is saved on the third try", async () => {
     db.failOnce("coldSend", "updateMany");
     db.failOnce("coldSend", "updateMany");
@@ -596,6 +616,43 @@ describe("outreach email", () => {
     expect(h.opener).toHaveBeenCalledTimes(1);
   });
 
+  it("spam check blocks only because of one person's data: only they are stopped", async () => {
+    db.seed("outreachRecipient", { ...out(), id: "o2", email: "second@prospect.test" });
+    h.lint.mockReturnValueOnce({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
+    await tick();
+    expect(h.resend).toHaveBeenCalledTimes(1);
+    expect(out()).toMatchObject({ status: "STOPPED", nextActionAt: null });
+    expect(out("o2")).toMatchObject({ status: "ACTIVE", currentStep: 1 });
+    expect(db.row("outreachSequence", "out")!.status).toBe("RUNNING");
+    expect(units()).toBe(1);
+  });
+
+  it("no opener because Gemini couldn't be asked: asked again next time", async () => {
+    await prisma.outreachStep.update({ where: { id: "os0" }, data: { useAiOpener: true } });
+    h.opener.mockResolvedValueOnce(null);
+    h.resend.mockRejectedValueOnce(resendError(429));
+    await tick();
+    await prisma.outreachRecipient.updateMany({ data: { nextActionAt: new Date(0) } });
+    await tick();
+    expect(h.opener).toHaveBeenCalledTimes(2);
+    expect(out().vars).toEqual({ aiOpener: "Nice shop." });
+  });
+
+  it("the sending window closes during the tick: the next person waits until it opens", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T16:59:00Z") });
+    try {
+      await prisma.outreachSequence.update({ where: { id: "out" }, data: { sendingStartHour: 9, sendingEndHour: 17 } });
+      db.seed("outreachRecipient", { ...out(), id: "o2", email: "second@prospect.test" });
+      h.resend.mockImplementationOnce(async () => (vi.setSystemTime(new Date("2026-12-21T17:01:00Z")), { id: "re-1" }));
+      await tick();
+      expect(h.resend).toHaveBeenCalledTimes(1);
+      expect(out("o2")).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+      expect(out("o2").nextActionAt.toISOString()).toMatch(/^2026-12-22T09:/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("two copies at once give one email", async () => {
     await Promise.all([adhoc(), adhoc()]);
     expect(h.resend).toHaveBeenCalledTimes(1);
@@ -700,7 +757,8 @@ describe("the timer", () => {
     }
   });
 
-  it("expires only old claims, marks only QUEUED rows of the same organisation", async () => {
+  // Which rows the SQL marks is proven in tests/integration/repeat-emails.check.mjs.
+  it("expires only old claims, then marks both kinds of send", async () => {
     const old = new Date(Date.now() - 121_000);
     const attempt = (id: string, over: Row) =>
       db.seed("contactAttempt", { id, stepKey: id, organizationId: "a", channel: "EMAIL", state: "CLAIMED", units: 1, claimedAt: old, recipientId: id, ...over });

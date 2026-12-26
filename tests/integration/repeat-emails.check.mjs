@@ -1320,6 +1320,25 @@ for (const [what, change] of [
   });
 }
 
+for (const kind of KINDS) {
+  test(`${kind.name}: one person whose data looks like spam doesn't stop the others`, async (ctx) => {
+    const t = await ctx.seed(kind, { n: 3 });
+    const steps = kind === COLD ? ctx.db.coldSequenceStep : ctx.db.outreachStep;
+    await steps.updateMany({
+      where: { sequenceId: t.sequence.id },
+      data: { subjectTemplate: "{{businessName}}", bodyTemplate: `<p>Hi {{businessName}}, act now?</p>${BODY}` },
+    });
+    await ctx.db[kind.recipients].updateMany({ where: { sequenceId: t.sequence.id }, data: { vars: { businessName: "Elm Bakery" } } });
+    await ctx.db[kind.recipients].update({ where: { id: t.recipients[0].id }, data: { vars: { businessName: "Viagra Direct" } } });
+    await ctx.start();
+    await ctx.tick(kind);
+    assert.deepEqual(t.emails.map((e) => ctx.asked(e)), [0, 1, 1]);
+    assert.equal((await ctx.rows(t))[0].status, kind === COLD ? "SKIPPED" : "STOPPED");
+    assert.equal((await ctx.db[kind.sequences].findUnique({ where: { id: t.sequence.id } })).status, "RUNNING");
+    assert.equal(await ctx.used(t), 2);
+  });
+}
+
 test("timer: unknown sends say so, only of the attempt's own organisation, within 7 days", async (ctx) => {
   const a = await ctx.seed(COLD, { n: 4 });
   const b = await ctx.seed(COLD);
