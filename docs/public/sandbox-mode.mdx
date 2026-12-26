@@ -15,7 +15,6 @@ When `sandboxMode = true` on your organization:
 | CallLog row | Created with real Vapi cost + transcript | Created with synthetic 60–150s transcript + cost=0 |
 | Lead status flip | Driven by real Gemini qualification | Driven by random sample (~33% qualify) |
 | End-of-call webhook | Vapi POSTs the report | Internally simulated ~30s later |
-| F4 transcript indexing | Runs on real transcript | Runs on synthetic transcript (won't pollute prod RAG until you go live) |
 | F8 scorecard | Real Gemini score | Real Gemini score on synthetic transcript |
 | GHL push | Real note + custom field | **Skipped** to keep agency contacts clean |
 

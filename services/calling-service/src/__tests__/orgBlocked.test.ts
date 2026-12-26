@@ -27,12 +27,16 @@ vi.mock("../../../../shared/src/prisma/index", async () => ({
 vi.mock("@callora/shared", async () => {
   const quota = await vi.importActual<any>("../../../../shared/src/quota/index");
   const errors = await vi.importActual<any>("../../../../shared/src/errors");
+  const limits = await vi.importActual<any>("../../../../shared/src/quota/gemini");
   const claims = await vi.importActual<any>("../../../../shared/src/claims/index");
   const { fakeOrgDb } = await vi.importActual<any>("../../../../tests/_helpers/fake-org-db");
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, child: () => logger };
   return {
     ...(await (await import("./helpers/realPhone")).realPhone()),
     ...quota,
+    ...limits,
+    // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.
+    reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     ...claims,
     giveUp: new AbortController().signal,
     ...errors,
@@ -86,6 +90,9 @@ import { provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services
 import { runReputationCheck } from "../services/numberReputation.js";
 import { runShadow } from "../services/promptShadow.js";
 import { startNumbersWorker } from "../workers/numbersWorker.js";
+
+// CAL-174's limits are tested in geminiLimits.test.ts; this budget allows every request.
+const anyBudget = { next: async () => {}, record: async () => {} } as unknown as Parameters<typeof runShadow>[1];
 
 // The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.
 type Row = Record<string, any>;
@@ -398,21 +405,21 @@ describe("prompt shadow run", () => {
 
   it.each(BLOCKED)("%s: nothing reaches Gemini and the run is FAILED", async (status) => {
     setStatus(status);
-    await expect(runShadow("run-1")).resolves.toEqual({ status: "FAILED", total: 0 });
+    await expect(runShadow("run-1", anyBudget)).resolves.toEqual({ status: "FAILED", total: 0 });
     expect(h.vendor).toEqual([]);
     expect(run()).toMatchObject({ status: "FAILED", errorMessage: "organization_blocked" });
   });
 
   it.each(BLOCKED)("%s during the run: nothing more is sent and it isn't COMPLETED", async (status) => {
     db.after("promptShadowResult", "create", () => setStatus(status));
-    await runShadow("run-1");
+    await runShadow("run-1", anyBudget);
     expect(h.vendor).toEqual(["gemini"]);
     expect(run()).toMatchObject({ status: "FAILED", errorMessage: "organization_blocked" });
   });
 
   it.each(ALLOWED)("control %s: every transcript is evaluated", async (status) => {
     setStatus(status);
-    await expect(runShadow("run-1")).resolves.toEqual({ status: "COMPLETED", total: 3 });
+    await expect(runShadow("run-1", anyBudget)).resolves.toEqual({ status: "COMPLETED", total: 3 });
     expect(h.vendor).toEqual(["gemini", "gemini", "gemini"]);
   });
 
@@ -420,7 +427,7 @@ describe("prompt shadow run", () => {
     db.after("promptShadowResult", "create", () => {
       void db.organization.update({ where: { id: ORG }, data: { gdprDeletedAt: new Date() } });
     });
-    await expect(runShadow("run-1")).resolves.toEqual({ status: "COMPLETED", total: 1 });
+    await expect(runShadow("run-1", anyBudget)).resolves.toEqual({ status: "COMPLETED", total: 1 });
     expect(h.vendor).toEqual(["gemini"]);
   });
 });

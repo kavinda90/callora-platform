@@ -4,7 +4,11 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 
 const h = vi.hoisted(() => ({ text: "" }));
 
-vi.mock("@callora/shared", () => ({ meterAndCharge: vi.fn(async () => undefined), logger: { warn: vi.fn() } }));
+vi.mock("@callora/shared", () => ({
+  reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
+  geminiTokens: () => 1,
+  logger: { warn: vi.fn() },
+}));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "fake" }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {

@@ -26,6 +26,7 @@ import { prisma, logger, isOrgClosed } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
+import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
 
 // ---------------------------------------------------------------------
 // Org resolution from vapiCallId
@@ -599,6 +600,7 @@ export async function handleFindSimilarCalls(
   args: FindSimilarCallsArgs,
 ): Promise<{ snippets: Array<{ outcome: string; content: string; distance: number }>; explanation: string }> {
   const t0 = Date.now();
+  if (!TRANSCRIPT_SEARCH_ENABLED) return { snippets: [], explanation: "Search unavailable." };
   const ctx = await resolveContext(vapiCallId);
   if (!ctx) return { snippets: [], explanation: "Search unavailable." };
   if (!args.query?.trim()) {
@@ -632,7 +634,7 @@ export async function handleFindSimilarCalls(
 // Tool definitions for Vapi (sent at call create time)
 // ---------------------------------------------------------------------
 
-export const VAPI_TOOLS = [
+const ALL_TOOLS = [
   {
     type: "function",
     async: false,
@@ -730,3 +732,7 @@ export const VAPI_TOOLS = [
     },
   },
 ] as const;
+
+export const VAPI_TOOLS = ALL_TOOLS.filter(
+  (t) => TRANSCRIPT_SEARCH_ENABLED || t.function.name !== "find_similar_calls",
+);

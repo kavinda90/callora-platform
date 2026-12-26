@@ -12,12 +12,12 @@
  *
  * Re-runnable: digest rows are upserted on (org, user, weekStart) so a
  * second invocation in the same week regenerates the analysis without
- * duplicating data. Emails skip rows whose `emailedAt` is already set
- * inside the same week to avoid double-sending.
+ * duplicating data. A user's digest whose `emailedAt` is set is neither
+ * generated nor sent again.
  */
 
 import { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, refusalAnswer } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -141,10 +141,17 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
       org.id, weekStart, weekEnd,
     );
 
+    let refused = false;
     for (const u of userRows) {
       try {
         // Blocked or marked since the list was loaded (CAL-070, CAL-124).
         if (await isOrgBlocked(org.id)) break;
+        // Already sent: don't pay for it again or reset its status (CAL-174).
+        const sent = await prisma.coachingDigest.findFirst({
+          where: { organizationId: org.id, userId: u.user_id, weekStartUtc: weekStart, emailedAt: { not: null } },
+          select: { id: true },
+        });
+        if (sent) continue;
         const r = await generateDigest({
           organizationId: org.id,
           userId: u.user_id,
@@ -156,12 +163,19 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
           emailed++;
         }
       } catch (err) {
+        const refusal = refusalAnswer(err);
         logger.warn(
-          { err: (err as Error).message, orgId: org.id, userId: u.user_id },
+          { organizationId: org.id, code: refusal?.error ?? (err as { code?: unknown } | null)?.code },
           "[coachingDigestWorker] per-user digest failed",
         );
+        // The customer's other digests would be refused too.
+        if (refusal) {
+          refused = true;
+          break;
+        }
       }
     }
+    if (refused) continue;
 
     // Org-wide digest.
     try {
@@ -178,7 +192,7 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
       }
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, orgId: org.id },
+        { organizationId: org.id, code: refusalAnswer(err)?.error ?? (err as { code?: unknown } | null)?.code },
         "[coachingDigestWorker] org-wide digest failed",
       );
     }

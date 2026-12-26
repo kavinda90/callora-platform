@@ -76,7 +76,7 @@ describe("send_followup_email", () => {
   it("is not offered to Vapi, and the other tools are", () => {
     expect(VAPI_TOOLS.map((t) => t.function.name).sort()).toEqual([
       "book_meeting", "check_calendar_availability", "escalate_to_human",
-      "find_similar_calls", "log_fact", "lookup_pricing",
+      "log_fact", "lookup_pricing",
     ]);
   });
 });

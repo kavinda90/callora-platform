@@ -28,6 +28,7 @@
 import express, { type Request, type Response } from "express";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
+import { htmlToText } from "../lib/htmlToText.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
@@ -68,23 +69,6 @@ async function unmatched(
   console.warn(`[cold-email-inbound] unmatched svix-id=${svixId} reason=${reason}`);
   await markProcessed(eventId);
   return res.status(200).json({ received: true, matched: false });
-}
-
-function htmlToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 async function markProcessed(eventId: string): Promise<void> {
@@ -169,10 +153,6 @@ router.post(
       const fromEmail = (rawFrom.match(/<([^<>]*)>\s*$/)?.[1] ?? rawFrom).trim().toLowerCase();
       const subject = String(data.subject ?? "");
       const bodyHtml = (data.html ?? data.body_html ?? "") as string;
-      const bodyText =
-        (data.text as string | undefined) ||
-        (data.body_text as string | undefined) ||
-        (bodyHtml ? htmlToText(bodyHtml) : "");
 
       if (!fromEmail) {
         return res.status(400).json({ error: "missing_from" });
@@ -225,6 +205,12 @@ router.post(
       if (!seq || seq.organizationId !== recipient.organizationId) {
         return await unmatched(res, eventId, verification.id, "recipient_mismatch");
       }
+
+      // Only for an attributed reply: anyone can send mail to the reply domain.
+      const bodyText =
+        (data.text as string | undefined) ||
+        (data.body_text as string | undefined) ||
+        (bodyHtml ? htmlToText(bodyHtml) : "");
 
       // All-or-nothing, so the stored reply proves the counters were applied.
       await prisma.$transaction([

@@ -9,18 +9,21 @@
  *                      QUESTION | OTHER, plus a 1-sentence summary.
  *
  * Both call the same `gemini-2.5-flash-lite` model used by lead-service for
- * cost parity. Tokens are charged via `meterAndCharge('GEMINI_TOKEN', n)`.
+ * cost parity. Each request is reserved first and its tokens recorded (CAL-174).
+ * A clear request to opt out is decided by its words, without Gemini.
  *
- * Failures fall back gracefully:
+ * A refusal or failure falls back gracefully:
  *   - opener: if Gemini fails, returns null so render uses the raw template
  *     (no aiOpener interpolation). Send goes through.
- *   - classifier: if Gemini fails, returns OTHER + the raw body as summary
- *     so the reply is still recorded and surfaced for manual review.
+ *   - classifier: without a readable answer from Gemini, the opt-out words, loose
+ *     ones too, decide between UNSUBSCRIBE and OTHER. The start of the body is the
+ *     summary, so the reply is still recorded and surfaced for manual review.
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { meterAndCharge, logger } from "@callora/shared";
+import { geminiTokens, logger, reserveGemini } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { asksToOptOut, mayAskToOptOut } from "./optOut.js";
 import { describeVendorError } from "./vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
@@ -33,10 +36,6 @@ async function getModel(): Promise<GenerativeModel | null> {
   } catch {
     return null;
   }
-}
-
-function tokenEstimate(prompt: string, response: string): number {
-  return Math.max(1, Math.ceil((prompt.length + response.length) / 4));
 }
 
 // ---------------------------------------------------------------------
@@ -74,17 +73,14 @@ export async function generateOpener(
 
   const prompt = `${OPENER_SYSTEM}\n\nContext:\n${facts.join("\n")}\n\nOpener:`;
 
+  let answered = false;
   try {
+    const budget = await reserveGemini(organizationId);
+    await budget.next();
     const result = await model.generateContent(prompt);
+    answered = true;
+    await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim().replace(/^["']|["']$/g, "");
-    const tokens =
-      result.response.usageMetadata?.totalTokenCount ??
-      tokenEstimate(prompt, text);
-    try {
-      await meterAndCharge(organizationId, "GEMINI_TOKEN", tokens);
-    } catch {
-      /* metering failure is non-fatal for the send pipeline */
-    }
     // Drop multiline outputs — opener should be one sentence.
     // By character: Postgres refuses half an emoji.
     return [...text.split(/\r?\n/)[0]].slice(0, 220).join("");
@@ -93,7 +89,8 @@ export async function generateOpener(
       { err: describeVendorError(err), organizationId },
       "[cold-ai] opener generation failed — sending without aiOpener",
     );
-    return null;
+    // A blocked answer was paid for too.
+    return answered ? "" : null;
   }
 }
 
@@ -133,28 +130,26 @@ export async function classifyReply(
 ): Promise<ClassifiedReply> {
   // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
   if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
+  const summary = bodyText.slice(0, 200);
+  // Such a request must not depend on a model, a limit or billing, and Gemini can't overrule it.
+  if (asksToOptOut(bodyText)) return { classification: "UNSUBSCRIBE", summary };
+  // Without an answer from Gemini, looser words count too.
+  const byWords = (): ClassifiedReply => ({
+    classification: mayAskToOptOut(bodyText) ? "UNSUBSCRIBE" : "OTHER",
+    summary,
+  });
 
   const model = await getModel();
-  if (!model) {
-    return {
-      classification: "OTHER",
-      summary: bodyText.slice(0, 200),
-    };
-  }
+  if (!model) return byWords();
 
   const prompt = `${CLASSIFY_SYSTEM}\n\nReply:\n${bodyText.slice(0, 4000)}`;
 
   try {
+    const budget = await reserveGemini(organizationId);
+    await budget.next();
     const result = await model.generateContent(prompt);
+    await budget.record(geminiTokens(result, prompt));
     const text = result.response.text().trim();
-    const tokens =
-      result.response.usageMetadata?.totalTokenCount ??
-      tokenEstimate(prompt, text);
-    try {
-      await meterAndCharge(organizationId, "GEMINI_TOKEN", tokens);
-    } catch {
-      /* non-fatal */
-    }
     const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
     const match = cleaned.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match ? match[0] : cleaned);
@@ -167,18 +162,16 @@ export async function classifyReply(
       "QUESTION",
       "OTHER",
     ].includes(cls);
+    if (!valid) return byWords();
     return {
-      classification: valid ? cls : "OTHER",
+      classification: cls,
       summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 500) : "",
     };
   } catch (err) {
     logger.warn(
       { err: describeVendorError(err), organizationId },
-      "[cold-ai] reply classification failed — defaulting to OTHER",
+      "[cold-ai] reply classification failed — deciding by words",
     );
-    return {
-      classification: "OTHER",
-      summary: bodyText.slice(0, 200),
-    };
+    return byWords();
   }
 }

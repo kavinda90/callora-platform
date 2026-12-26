@@ -17,6 +17,7 @@ import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { enrichLead } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
+import { scoringBudget } from "../lib/scoringBudget.js";
 import { predictBestTime } from "../services/bestTimePredictor.js";
 
 const router = express.Router();
@@ -39,13 +40,14 @@ router.post("/:id/enrich", async (req: Request, res: Response) => {
     orderBy: { occurredAt: "desc" },
     take: 5,
   });
+  const budget = await scoringBudget(organizationId, 1);
   const score = await scoreLead({
     businessName: lead.businessName,
     phone: lead.phone,
     notes: lead.notes,
     enrichment,
     recentIntent: recentIntent.map((i: typeof recentIntent[number]) => ({ kind: i.kind, weight: i.weight })),
-  });
+  }, budget);
   const best = await predictBestTime({
     organizationId,
     industry: enrichment.industry ?? lead.industry ?? null,

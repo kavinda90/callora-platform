@@ -13,7 +13,7 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, refusalAnswer } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
@@ -81,8 +81,13 @@ router.post("/generate", async (req: Request, res: Response) => {
         ));
       })();
 
-  const r = await generateDigest({ organizationId, userId: targetUserId, weekStart });
-  res.json(r);
+  try {
+    res.json(await generateDigest({ organizationId, userId: targetUserId, weekStart }));
+  } catch (err) {
+    const refusal = refusalAnswer(err);
+    if (!refusal) throw err;
+    res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
+  }
 });
 
 export default router;

@@ -58,6 +58,8 @@ vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: h.prisma,
   assertWithinQuota: async () => undefined,
+  assertPlanLimitLeft: async () => undefined,
+  reserveSpend: async () => undefined,
   recordUsage: async () => undefined,
   QuotaError: class extends Error {},
 }));
@@ -69,6 +71,7 @@ vi.mock("../middleware/requireAuth.js", () => ({
 }));
 vi.mock("../services/places.js", () => ({
   PlacesService: class {
+    assertAvailable = async () => undefined;
     async findLeads() {
       return h.state.places;
     }

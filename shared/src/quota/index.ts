@@ -108,12 +108,15 @@ export async function assertWithinQuota(
 
 export async function recordUsage(
   organizationId: string,
-  kind: UsageKind,
+  // Not in UsageKind: assertWithinQuota has no check for places.
+  kind: UsageKind | "place",
   amount = 1
 ) {
   const { start } = currentPeriod();
   const field =
-    kind === "call" ? "callsMade" : kind === "lead" ? "leadsScraped" : "aiTokens";
+    kind === "place"
+      ? "placesScraped"
+      : kind === "call" ? "callsMade" : kind === "lead" ? "leadsScraped" : "aiTokens";
   await getOrCreateUsage(organizationId);
   await prisma.usageRecord.update({
     where: { organizationId_periodStart: { organizationId, periodStart: start } },

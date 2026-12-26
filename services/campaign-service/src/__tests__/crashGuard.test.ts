@@ -36,6 +36,10 @@ vi.mock("@callora/shared", async () => {
     transcript: "hello",
     lead: { status: "QUALIFIED", contact: { deals: [] } },
   };
+  const coaching = {
+    coachingDigest: { findFirst: async () => null, upsert: h.upsertDigest, update: anything },
+    coachingInsight: { deleteMany: anything, create: anything },
+  };
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -54,8 +58,8 @@ vi.mock("@callora/shared", async () => {
       blacklist: { findMany: async () => [] },
       callWindowConfig: { findUnique: anything, create: anything },
       callLog: { findMany: async () => Array.from({ length: 10 }, () => call) },
-      coachingDigest: { upsert: h.upsertDigest, update: anything },
-      coachingInsight: { deleteMany: anything, create: anything },
+      ...coaching,
+      $transaction: async (run: (tx: object) => unknown) => run(coaching),
       $queryRawUnsafe: async () => [],
       campaign: { findUnique: h.findCampaign, findFirst: async () => ({ status: "COMPLETED" }) },
       lead: { findMany: h.findLeads, updateMany: h.updateLead },

@@ -14,7 +14,7 @@ export default function GenerateButton() {
     start(async () => {
       try {
         const r = await generateCoachingDigest({ userId: null });
-        setMsg(r?.status ? `Status: ${r.status}` : "Done");
+        setMsg(r?.explanation ?? (r?.status ? `Status: ${r.status}` : "Done"));
         router.refresh();
       } catch (err) {
         setMsg((err as Error).message);

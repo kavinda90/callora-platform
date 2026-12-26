@@ -36,6 +36,11 @@ vi.mock("@callora/shared", async () => {
       get: (t, p: string) => (p === "$queryRaw" ? $queryRaw : t[p]),
     }),
     assertWithinQuota: h.assertWithinQuota,
+    // CAL-174: the checks of a search, allowing everything (geminiLimits.test.ts has them).
+    assertPlanLimitLeft: async () => undefined,
+    reserveSpend: async () => undefined,
+    reserveGemini: async () => null,
+    refusalAnswer: () => null,
     recordUsage: async () => undefined,
     isOrgClosed: async () => false,
     QuotaError: class extends Error {},
@@ -48,7 +53,7 @@ vi.mock("../middleware/requireAuth.js", () => ({
     next();
   },
 }));
-vi.mock("../services/places.js", () => ({ PlacesService: class { findLeads = h.findLeads; } }));
+vi.mock("../services/places.js", () => ({ PlacesService: class { assertAvailable = async () => undefined; findLeads = h.findLeads; } }));
 vi.mock("../services/gemini.js", () => ({ GeminiService: class {} }));
 vi.mock("../services/enrichment.js", () => ({ enrichLead: async () => { throw new Error("off"); } }));
 vi.mock("../services/leadScorer.js", () => ({ scoreLead: async () => null }));
