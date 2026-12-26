@@ -161,6 +161,14 @@ describe.each([EDGE, GATEWAY])("apiLimiter: %s", (entry) => {
     expect(seen).toEqual([119, 118, 117]);
   });
 
+  it("a login from before a password reset doesn't use up the new one's allowance (CAL-094)", async () => {
+    const user = newUser();
+    const old = await many(121, () => send(newIp(), "/api/contacts", { auth: bearer(user) }));
+    expect(statuses(old, 429)).toBe(1);
+    const now = `Bearer ${sign({ ...claims(user), tokenVersion: 1 })}`;
+    expect(remaining(await send(newIp(), "/api/contacts", { auth: now }))).toBe(119);
+  });
+
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const victim = "victim-user";
   const BAD: [string, () => string | undefined][] = [
@@ -252,7 +260,7 @@ describe("gateway: limits that did not change", () => {
 // ---- edge: which limiter counts what (criteria 7 and 10) -----------------
 
 describe("edge: one limiter for each request", () => {
-  const send = useApp(EDGE);
+  const { send, port } = useServer(EDGE);
   const login = (ip: string) => send(ip, "/api/auth/probe");
   const platform = (ip: string) => send(ip, "/api/platform/plans");
 
@@ -265,6 +273,21 @@ describe("edge: one limiter for each request", () => {
     ["/API/Platform/plans", "60;w=60"],
   ])("%s has %s", async (path, expected) => {
     expect(policy(await send(newIp(), path))).toBe(expected);
+  });
+
+  it("counts what has no limit of its own: 1200 a minute from one address (CAL-094)", async () => {
+    const ip = newIp();
+    const broken = () =>
+      request(port(), "/api/contacts-x", { method: "POST", agent, body: "{", headers: { "x-forwarded-for": ip, "content-type": "application/json" } });
+    const list = await many(1200, (i) => (i % 2 ? broken() : send(ip, "/api/nothing")));
+    expect(statuses(list, 429)).toBe(0);
+    for (const res of [await broken(), await send(ip, "/api/nothing"), await send(ip, "/API/contacts")]) {
+      expect(res.status).toBe(429);
+      expect(res.body).toBe('{"error":"Rate limit exceeded."}');
+    }
+    expect((await send(newIp(), "/api/nothing")).status).toBe(404);
+    // The frontend's own requests come from a private address.
+    expect(statuses(await many(1210, () => send("10.0.0.7", "/api/nothing")), 429)).toBe(0);
   });
 
   it("does not take tenant requests out of the login or platform allowance", async () => {
@@ -633,6 +656,8 @@ describe("edge: no route without a limiter", () => {
       if (!policy(res)) unlimited.push(probe);
     }
     expect(unlimited.sort()).toEqual([
+      // Only the limit per address, which is on all of /api and sends no headers (CAL-094).
+      "GET /api/probe",
       "GET /api/status",
       "GET /health",
       // Not under /api, so Caddy does not send them to edge (CAL-068 review).

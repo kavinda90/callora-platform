@@ -136,3 +136,13 @@ describe("checkTenantSession", () => {
     await expect(session(status)).resolves.toMatchObject({ ok: true, orgStatus: status, deletionRequested: false });
   });
 });
+
+it("reads the bearer token as the gateway does: everything after the scheme (CAL-094)", async () => {
+  h.db.seed("user", { id: "u-94", organizationId: ORG, role: "ADMIN", tokenVersion: 0, emailVerified: true });
+  const token = jwt.sign({ userId: "u-94", organizationId: ORG, role: "ADMIN", tokenVersion: 0 }, SECRET);
+  const check = async (header: string) => (await checkTenantSession(h.db.prisma, header)).ok;
+  expect(await check(`Bearer ${token}`)).toBe(true);
+  expect(await check(`Bearer  ${token} `)).toBe(true);
+  expect(await check(`Bearer ${token} x`)).toBe(false);
+  expect(await check("Bearer ")).toBe(false);
+});
