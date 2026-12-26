@@ -6,6 +6,7 @@ import {
   QuotaError,
   reportError,
   parsePhone,
+  phoneKey,
   PHONE_NOT_CALLABLE,
   PHONE_PROBLEMS,
   internalHeaders,
@@ -187,6 +188,12 @@ router.post("/:id/import", async (req: Request, res: Response) => {
 
     const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       let inserted = 0;
+      // Compared as numbers, not as text (CAL-198).
+      const saved: { phone: string | null }[] = await tx.lead.findMany({
+        where: { campaignId, organizationId },
+        select: { phone: true },
+      });
+      const known = new Set(saved.map((l) => l.phone && phoneKey(l.phone)));
       for (const [index, row] of leads.entries()) {
         const read = importedPhone(row?.phone ?? row?.number);
         if ("reason" in read) {
@@ -198,10 +205,9 @@ router.post("/:id/import", async (req: Request, res: Response) => {
 
         const businessName = (row.name || row.company || "").trim() || "Unknown";
 
-        const existing = await tx.lead.findFirst({
-          where: { campaignId, phone },
-        });
-        if (existing) continue;
+        const key = phoneKey(phone);
+        if (known.has(key)) continue;
+        known.add(key);
 
         const notes = [
           row.designation ? `Designation: ${row.designation}` : null,

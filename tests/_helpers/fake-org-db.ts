@@ -49,7 +49,7 @@ const UNIQUE: Record<string, string[]> = {
   dncEntry: ["phoneE164"],
 };
 
-const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte", "startsWith"];
+const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte", "startsWith", "endsWith"];
 const isPlain = (v: unknown): v is Row =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
 const same = (a: unknown, b: unknown): boolean =>
@@ -99,6 +99,7 @@ export function createFakeDb() {
         if (v === undefined) return true;
         if (op === "equals") return same(have, v);
         if (op === "startsWith") return typeof have === "string" && have.startsWith(v as string);
+        if (op === "endsWith") return typeof have === "string" && have.endsWith(v as string);
         if (op === "in") return (v as unknown[]).includes(have);
         if (op === "notIn") return !(v as unknown[]).includes(have);
         if (op === "not") return isPlain(v) ? !matches(model, row, { [field]: v }) : !same(have, v);

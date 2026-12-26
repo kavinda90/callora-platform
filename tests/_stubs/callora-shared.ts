@@ -92,7 +92,7 @@ export { requestIdMiddleware } from "../../shared/src/observability/requestId";
 export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetrics";
 
 // CAL-097: the REAL phone parser and Blacklist comparison, never fakes.
-export { parsePhone, phonesToBlock, optOutDigits, withTrunkZero, oldPhoneForms, PHONE_PROBLEMS, PHONE_NOT_CALLABLE } from "../../shared/src/phone";
+export { parsePhone, phoneKey, phonesToBlock, optOutDigits, withTrunkZero, oldPhoneForms, PHONE_PROBLEMS, PHONE_NOT_CALLABLE } from "../../shared/src/phone";
 export { findBlacklisted, isBlacklisted } from "../../shared/src/blacklist";
 
 // CAL-081/CAL-169: the REAL claims and charge, never fakes. Loaded on first use:

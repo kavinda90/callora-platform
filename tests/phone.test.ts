@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   oldPhoneForms,
   optOutDigits,
+  phoneKey,
   parsePhone,
   phonesToBlock,
   PHONE_PROBLEMS,
@@ -110,6 +111,15 @@ describe("parsePhone", () => {
     expect(short.national).toBe("123456");
     expect(optOutDigits(short)).toBe("298123456");
   });
+});
+
+describe("phoneKey (CAL-198)", () => {
+  it("is the same for one number and differs between numbers", () => {
+    const same = ["4155550101", "+1 415-555-0101", "(415) 555.0101", "14155550101", "+1 415 555 0101 ext 5"];
+    expect(new Set(same.map(phoneKey))).toEqual(new Set(["+14155550101"]));
+    expect(phoneKey("+44 20 7946 0958")).not.toBe(phoneKey("+44 20 7946 0959"));
+  });
+  it("is the text itself when it can't be read", () => expect(phoneKey("call me")).toBe("call me"));
 });
 
 describe("oldPhoneForms", () => {

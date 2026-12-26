@@ -16,8 +16,8 @@ const h = vi.hoisted(() => {
     update: vi.fn(async () => undefined),
   };
   const lead = {
-    findFirst: async ({ where }: any) =>
-      leads.find((l) => l.campaignId === where.campaignId && l.phone === where.phone) ?? null,
+    findMany: async ({ where }: any) =>
+      leads.filter((l) => l.campaignId === where.campaignId && l.organizationId === where.organizationId),
     create: async ({ data }: any) => void leads.push(data),
   };
   return { leads, campaign, prisma: { campaign, lead, $transaction: async (run: any) => run({ campaign, lead }) } };
@@ -105,6 +105,21 @@ describe("POST /campaigns/:id/import", () => {
       "4155550101", "4155550102", "4155550103", "4155550104",
       "+6588230000", "+390669812345", "+74951234567",
     ]);
+  });
+
+  it.each([["+1 415-555-0101", "4155550101"], ["(415) 555-0101", "+14155550101"], ["+44 20 7946 0958", "+44-2079-460958"]])(
+    "skips %s when the campaign has it as %s (CAL-198)",
+    async (typed, saved) => {
+      h.leads.push({ campaignId: "camp-a", organizationId: "org-a", phone: saved });
+      const res = await importRows([{ phone: typed }, { phone: "4155550199" }, { phone: "+1 415 555 0199" }]);
+      expect(res.body.count).toBe(1);
+      expect(stored()).toEqual([saved, "4155550199"]);
+    }
+  );
+
+  it("takes a number that only another campaign has", async () => {
+    h.leads.push({ campaignId: "camp-2", organizationId: "org-a", phone: "4155550101" });
+    expect((await importRows([{ phone: "4155550101" }])).body.count).toBe(1);
   });
 
   it("takes a number sent as a JSON number, as before", async () => {
