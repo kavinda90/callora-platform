@@ -8,7 +8,7 @@
  *
  * All endpoints are tenant-authenticated and org-scoped.
  */
-import express, { Request, Response } from "express";
+import express, { Request, Response, NextFunction } from "express";
 import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
@@ -25,6 +25,7 @@ import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
+import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -1047,9 +1048,24 @@ async function ownsTemplates(organizationId: string, sequence: unknown[]): Promi
   return own === ids.size;
 }
 
+const AUTOMATIONS_UNAVAILABLE = {
+  error: "email_automations_unavailable",
+  explanation: "Email automations aren't available yet.",
+};
+
+/** Goes after `validateBody`. Switching off, drafts and editing still work. */
+function refuseSwitchingOn(req: Request, res: Response, next: NextFunction): void {
+  if (!EMAIL_AUTOMATIONS_ENABLED && req.body.active === true) {
+    res.status(409).json(AUTOMATIONS_UNAVAILABLE);
+    return;
+  }
+  next();
+}
+
 router.post(
   "/automations",
   validateBody(automationSchema),
+  refuseSwitchingOn,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const issue = validateAutomationSequence(req.body.sequence);
@@ -1093,6 +1109,7 @@ router.get("/automations", async (req: Request, res: Response) => {
 router.patch(
   "/automations/:id",
   validateBody(automationSchema.partial()),
+  refuseSwitchingOn,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     if (req.body.sequence !== undefined) {
@@ -1119,6 +1136,7 @@ router.patch(
 router.patch(
   "/automations/:id/activate",
   validateBody(z.object({ active: z.boolean() })),
+  refuseSwitchingOn,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     try {
@@ -1146,6 +1164,7 @@ export async function enqueueAutomationRun(
   trigger: "LEAD_QUALIFIED" | "DEAL_WON" | "CONTACT_CREATED" | "CAMPAIGN_COMPLETE",
   ctx: { contactId?: string | null; email?: string | null; data?: Record<string, unknown> }
 ): Promise<void> {
+  if (!EMAIL_AUTOMATIONS_ENABLED) return;
   const automations = await prisma.emailAutomation.findMany({
     where: { organizationId, trigger, active: true, deletedAt: null },
   });

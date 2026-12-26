@@ -2,6 +2,10 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-015 — 2026-12-26 — Customers' sender domains can become verified
+Approves PR #45 (CAL-126, question P1 of its plan): a customer's own domain becomes ready once Resend confirms it, and is checked every
+day. Cold email itself stays off; `COLD_EMAIL_SENDING_ENABLED` is not part of this. — Kavinda
+
 ## D-014 — 2026-12-25 — Payment-failed email, and payment reminders beyond the allowance
 Customers get an email when a payment fails (CAL-143). Payment reminders go out even when the monthly email allowance is used up,
 and don't count towards it (CAL-136). This does not start dunning (CAL-111) and does not cover the suspension email (CAL-138). — Kavinda

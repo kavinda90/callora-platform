@@ -491,7 +491,7 @@ function withinSchedule(route: { weekdays: number[]; startTime: string | null; e
       timeZone: route.timezone,
       weekday: "short",
       hour: "2-digit",
-      hour12: false,
+      hourCycle: "h23",
     }).formatToParts(new Date());
     const dowMap: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
     const dow = dowMap[fmt.find((p) => p.type === "weekday")?.value ?? "Mon"] ?? 1;

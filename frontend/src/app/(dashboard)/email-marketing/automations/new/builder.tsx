@@ -95,12 +95,16 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  }
  setSaving(true);
  try {
- await createAutomation({
+ const result = await createAutomation({
  name: name.trim(),
  trigger,
  active,
  sequence: steps,
  });
+ if (result.explanation) {
+ showToast("error", result.explanation);
+ return;
+ }
  showToast("success", "Automation created");
  router.push("/email-marketing/automations");
  } catch (err: any) {

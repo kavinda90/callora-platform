@@ -4,6 +4,14 @@ import DomainActions from "./DomainActions";
 
 export const dynamic = "force-dynamic";
 
+// Rendered on the server, so the time zone is named rather than guessed.
+const formatUtc = (date: Date) =>
+ date.toLocaleString("en-US", {
+ dateStyle: "medium",
+ timeStyle: "short",
+ timeZone: "UTC",
+ }) + " UTC";
+
 export default async function DomainDetail({ params }: { params: Promise<{ id: string }> }) {
  const { id } = await params;
  let domain: any = null;
@@ -22,6 +30,8 @@ export default async function DomainDetail({ params }: { params: Promise<{ id: s
  }
 
  const auth = (k: boolean) => (k ? "✓" : "✗");
+ const cooldownEnd =
+ domain.status === "COOLDOWN" && domain.cooldownUntil ? new Date(domain.cooldownUntil) : null;
 
  return (
  <div className="space-y-6">
@@ -32,9 +42,20 @@ export default async function DomainDetail({ params }: { params: Promise<{ id: s
  (target {domain.dailyCapTarget}) · Reputation {Math.round(domain.reputationScore)}
  </p>
  <p className="text-sm mt-1">
- SPF {auth(domain.spfVerified)} · DKIM {auth(domain.dkimVerified)} · DMARC {auth(domain.dmarcVerified)}
+ SPF {auth(domain.spfVerified)} · DKIM {auth(domain.dkimVerified)}
  </p>
  </div>
+
+ {cooldownEnd && (
+ <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+ Cooldown ends {formatUtc(cooldownEnd)}. We check this domain again at our first daily check after that.
+ </div>
+ )}
+ {domain.status === "SUSPENDED" && (
+ <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+ This domain is suspended. Only Callora can lift this. No cold email is sent from this domain until then.
+ </div>
+ )}
 
  <DomainActions domainId={domain.id} />
 

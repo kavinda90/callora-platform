@@ -1,13 +1,29 @@
 "use client";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { verifyColdDomain, addColdSender } from "@/app/actions/cold-email";
+import { useRouter, unstable_rethrow } from "next/navigation";
+import {
+ verifyColdDomain,
+ addColdSender,
+ type ColdDomainVerifyResult,
+} from "@/app/actions/cold-email";
 import { Button } from "@/components/ui/button";
+
+type Outcome = Extract<ColdDomainVerifyResult, { outcome: string }>["outcome"];
+
+const OUTCOME_MESSAGES: Record<Outcome, string> = {
+ verified: "Verified. Your DNS records are in place.",
+ waiting: "Still waiting for your DNS records. DNS changes can take time. We also check once a day.",
+ gone: "Our email provider no longer has this domain, so nothing can be sent from it. Please contact Callora support.",
+ cooldown: "We checked your DNS records. This domain is still cooling down, so nothing is sent from it yet.",
+ suspended: "We checked your DNS records. This domain is still suspended.",
+};
+
+const VERIFY_FAILED = "We couldn't check this domain. Please try again in a few minutes.";
 
 export default function DomainActions({ domainId }: { domainId: string }) {
  const router = useRouter();
  const [pending, start] = useTransition();
- const [msg, setMsg] = useState<string | null>(null);
+ const [msg, setMsg] = useState<{ text: string; failed?: boolean } | null>(null);
  const [show, setShow] = useState(false);
 
  function onVerify() {
@@ -15,10 +31,15 @@ export default function DomainActions({ domainId }: { domainId: string }) {
  start(async () => {
  try {
  const r = await verifyColdDomain(domainId);
- setMsg(`Verified — Resend status: ${r.resendStatus}`);
+ if (r.explanation !== undefined) {
+ setMsg({ text: r.explanation, failed: true });
+ return;
+ }
+ setMsg({ text: OUTCOME_MESSAGES[r.outcome] });
  router.refresh();
  } catch (err) {
- setMsg(`Verify failed: ${(err as Error).message}`);
+ unstable_rethrow(err);
+ setMsg({ text: VERIFY_FAILED, failed: true });
  }
  });
  }
@@ -42,7 +63,11 @@ export default function DomainActions({ domainId }: { domainId: string }) {
  {show ? "Cancel" : "Add Sender"}
  </Button>
  </div>
- {msg && <div className="text-xs text-zinc-500">{msg}</div>}
+ {msg && (
+ <div role="status" className={`text-xs ${msg.failed ? "text-red-600" : "text-zinc-500"}`}>
+ {msg.text}
+ </div>
+ )}
  {show && <SenderForm domainId={domainId} onDone={() => { setShow(false); router.refresh(); }} />}
  </div>
  );
