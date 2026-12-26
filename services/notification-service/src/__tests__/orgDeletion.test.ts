@@ -82,6 +82,11 @@ vi.mock("../config.js", () => ({
   getServiceSecret: async (name: string) =>
     name === "RESEND_INBOUND_SECRET" ? `whsec_${Buffer.from("inbound-route-signing-key-987654321").toString("base64")}` : "dummy",
 }));
+// Marketing email is off (CAL-037); these tests are about the code behind the switches.
+vi.mock("../lib/marketingSwitches.js", () => ({
+  EMAIL_CAMPAIGNS_ENABLED: true,
+  EMAIL_AUTOMATIONS_ENABLED: true,
+}));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: h.queueAdd };
   return {

@@ -51,6 +51,11 @@ vi.mock("../middleware/orgRateLimit.js", () => ({
 vi.mock("../middleware/campaignsUnavailable.js", () => ({
   campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+// Marketing email is off (CAL-037); these tests are about the code behind the switches.
+vi.mock("../lib/marketingSwitches.js", () => ({
+  EMAIL_CAMPAIGNS_ENABLED: true,
+  EMAIL_AUTOMATIONS_ENABLED: true,
+}));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: async (name: string) => void h.queued.push(name) };
   return { emailCampaignQueue: queue, emailAutomationQueue: queue };
