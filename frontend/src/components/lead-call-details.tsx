@@ -46,7 +46,7 @@ const STATUS_LABELS: Record<string, string> = {
 const noSubscribe = () => () => {};
 
 // The viewer's local time. Blank in the server render, which doesn't know their time zone.
-function AttemptTime({ iso }: { iso: string }) {
+export function AttemptTime({ iso }: { iso: string }) {
  const text = useSyncExternalStore(
  noSubscribe,
  () => format(new Date(iso), "MMM d, yyyy, h:mm a"),

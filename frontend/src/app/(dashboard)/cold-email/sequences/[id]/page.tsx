@@ -4,6 +4,7 @@ import {
  listColdRecipients,
  listColdReplies,
 } from "@/app/actions/cold-email";
+import { AttemptTime } from "@/components/lead-call-details";
 import SequenceControls from "./SequenceControls";
 import StepsEditor from "./StepsEditor";
 import RecipientsAdder from "./RecipientsAdder";
@@ -76,11 +77,22 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  recipients.map((r) => (
  <tr key={r.id} className="border-t border-zinc-200 ">
  <td className="px-3 py-2 font-mono text-xs">{r.email}</td>
- <td className="px-3 py-2">{r.status}</td>
+ <td className="px-3 py-2">
+ {r.status}
+ {r.unknownSendAt && (
+ <div className="mt-1 flex flex-col items-start gap-0.5">
+ <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium bg-amber-50 text-amber-700 ring-1 ring-amber-200">
+ Result unknown: may have been sent
+ </span>
+ <AttemptTime iso={r.unknownSendAt} />
+ <span className="text-xs text-zinc-500">No further emails from this sequence.</span>
+ </div>
+ )}
+ </td>
  <td className="px-3 py-2">{r.currentStep}</td>
  <td className="px-3 py-2">{r.verificationResult ?? "—"}</td>
  <td className="px-3 py-2 text-xs">
- {r.nextSendAt ? new Date(r.nextSendAt).toLocaleString() : "—"}
+ {r.nextSendAt && !r.unknownSendAt ? new Date(r.nextSendAt).toLocaleString() : "—"}
  </td>
  </tr>
  ))
