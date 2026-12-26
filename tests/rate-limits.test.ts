@@ -277,15 +277,19 @@ describe("edge: one limiter for each request", () => {
 
   it("counts what has no limit of its own: 1200 a minute from one address (CAL-094)", async () => {
     const ip = newIp();
-    const broken = () =>
-      request(port(), "/api/contacts-x", { method: "POST", agent, body: "{", headers: { "x-forwarded-for": ip, "content-type": "application/json" } });
+    const broken = (path = "/api/contacts-x") =>
+      request(port(), path, { method: "POST", agent, body: "{", headers: { "x-forwarded-for": ip, "content-type": "application/json" } });
     const list = await many(1200, (i) => (i % 2 ? broken() : send(ip, "/api/nothing")));
     expect(statuses(list, 429)).toBe(0);
-    for (const res of [await broken(), await send(ip, "/api/nothing"), await send(ip, "/API/contacts")]) {
+    for (const res of [await broken(), await broken("//api/contacts"), await broken("/%61pi/contacts"), await send(ip, "/api/nothing"), await send(ip, "/API/contacts")]) {
       expect(res.status).toBe(429);
       expect(res.body).toBe('{"error":"Rate limit exceeded."}');
     }
     expect((await send(newIp(), "/api/nothing")).status).toBe(404);
+    // Stripe and Vapi send from few addresses, and a refused event may be lost.
+    for (const path of ["/api/billing/webhook", "/api/vapi/webhook"]) {
+      expect((await send(ip, path, { method: "POST" })).status, path).not.toBe(429);
+    }
     // The frontend's own requests come from a private address.
     expect(statuses(await many(1210, () => send("10.0.0.7", "/api/nothing")), 429)).toBe(0);
   });
@@ -656,8 +660,6 @@ describe("edge: no route without a limiter", () => {
       if (!policy(res)) unlimited.push(probe);
     }
     expect(unlimited.sort()).toEqual([
-      // Only the limit per address, which is on all of /api and sends no headers (CAL-094).
-      "GET /api/probe",
       "GET /api/status",
       "GET /health",
       // Not under /api, so Caddy does not send them to edge (CAL-068 review).

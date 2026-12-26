@@ -272,7 +272,8 @@ app.post(
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
 // The limiters do need their path: without one they count every request (CAL-072).
-app.use("/api", addressLimiter);
+// On every path: "//api/x" is not under "/api" for Express, but is still parsed.
+app.use(addressLimiter);
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);
 // A router, so that a path is matched as the auth app matches it: `//register` too.
 const accountLimits = express.Router();
