@@ -10,6 +10,12 @@ import {
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
+import {
+  assertGeminiAllowed,
+  SpendCapCheckError,
+  SpendCapRefusedError,
+} from "../lib/geminiGate.js";
+import { describeVendorError } from "../lib/vendorError.js";
 import { enrichLead } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
 import { predictBestTime } from "../services/bestTimePredictor.js";
@@ -19,6 +25,10 @@ const router = express.Router();
 // Vendor keys are loaded lazily inside the service classes via
 // `getServiceSecret()` from "@callora/shared". No per-tenant ApiKey lookups.
 
+// Qualification may set the status of these only. Any other, one added later
+// included, stays: an opt-out, a scheduled follow-up or a call still to come.
+const QUALIFIABLE_STATUSES = ["CALLED", "QUALIFIED", "DISQUALIFIED", "FAILED"];
+
 /**
  * POST /internal/qualify
  *
@@ -26,7 +36,10 @@ const router = express.Router();
  *
  * Loads the Lead (scoped to organizationId), runs Gemini qualification with
  * the platform Gemini key, updates the Lead row, and returns
- * { interestScore, summary, status }.
+ * { interestScore, summary, status }. `status` is the verdict; the Lead keeps
+ * its own status unless it is one of QUALIFIABLE_STATUSES.
+ *
+ * 429 (quota or spend cap) and 503 mean that no Gemini request was made.
  */
 router.post("/qualify", async (req: Request, res: Response) => {
   const { leadId, organizationId, transcript: providedTranscript } = req.body as {
@@ -35,12 +48,14 @@ router.post("/qualify", async (req: Request, res: Response) => {
     transcript?: string;
   };
 
-  if (!leadId || !organizationId) {
+  // Strings only: an object here would be read as a query filter.
+  if (typeof leadId !== "string" || typeof organizationId !== "string" || !leadId || !organizationId) {
     return res
       .status(400)
       .json({ error: "leadId and organizationId are required" });
   }
 
+  let geminiStarted = false;
   try {
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, organizationId },
@@ -66,22 +81,33 @@ router.post("/qualify", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "No transcript available to qualify" });
     }
 
+    await assertGeminiAllowed(lead.organizationId);
+
     const gemini = new GeminiService();
+    geminiStarted = true;
     const analysis = await gemini.qualifyLead(
       transcript,
       lead.businessName,
-      organizationId
+      lead.organizationId
     );
 
     const newStatus = analysis.isQualified ? "QUALIFIED" : "CALLED";
 
     await prisma.lead.update({
-      where: { id: lead.id },
+      where: { id: lead.id, organizationId: lead.organizationId },
       data: {
         interestScore: analysis.interestScore,
         notes: analysis.summary,
-        status: newStatus,
       },
+    });
+    // In one statement, so a status set while Gemini answered is kept too.
+    await prisma.lead.updateMany({
+      where: {
+        id: lead.id,
+        organizationId: lead.organizationId,
+        status: { in: QUALIFIABLE_STATUSES },
+      },
+      data: { status: newStatus },
     });
 
     return res.json({
@@ -107,7 +133,19 @@ router.post("/qualify", async (req: Request, res: Response) => {
         units: error.units,
       });
     }
-    console.error("[lead-service] /internal/qualify error:", error);
+    if (error instanceof SpendCapRefusedError) {
+      return res.status(429).json({ error: "spend_cap_exceeded" });
+    }
+    if (error instanceof SpendCapCheckError) {
+      return res.status(503).json({ error: "spend_cap_check_failed" });
+    }
+    if (!geminiStarted) {
+      // The name only: a database error's text can quote the query.
+      console.error("[lead-service] /internal/qualify failed before the request:", error?.name);
+      return res.status(503).json({ error: "qualification_unavailable" });
+    }
+    // Not the error itself: a failed write's text can quote the summary.
+    console.error("[lead-service] /internal/qualify error:", describeVendorError(error));
     res.status(500).json({ error: "Qualification failed" });
   }
 });

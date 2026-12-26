@@ -1,5 +1,5 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { meterAndCharge, timeVendorCall, logger } from "@callora/shared";
+import { meterAndCharge, recordUsage, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
 import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
@@ -32,6 +32,19 @@ function tokensUsed(prompt: string, responseText: string, result: GenerateResult
   return Math.max(1, Math.ceil((prompt.length + (responseText?.length ?? 0)) / 4));
 }
 
+// No limit here, unlike meterAndCharge: the tokens are spent, and counting them
+// is what makes the next check refuse. A failed write keeps the result.
+async function recordTokens(organizationId: string, tokens: number): Promise<void> {
+  try {
+    await recordUsage(organizationId, "aiToken", tokens);
+  } catch (err) {
+    logger.error(
+      { organizationId, tokens, err: (err as Error)?.name },
+      "[lead-service] Gemini tokens not recorded"
+    );
+  }
+}
+
 const geminiBreaker = new CircuitBreaker("gemini");
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
@@ -44,12 +57,21 @@ async function getModel(): Promise<GenerativeModel> {
   return genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
 }
 
-async function callGemini(prompt: string): Promise<{ text: string; result: GenerateResult }> {
+/** `record` gets the tokens of every answer, also of one Google has blocked. */
+async function callGemini(
+  prompt: string,
+  record?: (tokens: number) => Promise<void>
+): Promise<{ text: string; result: GenerateResult }> {
   const model = await getModel();
   const result = (await geminiBreaker.exec(() =>
     timeVendorCall("gemini", "generateContent", () => model.generateContent(prompt))
   )) as unknown as GenerateResult;
-  const text = result.response.text();
+  let text = "";
+  try {
+    text = result.response.text(); // throws for a blocked answer
+  } finally {
+    await record?.(tokensUsed(prompt, text, result));
+  }
   return { text, result };
 }
 
@@ -178,14 +200,9 @@ export class GeminiService {
     `;
 
     try {
-      const { text, result } = await callGemini(prompt);
-      if (organizationId) {
-        await meterAndCharge(
-          organizationId,
-          "GEMINI_TOKEN",
-          tokensUsed(prompt, text, result)
-        );
-      }
+      const { text } = await callGemini(prompt, (tokens) =>
+        organizationId ? recordTokens(organizationId, tokens) : Promise.resolve()
+      );
       const cleanText = text
         .replace(/```json/g, "")
         .replace(/```/g, "")

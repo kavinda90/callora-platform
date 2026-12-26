@@ -18,6 +18,7 @@ import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
 import { isSuppressed } from "../lib/email.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
+import { EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
 
 const BATCH_SIZE = 100;
 
@@ -105,6 +106,7 @@ async function mailedAlready(campaignId: string, emails?: string[]): Promise<Set
 export async function emailCampaignDispatch(
   job: Job<DispatchJobData>
 ): Promise<void> {
+  if (!EMAIL_CAMPAIGNS_ENABLED) return;
   const { campaignId, organizationId } = job.data;
   const campaign = await prisma.emailCampaign.findFirst({
     where: { id: campaignId, organizationId },
@@ -161,6 +163,7 @@ export async function emailCampaignDispatch(
 }
 
 export async function emailCampaignBatch(job: Job<BatchJobData>): Promise<void> {
+  if (!EMAIL_CAMPAIGNS_ENABLED) return;
   const { campaignId, organizationId } = job.data;
 
   const campaign = await prisma.emailCampaign.findFirst({

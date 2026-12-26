@@ -127,10 +127,12 @@ export async function getCampaignRecipients(
 }
 
 export async function sendTestEmail(id: string, testRecipient: string) {
-  return await fetchWithAuth(`${BASE}/campaigns/${id}/test-send`, {
-    method: "POST",
-    body: JSON.stringify({ testRecipient }),
-  });
+  return await explained(
+    fetchWithAuth(`${BASE}/campaigns/${id}/test-send`, {
+      method: "POST",
+      body: JSON.stringify({ testRecipient }),
+    }),
+  );
 }
 
 // =====================================================================
@@ -309,10 +311,11 @@ export async function createAutomation(input: {
   active?: boolean;
   sequence: any[];
 }) {
-  const result = await fetchWithAuth(`${BASE}/automations`, {
+  const result = await explained(fetchWithAuth(`${BASE}/automations`, {
     method: "POST",
     body: JSON.stringify(input),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath("/email-marketing/automations");
   return result;
 }
@@ -321,19 +324,21 @@ export async function updateAutomation(
   id: string,
   patch: Partial<{ name: string; trigger: string; active: boolean; sequence: any[] }>
 ) {
-  const result = await fetchWithAuth(`${BASE}/automations/${id}`, {
+  const result = await explained(fetchWithAuth(`${BASE}/automations/${id}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath("/email-marketing/automations");
   return result;
 }
 
 export async function activateAutomation(id: string, active: boolean) {
-  const result = await fetchWithAuth(`${BASE}/automations/${id}/activate`, {
+  const result = await explained(fetchWithAuth(`${BASE}/automations/${id}/activate`, {
     method: "PATCH",
     body: JSON.stringify({ active }),
-  });
+  }));
+  if (result.explanation) return result;
   revalidatePath("/email-marketing/automations");
   return result;
 }

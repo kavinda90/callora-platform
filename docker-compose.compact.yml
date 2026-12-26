@@ -81,6 +81,8 @@ services:
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       ADMIN_APP_ORIGIN: ${ADMIN_APP_ORIGIN}
       CORE_BUNDLE_URL: http://core:4002
+      SIGNUP_IP_LIMIT: ${SIGNUP_IP_LIMIT:-10}
+      FORGOT_IP_LIMIT: ${FORGOT_IP_LIMIT:-10}
       IO_BUNDLE_URL: http://io:4004
       # auth-service runs in-process on edge and calls notification-service for
       # verifyEmail / welcome / passwordReset. notification-service lives in the
@@ -148,6 +150,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4004
+      # Itself: billing asks notification, in the same process, to send (CAL-143).
+      NOTIFICATION_SERVICE_URL: http://localhost:4004
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}

@@ -30,6 +30,7 @@ export async function trialExpiryWorker(_job: Job) {
   const now = new Date();
   const windowEnd = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000);
 
+  // Only confirmed addresses: the name in the email may be a stranger's text (CAL-145).
   const subs = await prisma.subscription.findMany({
     where: {
       status: "TRIALING",
@@ -38,7 +39,7 @@ export async function trialExpiryWorker(_job: Job) {
       organization: { gdprDeletedAt: null },
     },
     include: {
-      organization: { include: { users: { where: { role: "ADMIN" } } } },
+      organization: { include: { users: { where: { role: "ADMIN", emailVerified: true } } } },
     },
   });
 
@@ -71,13 +72,13 @@ export async function trialExpiryWorker(_job: Job) {
       });
       if (!resp.ok) {
         console.error(
-          `[trial-expiry] notification-service returned HTTP ${resp.status} for ${admin.email}`
+          `[trial-expiry] notification-service returned HTTP ${resp.status} for org ${sub.organizationId}`
         );
         continue;
       }
       sent++;
     } catch (err) {
-      console.error(`[trial-expiry] email send failed for ${admin.email}:`, err);
+      console.error(`[trial-expiry] email send failed for org ${sub.organizationId}:`, (err as Error)?.name);
     }
   }
 

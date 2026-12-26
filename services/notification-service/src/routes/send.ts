@@ -7,7 +7,9 @@ import { trialExpiryEmail } from "../emails/trialExpiry.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
+import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const router = Router();
 
@@ -43,11 +45,12 @@ const templates: Record<string, (data: any) => Rendered> = {
   // data: { name, resetUrl }
   passwordReset: (data) =>
     passwordResetEmail(data?.name ?? "", data?.resetUrl ?? ""),
-  // data: { name?, verifyUrl }
-  verifyEmail: (data) =>
-    verifyEmail({ name: data?.name ?? "", verifyUrl: data?.verifyUrl ?? "" }),
+  // data: { verifyUrl }
+  verifyEmail: (data) => verifyEmail({ verifyUrl: data?.verifyUrl ?? "" }),
   // Wave F5 — weekly coaching digest. data shape matches weeklyCoachingEmail input.
   weeklyCoaching: (data) => weeklyCoachingEmail(data ?? {}),
+  // data: { name, billingUrl }
+  paymentFailed: (data) => paymentFailedEmail(data?.name ?? "", data?.billingUrl ?? ""),
   // data: { key: DunningEmailKey, name, billingUrl, amountFormatted? }
   dunning: (data) =>
     dunningEmail((data?.key ?? "DUNNING_DAY_0_FAILED") as DunningEmailKey, {
@@ -56,6 +59,12 @@ const templates: Record<string, (data: any) => Rendered> = {
       amountFormatted: data?.amountFormatted,
     }),
 };
+
+/**
+ * CAL-136: email about a payment the customer owes us. The monthly allowance
+ * neither stops it nor counts it.
+ */
+const PAYMENT_TEMPLATES = new Set(["dunning", "paymentFailed"]);
 
 router.get("/templates", (_req, res) => {
   res.json({ templates: Object.keys(templates) });
@@ -71,12 +80,16 @@ router.get("/templates", (_req, res) => {
  *   - `required: true` → quota failure → 429 with QUOTA_EXCEEDED; nothing sent.
  *   - `required: false` (default for tenant-bound) → quota failure → log
  *     a QUOTA_EXCEEDED EmailLog row and return 200 ok:true,skipped:true.
+ *   - Payment reminders → no meter (CAL-136).
  *   - No `organizationId` → platform-level email, skip the meter.
  *
  * CAL-124: sent for an overdue, suspended or cancelled organisation too.
  *
  * CAL-070: nothing is sent for an organisation that is being deleted:
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
+ *
+ * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
+ * email for sent.
  */
 router.post("/send-email", async (req, res) => {
   const { template, to, data, organizationId, required } = req.body ?? {};
@@ -110,7 +123,7 @@ router.post("/send-email", async (req, res) => {
   }
 
   // Quota gate (only for tenant-bound).
-  if (orgId) {
+  if (orgId && !PAYMENT_TEMPLATES.has(template)) {
     try {
       // Our own email to the customer: a blocked organisation must still get
       // its password, dunning and operator mail (CAL-124).
@@ -132,7 +145,7 @@ router.post("/send-email", async (req, res) => {
             },
           });
         } catch (logErr) {
-          console.error("[notification-service] EmailLog write failed:", logErr);
+          console.error("[notification-service] EmailLog write failed:", describeVendorError(logErr));
         }
         if (required) {
           return res.status(429).json({
@@ -146,18 +159,20 @@ router.post("/send-email", async (req, res) => {
       }
       // Non-quota meter failure: required → 500, passive → continue.
       if (required) {
-        console.error("[notification-service] meter failure:", err);
+        console.error("[notification-service] meter failure:", describeVendorError(err));
         return res.status(500).json({ error: "Failed to meter email" });
       }
-      console.error("[notification-service] meter failure (continuing):", err);
+      console.error("[notification-service] meter failure (continuing):", describeVendorError(err));
     }
   }
 
   try {
-    await sendEmail({ to, subject, html });
+    if (!(await sendEmail({ to, subject, html }))) {
+      return res.status(503).json({ error: "EMAIL_NOT_CONFIGURED" });
+    }
     res.json({ ok: true });
-  } catch (error: any) {
-    console.error('[notification-service] send-email error:', error);
+  } catch (error) {
+    console.error("[notification-service] send-email error:", describeVendorError(error));
     res.status(500).json({ error: 'Failed to send email' });
   }
 });

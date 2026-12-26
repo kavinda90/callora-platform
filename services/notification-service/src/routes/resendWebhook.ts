@@ -18,6 +18,7 @@ import { classifyBounce } from "../lib/bounceType.js";
 import { findOwningRows, attributeResendEvent } from "../lib/resendAttribution.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 
@@ -214,7 +215,7 @@ router.post(
 
       return res.status(200).json({ received: true });
     } catch (err: unknown) {
-      console.error("[resend-webhook] handler error:", err);
+      console.error("[resend-webhook] handler error:", describeVendorError(err));
       return res.status(500).json({ error: "internal_error" });
     }
   }

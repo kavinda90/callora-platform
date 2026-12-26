@@ -11,17 +11,14 @@ import {
   E,
 } from "./_layout.js";
 
-export function verifyEmail(data: {
-  name?: string;
-  verifyUrl: string;
-}): { subject: string; html: string } {
-  const safeName = (data?.name && data.name.trim()) || "there";
+/** Goes to an address nobody has verified, so it takes no name or other typed text (CAL-145). */
+export function verifyEmail(data: { verifyUrl: string }): { subject: string; html: string } {
   const verifyUrl = data?.verifyUrl ?? "";
 
   const content = section(`
     ${eyebrow("Welcome to Callora")}
-    ${h1(`Verify your email, <span style="color:${E.red};">${escapeHtml(safeName)}</span>.`)}
-    ${bodyText("One quick click and your workspace is yours. Your first sandbox calls are free — enough to feel the product before you commit.")}
+    ${h1(`Verify your <span style="color:${E.red};">email</span>.`)}
+    ${bodyText("Open the link, enter your password, and your workspace is yours. Your first sandbox calls are free — enough to feel the product before you commit.")}
     <div style="margin-top:22px;">${ctaButton("Verify email →", verifyUrl)}</div>
     ${bodyText(
       `Or paste this link into your browser: <span style="font-family:${E.mono}; color:${E.ink700}; word-break:break-all;">${escapeHtml(verifyUrl)}</span>`,

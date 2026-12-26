@@ -31,6 +31,7 @@ vi.mock("@callora/shared", async () => {
     prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
     isOrgClosed: quota.isOrgClosed,
     meterAndCharge: quota.meterAndCharge,
+    recordUsage: quota.recordUsage,
     QuotaExceededError: quota.QuotaExceededError,
     getSecret: h.getSecret,
     timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
@@ -57,6 +58,11 @@ interface FakeDb {
 const db = prisma as unknown as FakeDb;
 let server: Server;
 let url = "";
+// billing-service's spend-cap check; requests to the test's own server go through.
+const realFetch = globalThis.fetch;
+vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+  input.endsWith("/internal/spend-cap/check") ? Promise.resolve(new Response("{}")) : realFetch(input, init),
+);
 const consoleSpies = (["log", "warn", "error", "info"] as const).map((m) =>
   vi.spyOn(console, m).mockImplementation(() => undefined),
 );
@@ -73,6 +79,7 @@ afterAll(() => {
   server.closeAllConnections();
   server.close();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
@@ -116,10 +123,10 @@ describe("POST /internal/qualify", () => {
     expect(db.row("lead", "lead-b")).toMatchObject({ status: "QUALIFIED", interestScore: 90, notes: "keen" });
   });
 
-  it("a failed lookup: 500, no Gemini request and no write", async () => {
+  it("a failed lookup: 503, no Gemini request and no write", async () => {
     db.failOnce("organization", "findUnique");
 
-    expect((await qualify("b")).status).toBe(500);
+    expect((await qualify("b")).status).toBe(503);
 
     expect(h.gemini).not.toHaveBeenCalled();
     expect(db.writes).toEqual([]);

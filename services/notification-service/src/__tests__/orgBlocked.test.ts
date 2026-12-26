@@ -113,6 +113,11 @@ vi.mock("../middleware/requireAuth.js", () => ({
 vi.mock("../middleware/campaignsUnavailable.js", () => ({
   campaignsUnavailable: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+// Marketing email is off (CAL-037); these tests are about the code behind the switches.
+vi.mock("../lib/marketingSwitches.js", () => ({
+  EMAIL_CAMPAIGNS_ENABLED: true,
+  EMAIL_AUTOMATIONS_ENABLED: true,
+}));
 vi.mock("../lib/queue.js", () => {
   const queue = { add: h.queueAdd };
   return {
@@ -570,21 +575,44 @@ describe.each(BLOCKED)("%s, other queued work", (status) => {
 // ---------------------------------------------------------------------------
 // Our own email
 // ---------------------------------------------------------------------------
+const COACHING = {
+  recipientName: "Bo", weekStart: "2026-12-21", headline: null, summary: null, insights: [],
+  stats: { callsTotal: 1, callsConnected: 1, callsQualified: 0, callsBooked: 0, avgDurationSec: 30 },
+  benchmarks: { orgRate: null, topQuartileRate: null },
+};
 describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) => {
   it.each([
-    ["dunning", undefined],
     ["welcome", true],
     ["passwordReset", false],
     ["verifyEmail", undefined],
     ["trialExpiry", undefined],
+    ["qualifiedLead", undefined],
+    ["weeklyCoaching", undefined],
   ])("%s (required=%s) goes out and is metered", async (template, required) => {
     seedOrg("a", status);
 
-    const res = await request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId: "a", required, data: {} });
+    const res = await request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId: "a", required, data: template === "weeklyCoaching" ? COACHING : {} });
 
     expect(res).toEqual({ status: 200, body: { ok: true } });
     expect(mailedTo()).toEqual(["owner@customer.test"]);
     expect(db.rows("usageRecord")[0].emailsSent).toBe(1);
+  });
+
+  it.each(["dunning", "paymentFailed"])("%s goes out whatever the allowance, and doesn't use it (CAL-136)", async (template) => {
+    seedOrg("a", status);
+    const send = (organizationId: string, required?: boolean) =>
+      request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId, required, data: {} });
+    db.seed("organization", { id: "no-plan", status, gdprDeletedAt: null });
+    // Any use of the allowance would fail.
+    db.failOnce("subscription", "findUnique");
+
+    for (const [org, required] of [["a", undefined], ["a", true], ["no-plan", undefined]] as const) {
+      expect(await send(org, required)).toEqual({ status: 200, body: { ok: true } });
+    }
+
+    expect(mailedTo()).toEqual(Array(3).fill("owner@customer.test"));
+    expect(db.rows("usageRecord")).toEqual([]);
+    expect(db.rows("emailLog").filter((l) => l.status === "QUOTA_EXCEEDED")).toEqual([]);
   });
 
   it("goes out without an organisation", async () => {
@@ -594,6 +622,34 @@ describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) =
 
     expect(res.status).toBe(200);
     expect(mailedTo()).toEqual(["owner@customer.test"]);
+  });
+});
+
+describe("payment emails", () => {
+  const send = (template: string, data: Row, organizationId = "a") =>
+    request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId, data });
+  const mail = () => h.smtp.mock.calls[0][0] as { subject: string; html: string };
+
+  it.each(["dunning", "paymentFailed"])("%s: nothing for an organisation being deleted", async (template) => {
+    seedOrg("a", "PAST_DUE");
+    await prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+    expect((await send(template, {})).body).toMatchObject({ skipped: true, reason: "ORG_CLOSED" });
+    expect(mailedTo()).toEqual([]);
+  });
+
+  it.each(["dunning", "paymentFailed"])("%s: the name can't add HTML", async (template) => {
+    seedOrg("a", "PAST_DUE");
+    await send(template, { name: '<a href="https://evil.test">Bo</a>', billingUrl: "https://app.test/billing" });
+    expect(mail().html).toContain("&lt;a href=");
+    expect(mail().html).not.toContain('href="https://evil.test"');
+    expect(mail().html).toContain('href="https://app.test/billing"');
+  });
+
+  it("paymentFailed says what is paused and where to pay", async () => {
+    seedOrg("a", "PAST_DUE");
+    await send("paymentFailed", { name: "Bo", billingUrl: "https://app.test/billing" });
+    expect(mail().subject).toBe("Your Callora payment didn't go through");
+    expect(mail().html).toMatch(/Hi Bo[\s\S]*paused until the invoice is paid[\s\S]*Stripe's secure page/);
   });
 });
 
