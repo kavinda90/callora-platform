@@ -17,12 +17,17 @@ describe("assertCallingHours", () => {
   it.each([
     ["California at 8:00", "+14155552671", null, "2027-01-15T16:00:00Z"],
     ["California at 20:59", "+14155552671", null, "2027-01-16T04:59:00Z"],
-    ["the lead's state comes before the area code", "+14155552671", "NY", "2027-01-15T13:00:00Z"],
+    ["both the area code's and the lead's state", "+14155552671", "NY", "2027-01-15T16:00:00Z"],
+    ["the lead's state for an unknown area code", "+14165550100", " ny ", "2027-01-15T13:00:00Z"],
     ["an unknown area code at 11:00 in New York", "+14165550100", null, "2027-01-15T16:00:00Z"],
   ])("allowed: %s", (_what, phone, state, at) => expect(refusal(phone, state, at)).toBeNull());
 
   it.each([
     ["California at 7:59", "+14155552671", null, "2027-01-15T15:59:00Z", "2027-01-15T16:00:00.000Z"],
+    ["New York, but a Californian number", "+14155552671", "NY", "2027-01-15T13:00:00Z", "2027-01-15T16:00:00.000Z"],
+    ["California, but it is 21:00 in the lead's state", "+14155552671", "NY", "2027-01-16T02:00:00Z", "2027-01-16T16:00:00.000Z"],
+    ["a state we don't know, with a Hawaiian number", "+18085550100", "Hawaii", "2027-01-15T17:59:00Z", "2027-01-15T18:00:00.000Z"],
+    ["an empty state", "+18085550100", "", "2027-01-15T17:59:00Z", "2027-01-15T18:00:00.000Z"],
     ["California at 21:00", "+14155552671", null, "2027-01-16T05:00:00Z", "2027-01-16T16:00:00.000Z"],
     ["Florida stops at 20:00", "+13055550100", null, "2027-01-16T01:00:00Z", "2027-01-16T14:00:00.000Z"],
     ["an unknown area code at 10:59 in New York", "+14165550100", null, "2027-01-15T15:59:00Z", "2027-01-15T16:00:00.000Z"],

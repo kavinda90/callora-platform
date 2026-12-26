@@ -34,6 +34,7 @@ vi.mock("@callora/shared", () => ({
       ? { ok: true, orgStatus: "ACTIVE", user: { userId: "user-a", organizationId: "org-a", role: "ADMIN", email: "a@a.test" } }
       : { ok: false, status: 401, error: "Unauthorized" },
   getSecret: async () => "",
+  buildStateDefaults: () => [],
   assertWithinQuota: async () => undefined,
   recordUsage: async () => undefined,
   QuotaError: class extends Error {},

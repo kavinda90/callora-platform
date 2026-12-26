@@ -7,7 +7,7 @@ import { numbersQueue } from "../lib/numberQueue.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
 import { resolvePromptForCall, recordPromptTrial } from "../services/promptResolver.js";
 import { CallClaimRefused } from "../services/callClaim.js";
-import { VapiCallError, VapiKeyUnavailableError } from "../services/vapiClient.js";
+import { VapiBusyError, VapiCallError, VapiKeyUnavailableError } from "../services/vapiClient.js";
 
 const router = express.Router();
 
@@ -170,6 +170,8 @@ function sendDialFailure(res: Response, err: unknown): boolean {
   } else if (err instanceof VapiKeyUnavailableError) {
     // Nothing was claimed or charged; the whole campaign has to wait.
     res.status(503).json({ error: "vendor_key_unavailable", message: err.message });
+  } else if (err instanceof VapiBusyError) {
+    res.status(503).json({ error: "vendor_busy" });
   } else if (err instanceof VapiCallError) {
     if (err.outcome === "unavailable") res.status(503).json({ error: "vendor_unavailable" });
     else if (err.outcome === "rejected") res.status(422).json({ error: "call_rejected" });

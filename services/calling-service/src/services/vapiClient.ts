@@ -81,6 +81,30 @@ export class VapiKeyUnavailableError extends VapiCallError {
   }
 }
 
+/** Our account has too many calls at once. Nothing was sent (CAL-090). */
+export class VapiBusyError extends VapiCallError {
+  constructor() {
+    super("unavailable", { message: "Too many calls at once" });
+  }
+}
+
+/**
+ * Each refusal costs a customer a reservation of their spend cap that can't be
+ * given back yet (CAL-188), so nobody asks again for 30 seconds, then a minute,
+ * up to five.
+ */
+const busy = { until: 0, refusals: 0 };
+export function setBusy(refused: boolean): void {
+  busy.refusals = refused ? busy.refusals + 1 : 0;
+  busy.until = refused ? Date.now() + Math.min(30_000 * 2 ** (busy.refusals - 1), 300_000) : 0;
+}
+
+/** People report a 400 for it, and sometimes a 429; Vapi doesn't document it. */
+function isBusy(err: unknown): boolean {
+  const { status, data } = ((err ?? {}) as NetworkError).response ?? {};
+  return status === 429 || (status === 400 && /concurren/i.test(String(data?.message)));
+}
+
 /** Errors from before a connection existed, so the request never left. */
 const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
 const BEFORE_SENDING = new Set(["connect", "getaddrinfo"]);
@@ -98,9 +122,7 @@ function outcomeOf(err: unknown): CallOutcome {
   const status = error.response?.status;
   if (status !== undefined) {
     // Our account, not this person.
-    if ([401, 402, 403, 429].includes(status)) return "unavailable";
-    // Too many calls at once: people report a 400 for it, and Vapi doesn't document it.
-    if (status === 400 && /concurren/i.test(String(error.response?.data?.message))) return "unavailable";
+    if ([401, 402, 403].includes(status)) return "unavailable";
     return [400, 404, 422].includes(status) ? "rejected" : "unknown";
   }
   if (!error.code || !NOT_CONNECTED.has(error.code)) return "unknown";
@@ -122,6 +144,7 @@ const shuttingDown = () => new VapiCallError("unavailable", { message: "Shutting
 export async function assertVapiReady(): Promise<void> {
   await requireKey();
   if (breaker.isOpen) throw new VapiCallError("unavailable", new CircuitOpenError("vapi"));
+  if (Date.now() < busy.until) throw new VapiBusyError();
   if (giveUp.aborted) throw shuttingDown();
 }
 
@@ -204,6 +227,8 @@ export interface CreateCallInput {
  */
 const SERVER_MESSAGES = ['transcript[transcriptType="final"]', "tool-calls", "status-update", "end-of-call-report"];
 
+const BUSY = Symbol("busy");
+
 /** Throws `VapiCallError`, whose `outcome` says whether the person may be tried again. */
 export async function createCall(input: CreateCallInput): Promise<{ id: string }> {
   const key = await requireKey();
@@ -240,6 +265,8 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
           return res.data?.id;
         } catch (err: unknown) {
           logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
+          // Vapi works, so this must not open the breaker that all calls share.
+          if (isBusy(err)) return BUSY;
           throw new VapiCallError(outcomeOf(err), err);
         }
       }
@@ -248,6 +275,8 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
     if (err instanceof VapiCallError) throw err;
     throw new VapiCallError(err instanceof CircuitOpenError ? "unavailable" : "unknown", err);
   }
+  setBusy(id === BUSY);
+  if (id === BUSY) throw new VapiBusyError();
   if (typeof id !== "string" || !id) throw new VapiCallError("unknown", { message: "Vapi returned no call id" });
   return { id };
 }

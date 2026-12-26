@@ -121,30 +121,42 @@ function isWithin(w: StateWindow, timezone: string, at: Date): boolean {
   return cur >= from.h * 60 + from.m && cur < to.h * 60 + to.m;
 }
 
-/** Is `at` within the calling hours of this state, in every time zone it has? */
-export function isWithinAllowedWindow(
-  state: string | null | undefined,
-  at: Date = new Date()
-): boolean {
+type States = string | null | undefined | readonly (string | null)[];
+
+/**
+ * The states a lead may be in: the area code's and the one stored for the lead.
+ * If they differ, a call must be allowed in both (CAL-090).
+ */
+export function callStates(phone: string, leadState: string | null | undefined): (string | null)[] {
+  const stored = leadState?.trim().toUpperCase();
+  const states = [inferStateFromAreaCode(phone), stored && stored in STATE_TZ ? stored : null].filter((s) => s !== null);
+  return states.length ? [...new Set(states)] : [null];
+}
+
+/** Is `at` within the calling hours of these states, in every time zone they have? */
+export function isWithinAllowedWindow(states: States, at: Date = new Date()): boolean {
+  return Array.isArray(states)
+    ? states.every((state) => isWithinState(state, at))
+    : isWithinState(states as string | null | undefined, at);
+}
+
+function isWithinState(state: string | null | undefined, at: Date): boolean {
   const w = getStaticWindow(state);
   const second = SECOND_TZ[w.state];
   return isWithin(w, w.timezone, at) && (!second || isWithin(w, second, at));
 }
 
 /** `at` if calls are allowed then, or else the start of the next calling hours. */
-export function nextAllowedWindow(
-  state: string | null | undefined,
-  at: Date = new Date()
-): Date {
-  if (isWithinAllowedWindow(state, at)) return at;
+export function nextAllowedWindow(states: States, at: Date = new Date()): Date {
+  if (isWithinAllowedWindow(states, at)) return at;
   // Calling hours start on a quarter of an hour in every zone.
   const STEP_MS = 15 * 60_000;
   let cursor = Math.floor(at.getTime() / STEP_MS) * STEP_MS;
   for (let i = 0; i < 4 * 48; i++) {
     cursor += STEP_MS;
-    if (isWithinAllowedWindow(state, new Date(cursor))) return new Date(cursor);
+    if (isWithinAllowedWindow(states, new Date(cursor))) return new Date(cursor);
   }
-  // Not reached: every state has calling hours each day.
+  // Not reached within 48 hours: only for two states whose hours never meet.
   return new Date(at.getTime() + 8 * 3600_000);
 }
 

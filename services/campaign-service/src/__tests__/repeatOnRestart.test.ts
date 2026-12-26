@@ -140,12 +140,12 @@ vi.mock("../lib/queue.js", () => ({
 }));
 vi.mock("../lib/tcpaSeed.js", () => ({ ensureCallWindowDefaults: async () => ({ seeded: 0 }) }));
 vi.mock("../lib/callWindow.js", () => ({
-  isWithinAllowedWindow: (state: string | null) => {
+  isWithinAllowedWindow: ([state]: (string | null)[]) => {
     h.window.states.push(state);
     return h.window.open;
   },
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
-  inferStateFromAreaCode: (phone: string) => `area of ${phone}`,
+  callStates: (phone: string, state: string | null) => [state ?? `area of ${phone}`],
 }));
 
 type Row = Record<string, any>;
@@ -405,6 +405,18 @@ describe("worker: the answers of calling-service", () => {
     expect(moveToDelayed).not.toHaveBeenCalled();
     expect(campaignStatus()).toBe("STOPPED");
     expect(leads()).toEqual(["NEW", "NEW", "NEW"]);
+  });
+
+  it("Vapi has too many calls at once: the run waits, however long that lasts", async () => {
+    seed();
+    answer = reply(503, "vendor_busy");
+
+    await expect(run({ emptyRounds: 19 })).rejects.toThrow(DelayedError);
+
+    expect(requests).toHaveLength(1);
+    expect(updateData).not.toHaveBeenCalled();
+    expect(leads()).toEqual(["NEW", "NEW", "NEW"]);
+    expect(campaignStatus()).toBe("RUNNING");
   });
 
   it.each(["findFirst", "updateMany"])("a database error (lead.%s) never marks a lead FAILED", async (op) => {
@@ -945,6 +957,7 @@ describe("follow-up run", () => {
     [429, { error: "quota_exceeded" }, "quota"],
     [429, { error: "trial_call_cap_exceeded" }, "quota"],
     [503, { error: "vendor_unavailable" }, "unavailable"],
+    [503, { error: "vendor_busy" }, "unavailable"],
     [503, { error: "vendor_key_unavailable" }, "unavailable"],
   ])("%s %j: stops there, and the rest stays due", async (status, body, stopped) => {
     answer = () => Response.json(body, { status });
