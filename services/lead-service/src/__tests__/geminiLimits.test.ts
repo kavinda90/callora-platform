@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   places: vi.fn(),
   gemini: vi.fn(),
   billing: vi.fn(),
+  key: "dummy",
   lines: [] as unknown[],
 }));
 
@@ -42,7 +43,7 @@ vi.mock("@callora/shared", async () => {
     timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
   };
 });
-vi.mock("../config.js", () => ({ getServiceSecret: async () => "dummy" }));
+vi.mock("../config.js", () => ({ getServiceSecret: async () => h.key }));
 vi.mock("axios", () => ({ default: { post: h.places } }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
@@ -338,8 +339,8 @@ describe("a lead search", () => {
     await scored(count);
   });
 
-  it.each([{ organizationId: { not: "" } }, { keyword: ["x"] }, { campaignId: { not: "" } }])(
-    "not a string is 400, nothing asked: %o",
+  it.each([{ organizationId: { not: "" } }, { keyword: ["x"] }, { campaignId: { not: "" } }, { campaignId: "" }])(
+    "not a usable string is 400, nothing asked: %o",
     async (body) => {
       seedOrg("a");
       expect((await scrape(body)).status).toBe(400);
@@ -349,7 +350,53 @@ describe("a lead search", () => {
   );
 });
 
+describe("a search that can't be made reserves nothing", () => {
+  it("no key", async () => {
+    seedOrg("a");
+    h.key = "";
+    const res = await scrape();
+    h.key = "dummy";
+    expect(res.status).toBe(500);
+    expect(reserved()).toEqual([]);
+    expect(h.places).not.toHaveBeenCalled();
+  });
+
+  it("the breaker is open after 5 failures: 503, and it closes again after 30 seconds", async () => {
+    seedOrg("a");
+    const now = vi.spyOn(Date, "now");
+    try {
+      const start = Date.now();
+      now.mockReturnValue(start);
+      h.places.mockRejectedValue(new Error("down"));
+      for (let i = 0; i < 5; i++) await scrape();
+      expect(reserved()).toHaveLength(5);
+
+      expect((await scrape()).status).toBe(503);
+      expect(reserved()).toHaveLength(5);
+      expect(h.places).toHaveBeenCalledTimes(5);
+
+      now.mockReturnValue(start + 30_001);
+      h.places.mockResolvedValue({ data: { places: [] } });
+      expect((await scrape()).status).toBe(200);
+      expect(h.places).toHaveBeenCalledTimes(6);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 describe("POST /api/leads/:id/enrich", () => {
+  it("another organisation's lead: 404, nothing asked or written", async () => {
+    seedOrg("a");
+    seedOrg("b");
+    db.seed("lead", { id: "lead-b", organizationId: "b", businessName: NAME, notes: null, address: null });
+    const before = db.row("lead", "lead-b");
+    expect((await post("/api/leads/lead-b/enrich")).status).toBe(404);
+    expect(h.gemini).not.toHaveBeenCalled();
+    expect(reserved()).toEqual([]);
+    expect(db.row("lead", "lead-b")).toEqual(before);
+  });
+
   const seedLead = () =>
     db.seed("lead", { id: "lead-a", organizationId: "a", businessName: NAME, notes: null, address: null });
 

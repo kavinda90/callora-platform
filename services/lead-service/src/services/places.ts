@@ -44,6 +44,12 @@ async function loadKey(): Promise<string> {
 }
 
 export class PlacesService {
+  /** Throws when a search can't be made at all: no key, or the breaker is OPEN. */
+  async assertAvailable(): Promise<void> {
+    placesBreaker.assertAvailable();
+    await loadKey();
+  }
+
   /**
    * When `organizationId` is supplied, every returned result is recorded as
    * PLACES usage, also above the plan's limit: Google is paid for it. The caller

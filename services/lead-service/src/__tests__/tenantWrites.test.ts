@@ -44,7 +44,7 @@ vi.mock("../middleware/requireAuth.js", () => ({
     next();
   },
 }));
-vi.mock("../services/places.js", () => ({ PlacesService: class { findLeads = h.findLeads; } }));
+vi.mock("../services/places.js", () => ({ PlacesService: class { assertAvailable = async () => undefined; findLeads = h.findLeads; } }));
 vi.mock("../services/gemini.js", () => ({ GeminiService: class {} }));
 vi.mock("../services/enrichment.js", () => ({ enrichLead: async () => { throw new Error("off"); } }));
 vi.mock("../services/leadScorer.js", () => ({ scoreLead: async () => null }));

@@ -183,7 +183,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
     typeof organizationId !== "string" || !organizationId ||
     typeof keyword !== "string" || !keyword ||
     typeof location !== "string" || !location ||
-    (campaignId && typeof campaignId !== "string")
+    (campaignId != null && (typeof campaignId !== "string" || !campaignId))
   ) {
     return res
       .status(400)
@@ -205,9 +205,10 @@ router.post("/scrape", async (req: Request, res: Response) => {
     // Also refuses a blocked or closed organisation.
     await assertWithinQuota(organizationId, "lead");
     await assertPlanLimitLeft(organizationId, "PLACES");
+    const places = new PlacesService();
+    await places.assertAvailable();
     await reserveSpend(organizationId, SEARCH_CENTS);
 
-    const places = new PlacesService();
     const query = `${keyword} in ${location}`;
     const results = await places.findLeads(query, organizationId);
     const limited = results.slice(0, max);
