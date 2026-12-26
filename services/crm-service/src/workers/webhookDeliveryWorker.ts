@@ -11,19 +11,23 @@
  *     → SUCCESS  on 2xx
  *     → FAILED   on 4xx (non-429)  — terminal, no retry
  *     → RETRYING on 429 / 5xx / network err  — BullMQ retries
+ *     → FAILED   on a redirect, or a destination that isn't public (see publicPost)
  *     → FAILED   when attempts exhausted
  *     → FAILED   when the organisation is blocked (CAL-124); "redeliver" works later
  */
 import crypto from "node:crypto";
 import type { Job } from "bullmq";
 import { prisma, logger, isOrgBlocked } from "@callora/shared";
+import {
+  DestinationNotAllowedError,
+  PublicPostError,
+  postPublic,
+  type PublicPostResponse,
+} from "../lib/publicPost.js";
 
 export interface WebhookDeliveryJobData {
   deliveryId: string;
 }
-
-const RESPONSE_BODY_MAX = 1000;
-const REQUEST_TIMEOUT_MS = 10_000;
 
 // Per-attempt delays. Index 0 = first retry (i.e. between attempts 1 & 2).
 const RETRY_DELAYS_MS = [30_000, 5 * 60_000, 30 * 60_000];
@@ -70,14 +74,12 @@ export async function webhookDeliveryWorker(
 
   const attemptNumber = delivery.attempts + 1;
 
-  let resp: { ok: boolean; status: number; text: string } | null = null;
-  let networkErr: Error | null = null;
+  let resp: PublicPostResponse | null = null;
+  let failure: string | null = null;
+  let refused = false;
 
   try {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const res = await fetch(delivery.webhook.url, {
-      method: "POST",
+    resp = await postPublic(delivery.webhook.url, {
       headers: {
         "content-type": "application/json",
         "x-callora-event": delivery.event,
@@ -86,24 +88,29 @@ export async function webhookDeliveryWorker(
         "x-callora-timestamp": timestamp,
       },
       body,
-      signal: controller.signal,
     });
-    clearTimeout(t);
-    const text = await res.text().catch(() => "");
-    resp = { ok: res.ok, status: res.status, text: text.slice(0, RESPONSE_BODY_MAX) };
-  } catch (err: any) {
-    networkErr = err instanceof Error ? err : new Error(String(err));
+  } catch (err) {
+    refused = err instanceof DestinationNotAllowedError;
+    failure = err instanceof PublicPostError ? err.code : "REQUEST_FAILED";
   }
 
   let nextStatus: "SUCCESS" | "FAILED" | "RETRYING";
   const status = resp?.status ?? 0;
-  if (resp?.ok) {
+  const redirected = status >= 300 && status < 400;
+  if (status >= 200 && status < 300) {
     nextStatus = "SUCCESS";
-  } else if (resp && status >= 400 && status < 500 && status !== 429) {
+  } else if (refused || redirected || (status >= 400 && status < 500 && status !== 429)) {
     nextStatus = "FAILED";
   } else {
     nextStatus = "RETRYING";
   }
+
+  // What the tenant can read. Postgres text can't hold a NUL character.
+  let responseBody: string;
+  if (refused) responseBody = "destination not allowed";
+  else if (redirected) responseBody = "redirects are not followed";
+  else if (resp) responseBody = resp.text.replace(/\u0000/g, "");
+  else responseBody = `network: ${failure}`;
 
   const maxAttempts = job.opts.attempts ?? RETRY_DELAYS_MS.length + 1;
   const isFinalAttempt = attemptNumber >= maxAttempts;
@@ -117,9 +124,7 @@ export async function webhookDeliveryWorker(
       attempts: attemptNumber,
       lastAttemptAt: new Date(),
       responseCode: resp?.status ?? null,
-      responseBody: networkErr
-        ? `network: ${networkErr.message}`.slice(0, RESPONSE_BODY_MAX)
-        : resp?.text ?? null,
+      responseBody,
       status: nextStatus,
     },
   });
@@ -127,10 +132,9 @@ export async function webhookDeliveryWorker(
   if (nextStatus === "RETRYING") {
     const delay =
       RETRY_DELAYS_MS[Math.min(attemptNumber - 1, RETRY_DELAYS_MS.length - 1)];
-    const message =
-      networkErr?.message ??
-      `webhook responded ${status} (will retry in ${Math.round(delay / 1000)}s)`;
-    throw new Error(message);
+    // Kept by BullMQ and logged: a code or status, never the URL or an address.
+    const reason = failure ?? `webhook responded ${status}`;
+    throw new Error(`${reason} (will retry in ${Math.round(delay / 1000)}s)`);
   }
 
   return { status: nextStatus, code: resp?.status };

@@ -12,7 +12,7 @@ const ROOT = resolve(__dirname, "..");
 
 /** Requests to our own services are left out, except for sending an email. */
 const CONTACT =
-  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|purchaseNumber)\(|\/internal\/send-email`/;
+  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|purchaseNumber|postPublic)\(|\/internal\/send-email`/;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota";
 type Entry = { check: Check } | { goesOn: string };
@@ -99,6 +99,7 @@ describe("files that contact a vendor or a prospect", () => {
     "await fetch(webhook.url, { method: 'POST' })",
     "fetch(`${VENDOR_BASE}/v1/calls`)",
     "axios.post(url, body)",
+    "await postPublic(webhook.url, { headers, body })",
     "new GoogleGenerativeAI(key)",
     "fetch(`${NOTIFICATION_URL}/internal/send-email`, {})",
   ])("the scan sees: %s", (code) => expect(contacts(code)).toBe(true));
