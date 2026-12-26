@@ -53,6 +53,12 @@ vi.mock("../services/stripe.js", () => {
       return { cancelledNow: true, comment: null };
     },
     retrieveSubscription: async (id: string) => read("sub", id),
+    // As Stripe: without the cancelled ones.
+    listOpenSubscriptions: async (customer: string) => {
+      stripe.calls.push(`list ${customer}`);
+      stripe.onRead?.(`list ${customer}`);
+      return [...stripe.subs].filter(([, s]) => s.status !== "canceled").map(([id, s]) => ({ id, ...s }));
+    },
     retrieveInvoice: async (id: string) => read("invoice", id),
   };
 });
@@ -531,13 +537,46 @@ describe("two subscriptions", () => {
     expect(subRow().stripeSubscriptionId).toBe("sub_1");
   });
 
-  // KNOWN GAP, as before CAL-026: the operator told about two live subscriptions
-  // cancels the one we keep, and the customer who still pays for the other is cut off
-  // until that one has another event.
-  it.fails("KNOWN GAP: cancelling the kept one leaves the customer on the other live one", async () => {
+  it("cancelling the kept one leaves the customer on the other live one, with its number", async () => {
     seed({ storedId: "sub_1", stripeStatus: "canceled" });
     second("active", 50);
-    await subEvent("deleted", "canceled");
+    expect(await subEvent("deleted", "canceled")).toBe(200);
+    expect(orgStatus()).toBe("ACTIVE");
+    expect(subRow()).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_2" });
+    expect(sent).toEqual([]);
+  });
+
+  it("the other one isn't paid for: the customer is cut off", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    second("incomplete", 50);
+    expect(await subEvent("deleted", "canceled")).toBe(200);
+    expect(orgStatus()).toBe("CANCELED");
+    expect(sent).toEqual(["release-number"]);
+  });
+
+  it("the other one ends while we switch: the customer is cut off", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    second("active", 50);
+    stripe.onRead = (call) => {
+      if (call === "sub sub_2") stripe.subs.get("sub_2")!.status = "canceled";
+    };
+    expect(await subEvent("deleted", "canceled")).toBe(200);
+    expect(orgStatus()).toBe("CANCELED");
+  });
+
+  it("an updated event that finds it over attaches the metered items to the other one", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    second("active", 50);
+    expect(await subEvent("updated", "active")).toBe(200);
+    expect(stripe.calls.filter((c) => c.startsWith("metered"))).toEqual(["metered sub_2"]);
+  });
+
+  it("Stripe can't list them: 500, and nobody is cut off", async () => {
+    seed({ storedId: "sub_1", stripeStatus: "canceled" });
+    stripe.onRead = (call) => {
+      if (call.startsWith("list")) throw new Error("down");
+    };
+    expect(await subEvent("deleted", "canceled")).toBe(500);
     expect(orgStatus()).toBe("ACTIVE");
   });
 });

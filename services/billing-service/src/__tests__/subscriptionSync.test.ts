@@ -13,6 +13,7 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../services/stripe.js", () => ({
   clearMeterItemCacheForOrg: vi.fn(),
+  listOpenSubscriptions: async () => [],
   retrieveSubscription: async (id: string) => {
     const sub = stripe.subs.get(id);
     if (!sub) throw Object.assign(new Error("missing"), { code: "resource_missing" });

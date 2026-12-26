@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { prisma } from "@callora/shared";
-import { retrieveSubscription, clearMeterItemCacheForOrg } from "../services/stripe.js";
+import { retrieveSubscription, listOpenSubscriptions, clearMeterItemCacheForOrg } from "../services/stripe.js";
 
 /**
  * Stripe doesn't deliver events in order (CAL-026), so what is stored comes from
@@ -21,6 +21,8 @@ export interface SyncResult {
   /** False if the customer is on another subscription and nothing was written. */
   kept: boolean;
   stripeStatus: Stripe.Subscription.Status;
+  /** The one stored now, if `kept`: another than asked for if that one is over. */
+  subscriptionId: string;
 }
 
 export function mapStripeStatus(s: string): "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELED" | "INCOMPLETE" {
@@ -55,12 +57,19 @@ export async function syncSubscription(
     const sub = await retrieveSubscription(subscriptionId);
     const row = await prisma.subscription.findUnique({
       where: { organizationId },
-      select: { stripeSubscriptionId: true },
+      select: { stripeSubscriptionId: true, stripeCustomerId: true },
     });
     if (!row) throw new Error(`no subscription row for organization ${organizationId}`);
     const storedId = row.stripeSubscriptionId;
     if (storedId && storedId !== sub.id && !(await replacesStored(organizationId, sub, storedId))) {
-      return { kept: false, stripeStatus: sub.status };
+      return { kept: false, stripeStatus: sub.status, subscriptionId: sub.id };
+    }
+    if (storedId === sub.id && liveness(sub) === 0 && row.stripeCustomerId) {
+      // The customer may still pay for another one, and must not be cut off (CAL-108).
+      const others = (await listOpenSubscriptions(row.stripeCustomerId)).filter((o) => o.id !== sub.id && liveness(o) === 2);
+      const [other] = others.sort((a, b) => b.created - a.created);
+      const switched = other && (await syncSubscription(organizationId, other.id, "none"));
+      if (switched?.kept) return switched;
     }
 
     if (!(await save(organizationId, storedId, sub, activation, stripeCustomerId))) continue;
@@ -69,7 +78,7 @@ export async function syncSubscription(
     // A slower handler may just have written over newer state: look once more.
     const after = await retrieveSubscription(subscriptionId);
     if (after.status === sub.status && after.current_period_end === sub.current_period_end) {
-      return { kept: true, stripeStatus: after.status };
+      return { kept: true, stripeStatus: after.status, subscriptionId: sub.id };
     }
   }
   throw new Error(`subscription of organization ${organizationId} did not settle`);

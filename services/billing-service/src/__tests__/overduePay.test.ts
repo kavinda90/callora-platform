@@ -143,6 +143,9 @@ function answerFor(r: Recorded): [number, unknown] {
   if (r.path === "/v1/billing_portal/sessions") {
     return [200, { id: "bps_1", object: "billing_portal.session", url: "https://portal.stripe.test/session" }];
   }
+  if (r.method === "GET" && ["/v1/subscriptions", "/v1/checkout/sessions"].includes(r.path)) {
+    return [200, { object: "list", data: [], has_more: false }];
+  }
   if (r.path === "/v1/checkout/sessions") return [200, { id: "cs_1", url: "https://checkout.stripe.test/s" }];
   if (r.path === "/v1/setup_intents") return [200, { id: "seti_1", client_secret: "seti_secret" }];
   if (r.path === "/v1/payment_intents") return [200, { id: "pi_1", status: "processing" }];
@@ -864,7 +867,9 @@ describe.each(SYNC)("sync when Stripe says %s", (stripeStatus, expected) => {
           ]
     );
     // It reads Stripe and nothing else: no metered item, no number, no claim.
-    expect(stripe.requests.every((r) => r.method === "GET" && r.path === `/v1/subscriptions/${o.sub}`)).toBe(true);
+    // A subscription that is over: also whether the customer has another (CAL-108).
+    const reads = ["/v1/subscriptions", `/v1/subscriptions/${o.sub}`];
+    expect(stripe.requests.every((r) => r.method === "GET" && reads.includes(r.path))).toBe(true);
     expect(stripe.requests.length).toBeGreaterThan(0);
     expect(outbound).toEqual([]);
     expect(db.rows("stripeWebhookEvent")).toEqual([]);

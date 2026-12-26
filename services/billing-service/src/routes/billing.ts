@@ -6,6 +6,7 @@ import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
   createCheckoutSession,
+  createCustomer,
   createPortalSession,
   verifyWebhook,
   ensureMeteredItems,
@@ -81,6 +82,7 @@ router.post(
   jsonParser,
   authenticate,
   requireRole("ADMIN"),
+  orgRateLimit({ name: "billing-checkout", points: 10, duration: 60 }),
   async (req: Request, res: Response) => {
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid plan" });
@@ -91,21 +93,21 @@ router.post(
     });
     if (!plan) return res.status(404).json({ error: "Plan not found" });
 
-    const existing = await prisma.subscription.findUnique({
-      where: { organizationId },
-    });
-
+    const stripeCustomerId = await findOrCreateStripeCustomer(organizationId, email);
     const frontend = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     const session = await createCheckoutSession({
       stripePriceId: plan.stripePriceId,
       organizationId,
-      customerEmail: email,
-      existingCustomerId: existing?.stripeCustomerId ?? null,
+      stripeCustomerId,
       successUrl: `${frontend}/billing?success=1`,
       cancelUrl: `${frontend}/billing?canceled=1`,
     });
 
-    res.json({ url: session.url });
+    if (session) return res.json({ url: session.url });
+
+    // A subscriber changes the plan or card there; a checkout would add a second one.
+    const portal = await createPortalSession(stripeCustomerId, `${frontend}/billing`);
+    res.json({ url: portal.url });
   }
 );
 
@@ -238,31 +240,30 @@ router.post(
 //                                       balance on success
 // ===========================================================================
 
+/**
+ * One Stripe customer per organisation, for checkout and top-ups (CAL-108): the
+ * subscription's, or else the top-up's, or a new one.
+ */
 async function findOrCreateStripeCustomer(
   organizationId: string,
   email: string
 ): Promise<string> {
-  const provisioning = await prisma.tenantProvisioning.findUnique({
-    where: { organizationId },
-  });
-  if (provisioning?.stripeCustomerId) return provisioning.stripeCustomerId;
+  const [sub, provisioning] = await Promise.all([
+    prisma.subscription.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } }),
+    prisma.tenantProvisioning.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } }),
+  ]);
+  const stripeCustomerId =
+    sub?.stripeCustomerId || provisioning?.stripeCustomerId || (await createCustomer(organizationId, email));
 
-  const stripe = await ensureStripe();
-  const customer = await stripe.customers.create({
-    email,
-    metadata: { organizationId },
-  });
-
-  await prisma.tenantProvisioning.upsert({
-    where: { organizationId },
-    create: {
-      organizationId,
-      stripeCustomerId: customer.id,
-    },
-    update: { stripeCustomerId: customer.id },
-  });
-
-  return customer.id;
+  // The top-up reads it there. One with a card saved keeps its own.
+  if (!provisioning?.stripeCustomerId) {
+    await prisma.tenantProvisioning.upsert({
+      where: { organizationId },
+      create: { organizationId, stripeCustomerId },
+      update: { stripeCustomerId },
+    });
+  }
+  return stripeCustomerId;
 }
 
 router.get(
@@ -573,7 +574,7 @@ async function handleStripeEvent(event: Stripe.Event) {
         break;
       }
       const saysActive = sub.status === "active";
-      const { kept, stripeStatus } = await syncSubscription(
+      const { kept, stripeStatus, subscriptionId } = await syncSubscription(
         organizationId,
         sub.id,
         saysActive ? "active" : "none"
@@ -590,7 +591,7 @@ async function handleStripeEvent(event: Stripe.Event) {
       clearMeterItemCacheForOrg(organizationId);
       if (stripeStatus !== "canceled" && stripeStatus !== "incomplete_expired") {
         try {
-          await ensureMeteredItems(sub.id, organizationId);
+          await ensureMeteredItems(subscriptionId, organizationId);
         } catch (err) {
           console.error(
             `[billing] ensureMeteredItems failed for org ${organizationId}:`,

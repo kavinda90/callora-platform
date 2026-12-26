@@ -112,18 +112,15 @@ export async function retrieveInvoice(id: string): Promise<Stripe.Invoice> {
   );
 }
 
-/**
- * Every subscription of a customer that isn't cancelled, whatever we have stored:
- * a second checkout replaces the stored one, and the first goes on charging.
- */
-export async function listOpenSubscriptionIds(stripeCustomerId: string): Promise<string[]> {
+/** Every subscription of a customer that isn't cancelled, whatever we have stored. */
+export async function listOpenSubscriptions(stripeCustomerId: string): Promise<Stripe.Subscription[]> {
   const s = await ensureStripe();
   try {
-    const ids: string[] = [];
-    for await (const sub of s.subscriptions.list({ customer: stripeCustomerId, limit: 100 })) {
-      ids.push(sub.id);
+    const subs: Stripe.Subscription[] = [];
+    for await (const sub of s.subscriptions.list({ customer: stripeCustomerId, limit: 100 }, WEBHOOK_READ)) {
+      subs.push(sub);
     }
-    return ids;
+    return subs;
   } catch (err) {
     if ((err as { code?: unknown })?.code === "resource_missing") return [];
     throw err;
@@ -184,25 +181,69 @@ export async function listUnpaidInvoices(
   return { invoices, hasMore: pages.some((page) => page.has_more) };
 }
 
+/**
+ * A new customer for the organisation. The key makes two requests at the same
+ * moment get the same one.
+ */
+export async function createCustomer(organizationId: string, email: string): Promise<string> {
+  const s = await ensureStripe();
+  try {
+    const customer = await s.customers.create(
+      { email, metadata: { organizationId } },
+      { idempotencyKey: `customer:${organizationId}:${email}` }
+    );
+    return customer.id;
+  } catch (err: unknown) {
+    throw failedStripeRequest("Stripe customer failed", err);
+  }
+}
+
+/** Paid for, or being paid for: another checkout would charge the customer twice. */
+const RUNNING = new Set<string>(["active", "trialing", "past_due", "unpaid", "paused"]);
+
+const openCheckouts = async (s: Stripe, customer: string) =>
+  (await s.checkout.sessions.list({ customer, status: "open", limit: 100 })).data
+    .filter((session) => session.mode === "subscription")
+    .sort((a, b) => b.created - a.created || b.id.localeCompare(a.id));
+
+/**
+ * A checkout page, or null if the customer has a subscription already (CAL-108).
+ * One customer has one open checkout at a time, or two tabs could each be paid.
+ */
 export async function createCheckoutSession(params: {
   stripePriceId: string;
   organizationId: string;
-  customerEmail: string;
-  existingCustomerId?: string | null;
+  stripeCustomerId: string;
   successUrl: string;
   cancelUrl: string;
-}) {
+}): Promise<{ url: string | null } | null> {
   const s = await ensureStripe();
-  return timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params)).catch((err: unknown) => {
+  try {
+    // In this order: a checkout that can no longer be expired was paid, and then
+    // its subscription is on the list.
+    for (const old of await openCheckouts(s, params.stripeCustomerId)) await s.checkout.sessions.expire(old.id);
+    const subs = await listOpenSubscriptions(params.stripeCustomerId);
+    if (subs.some((sub) => RUNNING.has(sub.status))) return null;
+
+    const created = await timeVendorCall("stripe", "checkout.create", () => _doCreateCheckout(s, params));
+    // Another request may have done the same meanwhile: both keep the newest.
+    const [newest, ...older] = await openCheckouts(s, params.stripeCustomerId);
+    for (const old of older) {
+      await s.checkout.sessions.expire(old.id).catch((err: unknown) => {
+        // The other request has just done it.
+        if ((err as { type?: unknown })?.type !== "StripeInvalidRequestError") throw err;
+      });
+    }
+    return newest ?? created;
+  } catch (err: unknown) {
     throw failedStripeRequest("Stripe checkout failed", err);
-  });
+  }
 }
 
 async function _doCreateCheckout(s: Stripe, params: {
   stripePriceId: string;
   organizationId: string;
-  customerEmail: string;
-  existingCustomerId?: string | null;
+  stripeCustomerId: string;
   successUrl: string;
   cancelUrl: string;
 }) {
@@ -223,8 +264,7 @@ async function _doCreateCheckout(s: Stripe, params: {
     {
       mode: "subscription",
       line_items: lineItems,
-      customer: params.existingCustomerId || undefined,
-      customer_email: params.existingCustomerId ? undefined : params.customerEmail,
+      customer: params.stripeCustomerId,
       client_reference_id: params.organizationId,
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
@@ -232,8 +272,8 @@ async function _doCreateCheckout(s: Stripe, params: {
       subscription_data: {
         metadata: { organizationId: params.organizationId },
       },
-    },
-    { idempotencyKey: `checkout:${params.organizationId}:${params.stripePriceId}` }
+    }
+    // No key of our own: it would bring back an expired or paid page for 24 hours.
   );
 }
 
