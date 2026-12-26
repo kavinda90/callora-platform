@@ -543,6 +543,20 @@ async function child() {
       await blockedBy(n.plain, A, /^dnc_platform:manual$/, "admin entry");
 
       const path = `/${encodeURIComponent(n.plain)}`;
+      // A change whose audit row can't be written is undone.
+      const other = northAmerican().plain;
+      platformPhones.add(other);
+      await prisma.$executeRawUnsafe(`CREATE FUNCTION "${run}f"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the check'; END $$`);
+      try {
+        await prisma.$executeRawUnsafe(`CREATE TRIGGER "${run}t" BEFORE INSERT ON "AuditLog" FOR EACH ROW WHEN (NEW."actorId" = '${id}') EXECUTE FUNCTION "${run}f"()`);
+        assert.equal(await send("POST", "/", { phoneE164: other, source: "manual" }), 500);
+        assert.equal(await send("DELETE", path), 500);
+      } finally {
+        await prisma.$executeRawUnsafe(`DROP FUNCTION "${run}f"() CASCADE`);
+      }
+      assert.equal(await entry(other), null, "added without an audit row");
+      assert.ok(await entry(n.plain), "removed without an audit row");
+
       const mixed = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? add() : send("DELETE", path))));
       assert.ok(mixed.every((status) => [200, 201, 404, 409].includes(status)), String(mixed));
       const left = await prisma.dncEntry.count({ where: { phoneE164: n.plain } });

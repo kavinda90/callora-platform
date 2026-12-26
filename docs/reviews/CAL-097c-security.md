@@ -128,3 +128,62 @@ This part does what the plan asks: the platform do-not-call list accepts a numbe
 - **4:** fixed. Equal text matches as before.
 - **5:** fixed. Every blocked number is named.
 - **6:** tests for each gap listed. `opt-outs.check.mjs` runs both on a real Postgres, also twelve adds and removals at once.
+
+## Re-review
+
+Commit `66a6339`. Reviewer: security-reviewer · 2026-12-25
+
+**Verdict:** PASS WITH NOTES. Findings 1 to 5 are fixed, and nothing here has to stop the merge. A and B below are a few lines; I tried both.
+
+### Findings, all low and new
+
+**A. Two adds at once can block each other and end in an error.** `services/platform-service/src/routes/dnc.ts:86`
+The numbers are locked in the order they are read. `+49 30 1234 ext 5` gives `+49301234`, then `+493012345`. The same with a full-width `５` stuck to the end gives them the other way round.
+- *Run:* four such requests at once, 200 rounds: 435 of 800 answered 500 after a Postgres deadlock of about a second. The list was always right afterwards, and the answer is true. It takes unusual text, so this is rare.
+- **Fix:** sort the numbers before the loop. With that: no error in 40 rounds, against 90 of 160 requests before.
+
+**B. "Already on the list" can still promise too much.** `dnc.ts:61`
+The last look-up only asks whether an entry exists, not how long it lasts.
+- *Run,* with the moment forced: the entry was permanent, then someone removed it and added it again for one minute, all between two statements of a request to block for good. Answer: 409, but the block ends after a minute. By chance this is very unlikely.
+- **Fix:** answer "already" only if the entry is permanent or lasts at least as long as asked. Otherwise try again.
+
+**C. No test notices if the change isn't undone with its audit row.** `services/platform-service/src/__tests__/dncPhones.test.ts`, "without an audit row"
+The test counts that one transaction was opened. If the entry is written outside it, the unit tests and `opt-outs.check.mjs` both pass (run). The code itself is right, see below.
+- **Fix:** in `opt-outs.check.mjs`, make the audit row fail with a trigger and check that the entry is unchanged.
+
+**D. A few odd texts no longer stop a recipient.** `services/crm-service/src/services/ghlSync.ts:478-515`
+Only recipients saved before part 2 can have such texts, and none of them can be called. No change needed.
+- Stopped by the first version of this part, not now: a footnote mark inside the number (`+1202² 2841534`), or two zeros after the country code of a very short number.
+- Stopped by the code before this part, not now: an unreadable number with the same spaces around it on both sides, because the contact's text is now trimmed.
+
+### What I checked
+
+**GoHighLevel replies** (run)
+- About 3,900 pairs of contact and recipient texts in 15 ways of writing, against both earlier versions, twice. Apart from D, everyone stopped before is still stopped. No recipient that can be called was missed.
+- The other organisation's recipients with the same numbers were never touched. Removing the organisation, the status or `stopOnReply` from the raw query makes `opt-outs.check.mjs` fail.
+- 50,000 active recipients, on macOS:
+
+| Replies at once | Time | Longest freeze | Memory of the process |
+|---|---|---|---|
+| 1 | 82 ms (first version 170 ms) | 1 ms | 95 MB |
+| 5 | 89 ms | 1 ms | 96 MB |
+| 20 | 229 ms | 16 ms | 99 MB |
+| 100 | 1.1 s | 14 ms | 108 MB |
+
+The work is now in Postgres. With 100 at once, single queries took up to a second and wait for a free connection.
+
+**Platform list** (run, real Postgres)
+- 300 rounds of adds with different ends for a text that means two numbers, with spoken opt-outs in between: every entry ended up permanent, with the spoken opt-out as its source. No spoken opt-out failed.
+- 180 rounds of adds and removals at once: the audit rows always matched the entries, with no error.
+- A failed audit row undoes everything: adding two numbers where the second row fails left no entry and no audit row. Extending and removing answered 500 and changed nothing.
+- A removal's audit row has the source, the date and the end. The page and the answer name both numbers.
+
+**`fake-org-db.ts`:** `delete` now fails on a missing row and returns the row, as Prisma does. `create` fails on a duplicate. Both are stricter and hide nothing. The fake's `$transaction` doesn't undo anything, which is why C needs a real Postgres.
+
+**Tests:** all suites, `opt-outs.check.mjs` (27 cases) and the frontend's type check pass.
+
+**Only read:** the page itself (not opened in a browser), `ci.yml` (it builds the two services the check now needs), and Linux memory. If the frontend is deployed before the platform service, adding a number works but the page shows an error, because the old answer has no `blocked`.
+
+## After the re-review (main session)
+- **A, B, C:** fixed: numbers are locked in one order, "already" looks at how long the entry lasts, and `opt-outs.check.mjs` makes the audit row fail.
+- **D:** left as it is.

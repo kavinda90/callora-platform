@@ -131,7 +131,7 @@ describe("POST /dnc", () => {
     const res = await add("+49 30 1234 ext 5", { source: "complaint", expiresAt: SOON.toISOString() });
     const stored = db.rows("dncEntry").map((e) => e.phoneE164);
     expect(stored).toHaveLength(2);
-    expect(res.body.blocked).toEqual(stored);
+    expect([...res.body.blocked].sort()).toEqual(stored);
     expect(audits()).toEqual(stored.map((phone) => ["dnc_added", phone]));
     expect(db.rows("auditLog")[0].metadata).toEqual({ source: "complaint", expiresAt: SOON.toISOString() });
   });
@@ -142,6 +142,16 @@ describe("POST /dnc", () => {
     db.after("dncEntry", "updateMany", () => void client.dncEntry.delete({ where: { id: "old" } }));
     expect((await add(PHONE)).status).toBe(201);
     expect(db.rows("dncEntry")).toMatchObject([{ phoneE164: PHONE, source: "manual" }]);
+  });
+
+  it("blocks for good if a permanent entry is replaced meanwhile by one that ends", async () => {
+    existing(null);
+    const client = prisma as any;
+    db.after("dncEntry", "updateMany", () => {
+      void client.dncEntry.updateMany({ where: { id: "old" }, data: { expiresAt: SOON } });
+    });
+    expect((await add(PHONE)).status).toBe(200);
+    expect(db.rows("dncEntry")[0].expiresAt).toBeNull();
   });
 
   it.each(["add", "remove"])("doesn't %s without an audit row, in one transaction", async (what) => {

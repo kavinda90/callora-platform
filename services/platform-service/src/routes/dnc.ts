@@ -49,7 +49,7 @@ type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
  */
 async function block(db: Tx, phoneE164: string, source: string, expiresAt: Date | null): Promise<Outcome> {
   // Not `create`: its error would end the transaction. Again if someone deletes
-  // the entry in between, so that "already" is never said of a free number.
+  // or replaces the entry in between, so that "already" is always true.
   for (let attempt = 0; attempt < 3; attempt++) {
     const added = await db.dncEntry.createMany({ data: [{ phoneE164, source, expiresAt }], skipDuplicates: true });
     if (added.count > 0) return "added";
@@ -58,7 +58,8 @@ async function block(db: Tx, phoneE164: string, source: string, expiresAt: Date 
       data: { expiresAt },
     });
     if (extended.count > 0) return "extended";
-    if (await db.dncEntry.findUnique({ where: { phoneE164 }, select: { id: true } })) return "already";
+    const entry = await db.dncEntry.findUnique({ where: { phoneE164 }, select: { expiresAt: true } });
+    if (entry && (!entry.expiresAt || (expiresAt && entry.expiresAt >= expiresAt))) return "already";
   }
   throw new Error("The entry kept changing");
 }
@@ -83,7 +84,8 @@ router.post("/", async (req: Request, res: Response) => {
     // All numbers and their audit rows, or nothing.
     const outcomes = await prisma.$transaction(async (tx: Tx) => {
       const done: Outcome[] = [];
-      for (const { e164 } of read.phones) {
+      // In one order, or two requests could wait for each other's numbers.
+      for (const e164 of read.phones.map((phone) => phone.e164).sort()) {
         const outcome = await block(tx, e164, source, expiresAt);
         done.push(outcome);
         if (outcome === "already") continue;
