@@ -166,7 +166,7 @@ function hourInTz(d: Date, tz: string): number {
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     hour: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   });
   const parts = fmt.formatToParts(d);
   const h = parts.find((p) => p.type === "hour")?.value ?? "10";

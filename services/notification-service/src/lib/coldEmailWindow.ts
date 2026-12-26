@@ -23,12 +23,12 @@ interface LocalParts {
 }
 
 function localParts(at: Date, timezone: string): LocalParts {
-  // en-US gives "Mon"; explicit hour: 2-digit 24h.
+  // en-US gives "Mon". Not `hour12: false`: Node 20 then calls midnight hour 24.
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     weekday: "short",
     hour: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   });
   const parts = fmt.formatToParts(at);
   const weekdayStr = parts.find((p) => p.type === "weekday")?.value ?? "Mon";
