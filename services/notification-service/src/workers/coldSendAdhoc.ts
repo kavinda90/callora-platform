@@ -124,6 +124,7 @@ export type AdhocSendResult =
   | { kind: "sent"; coldSendId: string }
   | { kind: "unknown" }
   | { kind: "taken"; state: AttemptState; coldSendId: string | null }
+  | { kind: "suppressed" }
   | { kind: "refused"; retry: "soon" | "later" | "never"; error: string };
 
 const soon = (error: string): AdhocSendResult => ({ kind: "refused", retry: "soon", error });
@@ -187,7 +188,7 @@ export async function dispatchAdhocColdSend(
 
   // Suppression
   const sup = await isSuppressed(input.recipientEmail, organizationId);
-  if (sup.suppressed) return soon(`suppressed:${sup.reason ?? "?"}`);
+  if (sup.suppressed) return { kind: "suppressed" };
 
   // Before anything is reserved or generated, so that a repeated step costs nothing.
   const stepKey = outreachStepKey(input.outreachSequenceId, input.stepOrder, input.recipientEmail);
@@ -306,7 +307,7 @@ export async function dispatchAdhocColdSend(
     if ((err as { name?: string })?.name === "QuotaExceededError") return soon("quota_exceeded");
     throw err;
   }
-  if (claim.suppressed.length) return soon(`suppressed:${claim.suppressed[0].reason}`);
+  if (claim.suppressed.length) return { kind: "suppressed" };
   if (claim.taken.length) {
     const other = await findEmailAttempt(organizationId, stepKey);
     return { kind: "taken", state: claim.taken[0].state, coldSendId: other?.recipientId ?? null };

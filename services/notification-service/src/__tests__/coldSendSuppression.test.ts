@@ -121,7 +121,7 @@ describe("dispatchAdhocColdSend", () => {
   it("never sends to a suppressed recipient and creates no ColdSend", async () => {
     h.isSuppressed.mockResolvedValue({ suppressed: true, reason: "BOUNCED" });
 
-    expect(await outreachStep()).toEqual({ kind: "refused", retry: "soon", error: "suppressed:BOUNCED" });
+    expect(await outreachStep()).toEqual({ kind: "suppressed" });
     expect(h.isSuppressed).toHaveBeenCalledWith(EMAIL, "org-b");
     expect(h.sendResendEmail).not.toHaveBeenCalled();
     expect(metered()).toBe(0);

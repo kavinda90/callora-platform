@@ -283,6 +283,9 @@ export async function outreachTick(_job: Job): Promise<void> {
         } else if (result.kind === "unknown" || (result.kind === "taken" && result.state === "UNKNOWN")) {
           logger.warn({ recipientId: r.id }, "[outreach] EMAIL step result unknown; recipient held");
           await updateRecipient(r, { status: "UNKNOWN", nextActionAt: null });
+        } else if (result.kind === "suppressed") {
+          // As cold email does. Left ACTIVE, they would be looked at again for good.
+          await updateRecipient(r, { status: "UNSUBSCRIBED", nextActionAt: null });
         } else if (result.kind === "refused" && result.retry === "never") {
           logger.warn({ recipientId: r.id }, "[outreach] EMAIL step refused; recipient stopped");
           await updateRecipient(r, { status: "STOPPED", nextActionAt: null });

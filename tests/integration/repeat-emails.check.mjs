@@ -1256,6 +1256,17 @@ test(`${BETWEEN}: a reply arrives while the process is down`, async (ctx) => {
   assert.deepEqual([row.status, row.currentStep], ["REPLIED", 0]);
 });
 
+test(`${BETWEEN}: an opt-out saved while the process is down`, async (ctx) => {
+  const t = await ctx.seed(OUTREACH);
+  await killBeforeMoving(ctx, t, "ACCEPTED");
+  await ctx.optOut(t.emails[0], t.orgId);
+  await ctx.start();
+  await ctx.tick(OUTREACH);
+  assert.equal(ctx.vendor.requests.length, 1);
+  const [row] = await ctx.rows(t);
+  assert.deepEqual([row.status, row.currentStep, row.nextActionAt], ["UNSUBSCRIBED", 0, null]);
+});
+
 test(`${BETWEEN}: no spend cap, allowance or sender is needed to move on`, async (ctx) => {
   const t = await ctx.seed(OUTREACH);
   await killBeforeMoving(ctx, t, "ACCEPTED");
