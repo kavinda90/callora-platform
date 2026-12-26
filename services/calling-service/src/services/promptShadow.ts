@@ -10,7 +10,15 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { prisma, logger, isOrgBlocked, isOrgClosed } from "@callora/shared";
+import {
+  prisma,
+  logger,
+  isOrgBlocked,
+  isOrgClosed,
+  geminiTokens,
+  QuotaExceededError,
+  type GeminiBudget,
+} from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
@@ -84,7 +92,11 @@ interface ShadowEval {
   reason: string;
 }
 
-async function evalOne(args: { variantBody: string; transcript: string; actualOutcome: string }): Promise<ShadowEval | null> {
+/** Null when Gemini fails or can't be read. Throws when `budget` allows no request. */
+async function evalOne(
+  budget: GeminiBudget,
+  args: { organizationId: string; variantBody: string; transcript: string; actualOutcome: string },
+): Promise<ShadowEval | null> {
   const sys = `You are simulating a sales call. Given an alternate AI prompt and the prospect's actual responses from a past call, predict whether the alternate prompt would have CHANGED the outcome. Reply ONLY with JSON: { "estOutcome": "BOOKED"|"QUALIFIED"|"REJECTED"|"NO_CHANGE"|"UNKNOWN", "reason": "1-sentence why" }.
 
 Rules:
@@ -96,20 +108,29 @@ Rules:
     actualOutcome: args.actualOutcome,
     transcript: args.transcript,
   });
+  await budget.next();
   try {
     const model = await getModel();
     const r = await model.generateContent([{ text: sys }, { text: user }]);
+    await budget.record(geminiTokens(r, sys + user));
     const txt = r.response.text().trim();
     const parsed = JSON.parse(txt) as ShadowEval;
     if (!parsed?.estOutcome) return null;
     return parsed;
   } catch (err) {
-    logger.warn({ err: describeVendorError(err) }, "[promptShadow] eval failed");
+    logger.warn(
+      { organizationId: args.organizationId, err: describeVendorError(err) },
+      "[promptShadow] eval failed",
+    );
     return null;
   }
 }
 
-export async function runShadow(shadowRunId: string): Promise<{ status: "COMPLETED" | "FAILED"; total: number }> {
+/** `budget` holds one request for each call of the run's sample. */
+export async function runShadow(
+  shadowRunId: string,
+  budget: GeminiBudget,
+): Promise<{ status: "COMPLETED" | "FAILED"; total: number }> {
   const run = await prisma.promptShadowRun.findUnique({ where: { id: shadowRunId } });
   if (!run) return { status: "FAILED", total: 0 };
 
@@ -155,7 +176,22 @@ export async function runShadow(shadowRunId: string): Promise<{ status: "COMPLET
       });
       return { status: "FAILED", total: 0 };
     }
-    const ev = await evalOne({ variantBody: variant.body, transcript: src.transcript, actualOutcome: src.actualOutcome });
+    let ev: ShadowEval | null;
+    try {
+      ev = await evalOne(budget, {
+        organizationId: run.organizationId,
+        variantBody: variant.body,
+        transcript: src.transcript,
+        actualOutcome: src.actualOutcome,
+      });
+    } catch (err) {
+      if (!(err instanceof QuotaExceededError)) throw err;
+      await prisma.promptShadowRun.update({
+        where: { id: run.id },
+        data: { status: "FAILED", errorMessage: "ai_limit_reached", completedAt: new Date() },
+      });
+      return { status: "FAILED", total: 0 };
+    }
     if (!ev) continue;
     try {
       await prisma.promptShadowResult.create({

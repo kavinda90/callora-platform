@@ -15,7 +15,14 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { z } from "zod";
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import {
+  prisma,
+  logger,
+  isOrgClosed,
+  reserveGemini,
+  refusalAnswer,
+  type GeminiBudget,
+} from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
@@ -31,6 +38,13 @@ export const calendarOauthRouter = express.Router();
 /** Leading identifier and status only, e.g. "google_token_exchange_failed:400". The rest can hold a vendor's response. */
 function failureReason(err: unknown): string {
   return (err instanceof Error && /^\w{1,64}(?::\d{3})?/.exec(err.message)?.[0]) || "unknown";
+}
+
+/** Tells the person who asked why nothing was run; any other error is thrown on. */
+function sendRefusal(res: Response, err: unknown) {
+  const refusal = refusalAnswer(err);
+  if (!refusal) throw err;
+  return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
 }
 
 calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
@@ -418,6 +432,14 @@ router.post("/shadow-runs", validateBody(shadowSchema), async (req: Request, res
     where: { id: body.variantId, organizationId },
   });
   if (!variant) return res.status(404).json({ error: "variant_not_found" });
+  const sampleSize = body.sampleSize ?? 20;
+  // Before the run exists, so that a refusal leaves none behind.
+  let budget: GeminiBudget;
+  try {
+    budget = await reserveGemini(organizationId, { requests: sampleSize });
+  } catch (err) {
+    return sendRefusal(res, err);
+  }
   const run = await prisma.promptShadowRun.create({
     data: {
       organizationId,
@@ -425,12 +447,12 @@ router.post("/shadow-runs", validateBody(shadowSchema), async (req: Request, res
       daysBack: body.daysBack ?? 7,
       filterIndustry: body.filterIndustry ?? null,
       filterPersona: body.filterPersona ?? null,
-      sampleSize: body.sampleSize ?? 20,
+      sampleSize,
     },
   });
   // Fire-and-forget; tenant polls.
   const { runShadow } = await import("../services/promptShadow.js");
-  runShadow(run.id).catch(() => {});
+  runShadow(run.id, budget).catch(() => {});
   res.status(202).json({ id: run.id });
 });
 
@@ -597,15 +619,19 @@ router.get("/transcript-search", async (req: Request, res: Response) => {
   const outcome = (req.query.outcome as string | undefined)?.toUpperCase();
   const topK = Math.max(1, Math.min(Number(req.query.k ?? 10), 20));
   if (!q) return res.json({ hits: [] });
-  const { findSimilarChunks } = await import("../services/transcriptRag.js");
+  const { searchTranscripts } = await import("../services/transcriptRag.js");
   const validOutcomes = ["WON", "LOST", "OPEN", "UNKNOWN"];
-  const hits = await findSimilarChunks({
-    organizationId,
-    query: q,
-    outcome: validOutcomes.includes(outcome ?? "") ? (outcome as "WON" | "LOST" | "OPEN" | "UNKNOWN") : null,
-    topK,
-  });
-  res.json({ hits });
+  try {
+    const hits = await searchTranscripts({
+      organizationId,
+      query: q,
+      outcome: validOutcomes.includes(outcome ?? "") ? (outcome as "WON" | "LOST" | "OPEN" | "UNKNOWN") : null,
+      topK,
+    });
+    res.json({ hits });
+  } catch (err) {
+    return sendRefusal(res, err);
+  }
 });
 
 // Wave F6 — Real-time signals + number reputation read views.
@@ -668,8 +694,11 @@ router.post("/transcript-search/reindex/:callLogId", async (req: Request, res: R
   });
   if (!call) return res.status(404).json({ error: "not_found" });
   const { indexCallTranscript } = await import("../services/transcriptRag.js");
-  const r = await indexCallTranscript(callLogId);
-  res.json(r);
+  try {
+    res.json(await indexCallTranscript(callLogId, { again: true }));
+  } catch (err) {
+    return sendRefusal(res, err);
+  }
 });
 
 export default router;

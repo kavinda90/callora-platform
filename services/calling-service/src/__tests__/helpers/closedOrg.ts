@@ -28,10 +28,14 @@ export async function sharedMock() {
   const quota = await vi.importActual<any>("../../../../../shared/src/quota/index");
   const auth = await vi.importActual<any>("../../../../../shared/src/auth/index");
   const errors = await vi.importActual<any>("../../../../../shared/src/errors");
+  const limits = await vi.importActual<any>("../../../../../shared/src/quota/gemini");
   const log = (...args: unknown[]) => void logs.push(args);
   const logger = { info: log, warn: log, error: log, debug: log, child: () => logger };
   return {
     ...quota,
+    ...limits,
+    // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.
+    reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     checkTenantSession: auth.checkTenantSession,
     ...errors,
     prisma: db.prisma,
