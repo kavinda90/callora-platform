@@ -284,6 +284,15 @@ router.post(
         },
       });
 
+      // Deleted since the check above: the erase may already have passed this row (CAL-106).
+      if (owner && (await isOrgClosed(owner.organizationId))) {
+        await prisma.callLog.update({
+          where: { vapiCallId: callId },
+          data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
+        });
+        return res.json({ ok: true });
+      }
+
       // The demo route handles its own result: no push, embedding or follow-up
       // job, which would qualify it twice and schedule a retry (CAL-093).
       if (owner?.campaign?.name === "__DEMO__") return res.json({ ok: true });

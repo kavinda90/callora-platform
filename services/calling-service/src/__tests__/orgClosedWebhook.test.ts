@@ -550,6 +550,17 @@ describe("end-of-call report", () => {
     expect(logText()).not.toContain("WORDS");
   });
 
+  it("marked while the report is being saved: the words are removed again and nothing starts (CAL-106)", async () => {
+    // Read after the first check and before the report is saved.
+    db.after.set("calendarBooking.findFirst", mark);
+    expect((await endOfCall()).status).toBe(200);
+    await settle();
+    expect(db.after.size).toBe(0);
+    expect(db.row("callLog", "cl-1")).toMatchObject({ transcript: "[REDACTED]", summary: "[REDACTED]", duration: 42 });
+    expect(vendor).toEqual([]);
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
   it("control: not marked, the words are stored and the follow-ups start", async () => {
     await endOfCall();
     await settle();

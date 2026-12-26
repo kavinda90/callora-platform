@@ -1,13 +1,15 @@
 /**
  * crm-service worker entrypoint.
  *
- * Hosts the tenant outbound webhook delivery worker. Each WebhookDelivery
+ * Hosts the daily second erase of deleted organisations (CAL-106) and the
+ * tenant outbound webhook delivery worker. Each WebhookDelivery
  * row produced by routes that emit tenant events is processed exactly once
  * (one job per row) with HMAC signing and BullMQ retry.
  */
 import { Worker, type Job } from "bullmq";
-import { watchWorker } from "@callora/shared";
-import { redisConnection } from "../lib/queue.js";
+import { reportError, watchWorker } from "@callora/shared";
+import { lateEraseQueue, redisConnection } from "../lib/queue.js";
+import { eraseRecentlyDeleted } from "../services/orgDeletion.js";
 import {
   webhookDeliveryWorker,
   type WebhookDeliveryJobData,
@@ -26,3 +28,15 @@ tenantWebhookDeliveryWorker.on("completed", (job) =>
   console.log(`[tenant-webhook-worker] ${job.id} delivered`)
 );
 watchWorker(tenantWebhookDeliveryWorker, "crm-service");
+
+const lateEraseWorker = new Worker("gdpr-late-erase", async () => ({ organizations: await eraseRecentlyDeleted() }), {
+  connection: redisConnection,
+  // One pass over a large organisation may take four minutes (`orgDeletion.ts`).
+  lockDuration: 5 * 60_000,
+});
+watchWorker(lateEraseWorker, "crm-service");
+
+// 04:45 UTC. BullMQ keeps one schedule, however often this runs.
+lateEraseQueue
+  .add("eraseLateRows", {}, { repeat: { pattern: "45 4 * * *" }, jobId: "gdpr-late-erase-daily" })
+  .catch((err) => reportError("startup", "crm-service", err));
