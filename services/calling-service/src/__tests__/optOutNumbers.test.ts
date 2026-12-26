@@ -45,6 +45,7 @@ vi.mock("@callora/shared", () => ({
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: m.createCall,
+  assertVapiReady: async () => undefined,
   getCall: vi.fn(),
 }));
 vi.mock("axios", () => ({ default: { post: m.endCall } }));

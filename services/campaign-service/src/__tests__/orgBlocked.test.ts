@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
+import { DelayedError } from "bullmq";
 import { prisma } from "@callora/shared";
 import { createApp } from "../app.js";
 import { campaignCallsWorker } from "../workers/index.js";
@@ -23,10 +24,10 @@ const h = vi.hoisted(() => {
   process.env.CALLING_SERVICE_URL = "http://calling.test";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   process.env.COACHING_MIN_CALLS = "1";
-  const slots = new Map<string, number>();
-  const cancelled = new Set<string>();
-  const add = (key: string, by: number) => {
-    slots.set(key, (slots.get(key) ?? 0) + by);
+  const slots = new Map<string, Set<string>>();
+  /** The slot sets: org key → jobs holding one. */
+  const members = (key: string) => {
+    if (!slots.has(key)) slots.set(key, new Set());
     return slots.get(key)!;
   };
   function withCampaignOrganization(fake: any) {
@@ -50,19 +51,17 @@ const h = vi.hoisted(() => {
   return {
     withCampaignOrganization,
     slots,
-    cancelled,
     queueAdd: vi.fn(async (..._a: unknown[]) => ({ id: "job-1" })),
     redis: {
-      sismember: async (_set: string, id: string) => (cancelled.has(id) ? 1 : 0),
-      srem: async (_set: string, id: string) => Number(cancelled.delete(id)),
-      decr: async (key: string) => add(key, -1),
-      del: async (key: string) => Number(slots.delete(key)),
+      zrem: async (key: string, id: string) => Number(members(key).delete(id)),
       multi: () => {
         let key = "";
         return {
-          incr: (k: string) => void (key = k),
-          expire: () => undefined,
-          exec: async () => [[null, add(key, 1)]],
+          zremrangebyscore: () => undefined,
+          zadd: (k: string, _at: number, id: string) => void members((key = k)).add(id),
+          zcard: () => undefined,
+          pexpire: () => undefined,
+          exec: async () => [[null, 0], [null, 1], [null, members(key).size], [null, 1]],
         };
       },
     },
@@ -103,6 +102,7 @@ vi.mock("@google/generative-ai", () => ({
   },
 }));
 vi.mock("bullmq", () => ({
+  DelayedError: class DelayedError extends Error {},
   Queue: class {},
   Worker: class {
     constructor(_name: string, readonly processor: (job: unknown) => Promise<unknown>) {}
@@ -162,6 +162,8 @@ vi.stubGlobal("fetch", async (url: any, init?: any) => {
     return Response.json({ error: "QUOTA_EXCEEDED", blocked: (err as { blocked?: boolean }).blocked }, { status: 429 });
   }
   dials.push(body.leadId);
+  // As the claim in calling-service leaves the lead.
+  await prisma.lead.update({ where: { id: body.leadId }, data: { status: "CALLED", callAttempts: { increment: 1 } } });
   return Response.json({ callLogId: `cl-${body.leadId}`, vapiCallId: `vapi-${body.leadId}` });
 });
 
@@ -181,8 +183,8 @@ afterAll(() => {
 beforeEach(() => {
   db.reset();
   h.slots.clear();
-  h.cancelled.clear();
   h.queueAdd.mockClear();
+  moveToDelayed.mockClear();
   h.gemini.mockClear();
   dials.length = 0;
   emails.length = 0;
@@ -203,18 +205,25 @@ function seedOrg(id: string, status: string) {
 const leadIds = (org: string) => [1, 2, 3, 4, 5].map((n) => `${org}-lead-${n}`);
 
 function seedCampaign(org: string, status = "RUNNING") {
-  db.seed("campaign", { id: `camp-${org}`, organizationId: org, status });
+  db.seed("campaign", { id: `camp-${org}`, organizationId: org, status, jobId: `run-${org}` });
   for (const id of leadIds(org)) {
     db.seed("lead", { id, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${id}`, status: "NEW", callAttempts: 0, bestCallHourLocal: null, bestCallDow: null });
   }
 }
 
-const runJob = (org: string, ids = leadIds(org)) =>
+const moveToDelayed = vi.fn(async (..._a: unknown[]) => undefined);
+const runJob = (org: string, ids = leadIds(org), jobId = `run-${org}`) =>
   (campaignCallsWorker as unknown as { processor: (job: unknown) => Promise<unknown> }).processor({
+    id: jobId,
     name: "processCampaignCalls",
     data: { campaignId: `camp-${org}`, organizationId: org, leadIds: ids },
     updateProgress: async () => undefined,
+    updateData: async () => undefined,
+    moveToDelayed,
   });
+const takeSlots = (org: string) => h.slots.set(`callora:slots:${org}`, new Set(["other-1", "other-2"]));
+const slotsTaken = (org: string) => h.slots.get(`callora:slots:${org}`)?.size ?? 0;
+const cancel = (org: string) => prisma.campaign.update({ where: { id: `camp-${org}` }, data: { status: "CANCELLED" } });
 
 const campaignStatus = (org: string) => db.row("campaign", `camp-${org}`)!.status;
 const leadStatuses = (org: string) => leadIds(org).map((id) => db.row("lead", id)!.status);
@@ -259,12 +268,12 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
   it("is not queued again with every slot taken", async () => {
     seedOrg("a", status);
     seedCampaign("a");
-    h.slots.set("callora:concurrency:a", 2);
+    takeSlots("a");
 
     await runJob("a");
 
-    expect(h.queueAdd).not.toHaveBeenCalled();
-    expect(h.slots.get("callora:concurrency:a")).toBe(2);
+    expect(moveToDelayed).not.toHaveBeenCalled();
+    expect(slotsTaken("a")).toBe(2);
     expect(campaignStatus("a")).toBe("PAUSED_QUOTA");
   });
 
@@ -282,13 +291,13 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
     seedOrg("a", "ACTIVE");
     seedCampaign("a");
     // The block lands after the second dial was charged.
-    const spy = vi.spyOn(h.redis, "sismember").mockImplementation(async () => {
-      if (dials.length === 2) await setStatus("a", status);
-      return 0;
-    });
+    let reads = 0;
+    onDial = () => {
+      // After the second dial is charged and before the third lead's checks.
+      if (++reads === 2) db.after("campaign", "findFirst", () => void setStatus("a", status));
+    };
 
     await expect(runJob("a")).resolves.toEqual({ status: "PAUSED_QUOTA", processed: 2 });
-    spy.mockRestore();
 
     expect(requests).toBe(2);
     expect(dials).toEqual(["a-lead-1", "a-lead-2"]);
@@ -320,7 +329,6 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
   it("a campaign cancelled before pickup stays CANCELLED", async () => {
     seedOrg("a", status);
     seedCampaign("a", "CANCELLED");
-    h.cancelled.add("camp-a");
 
     await runJob("a");
 
@@ -332,7 +340,6 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
   it("cancelled in the queue and blocked right after pickup: CANCELLED, not paused", async () => {
     seedOrg("a", "ACTIVE");
     seedCampaign("a", "CANCELLED");
-    h.cancelled.add("camp-a");
     // The block lands once the check before the slot has read the status.
     db.after("organization", "findMany", () => void setStatus("a", status));
 
@@ -346,18 +353,14 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
   it("cancelled and blocked between two leads: CANCELLED, not paused", async () => {
     seedOrg("a", "ACTIVE");
     seedCampaign("a");
+    // Cancelled during the first dial; the block lands once that dial is charged,
+    // as the second lead's run check reads the campaign.
     onDial = async () => {
-      h.cancelled.add("camp-a");
-      await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
+      await cancel("a");
+      db.after("campaign", "findFirst", () => void setStatus("a", status));
     };
-    // The block lands once the first lead is done.
-    const spy = vi.spyOn(h.redis, "sismember").mockImplementation(async (_set, id) => {
-      if (dials.length === 1) await setStatus("a", status);
-      return h.cancelled.has(id) ? 1 : 0;
-    });
 
     await expect(runJob("a")).resolves.toEqual({ status: "CANCELLED", processed: 1 });
-    spy.mockRestore();
 
     expect(campaignStatus("a")).toBe("CANCELLED");
     expect(audits()).toEqual([]);
@@ -392,9 +395,9 @@ describe.each(BLOCKED)("call campaign, %s", (status) => {
     expect(h.queueAdd).not.toHaveBeenCalled();
 
     expect((await start("a")).status).toBe(200);
-    const [, data] = h.queueAdd.mock.calls[0] as unknown as [string, { leadIds: string[] }];
+    const [, data, options] = h.queueAdd.mock.calls[0] as unknown as [string, { leadIds: string[] }, { jobId: string }];
     expect(data.leadIds).toEqual(["a-lead-3", "a-lead-4", "a-lead-5"]);
-    await runJob("a", data.leadIds);
+    await runJob("a", data.leadIds, options.jobId);
 
     expect(dials).toEqual(["a-lead-3", "a-lead-4", "a-lead-5"]);
     expect(campaignStatus("a")).toBe("COMPLETED");
@@ -432,22 +435,26 @@ describe.each(ALLOWED)("call campaign, control %s", (status) => {
   it("is queued again when every slot is taken", async () => {
     seedOrg("a", status);
     seedCampaign("a");
-    h.slots.set("callora:concurrency:a", 2);
+    takeSlots("a");
 
-    await expect(runJob("a")).resolves.toMatchObject({ deferred: true });
+    await expect(runJob("a")).rejects.toThrow(DelayedError);
 
-    expect(h.queueAdd).toHaveBeenCalledTimes(1);
+    // The same job comes back; no second one is queued.
+    expect(moveToDelayed).toHaveBeenCalledTimes(1);
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(requests).toBe(0);
   });
 });
 
 describe("call campaign, status unreadable", () => {
-  it("fails the job without dialling, queuing or taking a slot", async () => {
+  it("hands the job back without dialling, queuing or taking a slot", async () => {
     seedOrg("a", "ACTIVE");
     seedCampaign("a");
     db.failOnce("organization", "findMany");
 
-    await expect(runJob("a")).rejects.toThrow("database unavailable");
+    await expect(runJob("a")).rejects.toThrow(DelayedError);
 
+    expect(moveToDelayed).toHaveBeenCalledTimes(1);
     expect(requests).toBe(0);
     expect(h.queueAdd).not.toHaveBeenCalled();
     expect(h.slots.size).toBe(0);

@@ -136,7 +136,12 @@ describe("callCompleted job queued before the mark", () => {
   });
 
   it.each(["NO_ANSWER", "VOICEMAIL"])("marked, %s: the lead is not moved", async (status) => {
-    for (const id of ["a", "b"]) await prisma.callLog.update({ where: { id: `call-${id}` }, data: { status } });
+    for (const id of ["a", "b"]) {
+      await prisma.callLog.update({ where: { id: `call-${id}` }, data: { status, vapiCallId: `vapi-${id}` } });
+      await prisma.lead.update({ where: { id: `lead-${id}` }, data: { callAttempts: 1 } });
+      // Only the lead's latest attempt may re-arm it (CAL-081).
+      db.seed("contactAttempt", { id: `att-${id}`, organizationId: id, leadId: `lead-${id}`, vendorId: `vapi-${id}`, stepKey: `lead:lead-${id}:1` });
+    }
 
     await run("a");
     await run("b");

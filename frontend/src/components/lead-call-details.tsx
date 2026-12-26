@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 
 interface CallLog {
@@ -18,6 +19,7 @@ interface Lead {
  status: string;
  interestScore: number;
  calls: CallLog[];
+ unknownSince?: string | null;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -27,7 +29,46 @@ const STATUS_STYLES: Record<string, string> = {
  NEW: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
  PENDING_RETRY: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
  PENDING_FOLLOWUP: "bg-violet-50 text-violet-700 ring-1 ring-violet-200 ",
+ CALLING: "bg-red-50 text-red-500 ring-1 ring-red-200 ",
+ CALL_UNKNOWN: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 ",
+ SKIPPED_DUPLICATE: "bg-ink-100 text-ink-700 ring-1 ring-ink-200 ",
 };
+
+const STATUS_LABELS: Record<string, string> = {
+ CALLING: "Calling",
+ CALL_UNKNOWN: "Result unknown: may have been contacted",
+ SKIPPED_DUPLICATE: "Skipped: duplicate number",
+};
+
+const noSubscribe = () => () => {};
+
+// The viewer's local time. Blank in the server render, which doesn't know their time zone.
+function AttemptTime({ iso }: { iso: string }) {
+ const text = useSyncExternalStore(
+ noSubscribe,
+ () => format(new Date(iso), "MMM d, yyyy, h:mm a"),
+ () => null
+ );
+ if (!text) return null;
+ return (
+ <time dateTime={iso} className="text-xs text-ink-400">
+ Attempted {text}
+ </time>
+ );
+}
+
+export function LeadStatusBadge({ status, unknownSince }: { status: string; unknownSince?: string | null }) {
+ return (
+ <span className="inline-flex flex-col items-start gap-0.5 flex-shrink-0">
+ <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
+ STATUS_STYLES[status] || STATUS_STYLES.NEW
+ }`}>
+ {STATUS_LABELS[status] || status}
+ </span>
+ {status === "CALL_UNKNOWN" && unknownSince && <AttemptTime iso={unknownSince} />}
+ </span>
+ );
+}
 
 export function LeadCallDetails({ leads }: { leads: Lead[] }) {
  const [openId, setOpenId] = useState<string | null>(null);
@@ -60,11 +101,7 @@ export function LeadCallDetails({ leads }: { leads: Lead[] }) {
  </div>
  <div className="text-xs text-ink-400 mt-0.5 font-mono">{lead.phone}</div>
  </div>
- <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium flex-shrink-0 ${
- STATUS_STYLES[lead.status] || STATUS_STYLES.NEW
- }`}>
- {lead.status}
- </span>
+ <LeadStatusBadge status={lead.status} unknownSince={lead.unknownSince} />
  {lead.interestScore > 0 && (
  <span className="text-xs font-semibold text-ink-700 flex-shrink-0">
  {lead.interestScore}/10

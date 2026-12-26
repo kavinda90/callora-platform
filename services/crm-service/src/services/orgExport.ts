@@ -66,6 +66,8 @@ const ENTITIES: Record<string, ReadPage> = {
   },
   emailLogs: (organizationId, afterId) =>
     prisma.emailLog.findMany({ where: { organizationId, id: { gt: afterId } }, ...page }),
+  contactAttempts: (organizationId, afterId) =>
+    prisma.contactAttempt.findMany({ where: { organizationId, id: { gt: afterId } }, ...page }),
   blacklist: (organizationId, afterId) =>
     prisma.blacklist.findMany({ where: { organizationId, id: { gt: afterId } }, ...page, ...includeDeleted }),
 };

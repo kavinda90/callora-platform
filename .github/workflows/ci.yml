@@ -111,6 +111,61 @@ jobs:
             --to-schema-datamodel shared/src/prisma/schema.prisma \
             --exit-code
 
+  restart-safety:
+    name: A restart or a second click never contacts a person twice
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+
+      - name: prisma migrate deploy
+        run: npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma
+
+      # All workspaces in order (shared, services, bundles), as in the backend job. The generated
+      # client is copied afterwards, as the bundle Dockerfiles do (CAL-043).
+      - name: Build shared, the services and the bundles
+        run: |
+          npm run prisma:generate -w @callora/shared
+          npm run build --workspaces --if-present
+          cp -r shared/src/prisma/generated shared/dist/prisma/generated
+
+      # CAL-081: kills and stops the built core and io bundles against a fake vendor.
+      - name: No person is contacted twice after a kill, a stop or a second click
+        timeout-minutes: 8
+        run: node tests/integration/repeat-calls.check.mjs
+
   frontend:
     name: Frontend — typecheck + lint
     runs-on: ubuntu-latest

@@ -55,8 +55,8 @@ vi.mock("@callora/shared", async () => {
       coachingDigest: { upsert: h.upsertDigest, update: anything },
       coachingInsight: { deleteMany: anything, create: anything },
       $queryRawUnsafe: async () => [],
-      campaign: { findUnique: h.findCampaign },
-      lead: { findMany: h.findLeads, update: h.updateLead },
+      campaign: { findUnique: h.findCampaign, findFirst: async () => ({ status: "COMPLETED" }) },
+      lead: { findMany: h.findLeads, updateMany: h.updateLead },
     },
   };
 });
@@ -130,7 +130,7 @@ beforeEach(() => {
     where.id === "camp-a" && where.organizationId === "org-a" ? { id: "camp-a", organization: {} } : null
   );
   h.findLeads.mockReset().mockImplementation(async ({ where }: { where: { status: string } }) =>
-    where.status === "PENDING_RETRY" ? [{ id: "lead-1" }, { id: "lead-2" }] : []
+    where.status === "PENDING_RETRY" ? [{ id: "lead-1", callAttempts: 1 }, { id: "lead-2", callAttempts: 1 }] : []
   );
   h.updateLead.mockReset().mockResolvedValue({});
 });

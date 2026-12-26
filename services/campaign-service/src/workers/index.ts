@@ -1,7 +1,14 @@
 import { Worker, Job } from "bullmq";
 import { isOrgBlocked, reportError, watchWorker } from "@callora/shared";
 import { callQueue, redisConnection } from "../lib/queue.js";
-import { campaignWorker, pauseCampaign, CampaignCallJobData } from "./campaignWorker.js";
+import {
+  campaignWorker,
+  handBack,
+  pauseCampaign,
+  retryRound,
+  CampaignCallJobData,
+} from "./campaignWorker.js";
+import { startSweep } from "./sweep.js";
 import { trialExpiryWorker } from "./trialExpiryWorker.js";
 import { callCompletedWorker, CallCompletedJobData } from "./callCompletedWorker.js";
 import { promptPromotionWorker } from "./promptPromotionWorker.js";
@@ -9,37 +16,50 @@ import { coachingDigestWorker } from "./coachingDigestWorker.js";
 import { costRollupWorker } from "./costRollupWorker.js";
 import { scorecardWorker } from "./scorecardWorker.js";
 import { cohortFunnelWorker } from "./cohortFunnelWorker.js";
-import { acquireSlot, releaseSlot } from "../lib/tenantConcurrency.js";
+import {
+  acquireSlot,
+  releaseSlot,
+  renewSlot,
+  SLOT_RENEW_MS,
+  SlotAcquisition,
+} from "../lib/tenantConcurrency.js";
 import { noisyNeighborWorker } from "./noisyNeighborWorker.js";
 import { tenantMarginWorker } from "./tenantMarginWorker.js";
 
 export const campaignCallsWorker = new Worker<any>(
   "campaign-calls",
-  async (job: Job<any>) => {
+  async (job: Job<any>, token?: string) => {
     if (job.name === "processCampaignCalls") {
-      // Wave O3 — per-tenant concurrency gate. Re-queue if the org is at
+      // Wave O3 — per-tenant concurrency gate. Delayed if the org is at
       // its cap or the noisy-neighbor breaker has throttled it.
       const data = job.data as CampaignCallJobData;
-      // Before the gate: a job refused a slot is queued again, and a blocked
-      // organisation's job must end here (CAL-124).
-      if (await isOrgBlocked(data.organizationId)) {
-        await pauseCampaign(data.campaignId, data.organizationId, true);
-        console.warn(`[worker] campaign ${data.campaignId} paused: organisation blocked`);
-        return { status: "PAUSED_QUOTA", processed: 0 };
-      }
-      const slot = await acquireSlot(data.organizationId);
-      if (!slot.acquired) {
-        await callQueue.add(
-          "processCampaignCalls",
-          data,
-          { delay: slot.retryDelayMs ?? 2_500 },
-        );
-        return { deferred: true, reason: slot.reason };
-      }
+      const jobId = job.id as string;
+      let slot: SlotAcquisition;
       try {
-        return await campaignWorker(job as Job<CampaignCallJobData>);
+        // Before the gate: a job refused a slot comes back, and a blocked
+        // organisation's job must end here (CAL-124).
+        if (await isOrgBlocked(data.organizationId)) {
+          await pauseCampaign(data.campaignId, data.organizationId, true);
+          console.warn(`[worker] campaign ${data.campaignId} paused: organisation blocked`);
+          return { status: "PAUSED_QUOTA", processed: 0 };
+        }
+        slot = await acquireSlot(data.organizationId, jobId);
+      } catch (err) {
+        // A failed lookup must not leave the campaign RUNNING with no job.
+        reportError("job", "campaign-service", err);
+        return await retryRound(job as Job<CampaignCallJobData>, token, 0);
+      }
+      // The same job, not a new one, so that `Campaign.jobId` stays right.
+      if (!slot.acquired) return await handBack(job, token, slot.retryDelayMs ?? 2_500);
+      const renew = setInterval(
+        () => void renewSlot(data.organizationId, jobId).catch(() => undefined),
+        SLOT_RENEW_MS,
+      );
+      try {
+        return await campaignWorker(job as Job<CampaignCallJobData>, token);
       } finally {
-        await releaseSlot(data.organizationId);
+        clearInterval(renew);
+        await releaseSlot(data.organizationId, jobId);
       }
     }
     if (job.name === "noisyNeighbor") {
@@ -82,6 +102,7 @@ campaignCallsWorker.on("completed", (job) => {
 });
 
 watchWorker(campaignCallsWorker, "campaign-service");
+startSweep();
 
 // Schedule daily trial expiry check at 9am UTC
 callQueue

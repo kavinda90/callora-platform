@@ -8,6 +8,7 @@ vi.mock("axios", () => ({ default: { post: h.post, get: h.get, delete: h.delete 
 vi.mock("@callora/shared", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   setCircuitBreakerState: () => undefined,
+  giveUp: new AbortController().signal,
   timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
   withSpan: (...a: unknown[]) => (a[a.length - 1] as () => unknown)(),
 }));

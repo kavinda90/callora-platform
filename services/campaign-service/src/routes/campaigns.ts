@@ -1,7 +1,13 @@
 import express, { Request, Response } from "express";
-import { prisma, assertWithinQuota, recordUsage, QuotaError } from "@callora/shared";
+import { prisma, assertWithinQuota, recordUsage, QuotaError, stopping } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { callQueue, redisConnection } from "../lib/queue.js";
+import {
+  WAITING_STATUSES,
+  startable,
+  startCampaignRun,
+  untilGiveUp,
+} from "../lib/campaignRun.js";
+import { callQueue } from "../lib/queue.js";
 
 const router = express.Router();
 
@@ -58,6 +64,20 @@ function computeNextLeadState(
   }
 
   return { status: "CALLED", nextCallAt: null, followUpAt: null };
+}
+
+/** Sleeps, or returns at once when the process is shutting down. */
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stopping.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (stopping.aborted) done();
+    else stopping.addEventListener("abort", done, { once: true });
+  });
 }
 
 router.use(authenticate);
@@ -146,7 +166,21 @@ router.get("/:id", async (req: Request, res: Response) => {
       },
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
-    res.json(campaign);
+    // CAL-081: when the lead's current attempt may have reached them.
+    const unknown = await prisma.contactAttempt.findMany({
+      where: { organizationId, campaignId: campaign.id, channel: "CALL", state: "UNKNOWN" },
+      select: { stepKey: true, claimedAt: true },
+    });
+    const since = new Map<string, Date>(
+      unknown.map((a: { stepKey: string; claimedAt: Date }) => [a.stepKey, a.claimedAt]),
+    );
+    res.json({
+      ...campaign,
+      leads: campaign.leads.map((lead: (typeof campaign.leads)[number]) => ({
+        ...lead,
+        unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,
+      })),
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -312,9 +346,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       where: {
         campaignId,
         organizationId,
-        status: { in: ["NEW", "PENDING_RETRY"] },
+        ...startable(),
       },
-      select: { id: true, phone: true, score: true, createdAt: true },
+      select: { id: true, phone: true, score: true, createdAt: true, callAttempts: true },
       // Wave F1 — dial high-score leads first. Nulls (un-scored) sort last.
       orderBy: [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
     });
@@ -323,8 +357,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
     );
 
     if (leads.length === 0) {
-      await prisma.campaign.update({
-        where: { id: campaignId },
+      // Not if another request has started a run meanwhile.
+      await prisma.campaign.updateMany({
+        where: { id: campaignId, organizationId, status: { notIn: ["RUNNING", "CALLING"] } },
         data: { status: "COMPLETED" },
       });
       return res.json({ success: true, message: "No new leads to call", totalLeads: 0 });
@@ -362,23 +397,13 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       }
     }
 
-    await redisConnection.srem("cancelled_campaigns", campaignId);
+    const jobId = await startCampaignRun(campaignId, organizationId, leads);
+    if (!jobId) return res.status(400).json({ error: "Campaign already running" });
 
-    const job = await callQueue.add("processCampaignCalls", {
-      campaignId,
-      organizationId,
-      leadIds: leads.map((l: { id: string }) => l.id),
-    });
-
-    await prisma.campaign.update({
-      where: { id: campaignId },
-      data: { jobId: job.id ?? null, status: "RUNNING" },
-    });
-
-    res.json({ success: true, jobId: job.id, totalLeads: leads.length });
+    res.json({ success: true, jobId, totalLeads: leads.length });
   } catch (error: any) {
-    console.error("Call Enqueue Error:", error);
-    res.status(500).json({ error: error.message });
+    console.error("Call Enqueue Error:", error?.name, error?.code);
+    res.status(500).json({ error: "Could not start the campaign" });
   }
 }
 
@@ -431,7 +456,8 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
-    await redisConnection.sadd("cancelled_campaigns", campaignId);
+    // The worker, the claim and a follow-up run read this before each call. A
+    // follow-up call already being asked for still goes out.
     await prisma.campaign.update({
       where: { id: campaignId },
       data: { status: "CANCELLED" },
@@ -482,11 +508,11 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
     }
 
     const retryLeads = await prisma.lead.findMany({
-      where: { campaignId, status: "PENDING_RETRY", nextCallAt: { lte: now } },
+      where: { campaignId, organizationId, status: "PENDING_RETRY", nextCallAt: { lte: now } },
     });
 
     const followUpLeads = await prisma.lead.findMany({
-      where: { campaignId, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
+      where: { campaignId, organizationId, status: "PENDING_FOLLOWUP", followUpAt: { lte: now } },
     });
 
     const allLeads = [...retryLeads, ...followUpLeads];
@@ -498,20 +524,34 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
     let processed = 0;
 
     for (const lead of allLeads) {
+      // A shutdown starts no new call (CAL-081).
+      if (stopping.aborted) break;
+      // Nor does a cancel during this run. One from before it doesn't count:
+      // follow-ups of a cancelled campaign are started by hand.
+      const current = await prisma.campaign.findFirst({
+        where: { id: campaignId, organizationId },
+        select: { status: true },
+      });
+      if (!current || (current.status === "CANCELLED" && campaign.status !== "CANCELLED")) break;
       // Start the call via calling-service. Vapi credentials are platform-
       // owned and read from env on calling-service — never forwarded.
-      const startResp = await fetch(`${CALLING_SERVICE_URL}/internal/call`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          leadId: lead.id,
-          organizationId,
-          aiCallerName: campaign.organization.aiCallerName,
-          aiCallerCompany: campaign.organization.aiCallerCompany,
-          aiCallerPhone: campaign.organization.aiCallerPhone,
-          aiSystemPrompt: campaign.organization.aiSystemPrompt ?? undefined,
+      // `attempt` makes a second request for the same step get a 409.
+      const startResp = await untilGiveUp((signal) =>
+        fetch(`${CALLING_SERVICE_URL}/internal/call`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({
+            leadId: lead.id,
+            organizationId,
+            attempt: lead.callAttempts,
+            aiCallerName: campaign.organization.aiCallerName,
+            aiCallerCompany: campaign.organization.aiCallerCompany,
+            aiCallerPhone: campaign.organization.aiCallerPhone,
+            aiSystemPrompt: campaign.organization.aiSystemPrompt ?? undefined,
+          }),
         }),
-      });
+      );
 
       if (!startResp.ok) {
         console.error(`Follow-up call start failed for lead ${lead.id}: ${startResp.status}`);
@@ -523,9 +563,13 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
       let result: any = null;
       const deadline = Date.now() + 5 * 60 * 1000;
       while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 5000));
-        const pollResp = await fetch(
-          `${CALLING_SERVICE_URL}/internal/call-result/${vapiCallId}?organizationId=${organizationId}`
+        await pause(5000);
+        if (stopping.aborted) break;
+        const pollResp = await untilGiveUp((signal) =>
+          fetch(
+            `${CALLING_SERVICE_URL}/internal/call-result/${vapiCallId}?organizationId=${organizationId}`,
+            { signal },
+          ),
         );
         if (!pollResp.ok) continue;
         const data: any = await pollResp.json();
@@ -534,6 +578,9 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
           break;
         }
       }
+
+      // The call is made and the lead says CALLED; the webhook brings the result.
+      if (!result && stopping.aborted) break;
 
       if (!result) {
         result = { status: "FAILED", duration: 0 };
@@ -559,8 +606,14 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
         }
       }
 
-      await prisma.lead.update({
-        where: { id: lead.id },
+      // Only while the lead is still on this attempt: a re-arm or a newer call stays.
+      await prisma.lead.updateMany({
+        where: {
+          id: lead.id,
+          organizationId,
+          callAttempts: lead.callAttempts + 1,
+          status: { notIn: WAITING_STATUSES },
+        },
         data: {
           status: analysis.isQualified ? "QUALIFIED" : "DISQUALIFIED",
           interestScore: analysis.interestScore ?? lead.interestScore,

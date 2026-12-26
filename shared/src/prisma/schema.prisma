@@ -175,6 +175,7 @@ model Organization {
   tenantWebhooks      TenantWebhook[]
   webhookDeliveries   WebhookDelivery[]
   publicApiKeys       PublicApiKey[]
+  contactAttempts     ContactAttempt[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -382,6 +383,7 @@ model Lead {
   assignedTo   User?        @relation("LeadAssignee", fields: [assignedToId], references: [id])
   leadNotes    Note[]
   tasks        Task[]
+  contactAttempts ContactAttempt[]
 
   // TCPA compliance (Phase 2 Agent 9).
   consentGiven      Boolean   @default(false)
@@ -642,6 +644,7 @@ enum EmailSendStatus {
   COMPLAINED
   UNSUBSCRIBED
   FAILED
+  UNKNOWN        // may have been sent; held, never resent automatically (CAL-081)
 }
 
 enum EmailRecipientSource {
@@ -1111,6 +1114,7 @@ enum ColdSendStatus {
   COMPLAINED
   FAILED
   SKIPPED        // pre-send suppression / cap / verification reject
+  UNKNOWN        // may have been sent; held, never resent automatically (CAL-081)
 }
 
 enum ColdVerificationResult {
@@ -1952,6 +1956,7 @@ enum OutreachRecipientStatus {
   COMPLETED
   PAUSED
   SKIPPED
+  UNKNOWN      // last step may have gone out; held, gets no later step (CAL-081)
 }
 
 model OutreachSequence {
@@ -2327,4 +2332,49 @@ model CohortFunnelSnapshot {
   @@unique([organizationId, weekStartUtc, cohortKey])
   @@index([organizationId, weekStartUtc])
   @@index([promptVariantId])
+}
+
+enum ContactChannel {
+  CALL
+  EMAIL
+}
+
+enum ContactAttemptState {
+  CLAIMED   // about to ask the vendor, or waiting for its answer; the unit is taken
+  ACCEPTED  // the vendor gave an id; final
+  UNKNOWN   // maybe accepted; held, only a webhook can move it to ACCEPTED
+  RELEASED  // definitely not sent, unit given back; the same key can be claimed again
+}
+
+// CAL-081 — one row per intended contact, written before the vendor request so
+// that a restart, a rerun or a second click never contacts a person twice.
+// destination and stepKey can hold a phone number: never log them. GDPR
+// export and deletion must cover this table (deletion keeps the org row, so
+// the cascade does not run).
+model ContactAttempt {
+  // UUID, not cuid: sent to Vapi as the call name (40 characters at most) so a
+  // late webhook can be matched to its attempt.
+  id             String              @id @default(uuid())
+  organizationId String
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  channel        ContactChannel
+  // The claim: only one caller can insert a given campaign step, e.g.
+  // lead:<leadId>:<n> or outreach:<sequenceId>:<step order>:<number>.
+  stepKey        String              @unique
+  destination    String              // phone number or email address
+  // Set only for campaign calls, never outreach. No foreign key, on purpose.
+  campaignId     String?
+  leadId         String?
+  lead           Lead?               @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  recipientId    String?
+  state          ContactAttemptState @default(CLAIMED)
+  // Usage units held, so the sum for a month equals the metered usage.
+  units          Int                 @default(0)
+  vendorId       String?             @unique
+  claimedAt      DateTime            @default(now())
+  settledAt      DateTime?
+
+  @@index([state, claimedAt]) // sweep: abandoned claims become UNKNOWN
+  @@index([organizationId, campaignId, destination]) // same number twice in a campaign
+  @@index([leadId])
 }
