@@ -22,7 +22,7 @@
  * has no ACTIVE GhlConnection or the relevant toggle is off.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, phonesToBlock } from "@callora/shared";
 import {
   getContact,
   postContactNote,
@@ -470,6 +470,12 @@ export async function pushDeal(args: { organizationId: string; dealId: string })
 // Wave G2 — Inbound reply propagation (SMS/Email)
 // ---------------------------------------------------------------------
 
+/** Every number a typed text can mean. */
+function phonesOf(text: string | null): Set<string> {
+  const read = phonesToBlock(text);
+  return new Set("phones" in read ? read.phones.map((phone) => phone.e164) : []);
+}
+
 export async function handleInboundMessage(args: {
   organizationId: string;
   ghlContactId: string;
@@ -485,20 +491,25 @@ export async function handleInboundMessage(args: {
   });
   if (!contact) return { stopped: 0 };
 
-  const matchOr: Array<{ phone?: string; email?: string }> = [];
-  if (contact.phone) matchOr.push({ phone: contact.phone });
-  if (contact.email) matchOr.push({ email: contact.email });
-  if (!matchOr.length) return { stopped: 0 };
+  const email = contact.email?.trim().toLowerCase() || null;
+  const phones = phonesOf(contact.phone);
+  if (!email && !phones.size) return { stopped: 0 };
 
-  const recipients = await prisma.outreachRecipient.findMany({
+  // Both numbers are stored as someone typed them, so they are compared as
+  // numbers (CAL-097), which the database can't do.
+  const active = await prisma.outreachRecipient.findMany({
     where: {
       organizationId: args.organizationId,
       status: { in: ["ACTIVE", "PENDING"] },
-      OR: matchOr,
+      OR: [...(email ? [{ email }] : []), ...(phones.size ? [{ phone: { not: null } }] : [])],
       sequence: { stopOnReply: true },
     },
-    select: { id: true },
+    select: { id: true, email: true, phone: true },
   });
+  const recipients = active.filter(
+    (r: typeof active[number]) =>
+      (email !== null && r.email === email) || [...phonesOf(r.phone)].some((phone) => phones.has(phone)),
+  );
   if (!recipients.length) return { stopped: 0 };
 
   await prisma.outreachRecipient.updateMany({

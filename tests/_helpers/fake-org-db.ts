@@ -39,6 +39,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
 const UNIQUE: Record<string, string[]> = {
   contactAttempt: ["stepKey"],
   usageRecord: ["organizationId", "periodStart"],
+  dncEntry: ["phoneE164"],
 };
 
 const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte"];
@@ -169,6 +170,9 @@ export function createFakeDb() {
       case "count":
         return found().length;
       case "create":
+        if (UNIQUE[model] && table(model).some((r) => UNIQUE[model].every((k) => same(r[k], args.data[k])))) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
         return shape(model, insert(model, args.data), args);
       case "createMany": {
         // `skipDuplicates` knows the primary key, which is what the claim on a
