@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import type Stripe from "stripe";
 import { z } from "zod";
-import { prisma, isOrgClosed } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
@@ -535,7 +535,7 @@ async function handleStripeEvent(event: Stripe.Event) {
         if (updatedOrg?.status === "SUSPENDED") break;
         fetch(`${callingServiceUrl}/internal/provision-number`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             organizationId,
             orgName: updatedOrg?.name ?? organizationId,
@@ -811,7 +811,7 @@ async function triggerProvisionNumber(organizationId: string) {
   if (org?.vapiPhoneNumberId) return; // already has one
   const r = await fetch(`${callingServiceUrl}/internal/provision-number`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalHeaders(),
     body: JSON.stringify({
       organizationId,
       orgName: org?.name ?? organizationId,
@@ -836,7 +836,7 @@ async function triggerReleaseNumber(organizationId: string) {
   try {
     const r = await fetch(`${callingServiceUrl}/internal/release-number`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({ organizationId }),
     });
     if (!r.ok && r.status !== 404) {

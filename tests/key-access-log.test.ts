@@ -203,6 +203,11 @@ describe("[2, 3] a failed fetch is classified by the error's class", () => {
     await expectFailure("PLATFORM_JWT_SECRET", "NOT_FOUND");
   });
 
+  it("a key of 64 hex characters works like a base64 one", () => {
+    process.env.SECRETS_ENCRYPTION_KEY = randomBytes(32).toString("hex");
+    expect(decryptSecret(encryptSecret(VALUE))).toBe(VALUE);
+  });
+
   const undecryptable: Array<[string, () => string]> = [
     ["a tampered ciphertext", () => randomBytes(48).toString("base64")],
     ["a payload that is too short", () => "AAAA"],

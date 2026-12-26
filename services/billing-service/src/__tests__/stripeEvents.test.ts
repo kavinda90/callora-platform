@@ -25,6 +25,7 @@ vi.mock("../../../../shared/src/prisma/index", async () => ({
   default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));
 vi.mock("@callora/shared", async () => ({
+  internalHeaders: (await vi.importActual<any>("../../../../shared/src/internal")).internalHeaders,
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
   isOrgClosed: (await vi.importActual<any>("../../../../shared/src/quota/index")).isOrgClosed,
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

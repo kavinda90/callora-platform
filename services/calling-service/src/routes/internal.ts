@@ -173,6 +173,11 @@ function sendDialFailure(res: Response, err: unknown): boolean {
     if (err.outcome === "unavailable") res.status(503).json({ error: "vendor_unavailable" });
     else if (err.outcome === "rejected") res.status(422).json({ error: "call_rejected" });
     else res.status(504).json({ error: "result_unknown" });
+  } else if ((err as Error | null)?.name === "SpendCapRefusedError") {
+    res.status(429).json({ error: "spend_cap_exceeded" });
+  } else if ((err as Error | null)?.name === "SpendCapCheckError") {
+    // Nobody could say whether there is money left: ask again later (D-016).
+    res.status(503).json({ error: "spend_cap_check_failed" });
   } else {
     return false;
   }

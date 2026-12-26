@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { claimStep, markAccepted, prisma, releaseStep, reportError } from "@callora/shared";
+import { claimStep, markAccepted, prisma, releaseStep, reportError, internalHeaders } from "@callora/shared";
 import { NOT_CONNECTED, WAITING_STATUSES } from "../lib/campaignRun.js";
 import { publishCampaignProgress } from "../lib/queue.js";
 
@@ -49,7 +49,7 @@ async function sendQualifiedLeadEmail(payload: {
   try {
     const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({
         template: "qualifiedLead",
         to: payload.to,
@@ -130,7 +130,7 @@ async function qualifyOnce(
   try {
     resp = await fetch(`${url}/internal/qualify`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       signal: AbortSignal.timeout(QUALIFY_TIMEOUT_MS),
       body: JSON.stringify({
         leadId: lead.id,

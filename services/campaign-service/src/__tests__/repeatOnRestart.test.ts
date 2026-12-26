@@ -203,7 +203,7 @@ function seed(org = "a", campaign: Row = {}, lead: Row = {}) {
   db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, obFirstCallAt: null });
   db.seed("campaign", { id: `camp-${org}`, organizationId: org, status: "RUNNING", jobId: "run-1", updatedAt: PAST(), ...campaign });
   for (const id of LEADS) {
-    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
+    db.seed("lead", { id: `${org}-${id}`, organizationId: org, campaignId: `camp-${org}`, businessName: id, phone: `+1555${org}${id}`, status: "NEW", callAttempts: 0, consentGiven: true, doNotCall: false, bestCallHourLocal: null, bestCallDow: null, ...lead });
   }
 }
 
@@ -309,6 +309,7 @@ describe("worker: the answers of calling-service", () => {
 
   it.each([
     ["503 vendor_unavailable", reply(503, "vendor_unavailable")],
+    ["503 spend_cap_check_failed", reply(503, "spend_cap_check_failed")],
     ["no connection", unreachable],
   ])("%s: hands the same job back for 30 s", async (_label, response) => {
     seed();

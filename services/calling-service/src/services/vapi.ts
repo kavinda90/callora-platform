@@ -8,6 +8,7 @@ import {
   DNCBlockedError,
   logger,
   parsePhone,
+  reserveSpend,
 } from "@callora/shared";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
@@ -240,6 +241,18 @@ async function prepareDial(
   return { sandbox: false, phone, phoneNumberId, systemPrompt };
 }
 
+/** What one call takes from the spend cap; billing-service can't give it back. */
+const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
+
+/**
+ * The last checks before a real call is charged or claimed. The spend cap is
+ * asked here, where every kind of call comes through (CAL-069).
+ */
+async function assertCanDial(organizationId: string): Promise<void> {
+  await assertVapiReady();
+  await reserveSpend(organizationId, CALL_CENTS);
+}
+
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
   return {
     phoneNumberId: dial.phoneNumberId,
@@ -305,7 +318,7 @@ export class VapiService {
       scheduleSandboxEndOfCall(vapiCallId, organizationId);
       return { vapiCallId };
     }
-    await assertVapiReady();
+    await assertCanDial(organizationId);
 
     // No claim here, so the second look for an opt-out is its own step (CAL-097).
     await assertNotOptedOut(prisma, dial.phone, organizationId, leadId);
@@ -334,7 +347,7 @@ export class VapiService {
   ): Promise<{ vapiCallId: string; callLogId: string }> {
     const dial = await prepareDial(businessPhone, orgConfig, organizationId, leadId);
     // A unit must not be taken for a call that can't be tried.
-    if (!dial.sandbox) await assertVapiReady();
+    if (!dial.sandbox) await assertCanDial(organizationId);
 
     const claim = await claimCall({
       organizationId,
@@ -441,6 +454,8 @@ export class VapiService {
       // Quota / cap / consent errors must propagate.
       if (
         error?.name === "QuotaExceededError" ||
+        error?.name === "SpendCapRefusedError" ||
+        error?.name === "SpendCapCheckError" ||
         error?.name === "TrialCallCapExceededError" ||
         error?.name === "ConsentRequiredError" ||
         error?.name === "DNCBlockedError" ||

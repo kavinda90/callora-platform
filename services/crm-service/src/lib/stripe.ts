@@ -1,22 +1,12 @@
 /**
- * Lazy Stripe client for crm-service. Used by the GDPR export/delete flow to
- * fetch the tenant's invoice history and cancel the subscription before
- * anonymising local data.
- *
- * The Stripe key is read from the env at first use. If it is missing, callers
- * receive a thrown Error — the GDPR export tolerates this (records the error
- * in `billingHistory._error`); the GDPR delete aborts with 502.
+ * Stripe client for the GDPR export, which lists the tenant's invoices. Without a
+ * key it throws, and the export records the error in `billingHistory._error`.
+ * Cancelling a subscription is billing-service's job (services/orgDeletion.ts).
  */
 import Stripe from "stripe";
+import { getServiceSecret } from "../config.js";
 
-let _stripe: Stripe | null = null;
-
-export function ensureStripe(): Stripe {
-  if (_stripe) return _stripe;
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) {
-    throw new Error("Stripe not configured: STRIPE_SECRET_KEY missing");
-  }
-  _stripe = new Stripe(key, { apiVersion: "2024-06-20" as any });
-  return _stripe;
+/** A new client each time: the key is cached for 60 seconds, so a rotation takes effect. */
+export async function getStripe(): Promise<Stripe> {
+  return new Stripe(await getServiceSecret("STRIPE_SECRET_KEY"), { apiVersion: "2024-06-20" as never });
 }

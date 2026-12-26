@@ -73,6 +73,8 @@ const hex = () => randomBytes(24).toString("hex");
 const SECRETS = {
   NEXTAUTH_SECRET: hex(),
   DNC_HASH_PEPPER: hex(),
+  // As in production (CAL-069): a request between bundles without it is refused.
+  INTERNAL_SERVICE_TOKEN: hex(),
   VAPI_PRIVATE_KEY: `fake-vapi-${hex()}`,
   VAPI_PHONE_NUMBER_ID: "fake-phone-number",
   VAPI_WEBHOOK_SECRET: hex(),
@@ -703,7 +705,7 @@ test("twenty leads with one number, asked for at the same moment, give one call"
     t.leads.map((lead) =>
       fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
         body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
       }).then((r) => r.status),
     ),
@@ -721,7 +723,7 @@ test("a trial organisation gets twenty calls, however many are asked for at once
     t.leads.map((lead) =>
       fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
         body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
       }),
     ),
@@ -1086,7 +1088,7 @@ test("organisation B can't claim, start, follow up, re-arm or read A's lead", as
   // The claim itself, asked for B with A's lead.
   const direct = await fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
     body: JSON.stringify({ leadId: a.leads[0].id, organizationId: b.orgId, attempt: 1 }),
   });
   assert.equal(direct.status, 404, "B claimed A's lead");
@@ -1186,7 +1188,7 @@ const OPT_OUTS = {
 const askForCall = (ctx, t, i = 0) =>
   fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
     body: JSON.stringify({ leadId: t.leads[i].id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
     signal: AbortSignal.timeout(WAIT_MS),
   }).then(

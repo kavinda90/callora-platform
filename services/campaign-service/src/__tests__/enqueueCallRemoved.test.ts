@@ -12,7 +12,7 @@ const h = vi.hoisted(() => {
   const add = vi.fn(async (..._args: unknown[]) => ({ id: "job-1" }));
   const rows: Record<string, unknown> = {
     "campaign.findUnique": { id: "camp-a", organizationId: "org-a", status: "DRAFT" },
-    "lead.findMany": [{ id: "lead-a", phone: "+15555550100", callAttempts: 0 }],
+    "lead.findMany": [{ id: "lead-a", phone: "+15555550100", callAttempts: 0, consentGiven: true }],
     "campaign.updateMany": { count: 1 },
   };
   const prisma = new Proxy({} as Record<string, unknown>, {

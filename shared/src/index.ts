@@ -17,6 +17,7 @@ export {
 export { findBlacklisted, isBlacklisted } from "./blacklist.js";
 export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
+export { internalHeaders } from "./internal.js";
 export { default as prisma, rawPrisma } from "./prisma/index.js";
 export { startOtel, activeTraceId } from "./observability/otel.js";
 export {

@@ -77,6 +77,11 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      # Required in every bundle (CAL-069): the deploy stops if one is missing.
+      SECRETS_BACKEND: db
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      DNC_HASH_PEPPER: ${DNC_HASH_PEPPER:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set it in .env, see docs/ops/DEPLOY_PROD.md}
       PLATFORM_JWT_SECRET: ${PLATFORM_JWT_SECRET}
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       ADMIN_APP_ORIGIN: ${ADMIN_APP_ORIGIN}
@@ -119,6 +124,14 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      # Required in every bundle (CAL-069): the deploy stops if one is missing.
+      SECRETS_BACKEND: db
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      DNC_HASH_PEPPER: ${DNC_HASH_PEPPER:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      LEAD_SERVICE_URL: http://localhost:4002 # itself: lead-service runs in this bundle
+      # Only for invoices in a customer's data export. A key saved in the admin page wins.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
@@ -158,6 +171,12 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      # Required in every bundle (CAL-069): the deploy stops if one is missing.
+      SECRETS_BACKEND: db
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      DNC_HASH_PEPPER: ${DNC_HASH_PEPPER:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set it in .env, see docs/ops/DEPLOY_PROD.md}
+      LEAD_SERVICE_URL: http://core:4002
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY}

@@ -27,6 +27,8 @@ vi.mock("@callora/shared", async () => {
     ...quota,
     ...claims,
     ...errors,
+    reserveSpend: async () => undefined,
+    refusalAnswer: () => null,
     prisma: fakeOrgDb(),
     logger,
     giveUp: new AbortController().signal,

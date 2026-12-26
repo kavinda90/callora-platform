@@ -114,14 +114,25 @@ nano /srv/callora/.env       # fill in real values
 - `PUBLIC_DOMAIN`, `ACME_EMAIL`, `TENANT_APP_ORIGIN`, `ADMIN_APP_ORIGIN`
 - `POSTGRES_PASSWORD`, `DATABASE_URL`
 - `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `SECRETS_ENCRYPTION_KEY`
+- `DNC_HASH_PEPPER`, `INTERNAL_SERVICE_TOKEN` (new with CAL-069)
 
 Generate the secrets with:
 ```bash
 openssl rand -hex 48      # for NEXTAUTH_SECRET, PLATFORM_JWT_SECRET
-openssl rand -hex 32      # for SECRETS_ENCRYPTION_KEY
+openssl rand -base64 32   # for SECRETS_ENCRYPTION_KEY (64 hex characters work too)
+openssl rand -hex 32      # for DNC_HASH_PEPPER and INTERNAL_SERVICE_TOKEN: a separate value for each
 openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leave it empty until cold email is used)
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
+
+Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never change `DNC_HASH_PEPPER`**: saved do-not-call
+numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
+page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
+
+Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). 
+`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`
+and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`,
+`SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $100 a day and $1,000 a month apply.
 
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).

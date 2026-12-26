@@ -1,5 +1,5 @@
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
 import {
   decideTransition,
@@ -189,7 +189,7 @@ export async function sendDunningEmail(
   try {
     const res = await fetch(`${NOTIFICATION_URL}/internal/send-email`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({
         template: "dunning",
         to: admin.email,

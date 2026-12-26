@@ -21,7 +21,7 @@
  * Resend's marginal cost so margin is preserved even on overage.
  */
 
-import { logger } from "@callora/shared";
+import { logger, internalHeaders } from "@callora/shared";
 
 const BILLING_URL =
   process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
@@ -45,7 +45,7 @@ export async function assertColdEmailSpendCap(
   try {
     const res = await fetch(`${BILLING_URL}/internal/spend-cap/check`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS }),
       // A person is waiting for the answer.
       signal: failClosed ? AbortSignal.timeout(10_000) : undefined,
@@ -89,7 +89,7 @@ export async function reportColdEmailSend(orgId: string): Promise<void> {
   try {
     const res = await fetch(`${BILLING_URL}/internal/usage/report`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalHeaders(),
       body: JSON.stringify({
         orgId,
         meter: "cold_email_sends",

@@ -1,3 +1,4 @@
+import { internalHeaders } from "@callora/shared";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 
 /**
@@ -40,7 +41,7 @@ async function incrementCounter(
     )}/${encodeURIComponent(bucket)}/increment`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: internalHeaders(),
       signal: controller.signal,
     });
     if (!res.ok) {

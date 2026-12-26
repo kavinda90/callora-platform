@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { prisma } from "@callora/shared";
+import { prisma, internalHeaders } from "@callora/shared";
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
@@ -59,7 +59,7 @@ export async function trialExpiryWorker(_job: Job) {
     try {
       const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalHeaders(),
         body: JSON.stringify({
           template: "trialExpiry",
           to: admin.email,

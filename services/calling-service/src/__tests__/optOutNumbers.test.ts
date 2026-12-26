@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
 vi.mock("@callora/shared", async () => ({
   ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: m.prisma,
+  reserveSpend: async () => undefined,
+  refusalAnswer: () => null,
   meterAndCharge: m.meterAndCharge,
   isOrgClosed: async () => false,
   isOrgBlocked: async () => false,

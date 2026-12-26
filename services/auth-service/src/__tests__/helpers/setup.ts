@@ -23,6 +23,7 @@ vi.mock("@callora/shared", async () => {
     name = "SeatLimitExceededError";
   }
   return {
+    internalHeaders: (await vi.importActual<Pick<typeof import("@callora/shared"), "internalHeaders">>("../../../../../shared/src/internal")).internalHeaders,
     prisma: fake.prisma,
     signTenantAccessToken: auth.signTenantAccessToken,
     checkTenantSession: auth.checkTenantSession,

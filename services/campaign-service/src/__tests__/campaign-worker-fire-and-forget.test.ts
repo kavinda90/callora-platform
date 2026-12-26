@@ -50,8 +50,9 @@ const state = {
 };
 
 // Mock @callora/shared so we don't pull Prisma / Redis / quota into the test.
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   return {
+    internalHeaders: (await vi.importActual<any>("../../../../shared/src/internal")).internalHeaders,
     prisma: {
       campaign: {
         findUnique: vi.fn(async ({ where }: any) => {

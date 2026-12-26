@@ -6,7 +6,7 @@
  * A plain timer, not a BullMQ repeat job: those vanish with Redis, and a long
  * campaign can block them.
  */
-import { expireClaims, findBlockedOrgs, prisma, reportError, stopping } from "@callora/shared";
+import { expireClaims, findBlockedOrgs, prisma, reportError, stopping, internalHeaders } from "@callora/shared";
 import { duePostponed, startCampaignRun, stopRun } from "../lib/campaignRun.js";
 import { callQueue } from "../lib/queue.js";
 import { pauseCampaign } from "./campaignWorker.js";
@@ -84,7 +84,7 @@ const dueForSweep = () => {
 async function withinSpendCap(organizationId: string): Promise<boolean> {
   const res = await fetch(`${BILLING_SERVICE_URL}/internal/spend-cap/check`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalHeaders(),
     body: JSON.stringify({ orgId: organizationId, costCents: RUN_RESERVATION_CENTS }),
     signal: AbortSignal.timeout(5_000),
   });

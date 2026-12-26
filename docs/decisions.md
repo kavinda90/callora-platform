@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-018 — 2026-12-26 — Production settings
+The production compose files get the settings of CAL-069, and are merged after checks and security review. After the
+next deploy campaign calls and lead searches work and cost money, within plan limits, spend caps and the do-not-call
+checks. Campaign calls also need consent on record, which nothing in the product stores yet (CAL-095). Emails stay off, and signup buys no phone numbers until Vapi's price is checked. — Kavinda
+
 ## D-017 — 2026-12-26 — Green pull requests may be merged; lead searches approved
 Kavinda: "You can also merge any PR that's green". This widens D-010: the main session may now also merge a green
 pull request that has a migration, and then says what the deploy needs. The security review stays a step before every

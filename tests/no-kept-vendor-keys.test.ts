@@ -156,8 +156,6 @@ const STILL_KEPT: string[] = [
   // A class that holds the key it is given. Nothing constructs it today.
   "services/calling-service/src/services/vapiProvisioning.ts: privateKey",
   // CAL-074.
-  "services/campaign-service/src/workers/campaignWorker.ts: VAPI_KEY",
-  "services/crm-service/src/lib/stripe.ts: _stripe",
   "services/notification-service/src/lib/email.ts: _transporter",
   // A Google access token kept until it expires. The daily warm-up job uses it.
   "services/notification-service/src/lib/postmaster.ts: cachedToken",

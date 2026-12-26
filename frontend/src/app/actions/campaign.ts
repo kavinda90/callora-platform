@@ -43,9 +43,9 @@ export async function findLeads(
 }
 
 export async function startCalls(campaignId: string) {
-  const result = await fetchWithAuth(`/campaigns/${campaignId}/call`, {
+  const result = await explained(fetchWithAuth(`/campaigns/${campaignId}/call`, {
     method: "POST",
-  });
+  }));
   revalidatePath(`/campaigns/${campaignId}`);
   return result;
 }

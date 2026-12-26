@@ -23,6 +23,8 @@ import {
   PHONE_PROBLEMS,
   QuotaError,
   QuotaExceededError,
+  internalHeaders,
+  refusalAnswer,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
@@ -212,7 +214,7 @@ router.post("/call", async (req: Request, res: Response) => {
       try {
         const resp = await fetch(`${LEAD_SERVICE_URL}/internal/qualify`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalHeaders(),
           body: JSON.stringify({
             leadId: lead.id,
             organizationId,
@@ -256,6 +258,10 @@ router.post("/call", async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error instanceof QuotaError || error instanceof QuotaExceededError) {
       return res.status((error as any).status ?? 429).json({ error: error.message });
+    }
+    const refusal = refusalAnswer(error);
+    if (refusal) {
+      return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
     }
     if (
       error?.name === "TrialCallCapExceededError" ||

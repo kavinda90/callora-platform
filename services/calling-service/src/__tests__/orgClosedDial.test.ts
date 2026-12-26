@@ -20,7 +20,7 @@ vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
 
 import {
   db, vendor, logs, ORG, LEAD_PHONE, AUTH_SECRET,
-  resetWorld, mark, failOrgLookup, logText, serve, axiosMock,
+  resetWorld, mark, failOrgLookup, logText, serve, axiosMock, spend,
 } from "./helpers/closedOrg";
 import internalRouter from "../routes/internal.js";
 import demoRouter from "../routes/demo.js";
@@ -354,5 +354,51 @@ describe("who may be called", () => {
     seedLead({ id: "lead-2", phone: "+14155554000" });
     expect((await outreach("+14155554000")).status).toBe(200);
     expect(vendor).toContain(VAPI_DIAL);
+  });
+});
+
+describe("the spend cap (CAL-069)", () => {
+  beforeEach(() => {
+    db.seed("user", { id: "user-a", organizationId: ORG, role: "ADMIN", tokenVersion: 0, emailVerified: true });
+    // The demo route polls the vendor every few seconds; don't wait.
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+      real(fn, ms === 3000 || ms === 5000 ? 0 : ms)) as typeof setTimeout);
+  });
+  const DEMO = "/api/demo/call";
+  const demo = () => {
+    const token = jwt.sign({ userId: "user-a", organizationId: ORG, email: "a@acme.test", role: "ADMIN", tokenVersion: 0 }, AUTH_SECRET);
+    return app.post(DEMO, { phone: LEAD_PHONE, name: "Biz" }, { authorization: `Bearer ${token}` });
+  };
+  const ask = (path: string, body?: unknown) => (path === DEMO ? demo() : app.post(path, body as object));
+  const PATHS: [string, unknown?][] = [...ROUTES.map(([path, body]): [string, unknown] => [path, body]), [DEMO]];
+
+  describe.each(PATHS)("%s", (path, body) => {
+    it.each([
+      ["reached", async () => new (await import("@callora/shared")).SpendCapRefusedError("x"), 429],
+      ["impossible to check", async () => new (await import("@callora/shared")).SpendCapCheckError("x"), 503],
+    ])("%s: no call, no claim and no charge", async (_label, error, status) => {
+      spend.mockRejectedValue(await error());
+      const res = await ask(path, body);
+      expect(res.status).toBe(status);
+      expect(vendor).toEqual([]);
+      expect(db.written().filter((w) => /usageRecord|contactAttempt|callLog/.test(w))).toEqual([]);
+    });
+
+    it("is asked for this organisation, once per call", async () => {
+      await ask(path, body);
+      expect(spend.mock.calls).toEqual([[ORG, 50]]);
+      expect(vendor).toContain(VAPI_DIAL);
+    });
+  });
+
+  it("is not asked for a sandbox call or a refused lead", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    sandbox(true);
+    await app.post(...(ROUTES[0] as unknown as [string, object]));
+    sandbox(false);
+    db.row("lead", "lead-1").consentGiven = false;
+    await app.post(...(ROUTES[0] as unknown as [string, object]));
+    expect(spend).not.toHaveBeenCalled();
   });
 });
