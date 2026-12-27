@@ -1,5 +1,7 @@
 /** CAL-147 — deleting a sequence step moves the people waiting at it to the next one. */
-import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 import { prisma } from "@callora/shared";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { coldStepKey, outreachStepKey } from "../lib/emailClaim.js";
@@ -27,6 +29,12 @@ vi.mock("../lib/coldSending.js", async (original) => ({
 }));
 
 type Row = Record<string, any>;
+/** The fake database takes any status, the real one doesn't. */
+const statuses = (name: string) =>
+  new RegExp(`^enum ${name} \\{([^}]*)\\}`, "m")
+    .exec(readFileSync(join(__dirname, "../../../../shared/src/prisma/schema.prisma"), "utf8"))![1]
+    .match(/^\s*[A-Z_]+/gm)!
+    .map((s) => s.trim());
 const db = prisma as unknown as {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
@@ -40,11 +48,11 @@ const DAY = 86_400_000;
 const ALWAYS = { sendingDays: [1, 2, 3, 4, 5, 6, 7], sendingStartHour: 0, sendingEndHour: 24, defaultTimezone: "UTC" };
 
 const KINDS = [
-  { kind: "cold", tick: () => coldSequenceTick({} as never), sequence: "coldSequence", step: "coldSequenceStep", recipient: "coldRecipient", due: "nextSendAt", ran: h.add, keys: [coldStepKey("r1", 1)] },
-  { kind: "outreach", tick: () => outreachTick({} as never), sequence: "outreachSequence", step: "outreachStep", recipient: "outreachRecipient", due: "nextActionAt", ran: call, keys: ["outreach:s1:1:+12025550123", outreachStepKey("s1", 1, "p@example.test")] },
+  { kind: "cold", tick: () => coldSequenceTick({} as never), sequence: "coldSequence", step: "coldSequenceStep", recipient: "coldRecipient", due: "nextSendAt", ran: h.add, held: "ACTIVE", statusEnum: "ColdRecipientStatus", keys: [coldStepKey("r1", 1)] },
+  { kind: "outreach", tick: () => outreachTick({} as never), sequence: "outreachSequence", step: "outreachStep", recipient: "outreachRecipient", due: "nextActionAt", ran: call, held: "UNKNOWN", statusEnum: "OutreachRecipientStatus", keys: ["outreach:s1:1:+12025550123", outreachStepKey("s1", 1, "p@example.test")] },
 ];
 
-describe.each(KINDS)("$kind sequence", ({ tick, sequence, step, recipient, due, ran, keys }) => {
+describe.each(KINDS)("$kind sequence", ({ tick, sequence, step, recipient, due, ran, held, statusEnum, keys }) => {
   /** Waiting at step 1, due `daysAgo` days ago; steps 0 and those given exist. */
   function seed(steps: Row[], daysAgo = 0) {
     db.seed(sequence, { id: "s1", organizationId: "a", name: "S", status: "RUNNING", deletedAt: null, ...ALWAYS });
@@ -57,6 +65,9 @@ describe.each(KINDS)("$kind sequence", ({ tick, sequence, step, recipient, due, 
   }
   const person = () => db.row(recipient, "r1")!;
 
+  afterEach(() => {
+    if (person()) expect(statuses(statusEnum)).toContain(person().status);
+  });
   beforeEach(() => {
     db.reset();
     ran.mockClear();
@@ -87,7 +98,7 @@ describe.each(KINDS)("$kind sequence", ({ tick, sequence, step, recipient, due, 
     attempt(key, "UNKNOWN");
     await tick();
     await tick();
-    expect(person()).toMatchObject({ status: "UNKNOWN", currentStep: 1, [due]: null });
+    expect(person()).toMatchObject({ status: held, currentStep: 1, [due]: null });
     expect(ran).not.toHaveBeenCalled();
   });
 

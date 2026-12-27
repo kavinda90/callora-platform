@@ -70,8 +70,46 @@ don't happen today, so it needs the owner's yes before merging. One gap should b
 the next call must not follow as if nothing had happened. The two low notes only matter once cold email is on.
 
 ## After the review (main session)
-1. Fixed: before anybody is moved on, `lib/deletedStep.ts` reads the attempts of the deleted step (call and email). Unclear: held as `UNKNOWN`. Under way: looked at again in 5 minutes. Went out: the wait counts from then.
+1. Fixed: before anybody is moved on, `lib/deletedStep.ts` reads the attempts of the deleted step (call and email). Unclear: held. Under way: looked at again in 5 minutes. Went out: the wait counts from then.
 2. Fixed: the write applies only if the date is still the one that was read.
 3. Filed as CAL-219, before cold email is switched on.
 
 The user is asked before this is merged, because it starts calls that main doesn't make.
+
+## Re-review of commit 7814807 (security-reviewer, 2026-12-26)
+
+**Verdict:** FAIL (block) until finding 4 is fixed; it is one line. The outreach part, which runs today, is right. The owner's approval of the new calls
+is still needed.
+
+### 4. High, once cold email is on: holding a cold-email person fails, and stops cold email for all customers
+`services/notification-service/src/workers/coldSequenceTickWorker.ts:101-103` writes `status: "UNKNOWN"`, but `ColdRecipientStatus` has no such value
+(`shared/src/prisma/schema.prisma:1096-1105`; the migration added it only to outreach recipients and cold sends). The real database refuses it. Nothing
+catches the error, so the tick ends there; the person stays due and comes first again in each later tick.
+*Run,* with the fake database made to refuse values outside the enum: three ticks, three errors, and another customer's due email is never queued.
+The generated Prisma types refuse the value too, but the service's typecheck passes, and the new test passes because the fake database takes any status.
+Cold email is off, so nothing breaks today.
+*Fix:* hold as `coldSendWorker.ts` does (`hold`): `{ nextSendAt: null }`, and leave the status `ACTIVE`, so that replies and opt-outs still work. Expect that in
+the test for the cold kind. If an out-of-office reply sets a date again, the next tick holds the person again.
+
+### Findings 1 and 2
+- **1, outreach: fixed** (*run*). Unknown: held, no call. Claimed: looked at again in 5 minutes, still at the old step. Accepted: the wait counts from the claim.
+  Released: moved on. A call still being placed while its step is deleted: the "unknown" answer now holds the person.
+- **1, cold email:** claimed, accepted and released are right (*run*); unknown is finding 4.
+- **2: fixed** (*read*). Both writes require the date that was read.
+
+### Keys
+- *Call:* the same as in `callClaim.ts` (`outreach:<sequence>:<step>:<number>`). Both sides use `parsePhone`, and calling-service claims only numbers it can
+  read. *Run:* seven ways of typing one number, with full-width plus, special dashes and spaces, all find the attempt.
+- *Outreach email:* the same function as the claim; capitals don't matter (*run*). *Cold email:* the same function, by recipient and step.
+- The lookup is limited to the recipient's organisation.
+
+### Held or looked at again for ever
+- *Claimed:* ends. Two sweeps turn abandoned claims into unknown, and the person is then held (*run* with the state changed by hand).
+- *Unknown:* an outreach person is held for good, as on main when the step still exists. An opt-out still reaches them.
+- *A changed date:* the write does nothing, and a later tick reads the new date.
+- Two people in one sequence with the same number share the attempt, so both are held. Main does the same.
+
+*Run:* all 2,239 tests of notification-service pass, and it typechecks; neither shows finding 4.
+
+## After the re-review (main session)
+Finding 4 is fixed as suggested: a cold-email person is held with `nextSendAt: null` and stays `ACTIVE`. The new tests now also check every status they leave against the schema. The reviewer hasn't looked at this again.

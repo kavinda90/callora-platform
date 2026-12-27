@@ -100,7 +100,7 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
         where: { id: r.id, status: "ACTIVE", currentStep: r.currentStep, nextSendAt: r.nextSendAt },
         data:
           then.next === "hold"
-            ? { status: "UNKNOWN", nextSendAt: null }
+            ? { nextSendAt: null } // as `hold` in coldSendWorker.ts: there is no status for it
             : { nextSendAt: then.at, ...(then.next === "go on" && { currentStep: step.order }) },
       });
       deferred++;
