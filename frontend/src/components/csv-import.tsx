@@ -143,7 +143,9 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  if (result.count > 0) {
  toast.success(
  `${result.count} lead(s) imported.` +
- (result.running ? " This campaign is still calling its other leads. Press Start again when it has finished to call the new ones." : "")
+ (result.running
+ ? " This campaign is still calling its other leads. Press Start again when it has finished to call the new ones."
+ : " New leads are called the next time you press Start.")
  );
  }
  setPreview([]);
