@@ -4,6 +4,7 @@
  * and none reaches merge tags or branches.
  */
 import { z } from "zod";
+import { cutText } from "./mergeTags.js";
 
 /** The next step's time (ms) and how often it has been tried without success. */
 export interface NextStep {
@@ -12,16 +13,11 @@ export interface NextStep {
 }
 
 /** A trigger's data goes into emails: nested or very long values could use up the memory. */
-const MAX_VALUE = 500;
-
 export const publicContext = (context: unknown): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(context ?? {}).flatMap(([key, value]): Array<[string, unknown]> => {
       if (key.startsWith("_")) return [];
-      if (typeof value === "string") {
-        // The database refuses half an emoji.
-        return [[key, value.slice(0, MAX_VALUE).replace(/[\uD800-\uDBFF]$/, "")]];
-      }
+      if (typeof value === "string") return [[key, cutText(value)]];
       return typeof value === "number" || typeof value === "boolean" ? [[key, value]] : [];
     }),
   );

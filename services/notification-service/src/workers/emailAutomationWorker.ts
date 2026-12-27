@@ -23,6 +23,7 @@ import {
   renderMergeTags,
   renderSubject,
   buildMergeContext,
+  cutText,
   TooLargeError,
   MAX_EMAIL,
   MAX_SUBJECT,
@@ -216,7 +217,7 @@ async function runStep(
     try {
       content = {
         // Cut: drafts from before the limit can be longer.
-        subject: renderSubject((s.subjectOverride || template.subject).slice(0, MAX_SUBJECT), merge, MAX_EMAIL),
+        subject: renderSubject(cutText(s.subjectOverride || template.subject, MAX_SUBJECT), merge, MAX_EMAIL),
         html: renderMergeTags(template.htmlBody, merge, { max: MAX_EMAIL }),
       };
     } catch (err) {

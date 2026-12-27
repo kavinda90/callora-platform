@@ -13,7 +13,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -1327,32 +1327,37 @@ export async function enqueueAutomationRun(
     return;
   }
   for (const a of automations) {
-    await prisma.$transaction(async (tx: Tx) => {
-      // Waits for a switch-off under way and then sees it, so that no run slips past.
-      const on = await tx.$queryRaw<unknown[]>`
-        SELECT "id" FROM "EmailAutomation"
-        WHERE "id" = ${a.id} AND "organizationId" = ${organizationId} AND "active" AND "deletedAt" IS NULL
-        FOR SHARE`;
-      if (!on.length) return;
-      // Nothing is queued: the timer picks the run up (CAL-169).
-      await tx.emailAutomationRun.create({
-        data: {
-          organizationId,
-          automationId: a.id,
-          contactId: ctx.contactId ?? null,
-          currentStep: 0,
-          status: "RUNNING",
-          context: {
-            ...(publicContext(ctx.data) as Record<string, string | number | boolean>),
-            // After the trigger's data, which can't replace them.
-            email,
+    try {
+      await prisma.$transaction(async (tx: Tx) => {
+        // Waits for a switch-off under way and then sees it, so that no run slips past.
+        const on = await tx.$queryRaw<unknown[]>`
+          SELECT "id" FROM "EmailAutomation"
+          WHERE "id" = ${a.id} AND "organizationId" = ${organizationId} AND "active" AND "deletedAt" IS NULL
+          FOR SHARE`;
+        if (!on.length) return;
+        // Nothing is queued: the timer picks the run up (CAL-169).
+        await tx.emailAutomationRun.create({
+          data: {
+            organizationId,
+            automationId: a.id,
             contactId: ctx.contactId ?? null,
-            _next: { at: Date.now(), tries: 0 },
+            currentStep: 0,
+            status: "RUNNING",
+            context: {
+              ...(publicContext(ctx.data) as Record<string, string | number | boolean>),
+              // After the trigger's data, which can't replace them.
+              email,
+              contactId: ctx.contactId ?? null,
+              _next: { at: Date.now(), tries: 0 },
+            },
           },
-        },
-      });
-      // Longer than a switch-off may take, which this waits for.
-    }, { timeout: 35_000 });
+        });
+        // Longer than a switch-off may take, which this waits for.
+      }, { timeout: 35_000 });
+    } catch (err) {
+      // The other automations still get theirs.
+      reportError("job", "notification-service", err);
+    }
   }
 }
 

@@ -579,9 +579,42 @@ describe("size limits of what is saved", () => {
 });
 
 // Prisma refuses to store half an emoji (shown on Postgres in repeat-emails.check.mjs).
-it("a cut value never ends in half a character", () => {
-  const { note } = publicContext({ note: `${"x".repeat(499)}\u{1F600}` });
-  expect(note).not.toMatch(/\p{Surrogate}/u);
+describe("text the database refuses", () => {
+  const HALF = `${"x".repeat(499)}\u{1F600}`;
+
+  it("a trigger's data: no half emoji, at the cut or anywhere else, and no null character", () => {
+    expect(publicContext({ a: HALF, b: "a\uD83Db\uDE00c\u0000d", c: "ok \u{1F600}" })).toEqual({
+      a: "x".repeat(499),
+      b: "abcd",
+      c: "ok \u{1F600}",
+    });
+  });
+
+  it("a contact's long name and an old overlong subject: the email and its log hold none", async () => {
+    seed([SEND], { contactId: "c1" });
+    addContact("c1", "a", HALF);
+    await prisma.emailTemplate.updateMany({
+      where: { id: "tpl" },
+      data: { subject: `${"y".repeat(997)}\u{1F600}`, htmlBody: "<p>{{company}}</p>" },
+    });
+    await tick();
+    expect(h.smtp).toHaveBeenCalledOnce();
+    const mail = h.smtp.mock.calls[0][0] as { subject: string; html: string };
+    expect(mail).toMatchObject({ subject: "y".repeat(997), html: `<p>${"x".repeat(499)}</p>` });
+    expect(JSON.stringify(db.rows("emailLog"))).not.toMatch(/\\ud83d/i);
+    expect(db.rows("emailLog")).toHaveLength(1);
+  });
+
+  it("one run that can't be made is reported and costs the other automations nothing", async () => {
+    seedOrg("a");
+    addAutomation("one");
+    addAutomation("two");
+    answerTheLock();
+    db.failOnce("emailAutomationRun", "create");
+    await enqueueAutomationRun("a", "DEAL_WON", { email: TO });
+    expect(db.rows("emailAutomationRun")).toHaveLength(1);
+    expect(h.reportError).toHaveBeenCalledOnce();
+  });
 });
 
 const template = (data: Row) => prisma.emailTemplate.updateMany({ where: { id: "tpl" }, data });

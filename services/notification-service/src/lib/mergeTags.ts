@@ -34,8 +34,19 @@ function lookupPath(ctx: any, path: string): unknown {
 export const MAX_EMAIL = 1_000_000;
 export const MAX_SUBJECT = 998;
 
-/** A contact's fields have no limit of their own. */
+/** A contact's fields and a trigger's data have no limit of their own. */
 const MAX_FIELD = 500;
+
+/**
+ * At most `max` characters, and only what the database stores: a null character or
+ * half an emoji, as a cut can leave, makes every save of the text fail.
+ */
+export function cutText(text: string, max = MAX_FIELD): string {
+  return text
+    .slice(0, max)
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
 
 /** The text would be longer than `max`: many tags, each with a long value. */
 export class TooLargeError extends Error {
@@ -83,7 +94,7 @@ export function buildMergeContext(opts: {
   } | null;
   extra?: Record<string, unknown>;
 }): Record<string, unknown> {
-  const cut = (v: string | null | undefined) => v?.slice(0, MAX_FIELD) ?? null;
+  const cut = (v: string | null | undefined) => (v ? cutText(v) : null);
   const c = opts.contact
     ? {
         ...opts.contact,
