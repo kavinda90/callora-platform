@@ -3,6 +3,7 @@ import { reportError, watchWorker } from "@callora/shared";
 import { billingQueue, redisConnection } from "../lib/queue.js";
 import { usageReporterWorker } from "./usageReporterWorker.js";
 import { dunningWorker } from "./dunningWorker.js";
+import { planReportWorker } from "./planReportWorker.js";
 
 export const billingJobsWorker = new Worker<any>(
   "billing-jobs",
@@ -12,6 +13,9 @@ export const billingJobsWorker = new Worker<any>(
     }
     if (job.name === "dunningTick") {
       return await dunningWorker(job);
+    }
+    if (job.name === "planReport") {
+      return await planReportWorker();
     }
     console.warn(`[billing-worker] unknown job: ${job.name}`);
   },
@@ -50,6 +54,20 @@ billingQueue
     {
       repeat: { pattern: "15 * * * *" },
       jobId: "billing-dunning-tick",
+    }
+  )
+  .catch((err) => {
+    reportError("startup", "billing-service", err);
+  });
+
+// Once a day: customers whose plan isn't the one they pay for (CAL-207).
+billingQueue
+  .add(
+    "planReport",
+    {},
+    {
+      repeat: { pattern: "40 5 * * *" },
+      jobId: "billing-plan-report",
     }
   )
   .catch((err) => {
