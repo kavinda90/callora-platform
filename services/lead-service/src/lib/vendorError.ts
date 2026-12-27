@@ -13,9 +13,10 @@ interface ErrorShape {
   name?: unknown;
   status?: unknown;
   code?: unknown;
-  response?: { status?: unknown; data?: { error?: { status?: unknown } } };
+  response?: { status?: unknown; data?: { error?: { status?: unknown; details?: unknown } } };
 }
 
+export const WRONG_KEY = "API_KEY_INVALID";
 const NAME = /^[A-Za-z]{1,64}$/;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -37,7 +38,10 @@ export function describeVendorError(err: unknown): SafeVendorError {
   const name = token(e.name, NAME) ?? "Error";
   const rawStatus = e.status ?? e.response?.status;
   const status = typeof rawStatus === "number" && Number.isInteger(rawStatus) ? rawStatus : undefined;
-  const code = token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
+  const details = e.response?.data?.error?.details;
+  // Google answers 400 for a wrong key too; only this reason tells it from a bad request.
+  const wrongKey = Array.isArray(details) && details.some((d) => d?.reason === WRONG_KEY);
+  const code = (wrongKey ? WRONG_KEY : undefined) ?? token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
   return { name, status, code, reason: reasonFor(name, status) };
 }
 

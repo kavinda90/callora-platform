@@ -20,6 +20,16 @@ export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
 export { internalHeaders } from "./internal.js";
 export {
+  checkedUrl,
+  destinationChecks,
+  guardedLookup,
+  isPublicAddress,
+  requestErrorCode,
+  DestinationNotAllowedError,
+  PublicRequestError,
+  type DestinationChecks,
+} from "./publicDestination.js";
+export {
   buildStateDefaults,
   callStates,
   getStaticWindow,

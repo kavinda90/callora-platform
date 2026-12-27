@@ -12,6 +12,7 @@ import { inspect } from "node:util";
 import { prisma } from "@callora/shared";
 import internalRouter from "../routes/internal.js";
 import intelRouter from "../routes/leadIntel.js";
+import * as enrichment from "../services/enrichment.js";
 
 const TOKENS = 12;
 const h = vi.hoisted(() => ({
@@ -409,6 +410,27 @@ describe("a search that can't be made reserves nothing", () => {
   });
 });
 
+it("a lead that can't be counted doesn't lose the others (CAL-194)", async () => {
+  seedOrg("a");
+  const quota = await import("@callora/shared");
+  const real = quota.recordUsage;
+  let failed = 0;
+  const count = vi.spyOn(quota, "recordUsage").mockImplementation(async (org: any, kind: any, n: any) => {
+    if (kind === "lead" && !failed++) throw new Error(NAME);
+    return real(org, kind, n);
+  });
+  try {
+    expect((await scrape()).status).toBe(200);
+    expect(db.rows("lead")).toHaveLength(3);
+    expect(failed).toBeGreaterThan(0);
+    expect(usage().leadsScraped).toBe(2);
+    await scored(3);
+    expectNothingPrivateLogged();
+  } finally {
+    count.mockRestore();
+  }
+});
+
 describe("POST /api/leads/:id/enrich", () => {
   it("another organisation's lead: 404, nothing asked or written", async () => {
     seedOrg("a");
@@ -423,6 +445,28 @@ describe("POST /api/leads/:id/enrich", () => {
 
   const seedLead = () =>
     db.seed("lead", { id: "lead-a", organizationId: "a", businessName: NAME, notes: null, address: null });
+
+  it("three at a time for one organisation, and free again afterwards", async () => {
+    seedOrg("a");
+    seedLead();
+    let finish!: () => void;
+    const wait = new Promise<void>((r) => (finish = r));
+    const lookup = vi.spyOn(enrichment, "enrichLead").mockImplementation(async () => {
+      await wait;
+      return { enrichedAt: "now" };
+    });
+    const enrich = () => realFetch(`${base}/api/leads/lead-a/enrich`, { method: "POST" });
+    try {
+      const first = [enrich(), enrich(), enrich()];
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(3));
+      expect((await enrich()).status).toBe(429);
+      finish();
+      expect((await Promise.all(first)).map((r) => r.status)).toEqual([200, 200, 200]);
+    } finally {
+      lookup.mockRestore();
+    }
+    expect((await enrich()).status).toBe(200);
+  });
 
   it("reserves 1 cent and records the tokens", async () => {
     seedOrg("a");

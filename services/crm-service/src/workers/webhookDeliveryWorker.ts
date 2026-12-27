@@ -17,10 +17,8 @@
  */
 import crypto from "node:crypto";
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, DestinationNotAllowedError, PublicRequestError } from "@callora/shared";
 import {
-  DestinationNotAllowedError,
-  PublicPostError,
   postPublic,
   type PublicPostResponse,
 } from "../lib/publicPost.js";
@@ -96,7 +94,7 @@ export async function webhookDeliveryWorker(
     });
   } catch (err) {
     refused = err instanceof DestinationNotAllowedError;
-    failure = err instanceof PublicPostError ? err.code : "REQUEST_FAILED";
+    failure = err instanceof PublicRequestError ? err.code : "REQUEST_FAILED";
   }
 
   let nextStatus: "SUCCESS" | "FAILED" | "RETRYING";
