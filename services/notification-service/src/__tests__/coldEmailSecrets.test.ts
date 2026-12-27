@@ -214,6 +214,9 @@ describe("click links (CAL-057)", () => {
     ["&amp; in the address", "https://acme.test/?a=1&amp;b=2", "https://acme.test/?a=1&b=2"],
     ["a plain &", "https://acme.test/?a=1&b=2", "https://acme.test/?a=1&b=2"],
     ["an escaped &amp;", "https://acme.test/?a=&amp;amp;", "https://acme.test/?a=&amp;"],
+    ["other spellings of &amp;", "https://acme.test/?a=1&#38;b=2&#x26;c=3&AMP;d=4&#038;e=5", "https://acme.test/?a=1&b=2&c=3&d=4&e=5"],
+    ["quote marks", "https://acme.test/?a=&quot;x&quot;&amp;b=&#39;y&#39;", "https://acme.test/?a=%22x%22&b='y'"],
+    ["a line break inside", "https://acme.test/\noffer", "https://acme.test/offer"],
     ["spaces around it", " https://acme.test/ ", "https://acme.test/"],
   ])("%s: the page a browser would open", async (_what, written, opened) => {
     expect(await open(link(written))).toEqual([302, opened]);
@@ -240,6 +243,23 @@ describe("click links (CAL-057)", () => {
     ];
     for (const url of bad) expect(await open(url)).toEqual([404, null]);
     expect(fakeDb.rows("coldSend")[0].clickCount).toBe(0);
+  });
+
+  it("the send and the target are signed apart: moving text from one to the other is refused", async () => {
+    const good = link("https://acme.test/?next=a:https://b.test/");
+    const hash = good.pathname.split("/").pop();
+    const moved = new URL(good);
+    moved.pathname = `/api/cold-email/track/click/${encodeURIComponent("send-1:https://acme.test/?next=a")}/${hash}`;
+    moved.searchParams.set("u", "https://b.test/");
+    expect(await open(moved)).toEqual([404, null]);
+  });
+
+  it("a click's hash is no open's, and no quote mark is left in the link", () => {
+    const good = link("https://acme.test/?a=&#39;");
+    const hash = good.pathname.split("/").pop()!;
+    expect(hash).toHaveLength(32);
+    expect(verifyTrackingHash("send-1", hash) || verifyTrackingHash("send-1", hash.slice(0, 16))).toBe(false);
+    expect(linksIn('<a href="https://acme.test/?a=&#39;">x</a>')[0]).not.toContain("'");
   });
 
   it("only web links are tracked; the others stay as written", () => {
