@@ -1,4 +1,4 @@
-import { callStates, getStaticWindow, isWithinAllowedWindow, nextAllowedWindow } from "@callora/shared";
+import { callStates, isWithinAllowedWindow, nextAllowedWindow, stateTimezone } from "@callora/shared";
 
 /** Not now, but later: nothing was claimed or charged. */
 export class OutsideCallingHoursError extends Error {
@@ -22,5 +22,5 @@ export class OutsideCallingHoursError extends Error {
 export function assertCallingHours(phone: string, leadState: string | null, now: Date = new Date()): void {
   const states = callStates(phone, leadState);
   if (isWithinAllowedWindow(states, now)) return;
-  throw new OutsideCallingHoursError(nextAllowedWindow(states, now), getStaticWindow(states[0]).timezone);
+  throw new OutsideCallingHoursError(nextAllowedWindow(states, now), stateTimezone(states[0]));
 }

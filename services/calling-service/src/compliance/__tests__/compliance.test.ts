@@ -77,17 +77,9 @@ describe("complianceCheck", () => {
     expect(r.allowed).toBe(true);
   });
 
-  it("blocks international on STARTER plan", async () => {
-    mockState.subscription = { plan: { tier: "STARTER" } };
+  it("blocks a country Callora doesn't call", async () => {
     const r = await complianceCheck("+447700900123", "org_1");
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toBe("international_not_allowed_on_plan");
-  });
-
-  it("allows international on ENTERPRISE plan", async () => {
-    mockState.subscription = { plan: { tier: "ENTERPRISE" } };
-    const r = await complianceCheck("+447700900123", "org_1");
-    expect(r.allowed).toBe(true);
+    expect(r).toEqual({ allowed: false, reason: "country_not_called" });
   });
 });
 
