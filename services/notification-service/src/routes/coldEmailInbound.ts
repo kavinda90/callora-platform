@@ -59,9 +59,9 @@ function collectAddresses(data: Record<string, unknown>): string[] {
  * sender writes that id, so it only counts within one send, and together with the
  * rest: a mail program that repeats it must not hide a second, different reply.
  */
-function mailClaimId(sendId: string, messageId: unknown, fromEmail: string, subject: string): string | null {
+function mailClaimId(sendId: string, messageId: unknown, fromEmail: string, subject: string, text: string): string | null {
   if (typeof messageId !== "string" || !messageId.trim()) return null;
-  const parts = JSON.stringify([sendId, messageId.trim(), fromEmail, subject]);
+  const parts = JSON.stringify([sendId, messageId.trim(), fromEmail, subject, text]);
   return `inbound-mail:${crypto.createHash("sha256").update(parts).digest("hex")}`;
 }
 
@@ -228,7 +228,7 @@ router.post(
         (data.body_text as string | undefined) ||
         (bodyHtml ? htmlToText(bodyHtml) : "");
 
-      const claimId = mailClaimId(coldSend.id, data.message_id, fromEmail, subject);
+      const claimId = mailClaimId(coldSend.id, data.message_id, fromEmail, subject, bodyText);
 
       // All-or-nothing, so the stored reply proves the counters were applied.
       const stored = await prisma.$transaction(async (tx: Tx) => {
@@ -254,13 +254,13 @@ router.post(
             bodyHtml: bodyHtml ? cutText(bodyHtml, Infinity) : null,
           },
         });
-        if (!seq.stopOnReply || late) return { late, paused: false };
-        // Another reply may have paused them since we looked: count once.
+        if (!seq.stopOnReply) return { late, paused: false };
+        // Another reply may have paused or resumed them since we looked: count once.
         const { count } = await tx.coldRecipient.updateMany({
           where: { id: recipient.id, status: { in: ["ACTIVE", "PENDING"] } },
           data: { status: "REPLIED", nextSendAt: null },
         });
-        if (!count) return { late: true, paused: false };
+        if (!count) return { late, paused: false };
         await tx.coldSequence.update({
           where: { id: recipient.sequenceId },
           data: { totalReplied: { increment: 1 } },

@@ -776,6 +776,7 @@ describe("several events for one email (CAL-041)", () => {
 
   it.each([
     ["another subject", { subject: "remove me" }],
+    ["another text", { text: "remove me" }],
     ["another From address", { from: "other@prospect.test" }],
     ["another Message-ID", { message_id: "<def@mail.prospect.test>" }],
   ])("%s is another reply", async (_label, change) => {
@@ -802,6 +803,16 @@ describe("several events for one email (CAL-041)", () => {
 
   it("two different replies at the same time pause and count the person once", async () => {
     seedSequence();
+    // Both have read the person as active before either one stores anything.
+    let waiting = 0;
+    let go!: () => void;
+    const both = new Promise<void>((resolve) => (go = resolve));
+    const readSequence = async () => {
+      if (++waiting === 2) go();
+      await both;
+      return { stopOnReply: true, organizationId: "org-1" };
+    };
+    fakeDb.client.coldSequence.findUnique.mockImplementationOnce(readSequence).mockImplementationOnce(readSequence);
     await Promise.all([
       send(payload(), "msg_in_1"),
       send(payload({ message_id: "<def@mail.prospect.test>" }), "msg_in_2"),
@@ -809,7 +820,19 @@ describe("several events for one email (CAL-041)", () => {
     expect(replies()).toHaveLength(2);
     expect(totalReplied()).toBe(1);
     const jobs = queueAdd.mock.calls.map((c) => c[1] as { paused?: boolean; late?: boolean });
-    expect(jobs.map((j) => [j.paused, j.late]).sort()).toEqual([[false, true], [true, false]]);
+    expect(jobs.map((j) => [j.paused, j.late]).sort()).toEqual([[false, false], [true, false]]);
+  });
+
+  it("a person resumed since we looked is paused again", async () => {
+    seedSequence();
+    row("coldRecipient", "rcpt-1").status = "REPLIED";
+    fakeDb.client.coldSequence.findUnique.mockImplementationOnce(async () => {
+      row("coldRecipient", "rcpt-1").status = "ACTIVE";
+      return { stopOnReply: true, organizationId: "org-1" };
+    });
+    await send();
+    expect(row("coldRecipient", "rcpt-1")).toMatchObject({ status: "REPLIED", nextSendAt: null });
+    expect(queueAdd.mock.calls[0][1]).toMatchObject({ late: false, paused: true });
   });
 });
 
