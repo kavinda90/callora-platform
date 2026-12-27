@@ -111,6 +111,29 @@ const TENANT_APP_ORIGIN =
 const ADMIN_APP_ORIGIN =
   process.env.ADMIN_APP_ORIGIN || "http://localhost:3001";
 
+// ---- Unsubscribe links ---------------------------------------------------
+// Above CORS, every other limit and every parser: nothing may refuse one (CAL-206).
+// The link carries its own signed token.
+const unsubscribe: RequestHandler[] = [
+  unsubscribeLimiter,
+  createProxyMiddleware({
+    target: NOTIFICATION_SERVICE_URL,
+    changeOrigin: true,
+    on: {
+      proxyRes: closeWithUpstream,
+      // Not the default answer, which names our own address and repeats the link.
+      error: (_err, req, res) => {
+        if (!("writeHead" in res)) return void res.destroy();
+        if (res.headersSent) return void res.end();
+        if (req.method === "POST") res.writeHead(503).end();
+        else res.writeHead(302, { location: `${TENANT_APP_ORIGIN}/unsubscribe/error` }).end();
+      },
+    },
+  }) as unknown as RequestHandler,
+];
+app.get("/api/email/unsubscribe", unsubscribe);
+app.post("/api/email/unsubscribe", unsubscribe);
+
 // CORS — allow tenant + admin origins with credentials
 const allowedOrigins = new Set([TENANT_APP_ORIGIN, ADMIN_APP_ORIGIN]);
 app.use(
@@ -226,11 +249,6 @@ const tenantProxy = (target: string): RequestHandler =>
     pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
     on: { proxyRes: closeWithUpstream },
   }) as unknown as RequestHandler;
-
-// Before the parser. The link carries its own signed token.
-const unsubscribe = [unsubscribeLimiter, tenantProxy(NOTIFICATION_SERVICE_URL)];
-app.get("/api/email/unsubscribe", unsubscribe);
-app.post("/api/email/unsubscribe", unsubscribe);
 
 // Email marketing goes on as it came, before the parser: an email may be larger than
 // the parser's 100 KB. notification-service has its own limit, and checks the JWT too.

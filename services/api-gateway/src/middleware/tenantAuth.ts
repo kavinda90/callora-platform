@@ -6,7 +6,6 @@ interface TenantJwtPayload {
   userId?: string;
   id?: string;
   organizationId?: string;
-  orgId?: string;
   role?: string;
   [key: string]: unknown;
 }
@@ -58,12 +57,15 @@ export default function tenantAuth(
     const decoded = jwt.verify(token, SECRET) as TenantJwtPayload;
 
     const userId = decoded.userId ?? decoded.sub ?? decoded.id;
-    const organizationId = decoded.organizationId ?? decoded.orgId;
-    const role = decoded.role;
+    const { organizationId, role } = decoded;
+    // Other tokens carry the same signature, such as an unsubscribe link's.
+    if (!userId || !organizationId) {
+      res.status(401).json({ error: "Invalid or expired token" });
+      return;
+    }
 
-    if (userId) req.headers["x-user-id"] = String(userId);
-    if (organizationId)
-      req.headers["x-organization-id"] = String(organizationId);
+    req.headers["x-user-id"] = String(userId);
+    req.headers["x-organization-id"] = String(organizationId);
     if (role) req.headers["x-user-role"] = String(role);
 
     next();

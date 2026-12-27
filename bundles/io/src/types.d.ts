@@ -11,8 +11,9 @@ declare module "@callora/billing-service/dist/app.js" {
   export function createApp(): Express;
 }
 declare module "@callora/notification-service/dist/app.js" {
-  import type { Express } from "express";
+  import type { Express, Router } from "express";
   export function createApp(): Express;
+  export const emailComplianceRouter: Router;
 }
 declare module "@callora/calling-service/dist/workers/numbersWorker.js" {
   export function startNumbersWorker(): unknown;

@@ -173,6 +173,30 @@ const TENANT_APP_ORIGIN =
   process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 const ADMIN_APP_ORIGIN =
   process.env.ADMIN_APP_ORIGIN || "http://localhost:3001";
+
+// ---- Unsubscribe links ---------------------------------------------------
+// Above CORS, every other limit and every parser: nothing may refuse one (CAL-206).
+// The link carries its own signed token.
+const unsubscribe: RequestHandler[] = [
+  unsubscribeLimiter,
+  createProxyMiddleware({
+    target: IO_URL,
+    changeOrigin: true,
+    on: {
+      proxyRes: closeWithUpstream,
+      // Not the default answer, which names our own address and repeats the link.
+      error: (_err, req, res) => {
+        if (!("writeHead" in res)) return void res.destroy();
+        if (res.headersSent) return void res.end();
+        if (req.method === "POST") res.writeHead(503).end();
+        else res.writeHead(302, { location: `${TENANT_APP_ORIGIN}/unsubscribe/error` }).end();
+      },
+    },
+  }) as unknown as RequestHandler,
+];
+app.get("/api/email/unsubscribe", unsubscribe);
+app.post("/api/email/unsubscribe", unsubscribe);
+
 const allowedOrigins = new Set([TENANT_APP_ORIGIN, ADMIN_APP_ORIGIN]);
 app.use(
   cors({
@@ -300,10 +324,6 @@ const tenantProxy = (target: string): RequestHandler =>
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
 // The limiters do need their path: without one they count every request (CAL-072).
-// Above the address limit and every parser. The link carries its own signed token.
-const unsubscribe = [unsubscribeLimiter, tenantProxy(IO_URL)];
-app.get("/api/email/unsubscribe", unsubscribe);
-app.post("/api/email/unsubscribe", unsubscribe);
 // On every path: "//api/x" is not under "/api" for Express, but is still parsed.
 app.use(addressLimiter);
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);

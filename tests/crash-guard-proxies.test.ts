@@ -68,7 +68,7 @@ const gateways: Record<string, { entry: string; paths: [method: string, path: st
   edge: {
     entry: "bundles/edge/src/index.ts",
     // The raw-body Stripe proxy, and both uses of the shared tenant proxy.
-    paths: [["POST", "/api/billing/webhook"], ["POST", "/api/vapi/webhook"], ["GET", "/api/v1/leads"], ["GET", "/api/email/unsubscribe"]],
+    paths: [["POST", "/api/billing/webhook"], ["POST", "/api/vapi/webhook"], ["GET", "/api/v1/leads"], ["GET", "/api/email/x"]],
   },
   gateway: {
     entry: "services/api-gateway/src/index.ts",
