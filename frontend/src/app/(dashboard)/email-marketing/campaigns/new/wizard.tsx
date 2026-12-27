@@ -182,7 +182,10 @@ export function CampaignWizard({ lists, templates, campaign }: Props) {
  textBody={draft.textBody}
  templates={templates}
  submitting={submitting}
- onBack={() => setStep(1)}
+ onBack={(htmlBody, textBody) => {
+ setDraft((d) => ({ ...d, htmlBody, textBody }));
+ setStep(1);
+ }}
  onSubmit={async (htmlBody, textBody) => {
  if (campaign) {
  setDraft((d) => ({ ...d, htmlBody, textBody }));
@@ -411,7 +414,7 @@ function Step2Content({
  textBody: string;
  templates: TemplateInList[];
  submitting: boolean;
- onBack: () => void;
+ onBack: (htmlBody: string, textBody: string) => void;
  onSubmit: (htmlBody: string, textBody: string) => void;
  onLoadTemplate: (t: Template) => void;
 }) {
@@ -571,7 +574,7 @@ function Step2Content({
 
  <div className="flex justify-between pt-2">
  <Button
- onClick={onBack}
+ onClick={() => onBack(html, text)}
  variant="outline"
  >
  Back
