@@ -27,7 +27,7 @@ import {
   refusalAnswer,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { VapiService } from "../services/vapi.js";
+import { VapiService, type CallResult } from "../services/vapi.js";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 
 const router = express.Router();
@@ -137,7 +137,7 @@ router.post("/call", async (req: Request, res: Response) => {
       aiSystemPrompt: org.aiSystemPrompt,
     };
 
-    const callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id, async (vapiCallId) => {
+    let callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id, async (vapiCallId) => {
       // The webhook finds the call through this row, so a spoken opt-out needs
       // it while the call is still running (CAL-093).
       try {
@@ -152,6 +152,22 @@ router.post("/call", async (req: Request, res: Response) => {
     // Marked during the call: store no result (CAL-070).
     if (await isOrgClosed(organizationId)) {
       return res.status(402).json({ error: "Organization access blocked" });
+    }
+
+    // Vapi couldn't be asked, but its webhook may have saved how the call ended (CAL-100).
+    const saved =
+      callResult.timedOut && callResult.vapiCallId
+        ? await prisma.callLog.findUnique({ where: { vapiCallId: callResult.vapiCallId } })
+        : null;
+    if (saved && saved.status !== "IN_PROGRESS") {
+      callResult = {
+        vapiCallId: callResult.vapiCallId,
+        status: saved.status as CallResult["status"],
+        durationSeconds: saved.duration,
+        transcript: saved.transcript ?? undefined,
+        summary: saved.summary ?? undefined,
+        cost: saved.cost ?? undefined,
+      };
     }
 
     let analysis: {
@@ -169,7 +185,13 @@ router.post("/call", async (req: Request, res: Response) => {
     };
 
     // CallLog: keyed by vapiCallId so the webhook can upsert it later.
-    if (callResult.vapiCallId) {
+    if (saved && callResult.timedOut) {
+      // Only while it is still open: the webhook may be saving the real result now.
+      await prisma.callLog.updateMany({
+        where: { id: saved.id, status: "IN_PROGRESS" },
+        data: { status: callResult.status, transcript: callResult.transcript },
+      });
+    } else if (callResult.vapiCallId) {
       await prisma.callLog.upsert({
         where: { vapiCallId: callResult.vapiCallId },
         create: {

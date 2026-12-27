@@ -110,7 +110,7 @@ router.post(
       }
       if (body.listIds.length) {
         const lists = await prisma.emailRecipientList.findMany({
-          where: { id: { in: body.listIds }, organizationId },
+          where: { id: { in: body.listIds }, organizationId, deletedAt: null },
           select: { id: true },
         });
         if (lists.length !== body.listIds.length) {
@@ -152,7 +152,7 @@ router.get("/campaigns", async (req: Request, res: Response) => {
   const { cursor, limit } = pageQuery(req);
   try {
     const items = await prisma.emailCampaign.findMany({
-      where: { organizationId, ...(status ? { status: status as any } : {}) },
+      where: { organizationId, deletedAt: null, ...(status ? { status: status as any } : {}) },
       orderBy: { createdAt: "desc" },
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -172,7 +172,7 @@ router.get("/campaigns/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
       include: { recipientLists: { where: { list: { organizationId } }, include: { list: true } } },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
@@ -191,7 +191,7 @@ router.patch(
 
     try {
       const existing = await prisma.emailCampaign.findFirst({
-        where: { id: req.params.id, organizationId },
+        where: { id: req.params.id, organizationId, deletedAt: null },
       });
       if (!existing) return res.status(404).json({ error: "not_found" });
       if (existing.status === "SENDING" || existing.status === "SENT") {
@@ -208,7 +208,7 @@ router.patch(
       const { listIds, ...rest } = body;
       if (listIds?.length) {
         const own = await prisma.emailRecipientList.count({
-          where: { id: { in: listIds }, organizationId },
+          where: { id: { in: listIds }, organizationId, deletedAt: null },
         });
         if (own !== new Set(listIds).size) {
           return res.status(404).json({ error: "not_found" });
@@ -240,7 +240,7 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const existing = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!existing) return res.status(404).json({ error: "not_found" });
     if (!["DRAFT", "SCHEDULED", "PAUSED"].includes(existing.status)) {
@@ -372,7 +372,7 @@ router.post("/campaigns/:id/send", campaignsUnavailable, emailSendLimiter, async
     await writeAuditLog(req, "EMAIL_CAMPAIGN_SEND", "EmailCampaign", campaign.id, {
       totalRecipients,
     });
-    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId, deletedAt: null } }));
   } catch (err) {
     campaignFailed(res, "send", err);
   }
@@ -411,7 +411,7 @@ router.post(
       await writeAuditLog(req, "EMAIL_CAMPAIGN_SCHEDULE", "EmailCampaign", campaign.id, {
         scheduledAt: scheduledAt.toISOString(),
       });
-      res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+      res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId, deletedAt: null } }));
     } catch (err) {
       campaignFailed(res, "schedule", err);
     }
@@ -431,7 +431,7 @@ router.post("/campaigns/:id/pause", async (req: Request, res: Response) => {
       return res.status(409).json({ error: "invalid_status" });
     }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_PAUSE", "EmailCampaign", campaign.id);
-    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId, deletedAt: null } }));
   } catch (err) {
     campaignFailed(res, "pause", err);
   }
@@ -456,7 +456,7 @@ router.post("/campaigns/:id/resume", campaignsUnavailable, async (req: Request, 
       return res.status(503).json(QUEUE_UNAVAILABLE);
     }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_RESUME", "EmailCampaign", campaign.id);
-    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId } }));
+    res.json(await prisma.emailCampaign.findFirst({ where: { id: campaign.id, organizationId, deletedAt: null } }));
   } catch (err) {
     campaignFailed(res, "resume", err);
   }
@@ -506,7 +506,7 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
     if (!input.success) return refuseTestSend(res, "invalid_address");
 
     const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!campaign) return refuseTestSend(res, "not_found");
 
@@ -573,7 +573,7 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
 
@@ -635,7 +635,7 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
   const { cursor, limit } = pageQuery(req);
   try {
     const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
       select: { id: true },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
@@ -711,7 +711,7 @@ router.get("/lists", async (req: Request, res: Response) => {
   const { cursor, limit } = pageQuery(req);
   try {
     const items = await prisma.emailRecipientList.findMany({
-      where: { organizationId },
+      where: { organizationId, deletedAt: null },
       orderBy: { createdAt: "desc" },
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -728,7 +728,7 @@ router.get("/lists/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const list = await prisma.emailRecipientList.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!list) return res.status(404).json({ error: "not_found" });
     res.json(list);
@@ -785,7 +785,7 @@ router.post(
     const { organizationId } = (req as AuthRequest).user!;
     try {
       const list = await prisma.emailRecipientList.findFirst({
-        where: { id: req.params.id, organizationId },
+        where: { id: req.params.id, organizationId, deletedAt: null },
       });
       if (!list) return res.status(404).json({ error: "not_found" });
 
@@ -856,7 +856,7 @@ router.get("/lists/:id/members", async (req: Request, res: Response) => {
   const { cursor, limit } = pageQuery(req);
   try {
     const list = await prisma.emailRecipientList.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
       select: { id: true },
     });
     if (!list) return res.status(404).json({ error: "not_found" });
@@ -887,7 +887,7 @@ router.delete(
     const { organizationId } = (req as AuthRequest).user!;
     try {
       const list = await prisma.emailRecipientList.findFirst({
-        where: { id: req.params.id, organizationId },
+        where: { id: req.params.id, organizationId, deletedAt: null },
       });
       if (!list) return res.status(404).json({ error: "not_found" });
       const result = await prisma.emailRecipientListMember.deleteMany({
@@ -925,7 +925,7 @@ router.post(
     }
     try {
       const list = await prisma.emailRecipientList.findFirst({
-        where: { id: req.params.id, organizationId },
+        where: { id: req.params.id, organizationId, deletedAt: null },
       });
       if (!list) return res.status(404).json({ error: "not_found" });
 
@@ -1054,7 +1054,7 @@ router.get("/templates", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const items = await prisma.emailTemplate.findMany({
-      where: { organizationId },
+      where: { organizationId, deletedAt: null },
       orderBy: { createdAt: "desc" },
     });
     res.json({ items });
@@ -1115,7 +1115,7 @@ async function ownsTemplates(organizationId: string, sequence: unknown[]): Promi
   );
   if (!ids.size) return true;
   const own = await prisma.emailTemplate.count({
-    where: { id: { in: [...ids] }, organizationId },
+    where: { id: { in: [...ids] }, organizationId, deletedAt: null },
   });
   return own === ids.size;
 }
@@ -1172,7 +1172,7 @@ router.get("/automations", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const items = await prisma.emailAutomation.findMany({
-      where: { organizationId },
+      where: { organizationId, deletedAt: null },
       orderBy: { createdAt: "desc" },
     });
     // One query for all of them: per automation and status, the count and the

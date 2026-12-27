@@ -57,6 +57,8 @@ export interface CostBreakdown {
 }
 
 export interface CallResult {
+  /** Vapi never said how the call ended, so this isn't its result. */
+  timedOut?: boolean;
   status: "COMPLETED" | "NO_ANSWER" | "VOICEMAIL" | "FAILED" | "IN_PROGRESS";
   durationSeconds: number;
   transcript?: string;
@@ -495,6 +497,7 @@ export class VapiService {
 
     return {
       status: "FAILED",
+      timedOut: true,
       durationSeconds: 300,
       transcript: "Timeout waiting for call to end.",
       vapiCallId: callId,

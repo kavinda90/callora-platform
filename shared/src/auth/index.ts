@@ -115,7 +115,8 @@ export async function checkTenantSession(
 
   let claims: TenantTokenPayload;
   try {
-    claims = verifyTenantToken(authorization.split(" ")[1]);
+    // The whole rest, as the gateway reads it for its limits (CAL-094).
+    claims = verifyTenantToken(authorization.slice("Bearer ".length).trim());
   } catch {
     return INVALID_TOKEN;
   }

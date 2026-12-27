@@ -111,3 +111,22 @@ it("redeliver takes only a delivery of that webhook", async () => {
   expect((await press("w/deliveries/theirs/redeliver")).status).toBe(404);
   expect(h.add).not.toHaveBeenCalled();
 });
+
+it("a deleted webhook isn't listed or found, and gets no new secret (CAL-105)", async () => {
+  const get = async (path: string) => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks${path}`, {
+      headers: { "x-org": "org-a", "x-role": "ADMIN" },
+    });
+    return { status: res.status, body: (await res.json()) as unknown };
+  };
+  const paths = ["/w", "/w/deliveries"];
+  expect((await get("/")).body).toHaveLength(1);
+  for (const path of paths) expect((await get(path)).status, path).toBe(200);
+
+  db.reset();
+  db.seed("tenantWebhook", { id: "w", organizationId: "org-a", url: "https://hook.test", secret: "s", active: false, deletedAt: new Date(), events: [] });
+  expect((await get("/")).body).toEqual([]);
+  for (const path of paths) expect((await get(path)).status, path).toBe(404);
+  expect((await press("w/regenerate-secret")).status).toBe(404);
+  expect(db.rows("tenantWebhook")[0].secret).toBe("s");
+});

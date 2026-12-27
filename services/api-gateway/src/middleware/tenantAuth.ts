@@ -16,7 +16,9 @@ const SECRET = process.env.NEXTAUTH_SECRET;
 /**
  * Rate-limit key: the user of a correctly signed login, else null (limit by IP).
  * The frontend server calls the API from one address, so an IP limit alone makes
- * all customers share one allowance (CAL-072). Never use this to authorise.
+ * all customers share one allowance (CAL-072). With the token's version, so that a
+ * login from before a password reset can't use up its owner's (CAL-094).
+ * Never use this to authorise.
  */
 export function rateLimitUser(req: Request): string | null {
   const header = req.headers.authorization;
@@ -24,7 +26,7 @@ export function rateLimitUser(req: Request): string | null {
   try {
     const decoded = jwt.verify(header.slice("Bearer ".length).trim(), SECRET) as TenantJwtPayload;
     const userId = decoded.userId ?? decoded.sub ?? decoded.id;
-    return typeof userId === "string" && userId ? `user:${userId}` : null;
+    return typeof userId === "string" && userId ? `user:${userId}:${Number(decoded.tokenVersion) || 0}` : null;
   } catch {
     return null;
   }

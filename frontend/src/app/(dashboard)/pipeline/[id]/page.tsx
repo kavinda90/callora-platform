@@ -3,8 +3,6 @@ import { notFound, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { DealBoard } from "@/components/deal-board";
-import { Timeline } from "@/components/timeline/timeline";
-import { getDealTimeline } from "@/app/actions/deals";
 
 const STAGE_OPTIONS = ["PROSPECT", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST"];
 
@@ -27,14 +25,6 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
  notFound();
  }
  if (!deal) notFound();
-
- let timeline: any = { events: [] };
- try {
- timeline = await getDealTimeline(id);
- } catch (err) {
-  unstable_rethrow(err);
- timeline = { events: [] };
- }
 
  return (
  <div className="space-y-6 max-w-2xl">
@@ -100,11 +90,6 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
  <p className="text-sm text-ink-700 whitespace-pre-wrap">{deal.notes}</p>
  </div>
  )}
- </div>
-
- <div>
- <h2 className="mb-3 text-lg font-semibold text-ink-900 ">Activity</h2>
- <Timeline events={timeline.events ?? []} />
  </div>
  </div>
  );

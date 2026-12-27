@@ -79,8 +79,3 @@ export async function bulkAssignDealOwner(ids: string[], ownerId: string) {
   revalidatePath("/pipeline");
   return result;
 }
-
-export async function getDealTimeline(id: string, cursor?: string) {
-  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return fetchWithAuth(`/deals/${id}/timeline${q}`);
-}

@@ -167,14 +167,17 @@ describe("startup tasks", () => {
     expect(h.logLines.join("")).not.toContain(MARKER);
   });
 
-  /** Import an entry point with listen() stubbed. */
-  async function boot(entry: string): Promise<void> {
+  const started = () => reports().filter((r) => r.kind === "startup").map((r) => r.app);
+
+  /** Import an entry point with listen() stubbed, and wait for the reports it must make, and any others. */
+  async function boot(entry: string, expected: number): Promise<void> {
     const proto = express.application as unknown as { listen: unknown };
     const { listen } = proto;
     proto.listen = () => Object.assign(new EventEmitter(), { close: () => undefined });
     const before = { term: process.listeners("SIGTERM"), int: process.listeners("SIGINT") };
     try {
       await import(/* @vite-ignore */ join(ROOT, entry));
+      await vi.waitFor(() => expect(started().length).toBeGreaterThanOrEqual(expected), 10_000);
       await new Promise((r) => setTimeout(r, 200));
     } finally {
       proto.listen = listen;
@@ -188,9 +191,9 @@ describe("startup tasks", () => {
     ["bundles/io/src/index.ts", ["calling-service", "billing-service", "notification-service"]],
   ])("%s reports each worker group that fails to boot", async (entry, apps) => {
     h.workerFails = true;
-    await boot(entry);
+    await boot(entry, apps.length);
 
-    expect(reports().filter((r) => r.kind === "startup").map((r) => r.app)).toEqual(apps);
+    expect(started()).toEqual(apps);
     expect(h.logLines.join("")).not.toContain(MARKER);
   });
 
@@ -201,11 +204,11 @@ describe("startup tasks", () => {
       const env = process.env.NODE_ENV;
       process.env.NODE_ENV = "development"; // entry points skip workers under "test"
       try {
-        await boot(`services/${service}/src/index.ts`);
+        await boot(`services/${service}/src/index.ts`, 1);
       } finally {
         process.env.NODE_ENV = env;
       }
-      expect(reports().filter((r) => r.kind === "startup").map((r) => r.app)).toEqual([service]);
+      expect(started()).toEqual([service]);
       expect(h.logLines.join("")).not.toContain(MARKER);
     }
   );

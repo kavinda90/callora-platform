@@ -56,7 +56,8 @@ async function fetchHiya(e164: string): Promise<ProviderResult | null> {
       raw: j,
     };
   } catch (err) {
-    logger.warn({ err: (err as Error).message, e164 }, "[numberReputation] hiya fetch failed");
+    // The message can quote the key.
+    logger.warn({ err: (err as Error).name, e164 }, "[numberReputation] hiya fetch failed");
     return null;
   }
 }
@@ -78,7 +79,7 @@ async function fetchFreeCallerRegistry(e164: string): Promise<ProviderResult | n
       raw: j,
     };
   } catch (err) {
-    logger.warn({ err: (err as Error).message, e164 }, "[numberReputation] fcr fetch failed");
+    logger.warn({ err: (err as Error).name, e164 }, "[numberReputation] fcr fetch failed");
     return null;
   }
 }

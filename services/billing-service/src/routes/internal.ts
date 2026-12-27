@@ -8,7 +8,7 @@ import {
 } from "../spendCap.js";
 import {
   reportUsage,
-  cancelSubscription, listOpenSubscriptionIds,
+  cancelSubscription, listOpenSubscriptions,
   stripeErrorForLog,
   type MeterName,
 } from "../services/stripe.js";
@@ -121,7 +121,7 @@ router.post("/deletion/cancel-subscription", async (req: Request, res: Response)
     });
     const ids = new Set(sub?.stripeSubscriptionId ? [sub.stripeSubscriptionId] : []);
     if (sub?.stripeCustomerId) {
-      for (const id of await listOpenSubscriptionIds(sub.stripeCustomerId)) ids.add(id);
+      for (const open of await listOpenSubscriptions(sub.stripeCustomerId)) ids.add(open.id);
     }
     for (const id of ids) await cancelSubscription(id);
     return res.json({ cancelled: true });
