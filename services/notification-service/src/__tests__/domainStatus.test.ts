@@ -22,7 +22,7 @@ import { coldWarmupTick } from "../workers/coldWarmupWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { allocateSender } from "../lib/senderPool.js";
-import { patchSenderAsOperator } from "../lib/senderHold.js";
+import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
 import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { verifyOutcome } from "../lib/domainCheck.js";
@@ -65,7 +65,7 @@ vi.mock("@callora/shared", async () => {
       ...(include?.senders ? { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id) } : {}),
       ...(include?._count ? { _count: { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id).length } } : {}),
     };
-  const domains = {
+  const domains = (fake: any) => ({
     findFirst: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findFirst(args)),
     findUnique: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findUnique(args)),
     findMany: async ({ include, ...args }: any = {}) =>
@@ -74,16 +74,20 @@ vi.mock("@callora/shared", async () => {
     create: (args: any) => fake.coldEmailDomain.create(args),
     update: ({ data, ...args }: any) => fake.coldEmailDomain.update({ ...args, data: plain(data) }),
     updateMany: (args: any) => fake.coldEmailDomain.updateMany(args),
-  };
-  const client: any = new Proxy(fake, {
-    get: (target, prop: string) => {
-      if (prop === "coldEmailDomain") return domains;
-      if (prop === "$transaction") {
-        return async (arg: any) => (typeof arg === "function" ? arg(client) : Promise.all(arg));
-      }
-      return target[prop];
-    },
   });
+  const clientOver = (db: any): any =>
+    new Proxy(db, {
+      get: (target, prop: string) => {
+        if (prop === "coldEmailDomain") return domains(target);
+        if (prop === "$transaction") {
+          // The fake's own takes a failed transaction's writes back.
+          return async (arg: any) =>
+            typeof arg === "function" ? fake.$transaction((tx: any) => arg(clientOver(tx))) : Promise.all(arg);
+        }
+        return target[prop];
+      },
+    });
+  const client = clientOver(fake);
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: client,
@@ -700,6 +704,89 @@ describe("operator Patch", () => {
     seedDomain("d", { organizationId: null });
     await patch({ status: "SUSPENDED" });
     expect(audits()).toMatchObject([{ organizationId: null, targetOrganizationId: null }]);
+  });
+});
+
+describe("every operator change is audited (CAL-148)", () => {
+  const POOL = { actorType: "PLATFORM_USER", actorId: "cold-email-admin", organizationId: null };
+  const audit = () => db.rows("auditLog");
+
+  it("a domain's settings: numbers with their old value, notes only named, nothing when nothing changed", async () => {
+    seedDomain("d", { organizationId: null });
+    const body = { dailyCapTarget: 300, notes: "call Jo on 555" };
+    for (let i = 0; i < 2; i++) expect((await patch(body)).status).toBe(200);
+    expect(audit()).toMatchObject([
+      { ...POOL, action: "COLD_DOMAIN_SETTINGS_CHANGE", entityId: "d", metadata: { domain: "d.test", changes: { dailyCapTarget: { from: 200, to: 300 }, notes: "changed" } } },
+    ]);
+    expect(JSON.stringify(audit())).not.toContain("Jo");
+  });
+
+  it("a new pool domain", async () => {
+    resendDomains = (call) => (call === "POST /domains" ? json({ id: "rd-new", records: [] }) : undefined);
+    const res = await request("POST", "/admin/domains", { domain: "get-pool.test" }, operator);
+    expect(res.status).toBe(201);
+    expect(audit()).toMatchObject([{ ...POOL, action: "COLD_DOMAIN_CREATE", entityId: res.body.domain.id, metadata: { domain: "get-pool.test" } }]);
+  });
+
+  it("a mailbox made and deleted; a customer's own delete isn't an operator's", async () => {
+    seedDomain("d", { organizationId: null });
+    const res = await request("POST", "/admin/domains/d/senders", { fromEmail: "jo@d.test", fromName: "Jo" }, operator);
+    expect(res.status).toBe(201);
+    expect((await request("DELETE", `/admin/senders/${res.body.id}`, undefined, operator)).status).toBe(204);
+    expect(audit()).toMatchObject([
+      { ...POOL, action: "COLD_SENDER_CREATE", entityId: res.body.id },
+      { ...POOL, action: "COLD_SENDER_DELETE", entityId: res.body.id, metadata: { domain: "d.test" } },
+    ]);
+    expect(JSON.stringify(audit())).not.toContain("jo@");
+
+    seedDomain("own");
+    seedSender("box", "own");
+    expect((await request("DELETE", "/senders/box", undefined, as("a"))).status).toBe(204);
+    expect(audit()).toHaveLength(2);
+  });
+
+  it("the end of a cooldown, and never our notes to a customer", async () => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ahead(HOUR) });
+    const until = ahead(5 * HOUR).toISOString();
+    for (let i = 0; i < 2; i++) expect((await patch({ cooldownUntil: until, notes: `n${i}` })).status).toBe(200);
+    expect(audit().map((r) => r.metadata.changes)).toEqual([{ cooldownUntil: { from: expect.any(String), to: until } }]);
+  });
+
+  it("no mailbox change without its row", async () => {
+    seedDomain("d");
+    seedSender("box", "d");
+    const before = db.snapshot().coldEmailSender;
+    db.failOnce("auditLog", "create");
+    const added = await request("POST", "/admin/domains/d/senders", { fromEmail: "jo@d.test", fromName: "Jo" }, operator);
+    expect(added).toMatchObject({ status: 500, body: { error: "internal_error" } });
+    db.failOnce("auditLog", "create");
+    await expect(patchSenderAsOperator("box", { dailyCap: 5 })).rejects.toThrow();
+    db.failOnce("auditLog", "create");
+    await expect(deleteSender("box", "operator")).rejects.toThrow();
+    expect(db.snapshot().coldEmailSender).toEqual(before);
+  });
+
+  it("a domain change stays when its row fails", async () => {
+    seedDomain("d");
+    db.failOnce("auditLog", "create");
+    expect((await patch({ dailyCapTarget: 300 })).status).toBe(200);
+    expect(domain().dailyCapTarget).toBe(300);
+  });
+
+  it("a new domain that can't be stored is taken back at Resend", async () => {
+    resendDomains = (call) => (call === "POST /domains" ? json({ id: "rd-new", records: [] }) : undefined);
+    db.failOnce("coldEmailDomain", "create");
+    expect((await request("POST", "/admin/domains", { domain: "get-pool.test" }, operator)).status).toBe(500);
+    expect(resendCalls).toContain("DELETE /domains/rd-new");
+    expect(audit()).toEqual([]);
+  });
+
+  it("a refused delete leaves no row", async () => {
+    seedDomain("d");
+    seedSender("box", "d");
+    db.seed("coldSend", { id: "sent", organizationId: "a", senderId: "box" });
+    expect((await request("DELETE", "/admin/senders/box", undefined, operator)).status).toBe(409);
+    expect(audit()).toEqual([]);
   });
 });
 
@@ -1680,10 +1767,11 @@ describe("pausing a mailbox", () => {
   });
 
   it("the operator's change is audited for the customer; one of another field isn't a pause", async () => {
+    await admin({ dailyCap: 5, signatureHtml: "<p>private</p>" });
     await admin({ dailyCap: 5 });
-    expect(db.rows("auditLog")).toEqual([]);
     await admin({ status: "PAUSED" });
     expect(db.rows("auditLog")).toMatchObject([
+      { actorType: "PLATFORM_USER", organizationId: "a", entityId: "box", action: "COLD_SENDER_SETTINGS_CHANGE", metadata: { changes: { dailyCap: { from: 100, to: 5 }, signatureHtml: "changed" } } },
       { actorType: "PLATFORM_USER", organizationId: "a", entityId: "box", action: "COLD_SENDER_PAUSED_BY_OPERATOR", metadata: { from: "ACTIVE", to: "PAUSED" } },
     ]);
     expect((await request("PATCH", "/admin/senders/none", { status: "PAUSED" }, operator)).status).toBe(404);
