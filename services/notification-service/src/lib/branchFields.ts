@@ -1,6 +1,7 @@
 /**
- * What a branch of an automation can ask about (CAL-200). No trigger passes data of
- * its own yet, so these are the contact's. The builder page offers the same list.
+ * What a branch of an automation can ask about (CAL-200). No trigger that can
+ * start a run passes data of its own yet, so these are the contact's; `email` is the
+ * address the run writes to. The builder page offers the same list.
  */
 import { MAX_FIELD } from "./mergeTags.js";
 
