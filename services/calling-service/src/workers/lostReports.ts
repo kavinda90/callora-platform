@@ -8,15 +8,13 @@
 import { logger, prisma, reportError, stopping, trackWorker } from "@callora/shared";
 import { CircuitOpenError } from "../lib/circuitBreaker.js";
 import { VapiService } from "../services/vapi.js";
-import { VapiError } from "../services/vapiClient.js";
+import { isNoSuchCall } from "../services/vapiClient.js";
 import { LOST_AFTER_MS, saveLostResult } from "../services/callResult.js";
 
 const INTERVAL_MS = 5 * 60_000;
 const BATCH = 100;
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
-/** Vapi's answers that are about this call. Any other failure says nothing about it. */
-const NO_SUCH_CALL = [400, 404, 410, 422];
 
 /** When a call may be asked for again, by call log. Exported for the tests. */
 export const askAfter = new Map<string, number>();
@@ -65,7 +63,7 @@ export async function readLostCalls(): Promise<void> {
       result = await vapi.fetchCallStatus(vapiCallId);
       read++;
     } catch (err: unknown) {
-      if (err instanceof VapiError && err.httpStatus !== undefined && NO_SUCH_CALL.includes(err.httpStatus)) {
+      if (isNoSuchCall(err)) {
         if (!old) continue;
         try {
           const { count } = await prisma.callLog.updateMany({

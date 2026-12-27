@@ -39,6 +39,22 @@ const optOutOf = (vapiCallId: string, result: VapiResult) => ({
   voicemail: result.status === "VOICEMAIL",
 });
 
+/** Puts a call log back as it was before the claim. False if that failed. */
+async function reopen(
+  before: { id: string; status: string; transcript: string | null; summary: string | null },
+  status: string,
+): Promise<boolean> {
+  try {
+    const { count } = await prisma.callLog.updateMany({
+      where: { id: before.id, status },
+      data: { status: before.status, transcript: before.transcript, summary: before.summary },
+    });
+    return count === 1;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Saves a result and does what follows from it. Throws where the report should be
  * sent again. The organisation is the one of the call's own lead.
@@ -108,6 +124,9 @@ export async function saveCallResult(
     try {
       closedNow = await isOrgClosed(owner.organizationId);
     } catch (err) {
+      // Whether the words may stay isn't known, so the save is undone: the call is
+      // open again, for the report sent again or the timer.
+      if (first && (await reopen(existing, status))) throw err;
       // The job checks the mark itself, and nothing would queue it later.
       if (followUps) await queueCallCompleted(vapiCallId, existing.id, existing.leadId);
       throw err;

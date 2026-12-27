@@ -288,9 +288,14 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
   return { id };
 }
 
+/** Vapi's answers to a read that are about this call, not about Vapi. */
+const NO_SUCH_CALL = [400, 404, 410, 422];
+export const isNoSuchCall = (err: unknown): boolean =>
+  err instanceof VapiError && err.httpStatus !== undefined && NO_SUCH_CALL.includes(err.httpStatus);
+
 export async function getCall(callId: string, { poll = false } = {}): Promise<any> {
   const key = await getKey();
-  return (poll ? pollBreaker : readBreaker).exec(() => timeVendorCall("vapi", "getCall", async () => {
+  const answer = await (poll ? pollBreaker : readBreaker).exec(() => timeVendorCall("vapi", "getCall", async () => {
     try {
       const res = await axios.get(`${BASE_URL}/call/${callId}`, {
         headers: authHeaders(key),
@@ -299,7 +304,12 @@ export async function getCall(callId: string, { poll = false } = {}): Promise<an
       return res.data;
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.getCall] failed");
-      throw new VapiError(err);
+      const failure = new VapiError(err);
+      // Vapi works, so a call it doesn't have must not open the breaker.
+      if (isNoSuchCall(failure)) return failure;
+      throw failure;
     }
   }));
+  if (answer instanceof VapiError) throw answer;
+  return answer;
 }

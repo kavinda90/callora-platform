@@ -181,3 +181,8 @@ A, then B, then the security review.
   that it doesn't take the place of a timely report; an opt-out in it is saved at once. `bundles/io/src/types.d.ts` declares the timer.
   Known and accepted: while the timer only saves, a report that comes after it gets no GoHighLevel note, and a demo that only the timer
   finds isn't analysed; many calls that Vapi no longer has are given up about five per round.
+- 2026-12-26 qa: 79 new tests, 43 deliberate mistakes all caught, crash checks pass (54 cases). 95 side-by-side runs of the old and new webhook:
+  a timely first report is handled the same. Two bugs found and fixed: if the second closed-organisation check fails, the save is
+  now **undone** and the call stays open (instead of only queueing the job), so no words can stay, and the note and outreach result
+  aren't lost; and a call that Vapi doesn't have no longer counts as a failure in the reads' breakers, so a whole batch is given
+  up per round.

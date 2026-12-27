@@ -50,6 +50,8 @@ vi.mock("@callora/shared", async () => {
     logger,
     reportError: (...args: unknown[]) => log("reportError", ...args),
     giveUp: new AbortController().signal,
+    stopping: new AbortController().signal,
+    trackWorker: () => undefined,
     watchWorker: () => undefined,
     setCircuitBreakerState: () => undefined,
     timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
@@ -85,6 +87,7 @@ import { prisma } from "@callora/shared";
 import demoRouter, { lastAsked } from "../routes/demo.js";
 import webhookRouter from "../routes/webhook.js";
 import { busy } from "../services/vapiClient.js";
+import { askAfter, readLostCalls } from "../workers/lostReports.js";
 
 type Row = Record<string, any>;
 interface FakeDb {
@@ -231,6 +234,7 @@ beforeEach(() => {
   h.get.mockReset().mockImplementation(async () => ({ data: { status: "in-progress" } }));
   Object.assign(busy, { until: 0, refusals: 0 });
   lastAsked.clear();
+  askAfter.clear();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   for (const level of ["log", "warn", "error", "info", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void h.logs.push(args));
@@ -796,9 +800,12 @@ describe("a lost webhook", () => {
     expect(dials()).toBe(2);
   });
 
-  it("the organisation can't be checked after the save: the job is queued all the same", async () => {
+  it("the organisation can't be checked after the save: undone, and done once at the next read", async () => {
     vapiEnded();
     db.after("callLog", "updateMany", () => db.failOnce("organization", "findUnique"));
+    expect((await result(id)).body).toEqual({ state: "IN_PROGRESS" });
+    expect(queuedJobs()).toEqual([]);
+    lastAsked.clear();
     await result(id);
     expect(logsOfCalls()[0]).toMatchObject({ status: "COMPLETED" });
     expect(queuedJobs()).toEqual(["callCompleted-vapi-call-1"]);
@@ -929,6 +936,105 @@ describe("a lost webhook", () => {
     lastAsked.clear();
     expect((await result(id)).body.state).toBe("DONE");
     expect(db.row("lead", id)).toMatchObject({ doNotCall: true });
+  });
+});
+
+describe("a lost webhook and the timer (CAL-210)", () => {
+  let id = "";
+  beforeEach(async () => {
+    id = (await press()).body.id;
+  });
+
+  it.each([
+    [15 * MIN - 5_000, "IN_PROGRESS", "IN_PROGRESS", []],
+    [15 * MIN, "DONE", "COMPLETED", ["callCompleted-vapi-call-1"]],
+  ])("ended without a transcript, %i ms old: %s", async (ms, state, status, jobs) => {
+    await age(ms);
+    vapiSays({ status: "ended" });
+    // Past 15 minutes the page says UNKNOWN while the call is open; a saved result wins.
+    expect((await result(id)).body.state).toBe(state);
+    expect(logsOfCalls()[0]).toMatchObject({ status });
+    expect(queuedJobs()).toEqual(jobs);
+  });
+
+  /** The page's read and the timer's, both waiting for Vapi; answered one at a time. */
+  async function bothReading() {
+    await age(20 * MIN);
+    const held: (() => void)[] = [];
+    h.get.mockImplementation(
+      () => new Promise((resolve) => void held.push(() => resolve({ data: { status: "ended", durationSeconds: 33, transcript: `User: ${WORDS}` } }))),
+    );
+    const page = result(id);
+    await until(() => held.length === 1);
+    const timer = readLostCalls();
+    await until(() => held.length === 2);
+    return { page, timer, answerPage: held[0], answerTimer: held[1] };
+  }
+
+  it("page first: one result, one job", async () => {
+    const both = await bothReading();
+    both.answerPage();
+    expect((await both.page).body).toMatchObject({ state: "DONE", result: { status: "COMPLETED" } });
+    both.answerTimer();
+    await both.timer;
+    expect(logsOfCalls()).toEqual([expect.objectContaining({ status: "COMPLETED", transcript: `User: ${WORDS}` })]);
+    expect(queuedJobs()).toEqual(["callCompleted-vapi-call-1"]);
+  });
+
+  it("timer first: one result, and no job while the timer only saves", async () => {
+    const both = await bothReading();
+    both.answerTimer();
+    await both.timer;
+    both.answerPage();
+    expect((await both.page).body).toMatchObject({ state: "DONE" });
+    expect(logsOfCalls()).toHaveLength(1);
+    expect(queuedJobs()).toEqual([]);
+  });
+
+  it("an opt-out read by both at once is saved once", async () => {
+    await age(20 * MIN);
+    vapiSays({ status: "ended", transcript: "User: Stop calling me." });
+    await Promise.all([result(id), readLostCalls()]);
+    expect(db.row("lead", id)).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
+    expect(db.rows("dncEntry").map((r) => r.phoneE164)).toEqual([PHONE]);
+  });
+
+  it("given up by the timer: UNKNOWN on the page and in the history, and the number may be called again", async () => {
+    await age(25 * 60 * MIN);
+    h.get.mockRejectedValue(axiosError(404));
+    await readLostCalls();
+    expect((await result(id)).body).toEqual({ state: "UNKNOWN", explanation: "We couldn't find out how this call ended." });
+    expect((await history()).body).toEqual([expect.objectContaining({ status: "UNKNOWN", duration: 0 })]);
+    expect((await press()).status).toBe(202);
+    expect(dials()).toBe(2);
+
+    await report();
+    expect((await result(id)).body).toMatchObject({ state: "DONE", result: { status: "COMPLETED" } });
+  });
+
+  it("a 404 under a day after its start gives nothing up", async () => {
+    await age(MIN * 20);
+    h.get.mockRejectedValue(axiosError(404));
+    await readLostCalls();
+    expect(logsOfCalls()[0]).toMatchObject({ status: "IN_PROGRESS" });
+  });
+
+  it.each([
+    ["just under", 24 * 60 * MIN - MIN, ["callCompleted-vapi-call-1"]],
+    ["just over", 24 * 60 * MIN + MIN, []],
+  ])("a press reads a call %s 24 hours old: saved, and the job only under", async (_what, ms, jobs) => {
+    await age(ms);
+    vapiEnded();
+    expect((await press()).status).toBe(202);
+    expect(logsOfCalls()[0]).toMatchObject({ status: "COMPLETED", transcript: `User: ${WORDS}` });
+    expect(queuedJobs()).toEqual(jobs);
+  });
+
+  it("a report more than 24 hours late: shown on the page, not qualified", async () => {
+    await age(24 * 60 * MIN + MIN);
+    await report();
+    expect((await result(id)).body).toMatchObject({ state: "DONE", result: { status: "COMPLETED" } });
+    expect(queuedJobs()).toEqual([]);
   });
 });
 
