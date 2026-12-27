@@ -42,7 +42,7 @@ import type { Job } from "bullmq";
 import { prisma, logger, stopping, giveUp, internalHeaders, parsePhone } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
-import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
+import { pauseBlockedOrgs, pauseOutreachSequence, type PauseAction } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
 import { afterDeletedStep } from "../lib/deletedStep.js";
 import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS, outreachStepKey, outreachStepPrefix } from "../lib/emailClaim.js";
@@ -64,7 +64,7 @@ type CallStepResult =
   | { next: "advance"; callLogId?: string }
   | { next: "unknown" }
   | { next: "stop"; error: string }
-  | { next: "pause" }
+  | { next: "pause"; action: PauseAction }
   | { next: "later"; at: Date }
   | { next: "retry"; error: string };
 
@@ -132,7 +132,13 @@ async function dispatchCallStep(args: {
       return { next: "stop", error: `calling_${res.status}` };
     }
     // Left running, the calls would start by themselves after an upgrade.
-    if (res.status === 429 && body?.error === "trial_call_cap_exceeded") return { next: "pause" };
+    if (res.status === 429 && body?.error === "trial_call_cap_exceeded") {
+      return { next: "pause", action: "WORK_PAUSED_TRIAL_CALL_CAP" };
+    }
+    // Asked again and again, they would hold up other customers' people (CAL-180).
+    if (res.status === 429 && body?.error === "spend_cap_exceeded") {
+      return { next: "pause", action: "WORK_PAUSED_SPEND_CAP" };
+    }
     // Status only: an error's text can quote the phone number.
     return { next: "retry", error: `calling_${res.status}` };
   } catch (err) {
@@ -384,7 +390,7 @@ export async function outreachTick(_job: Job): Promise<void> {
         deferred++;
         continue;
       } else if (result.next === "pause") {
-        await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_TRIAL_CALL_CAP");
+        await pauseOutreachSequence(r.organizationId, seq.id, result.action);
       } else {
         logger.warn(
           { recipientId: r.id, error: result.error },

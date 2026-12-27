@@ -38,7 +38,11 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
-  ResendError: class extends Error {},
+  ResendError: class extends Error {
+    static [Symbol.hasInstance](err: unknown) {
+      return (err as Error | null)?.name === "ResendError";
+    }
+  },
 }));
 vi.mock("../lib/senderPool.js", () => ({
   allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: {} }),
@@ -207,7 +211,7 @@ describe("cold email", () => {
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(units()).toBe(0);
     expect(attempts()[0]).toMatchObject({ state: "RELEASED", units: 0 });
-    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED" })]);
+    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED", errorMessage: "resend_422" })]);
     expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0, nextSendAt: null });
     expect(h.senderUse).not.toHaveBeenCalled();
   });
@@ -229,6 +233,16 @@ describe("cold email", () => {
     expect(sends()).toEqual([expect.objectContaining({ status: "SENT" })]);
     expect(attempts()).toEqual([expect.objectContaining({ state: "ACCEPTED" })]);
     expect(recipient().currentStep).toBe(1);
+  });
+
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    await job();
+    expect(h.resend).toHaveBeenCalledTimes(1);
   });
 
   it("two jobs at once give one email", async () => {
@@ -578,6 +592,24 @@ describe("outreach email", () => {
     await tick();
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(h.cap).toHaveBeenCalledTimes(1);
+  });
+
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await tick();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(out().nextActionAt)).toBe(30);
+  });
+
+  it("the spend cap is reached: the sequence is paused, so it is asked once", async () => {
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await tick();
+    await tick();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(db.row("outreachSequence", "out")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPEND_CAP" })]);
   });
 
   it("quota used up: the sequence is paused; no spend cap, no opener", async () => {

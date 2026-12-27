@@ -57,24 +57,27 @@ describe("spendCap middleware", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it("soft-allows on network failure (next called, header set)", async () => {
-    fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
-
-    const mw = spendCap({ action: "campaign-run" });
+  it.each([
+    ["no answer", () => Promise.reject(new Error("ECONNREFUSED"))],
+    ["a 500", () => Promise.resolve({ ok: false, status: 500, json: async () => ({}) })],
+  ])("refuses with a reason when the check fails: %s (CAL-180)", async (_name, answer) => {
+    fetchMock.mockImplementation(answer);
     const { req, res, next } = makeReqRes({ orgId: "org_b" });
-    await mw(req, res, next);
+    await spendCap({ action: "call-trigger" })(req, res, next);
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res._headers["X-SpendCap-Soft-Allow"]).toBe("1");
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(503);
+    expect(res._body).toMatchObject({ error: "spend_cap_check_failed", explanation: expect.any(String) });
   });
 
-  it("soft-allows on non-OK non-402 response (e.g. 500)", async () => {
-    fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
-    const mw = spendCap({ action: "lead-scrape" });
-    const { req, res, next } = makeReqRes({ orgId: "org_c" });
-    await mw(req, res, next);
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res._headers["X-SpendCap-Soft-Allow"]).toBe("1");
+  it("an error of a later handler is not taken for an outage", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+    const { req, res } = makeReqRes({ orgId: "org_b" });
+    const later = () => {
+      throw new Error("later");
+    };
+    await expect(spendCap({ action: "call-trigger" })(req, res, later)).rejects.toThrow("later");
+    expect(res.statusCode).toBe(200);
   });
 
   it("passes through without checking when no x-organization-id header", async () => {

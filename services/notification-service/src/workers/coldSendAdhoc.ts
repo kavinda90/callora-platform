@@ -218,8 +218,10 @@ export async function dispatchAdhocColdSend(
   }
 
   // Spend cap
-  const cap = await assertColdEmailSpendCap(organizationId);
-  if (!cap.ok) return soon(`spend_cap:${cap.scope ?? "?"}`);
+  const cap = await assertColdEmailSpendCap(organizationId).catch(() => null);
+  if (!cap) return { kind: "refused", retry: "later", error: "spend_cap_check_failed" };
+  // Paused: looked at again and again, they would hold up other customers' people.
+  if (!cap.ok) return { kind: "pause", action: "WORK_PAUSED_SPEND_CAP" };
 
   // AI opener, kept on the recipient so that another try doesn't pay again.
   let vars = input.vars;
@@ -406,7 +408,7 @@ export async function dispatchAdhocColdSend(
         data: {
           status: "FAILED",
           failedAt: new Date(),
-          errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+          errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
         },
       });
     }

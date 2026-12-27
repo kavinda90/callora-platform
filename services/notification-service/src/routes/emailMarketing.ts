@@ -559,7 +559,7 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
 
     if (await isOrgBlocked(organizationId)) return refuseTestSend(res, "account_blocked");
 
-    const cap = await assertColdEmailSpendCap(organizationId, { failClosed: true });
+    const cap = await assertColdEmailSpendCap(organizationId);
     if (!cap.ok) return refuseTestSend(res, "spend_cap_reached");
 
     try {

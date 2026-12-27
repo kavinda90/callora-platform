@@ -14,8 +14,7 @@
  *      via the hourBucket dedupe key. Quiet-fails on Stripe outages — the
  *      send already happened, we just retry next time.
  *
- * With `failClosed`, a check that can't be run throws instead of allowing the
- * send (campaign test sends, CAL-054).
+ * A check that can't be run throws: nothing is sent without it (D-016, CAL-180).
  *
  * Cost is conservative: $0.001 (0.1¢) per send by default, well above
  * Resend's marginal cost so margin is preserved even on overage.
@@ -23,8 +22,12 @@
 
 import { logger, internalHeaders } from "@callora/shared";
 
-const BILLING_URL =
-  process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
+const DEFAULT_URL = "http://billing-service:4006";
+/**
+ * Only for the usage report. In the io bundle this address doesn't exist, so
+ * nothing is reported there; correcting it starts charges (CAL-180).
+ */
+const REPORT_URL = process.env.BILLING_SERVICE_URL || DEFAULT_URL;
 
 export const COLD_EMAIL_COST_CENTS = Number(
   process.env.COLD_EMAIL_COST_CENTS || 0,
@@ -38,44 +41,27 @@ export interface CapResult {
   attemptedCents?: number;
 }
 
-export async function assertColdEmailSpendCap(
-  orgId: string,
-  { failClosed = false }: { failClosed?: boolean } = {},
-): Promise<CapResult> {
-  try {
-    const res = await fetch(`${BILLING_URL}/internal/spend-cap/check`, {
-      method: "POST",
-      headers: internalHeaders(),
-      body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS }),
-      // A person is waiting for the answer.
-      signal: failClosed ? AbortSignal.timeout(10_000) : undefined,
-    });
-    if (res.ok) return { ok: true };
-    if (res.status === 402) {
-      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      return {
-        ok: false,
-        scope: body.scope as "daily" | "monthly" | undefined,
-        capCents: body.capCents as number | undefined,
-        currentCents: body.currentCents as number | undefined,
-        attemptedCents: body.attemptedCents as number | undefined,
-      };
-    }
-    if (failClosed) throw new Error(`spend-cap check answered ${res.status}`);
-    // Treat other failures as "open" (don't block sends on billing outage).
-    logger.warn(
-      { orgId, status: res.status },
-      "[cold-billing] spend-cap check non-200; allowing send",
-    );
-    return { ok: true };
-  } catch (err) {
-    if (failClosed) throw err;
-    logger.warn(
-      { orgId, err: (err as Error).message },
-      "[cold-billing] spend-cap call failed; allowing send",
-    );
-    return { ok: true };
+export async function assertColdEmailSpendCap(orgId: string): Promise<CapResult> {
+  // Read per request: the io bundle sets it after its imports.
+  const billingUrl = process.env.BILLING_SERVICE_URL || DEFAULT_URL;
+  const res = await fetch(`${billingUrl}/internal/spend-cap/check`, {
+    method: "POST",
+    headers: internalHeaders(),
+    body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.ok) return { ok: true };
+  if (res.status === 402) {
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return {
+      ok: false,
+      scope: body.scope as "daily" | "monthly" | undefined,
+      capCents: body.capCents as number | undefined,
+      currentCents: body.currentCents as number | undefined,
+      attemptedCents: body.attemptedCents as number | undefined,
+    };
   }
+  throw new Error(`spend-cap check answered ${res.status}`);
 }
 
 export async function reportColdEmailSend(orgId: string): Promise<void> {
@@ -87,7 +73,7 @@ export async function reportColdEmailSend(orgId: string): Promise<void> {
   const hourBucket = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}T${pad(now.getUTCHours())}`;
 
   try {
-    const res = await fetch(`${BILLING_URL}/internal/usage/report`, {
+    const res = await fetch(`${REPORT_URL}/internal/usage/report`, {
       method: "POST",
       headers: internalHeaders(),
       body: JSON.stringify({
