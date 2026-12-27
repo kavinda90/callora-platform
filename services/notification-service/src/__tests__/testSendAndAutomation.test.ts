@@ -57,7 +57,7 @@ vi.mock("../middleware/orgRateLimit.js", async (original) => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp }) } }));
-vi.mock("../config.js", () => ({ getServiceSecret: async () => "dummy" }));
+vi.mock("../config.js", () => ({ getServiceSecret: async (name: string) => (name.startsWith("SMTP_") ? process.env[name] ?? "" : "dummy") }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
     req.user = { userId: "u", organizationId: req.headers["x-org"], email: "u@u.test", role: "ADMIN" };

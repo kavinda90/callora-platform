@@ -192,6 +192,8 @@ export function outcomeOf(err: unknown): Outcome {
   const e = (err ?? {}) as ErrorShape;
   // Resend: by name, so that this file doesn't load the client.
   if (e.name === "ResendNotSentError") return LATER;
+  // lib/mailServer.ts: no connection was made.
+  if (e.name === "MailSettingsError") return LATER;
   if (e.name === "ResendError" && typeof e.status === "number") {
     if ([401, 403, 429].includes(e.status)) return LATER;
     if (e.status === 408 || e.status === 409) return UNKNOWN;

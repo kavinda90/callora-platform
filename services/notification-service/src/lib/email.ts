@@ -1,5 +1,5 @@
-import nodemailer, { type Transporter } from "nodemailer";
 import { prisma, giveUp, stopping, describeVendorError } from "@callora/shared";
+import { mailServer } from "./mailServer.js";
 import { marketingFooter, unsubscribeFor } from "./unsubscribe.js";
 import { assertColdEmailSpendCap, releaseColdEmailSpend } from "./coldEmailBilling.js";
 import {
@@ -14,38 +14,13 @@ import {
   type Tx,
 } from "./emailClaim.js";
 
-const FROM =
-  process.env.EMAIL_FROM ??
-  process.env.SMTP_FROM ??
-  "Callora <noreply@callora.ai>";
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
 export const LOGO_DARK = "https://ik.imagekit.io/z85ct1wzn/callora-logo-dark.png";
 export const LOGO_LIGHT = "https://ik.imagekit.io/z85ct1wzn/callora-logo-light.png";
 export const LOGO_ICON = "https://ik.imagekit.io/z85ct1wzn/callora-logo-icon.png";
 
-export { FROM, APP_URL };
-
-let _transporter: Transporter | null = null;
-function getTransporter(): Transporter | null {
-  if (_transporter) return _transporter;
-  const host = process.env.SMTP_HOST;
-  const port = Number(process.env.SMTP_PORT ?? 587);
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  if (!host) return null;
-  _transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure: port === 465,
-    auth: user && pass ? { user, pass } : undefined,
-    // Nodemailer waits up to ten minutes by default (CAL-158).
-    connectionTimeout: 5_000,
-    greetingTimeout: 5_000,
-    socketTimeout: 15_000,
-  });
-  return _transporter;
-}
+export { APP_URL };
 
 /** Below the 15 seconds the web app waits, so that it gets an answer. */
 const SEND_LIMIT_MS = 12_000;
@@ -75,12 +50,12 @@ export async function sendEmail(args: {
 }): Promise<boolean> {
   const { to, subject, html, headers } = args;
   try {
-    const transporter = getTransporter();
-    if (!transporter) {
+    const server = await mailServer();
+    if (!server) {
       console.warn("[email] Skipped — SMTP_HOST is not set");
       return false;
     }
-    const info = await withinLimit(transporter.sendMail({ from: FROM, to, subject, html, ...(headers && { headers }) }));
+    const info = await withinLimit(server.transporter.sendMail({ from: server.from, to, subject, html, ...(headers && { headers }) }));
     console.log(`[email] Sent id=${info.messageId}`);
     return true;
   } catch (err) {
@@ -230,8 +205,9 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
   const mail = { subject: content.subject, html: content.html + marketingFooter(unsubscribe), headers: unsubscribe.headers };
 
   // Before the claim: a mail server that is down must not make people unknown.
-  const transporter = getTransporter();
-  if (!transporter) throw new SendCheckError("SMTP_HOST is not set");
+  const server = await sendCheck(mailServer());
+  if (!server) throw new SendCheckError("SMTP_HOST is not set");
+  const { transporter, from } = server;
   await sendCheck(transporter.verify());
   if (stopping.aborted) return;
 
@@ -282,7 +258,7 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
     try {
       // As an object, nodemailer doesn't parse the address: one recipient.
       const info = await unlessGivenUp(() =>
-        transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...mail }),
+        transporter.sendMail({ from, to: { name: "", address: to }, ...mail }),
       );
       outcome = { kind: "sent", vendorId: info.messageId ?? "" };
     } catch (err) {

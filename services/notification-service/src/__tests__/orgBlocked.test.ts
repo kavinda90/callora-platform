@@ -93,6 +93,7 @@ vi.mock("@google/generative-ai", () => ({
 }));
 vi.mock("../config.js", () => ({
   getServiceSecret: async (name: string) => {
+    if (name.startsWith("SMTP_")) return process.env[name] ?? "";
     const key = (s: string) => `whsec_${Buffer.from(s).toString("base64")}`;
     if (name === "RESEND_INBOUND_SECRET") return key("inbound-route-signing-key-987654321");
     if (name === "RESEND_WEBHOOK_SECRET") return key("email-route-signing-key-0123456789");
