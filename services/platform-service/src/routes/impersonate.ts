@@ -6,7 +6,7 @@ import {
   PlatformAuthRequest,
   requireSuperAdmin,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 
@@ -77,7 +77,8 @@ router.post("/:orgId", async (req: Request, res: Response) => {
     { expiresIn: expiresInSec }
   );
 
-  await writeAudit({
+  // No record, no login.
+  await writeAuditOrThrow(prisma, {
     actorType: "PLATFORM",
     actorId: platformUser.id,
     organizationId: orgId,
