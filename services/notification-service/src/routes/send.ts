@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { sendEmail } from "../lib/email.js";
+import { MAYBE_SENT, sendEmail } from "../lib/email.js";
+import { outcomeOf } from "../lib/emailClaim.js";
 import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed } from "@callora/shared";
 import { welcomeEmail } from "../emails/welcome.js";
 import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
@@ -88,6 +89,9 @@ router.get("/templates", (_req, res) => {
  * CAL-070: nothing is sent for an organisation that is being deleted:
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
  *
+ * CAL-163: 502 EMAIL_RESULT_UNKNOWN when the email may have been sent, such as
+ * after a timeout. Don't send it again without a look.
+ *
  * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
  * email for sent.
  */
@@ -173,6 +177,9 @@ router.post("/send-email", async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     console.error("[notification-service] send-email error:", describeVendorError(error));
+    if (outcomeOf(error).kind === "unknown") {
+      return res.status(502).json({ error: "EMAIL_RESULT_UNKNOWN", explanation: MAYBE_SENT });
+    }
     res.status(500).json({ error: 'Failed to send email' });
   }
 });
