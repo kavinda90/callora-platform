@@ -5,7 +5,6 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
 import { changeOrgStatus, refusal } from "../lib/orgStatus.js";
 
 const router = express.Router();
@@ -72,30 +71,25 @@ router.post("/unsuspend/:orgId", async (req: Request, res: Response) => {
   const stored = (lastSuspend?.metadata as Record<string, unknown> | null)?.previousStatus;
   const before = RESTORABLE.find((s): s is Restorable => s === stored) ?? null;
 
+  const actor = (req as PlatformAuthRequest).platformUser!;
   const change = await changeOrgStatus(orgId, {
     to: parsed.data?.status,
     before,
     confirm: parsed.data?.confirm,
     onlyIfSuspended: true,
+    audit: ({ to, subscriptionStatus }) => ({
+      actorType: "PLATFORM",
+      actorId: actor.id,
+      organizationId: orgId,
+      action: "manual_unsuspend_anomaly",
+      target: orgId,
+      metadata: { restoredTo: to, subscriptionStatus, confirmed: parsed.data?.confirm === true },
+    }),
   });
   if (change.ok !== true) {
     const { status, body } = refusal(change);
     return res.status(status).json(body);
   }
-
-  const actor = (req as PlatformAuthRequest).platformUser!;
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    organizationId: orgId,
-    action: "manual_unsuspend_anomaly",
-    target: orgId,
-    metadata: {
-      restoredTo: change.to,
-      subscriptionStatus: change.subscriptionStatus,
-      confirmed: parsed.data?.confirm === true,
-    },
-  });
 
   res.json(await prisma.organization.findUnique({ where: { id: orgId } }));
 });
