@@ -39,6 +39,7 @@ import {
   assertColdEmailSpendCap,
   releaseColdEmailSpend,
   reportColdEmailSend,
+  type CapResult,
 } from "../lib/coldEmailBilling.js";
 import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
@@ -187,8 +188,14 @@ async function onQuotaError(err: unknown, at: AtStep): Promise<void> {
   await pauseColdSequence(at.organizationId, at.sequenceId, "WORK_PAUSED_EMAIL_QUOTA");
 }
 
+interface Reached {
+  at?: AtStep;
+  /** Reserved for an email that certainly hasn't gone out: given back at the end (CAL-188). */
+  unspent?: CapResult;
+}
+
 export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
-  const reached: { at?: AtStep } = {};
+  const reached: Reached = {};
   try {
     await dispatchStep(job, reached);
   } catch (err) {
@@ -201,10 +208,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       });
     }
     throw err;
+  } finally {
+    if (reached.unspent) await releaseColdEmailSpend(job.data.organizationId, reached.unspent);
   }
 }
 
-async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Promise<void> {
+async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<void> {
   const { recipientId, stepId } = job.data;
 
   const recipient = await prisma.coldRecipient.findUnique({
@@ -345,6 +354,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  reached.unspent = cap;
+
   const isFirstStep = step.order === 0;
   let vars = (recipient.vars as Record<string, unknown>) ?? {};
 
@@ -433,7 +444,6 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
       },
     );
   } catch (err) {
-    await releaseColdEmailSpend(organizationId, cap);
     if (err instanceof StepGoneError) {
       logger.info({ recipientId }, "[cold-send] recipient or sequence changed; not emailed");
       return;
@@ -442,12 +452,10 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
   if (claim.suppressed.length) {
-    await releaseColdEmailSpend(organizationId, cap);
     await unsubscribe(at, claim.suppressed[0].reason);
     return;
   }
   if (claim.taken.length) {
-    await releaseColdEmailSpend(organizationId, cap);
     const other = await findEmailAttempt(organizationId, stepKey);
     await alreadyClaimed(at, claim.taken[0].state, other?.recipientId ?? null);
     return;
@@ -471,7 +479,6 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
         },
       });
     });
-    await releaseColdEmailSpend(organizationId, cap);
     // Harmless without this person's own data: stop only them, or they would
     // stop everyone else again after each resume.
     if (!lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep }).shouldBlock) {
@@ -486,6 +493,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // From here it may go out.
+  reached.unspent = undefined;
   let outcome: Outcome;
   let failure: unknown;
   try {
@@ -550,7 +559,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
     if (outcome.kind === "refused") {
-      await releaseColdEmailSpend(organizationId, cap);
+      reached.unspent = cap;
       return;
     }
   }

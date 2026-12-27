@@ -31,6 +31,7 @@ const DEFAULT_URL = "http://billing-service:4006";
  */
 const REPORT_URL = process.env.BILLING_SERVICE_URL || DEFAULT_URL;
 
+/** At most 100: billing-service gives no larger amount back. */
 export const COLD_EMAIL_COST_CENTS = Number(
   process.env.COLD_EMAIL_COST_CENTS || 0,
 ) || 1; // round to whole cents — 1¢ per send default

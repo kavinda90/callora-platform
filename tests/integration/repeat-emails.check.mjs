@@ -987,11 +987,13 @@ for (const kind of KINDS) {
 
   test(`${k}: a refused connection: nothing kept, then sent once`, async (ctx) => {
     const t = await ctx.seed(kind);
-    await ctx.start();
+    const io = await ctx.start();
     await ctx.vendor.down();
     await ctx.tick(kind);
     await ctx.vendor.up();
     await triedLater(ctx, t, 0);
+    await io.kill(); // the pause of a minute ends with it (CAL-188)
+    await ctx.start();
     await thenSentOnce(ctx, t);
   });
 

@@ -228,7 +228,7 @@ async function prepareDial(
   return { sandbox: false, phone, phoneNumberId, systemPrompt };
 }
 
-/** What one call takes from the spend cap; billing-service can't give it back. */
+/** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
 const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
 
 /**

@@ -857,6 +857,15 @@ describe("a refused email costs nothing (CAL-188)", () => {
       expect(h.release).toHaveBeenCalledTimes(1);
     });
 
+    it("a failure before the claim: it goes back", async () => {
+      db.failOnce("contactAttempt", "create", new Error("db"));
+      db.failOnce("contactAttempt", "createMany", new Error("db"));
+      await Promise.resolve(run()).catch(() => undefined);
+      expect(h.cap).toHaveBeenCalledTimes(1);
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(h.release).toHaveBeenCalledTimes(1);
+    });
+
     it("while our key is refused, nothing is reserved, generated or asked", async () => {
       noteResendFailure(refusal(401));
       const result = await run();
@@ -885,6 +894,15 @@ describe("a refused email costs nothing (CAL-188)", () => {
     noteResendFailure(refusal(status, name));
     expect(resendPaused()).toBe(stops);
     expect(resendPaused(Date.now() + RESEND_PAUSE_MS + 1_000)).toBe(false);
+  });
+
+  it("without a key or a connection everyone waits a minute, never shortening a longer pause", () => {
+    const notSent = Object.assign(new Error(), { name: "ResendNotSentError" });
+    noteResendFailure(notSent);
+    expect([resendPaused(), resendPaused(Date.now() + 61_000)]).toEqual([true, false]);
+    noteResendFailure(refusal(401));
+    noteResendFailure(notSent);
+    expect(resendPaused(Date.now() + 61_000)).toBe(true);
   });
 
   it("another error never does", () => {

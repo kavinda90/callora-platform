@@ -10,6 +10,8 @@
 import { logger } from "@callora/shared";
 
 export const RESEND_PAUSE_MS = 15 * 60_000;
+/** Our key can't be read, or Resend can't be reached: often over soon. */
+export const NOT_REACHED_PAUSE_MS = 60_000;
 
 const ACCOUNT_REFUSED = new Set([
   "missing_api_key",
@@ -29,6 +31,11 @@ export function resendPaused(now = Date.now()): boolean {
 /** Call with every failure of a send. By name, so that this file doesn't load the client. */
 export function noteResendFailure(err: unknown, now = Date.now()): void {
   const e = (err ?? {}) as { name?: unknown; status?: unknown; body?: { name?: unknown } | null };
+  if (e.name === "ResendNotSentError") {
+    pausedUntil = Math.max(pausedUntil, now + NOT_REACHED_PAUSE_MS);
+    logger.warn("[resend] no key, or not reachable; cold and outreach email waits");
+    return;
+  }
   if (e.name !== "ResendError") return;
   const reason = typeof e.body?.name === "string" ? e.body.name : "";
   if (e.status !== 401 && !ACCOUNT_REFUSED.has(reason)) return;
