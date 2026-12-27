@@ -19,7 +19,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, parsePhone, PHONE_NOT_CALLABLE, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
-import { pauseReason } from "../lib/pauseReason.js";
+import { pauseReason, STEPS_LOCKED } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { ownsRecipientLinks } from "../lib/ownership.js";
@@ -162,10 +162,8 @@ router.patch(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const guard = await assertSeqEditable(req.params.id, organizationId);
-    if (guard.error)
-      return res
-        .status(guard.error === "not_found" ? 404 : 409)
-        .json({ error: guard.error });
+    if (guard.error === "not_found") return res.status(404).json({ error: guard.error });
+    if (guard.error) return res.status(409).json({ error: guard.error, explanation: STEPS_LOCKED });
     // The step must belong to the sequence in the URL (CAL-103).
     const where = {
       id: req.params.stepId,
@@ -174,6 +172,10 @@ router.patch(
     };
     const { count } = await prisma.outreachStep.updateMany({ where, data: req.body });
     if (!count) return res.status(404).json({ error: "step_not_found" });
+    await writeAuditLog(req, "OUTREACH_STEP_UPDATE", "OutreachStep", req.params.stepId, {
+      sequenceId: req.params.id,
+      changed: Object.keys(req.body),
+    });
     res.json(await prisma.outreachStep.findFirst({ where }));
   },
 );

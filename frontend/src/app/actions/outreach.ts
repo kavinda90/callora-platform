@@ -56,6 +56,20 @@ export async function addOutreachStep(
   return r;
 }
 
+/** Everything but the kind, which stays. */
+export async function patchOutreachStep(
+  sequenceId: string,
+  stepId: string,
+  patch: Omit<Partial<Parameters<typeof addOutreachStep>[1]>, "kind">,
+) {
+  const r = await explained(fetchWithAuth(`${BASE}/${sequenceId}/steps/${stepId}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  }));
+  revalidatePath(`/outreach/${sequenceId}`);
+  return r;
+}
+
 export async function deleteOutreachStep(sequenceId: string, stepId: string) {
   const r = await fetchWithAuth(`${BASE}/${sequenceId}/steps/${stepId}`, {
     method: "DELETE",

@@ -164,10 +164,10 @@ export async function patchColdStep(
   stepId: string,
   patch: Record<string, unknown>
 ) {
-  const r = await fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
+  const r = await explained(fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
-  });
+  }));
   revalidatePath(`/cold-email/sequences/${sequenceId}`);
   return r;
 }

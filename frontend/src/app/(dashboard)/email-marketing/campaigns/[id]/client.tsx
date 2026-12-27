@@ -221,8 +221,7 @@ export function CampaignDetailClient({
  {canEdit && (
  <Button asChild variant="outline">
  <a
- href="/email-marketing/campaigns/new"
- title="Edit in wizard"
+ href={`/email-marketing/campaigns/${campaign.id}/edit`}
  >
  Edit
  </a>

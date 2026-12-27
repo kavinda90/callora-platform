@@ -51,7 +51,7 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
 
  <section>
  <h2 className="text-sm font-semibold mb-2">Steps</h2>
- <StepsEditor sequenceId={seq.id} steps={seq.steps ?? []} />
+ <StepsEditor sequenceId={seq.id} steps={seq.steps ?? []} status={seq.status} />
  </section>
 
  <section>
