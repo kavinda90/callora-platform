@@ -20,7 +20,7 @@ const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   process.env.COACHING_MIN_CALLS = "2";
-  return { gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[] };
+  return { gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[], mail: null as null | (() => Response) };
 });
 
 vi.mock("../../../../shared/src/prisma/index", async () => ({
@@ -83,6 +83,7 @@ beforeAll(async () => {
     if (input.endsWith("/internal/spend-cap/check")) return h.billing(JSON.parse(String(init?.body)));
     if (input.endsWith("/internal/send-email")) {
       emails.push(JSON.parse(String(init?.body)).to);
+      if (h.mail) return h.mail();
       return Response.json({ ok: true });
     }
     return realFetch(input, init);
@@ -106,6 +107,7 @@ afterAll(() => {
 beforeEach(() => {
   db.reset();
   emails.length = 0;
+  h.mail = null;
   h.lines.length = 0;
   h.gemini.mockReset().mockImplementation(goodAnswer);
   h.billing.mockReset().mockImplementation(async () => Response.json({ ok: true }));
@@ -282,6 +284,27 @@ describe("weekly coaching digest", () => {
     // The org-wide digest still sends nothing.
     expect(emails).toEqual(["owner@customer-a.test"]);
     expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => Response, string, boolean]>([
+    ["certainly wasn't sent", () => new Response("{}", { status: 503 }), "email_503", false],
+    ["may have been sent", () => new Response("{}", { status: 502 }), "email_502", true],
+    ["had no connection", () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }, "email_failed", false],
+    ["got no answer", () => { throw new Error("down"); }, "email_failed", true],
+  ])("stays open to read when its email %s, and isn't emailed twice (CAL-163)", async (_why, mail, errorMessage, maybeSent) => {
+    seedCoaching("a");
+    h.mail = mail;
+    await runDigests();
+    const digest = digests("a").find((d) => d.userId === "u-a")!;
+    expect(digest).toMatchObject({ status: "READY", errorMessage });
+    expect(Boolean(digest.emailedAt)).toBe(maybeSent);
+
+    if (!maybeSent) return;
+    emails.length = 0;
+    h.mail = null;
+    noOrgWideDigest();
+    await runDigests();
+    expect(emails).toEqual([]);
   });
 
   it("counts an answer that can't be read", async () => {

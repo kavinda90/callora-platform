@@ -20,7 +20,7 @@ import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, renderSubject, buildMergeContext, MAX_SUBJECT } from "../lib/mergeTags.js";
-import { sendEmail, isSuppressed } from "../lib/email.js";
+import { MAYBE_SENT, sendEmail, isSuppressed } from "../lib/email.js";
 import { outcomeOf } from "../lib/emailClaim.js";
 import { assertColdEmailSpendCap, releaseColdEmailSpend } from "../lib/coldEmailBilling.js";
 import type { Tx } from "../lib/emailClaim.js";
@@ -505,7 +505,7 @@ async function logTestSend(data: {
   organizationId: string;
   recipient: string;
   subject: string;
-  status: "SENT" | "FAILED" | "SUPPRESSED";
+  status: "SENT" | "FAILED" | "SUPPRESSED" | "UNKNOWN";
   error?: string;
 }): Promise<void> {
   try {
@@ -579,6 +579,10 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
     } catch (err) {
       // The reservation doesn't, if the email certainly didn't go out (CAL-222).
       if (!configured || outcomeOf(err).kind === "refused") await releaseColdEmailSpend(organizationId, cap);
+      if (configured && outcomeOf(err).kind === "unknown") {
+        await logTestSend({ ...log, status: "UNKNOWN", error: "result_unknown" });
+        return res.status(502).json({ error: "result_unknown", explanation: MAYBE_SENT });
+      }
       await logTestSend({ ...log, status: "FAILED", error: (err as Error)?.message });
       throw err;
     }

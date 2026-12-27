@@ -103,14 +103,57 @@ describe("POST /internal/send-email", () => {
 
   it.each([
     ["never greets", undefined, 5_000],
-    ["stops answering", "220 hi", 15_000],
-  ])("a mail server that %s: an error within the limit", async (_name, greeting, limit) => {
+    ["stops answering", "220 hi", 12_000],
+  ])("a mail server that %s: \"may have been sent\" within the limit", async (_name, greeting, limit) => {
     await mailServer(greeting, () => undefined);
     const url = await start();
     const began = Date.now();
-    expect((await send(url)).status).toBe(500);
+    expect(await send(url)).toEqual({ status: 502, body: { error: "EMAIL_RESULT_UNKNOWN", explanation: expect.stringContaining("may have been sent") } });
     const took = Date.now() - began;
     expect(took).toBeGreaterThan(limit - 500);
     expect(took).toBeLessThan(limit + 3_000);
   }, 25_000);
+
+  it("a mail server that answers slowly: one limit for all steps together (CAL-163)", async () => {
+    const server = net.createServer((socket) => {
+      socket.on("error", () => undefined);
+      socket.write("220 hi\r\n");
+      let data = false;
+      socket.on("data", (chunk) => {
+        if (data && !chunk.toString().endsWith("\r\n.\r\n")) return;
+        const reply = data ? "250 queued" : normal(chunk.toString().trim());
+        data = reply.startsWith("354");
+        setTimeout(() => socket.destroyed || socket.write(`${reply}\r\n`), 4_000);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    open.push({ close: () => server.close() });
+    process.env.SMTP_HOST = "127.0.0.1";
+    process.env.SMTP_PORT = String((server.address() as AddressInfo).port);
+    const url = await start();
+    const began = Date.now();
+    expect((await send(url)).status).toBe(502);
+    expect(Date.now() - began).toBeLessThan(14_000);
+  }, 25_000);
+
+  it("the connection ends after the message, before the answer: may have been sent", async () => {
+    let socket: net.Socket | undefined;
+    const server = net.createServer((s) => {
+      socket = s;
+      s.on("error", () => undefined);
+      s.write("220 hi\r\n");
+      let data = false;
+      s.on("data", (chunk) => {
+        if (data) return void (chunk.toString().endsWith("\r\n.\r\n") && s.destroy());
+        const reply = normal(chunk.toString().trim());
+        data = reply.startsWith("354");
+        s.write(`${reply}\r\n`);
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    open.push({ close: () => (socket?.destroy(), server.close()) });
+    process.env.SMTP_HOST = "127.0.0.1";
+    process.env.SMTP_PORT = String((server.address() as AddressInfo).port);
+    expect((await send(await start())).status).toBe(502);
+  });
 });
