@@ -67,6 +67,7 @@ const TOKEN_HANDLERS: Record<string, string> = {
   "services/api-gateway/src/middleware/tenantAuth.ts": "signature check only; each service checks again",
   "services/platform-service/src/middleware/platformAuth.ts": "platform JWTs, not tenant logins",
   "services/platform-service/src/routes/impersonate.ts": "signs impersonation tokens",
+  "services/notification-service/src/lib/ownEmails.ts": "signs unsubscribe links",
   "services/notification-service/src/lib/unsubscribe.ts": "signs unsubscribe links",
   "services/notification-service/src/routes/emailCompliance.ts": "verifies unsubscribe links",
 };

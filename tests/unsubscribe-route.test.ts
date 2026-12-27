@@ -151,7 +151,7 @@ it("the pages that the link leads to exist", () => {
   const route = readFileSync("services/notification-service/src/routes/emailCompliance.ts", "utf8");
   const page = "frontend/src/app/unsubscribe/[result]/page.tsx";
   expect(existsSync(page)).toBe(true);
-  const results = new Set([...route.matchAll(/TENANT_ORIGIN\}\/unsubscribe\/(\w+)/g)].map((m) => m[1]));
-  expect([...results].sort()).toEqual(["error", "success"]);
+  const results = new Set([...route.matchAll(/[}"]\/unsubscribe\/(\w+)/g)].map((m) => m[1]));
+  expect([...results].sort()).toEqual(["callora", "error", "success"]);
   for (const result of results) expect(readFileSync(page, "utf8")).toContain(`  ${result}: {`);
 });

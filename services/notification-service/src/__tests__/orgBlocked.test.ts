@@ -589,6 +589,7 @@ describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) =
     ["weeklyCoaching", undefined],
   ])("%s (required=%s) goes out and is metered", async (template, required) => {
     seedOrg("a", status);
+    db.seed("user", { id: "owner", email: "owner@customer.test", optionalEmailsOffAt: null });
 
     const res = await request("POST", "/internal/send-email", { template, to: "owner@customer.test", organizationId: "a", required, data: template === "weeklyCoaching" ? COACHING : {} });
 
@@ -649,6 +650,68 @@ describe("payment emails", () => {
     await send("paymentFailed", { name: "Bo", billingUrl: "https://app.test/billing" });
     expect(mail().subject).toBe("Your Callora payment didn't go through");
     expect(mail().html).toMatch(/Hi Bo[\s\S]*paused until the invoice is paid[\s\S]*Stripe's secure page/);
+  });
+});
+
+describe("unsubscribing from Callora's own emails (CAL-217)", () => {
+  const OPTIONAL = ["welcome", "trialExpiry", "qualifiedLead", "weeklyCoaching"];
+  const NEEDED = ["passwordReset", "verifyEmail", "dunning", "paymentFailed"];
+  const send = (template: string, to = "owner@customer.test") =>
+    request("POST", "/internal/send-email", { template, to, organizationId: "a", data: template === "weeklyCoaching" ? COACHING : {} });
+  const mail = () => h.smtp.mock.lastCall![0] as { html: string; headers?: Record<string, string> };
+  const off = () => db.rows("user").map((u) => u.optionalEmailsOffAt !== null);
+  beforeEach(() => {
+    seedOrg("a", "ACTIVE");
+    db.seed("user",
+      { id: "u1", email: "owner@customer.test", optionalEmailsOffAt: null },
+      { id: "u2", email: "other@customer.test", optionalEmailsOffAt: null },
+    );
+  });
+
+  it.each(OPTIONAL)("%s: the link in the footer and the header works, for this person only", async (template) => {
+    expect(await send(template)).toEqual({ status: 200, body: { ok: true } });
+    const { html, headers } = mail();
+    const link = /href="([^"]*\/api\/email\/unsubscribe\?t=[^"]+)"/.exec(html)![1];
+    expect(headers).toEqual({ "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+    expect(html).not.toMatch(/%%|\/preferences/);
+
+    const { pathname, search } = new URL(link);
+    expect((await request("POST", pathname + search)).status).toBe(204);
+    expect(off()).toEqual([true, false]);
+    // Customers may still email this address, such as in a test of their own campaign.
+    expect(db.rows("emailSuppression")).toEqual([]);
+
+    h.smtp.mockClear();
+    const used = db.rows("usageRecord")[0].emailsSent;
+    for (const each of OPTIONAL) expect((await send(each)).body).toEqual({ ok: true, skipped: true, reason: "UNSUBSCRIBED" });
+    expect(mailedTo()).toEqual([]);
+    expect(db.rows("usageRecord")[0].emailsSent).toBe(used);
+    for (const each of NEEDED) expect((await send(each)).body).toEqual({ ok: true });
+    expect((await send("welcome", "other@customer.test")).body).toEqual({ ok: true });
+  });
+
+  it.each(NEEDED)("%s has no unsubscribe link", async (template) => {
+    await send(template);
+    expect(mail().html).not.toMatch(/href="[^"]*(unsubscribe|preferences)|%%/i);
+    expect(mail().headers).toBeUndefined();
+  });
+
+  it("isn't sent when that can't be checked, or to someone who has no account", async () => {
+    expect((await send("welcome", "nobody@customer.test")).body).toMatchObject({ skipped: true });
+    // Whoever needs to know is told, such as our operators' own send.
+    expect(await request("POST", "/internal/send-email", { template: "welcome", to: "nobody@customer.test", required: true, data: {} })).toEqual({
+      status: 409,
+      body: { error: "UNSUBSCRIBED" },
+    });
+    db.failOnce("user", "findUnique");
+    expect((await send("welcome")).status).toBe(500);
+    expect(mailedTo()).toEqual([]);
+  });
+
+  it.each([{ calloraUser: { not: "" } }, { calloraUser: 1 }, { calloraUser: ["u1"] }])("a token with %j is refused", async (payload) => {
+    const token = jwt.sign(payload, process.env.NEXTAUTH_SECRET!);
+    expect((await request("POST", `/api/email/unsubscribe?t=${token}`)).status).toBe(400);
+    expect(off()).toEqual([false, false]);
   });
 });
 
