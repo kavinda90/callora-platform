@@ -35,3 +35,16 @@ All points are fixed, those left out above included, each with a test where code
 - More forms of links in texts are refused, and links may only lead to plain pages of the app, not to its API. A bare company name such as `acme.io` stays allowed.
 - The plan says when the email is lost.
 - `docker-compose.yml` sets `TENANT_APP_ORIGIN` for platform-service.
+
+## Second look
+Commit eb0c26c, 2026-12-27. **Verdict:** PASS WITH NOTES. It can be merged.
+
+- **Finding 1: fixed.** I found no way to get a clickable foreign link into a template through the check (*run*). Every button link is escaped once, no template prints a raw value into its HTML, and subjects are plain text (*run*, *read*). Every kind of link our services put in these emails passes the check (*run*).
+- **Finding 2: fixed.** The plan names both ways the email can be lost.
+- **`docker-compose.yml`:** `TENANT_APP_ORIGIN` is set for platform-service (*read*).
+
+**Low, remaining:** the check on ordinary text (`services/platform-service/src/lib/emailLinks.ts:5`) recognises common forms of a link, not all. Such text is escaped, but a mail program may make it clickable by itself. The plan accepts this for bare names only. *Fix:* say in the plan that the text check is best effort.
+
+All 2533 notification-service tests and the 30 in `changeAudit.test.ts` pass, and both services typecheck (*run*).
+
+After the second look (main session): the plan says that the check of texts is a best effort. An older bug the reviewer found is fixed here too, with a test: in production the password reset link didn't lead to the app.

@@ -22,8 +22,7 @@ import { loginGuard } from "../lib/loginGuard.js";
 
 const router = express.Router();
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
-const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
-const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN ?? APP_URL;
+const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 const NOTIFICATION_SERVICE_URL =
   process.env.NOTIFICATION_SERVICE_URL ?? "http://localhost:4008";
 
@@ -361,7 +360,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
       data: { userId: user.id, token: sha256(token), expiresAt, used: false },
     });
 
-    const resetUrl = `${APP_URL}/reset-password?token=${token}`;
+    const resetUrl = `${TENANT_APP_ORIGIN}/reset-password?token=${token}`;
     // Not awaited, as above.
     void sendNotificationEmail("passwordReset", user.email, {
       // Until the address is verified, the name may be a stranger's text (CAL-145).
