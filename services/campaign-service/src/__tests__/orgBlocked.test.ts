@@ -120,7 +120,7 @@ vi.mock("../lib/tcpaSeed.js", () => ({ ensureCallWindowDefaults: async () => ({ 
 vi.mock("../lib/callWindow.js", () => ({
   isWithinAllowedWindow: () => true,
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
-  inferStateFromAreaCode: () => null,
+  callStates: () => [null],
 }));
 
 // The shape of tests/_helpers/fake-org-db.ts; importing its type would leave tsc's rootDir.

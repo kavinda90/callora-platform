@@ -4,7 +4,7 @@
  */
 import { prisma, stopping } from "@callora/shared";
 import { placeCall } from "../workers/campaignWorker.js";
-import { inferStateFromAreaCode, isWithinAllowedWindow } from "./callWindow.js";
+import { callStates, isWithinAllowedWindow } from "./callWindow.js";
 
 export interface FollowUpProgress {
   /** Calls started. */
@@ -66,7 +66,7 @@ export async function runFollowUps(
     }
     if (!lead.phone) continue;
     // The lead stays as it is: postponing it would let the sweep call it by itself.
-    if (!isWithinAllowedWindow(lead.state ?? inferStateFromAreaCode(lead.phone) ?? null)) {
+    if (!isWithinAllowedWindow(callStates(lead.phone, lead.state))) {
       progress.outsideHours++;
       continue;
     }
@@ -86,7 +86,7 @@ export async function runFollowUps(
       progress.stopped = outcome;
       return;
     }
-    if (outcome === "unavailable" || outcome === "key_unavailable") {
+    if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable") {
       progress.stopped = "unavailable";
       return;
     }

@@ -72,7 +72,7 @@ const ALLOWED: Record<string, [lines: number, why: string]> = {
   "services/calling-service/src/routes/internal.ts": [1, "outbound area code on the call log"],
   "services/calling-service/src/services/vapi.ts": [1, "lead's area code, to choose a pool number"],
   "services/calling-service/src/services/numberProvisioner.ts": [1, "area code of a number to buy"],
-  "services/campaign-service/src/lib/callWindow.ts": [1, "state from the area code, for the call window"],
+  "shared/src/callWindow.ts": [1, "state from the area code, for the call window"],
 
   // Not phone numbers.
   "frontend/src/app/(auth)/login/2fa/page.tsx": [1, "digits of a sign-in code"],

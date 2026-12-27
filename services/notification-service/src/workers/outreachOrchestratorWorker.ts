@@ -64,6 +64,7 @@ type CallStepResult =
   | { next: "unknown" }
   | { next: "stop"; error: string }
   | { next: "pause" }
+  | { next: "later"; at: Date }
   | { next: "retry"; error: string };
 
 /** A write that loses to anything which changed the recipient meanwhile. */
@@ -115,11 +116,15 @@ async function dispatchCallStep(args: {
       },
     );
     const body = (await res.json().catch(() => null)) as
-      | { callLogId?: string; error?: string; state?: string }
+      | { callLogId?: string; error?: string; state?: string; nextAt?: string }
       | null;
     if (res.ok) return { next: "advance", callLogId: body?.callLogId };
     if (res.status === 409 && body?.state === "ACCEPTED") return { next: "advance" };
     if ((res.status === 409 && body?.state === "UNKNOWN") || res.status === 504) return { next: "unknown" };
+    if (res.status === 409 && body?.error === "outside_calling_hours") {
+      const at = new Date(body.nextAt ?? "");
+      if (at.getTime() > Date.now()) return { next: "later", at };
+    }
     // Refused for good, on a do-not-call list, or a number we may never call:
     // asking again changes nothing (CAL-165).
     if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {
@@ -348,6 +353,10 @@ export async function outreachTick(_job: Job): Promise<void> {
       } else if (result.next === "stop") {
         logger.warn({ recipientId: r.id, error: result.error }, "[outreach] CALL step refused; recipient stopped");
         await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+      } else if (result.next === "later") {
+        await updateRecipient(r, { nextActionAt: result.at });
+        deferred++;
+        continue;
       } else if (result.next === "pause") {
         await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_TRIAL_CALL_CAP");
       } else {
