@@ -455,6 +455,8 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
 
 /** Stripe has had another request with this key. */
 export const ALREADY_REPORTED = "already reported";
+export const NO_SUBSCRIPTION = "no stripe subscription";
+export const NO_METER = "no item id for the meter";
 
 /**
  * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{bucket}.
@@ -479,7 +481,7 @@ export async function reportUsage(
     select: { stripeSubscriptionId: true },
   });
   if (!sub?.stripeSubscriptionId) {
-    return { ok: false, reason: "no stripe subscription" };
+    return { ok: false, reason: NO_SUBSCRIPTION };
   }
 
   let itemId: string | null;
@@ -488,7 +490,7 @@ export async function reportUsage(
   } catch {
     return { ok: false, reason: "stripe lookup failed" }; // logged there
   }
-  if (!itemId) return { ok: false, reason: `no item id for meter ${meter}` };
+  if (!itemId) return { ok: false, reason: NO_METER };
 
   const s = await ensureStripe();
   try {
@@ -505,7 +507,11 @@ export async function reportUsage(
     );
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
-    if (err?.type === "StripeIdempotencyError") return { ok: false, reason: ALREADY_REPORTED };
+    if (err?.type === "StripeIdempotencyError") {
+      // Also when Stripe had failed on the first one: then this usage isn't billed.
+      logger.warn({ orgId, meter, bucket, quantity }, "[billing] usage not sent again");
+      return { ok: false, reason: ALREADY_REPORTED };
+    }
     logger.error(
       { orgId, meter, bucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"

@@ -23,9 +23,19 @@ vi.mock("../lib/queue.js", () => ({
   redisConnection: {
     get: async (key: string) => h.redis.get(key) ?? null,
     set: async (key: string, value: string) => void h.redis.set(key, value),
+    mget: async (...keys: string[]) => keys.map((key) => h.redis.get(key) ?? null),
+    // What the script does; tests/integration has no billing check with a real Redis.
+    eval: async (_script: string, _n: number, key: string, value: string) => {
+      if (Number(value) > Number(h.redis.get(key) ?? -1)) h.redis.set(key, value);
+    },
   },
 }));
-vi.mock("../services/stripe.js", () => ({ ALREADY_REPORTED: "already reported", reportUsage: h.report }));
+vi.mock("../services/stripe.js", () => ({
+  ALREADY_REPORTED: "already reported",
+  NO_SUBSCRIPTION: "no subscription",
+  NO_METER: "no meter",
+  reportUsage: h.report,
+}));
 
 import { usageReporterWorker } from "../workers/usageReporterWorker.js";
 
@@ -74,7 +84,60 @@ describe("usageReporterWorker", () => {
     expect(sent()).toEqual([["a", 2]]);
   });
 
+  it("Redis losing its data in the middle of a round bills nobody again", async () => {
+    h.records = [usage("a", 50), usage("b", 50)];
+    await run();
+    sent();
+    h.records = [usage("a", 51), usage("b", 51)];
+    h.report.mockImplementationOnce(async () => {
+      h.redis.clear();
+      return { ok: true, usageRecordId: "u" };
+    });
+    await run();
+    await run();
+    expect(sent()).toEqual([["a", 1]]);
+  });
+
+  it("an older copy of Redis, or a day without a round, starts the count again", async () => {
+    h.records = [usage("a", 5)];
+    await run();
+    const copy = new Map(h.redis);
+    h.records = [usage("a", 9)];
+    await run();
+    sent();
+    vi.advanceTimersByTime(23 * 3_600_000);
+    h.redis.clear();
+    copy.forEach((value, key) => h.redis.set(key, value));
+    await run();
+    expect(sent()).toEqual([]);
+  });
+
+  it("two rounds at once don't lower the saved total", async () => {
+    h.records = [usage("a", 5)];
+    h.report.mockImplementationOnce(async () => {
+      h.records = [usage("a", 7)];
+      await run();
+      return { ok: false, reason: "already reported" };
+    });
+    await run();
+    sent();
+    await run();
+    expect(sent()).toEqual([]);
+  });
+
+  it.each(["no subscription", "no meter"])("usage from before is not billed later: %s", async (reason) => {
+    h.records = [usage("a", 40)];
+    h.report.mockResolvedValueOnce({ ok: false, reason });
+    await run();
+    sent();
+    h.records = [usage("a", 41)];
+    await run();
+    expect(sent()).toEqual([["a", 1]]);
+  });
+
   it("a new month starts at 0, and the rest of the old one is sent", async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 30));
+    h.redis.set("billing:usage:lastRound", new Date().toISOString());
     h.records = [usage("a", 50)];
     await run();
     sent();

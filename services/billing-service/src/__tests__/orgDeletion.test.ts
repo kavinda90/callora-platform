@@ -59,6 +59,8 @@ vi.mock("../lib/queue.js", () => ({
   redisConnection: {
     get: async (k: string) => h.redis.get(k) ?? null,
     set: async (k: string, v: string) => void h.redis.set(k, v),
+    mget: async (...keys: string[]) => keys.map((k) => h.redis.get(k) ?? null),
+    eval: async (_script: string, _n: number, k: string, v: string) => void h.redis.set(k, v),
   },
 }));
 
@@ -676,7 +678,7 @@ describe("reportUsage", () => {
       db.after("usageRecord", "findMany", () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: MARKED } }));
     }
 
-    h.redis.set("billing:usage:started", "1"); // not the first round, which sends nothing
+    h.redis.set("billing:usage:lastRound", new Date().toISOString()); // not the first round, which sends nothing
     await usageReporterWorker({} as never);
 
     expect(usageCalls().sort()).toEqual(expected);
