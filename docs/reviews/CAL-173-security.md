@@ -76,3 +76,37 @@ answered before the first call to Canada or Singapore.
 ## After the review (main session)
 1. Fixed for stored provinces and for stored US states, with tests. 2., 3. and 4. Fixed, with tests. 2.: an opt-out typed that way
 blocks both numbers. 5. Said in the plan.
+
+## Re-review
+
+Commit 017ad25 against `origin/main`, 2026-12-27. **Verdict:** PASS WITH NOTES. All five findings are closed in the code, and nothing new can be dialled.
+
+*Run*, each fix taken out in turn in a temporary copy:
+
+| Finding | Closed | Test fails without the fix |
+|---|---|---|
+| 1 strict hours | Yes. With each of the 71 states and provinces stored, over two weeks, a number we can't place was never allowed outside the strict hours | Yes, 4 |
+| 2 Singapore without "+" | Yes, not callable; an opt-out blocks both readings | Yes, 2 and 1 |
+| 3 status | Yes, `INVALID_PHONE` | Yes, 1 |
+| 4 four days | Yes, 69 hours found | **No**, see note 2 |
+| 5 Ontario | Yes, in the plan | - |
+
+The tests of calling, campaign, lead, crm, platform and notification pass. All places that save an opt-out handle more than one number (*read*).
+
+### Notes
+
+1. **Medium (function, not safety): real US numbers in area codes 656 and 659 can't be called after an import.** `services/campaign-service/src/routes/campaigns.ts:43`.
+   *Run:* "+1 656 234 5678" is accepted, but `importedPhone` stores the ten digits, which now read as not callable. So the lead ends as `INVALID_PHONE` at
+   the dial, although the customer wrote the number as our message asks. Leads found through Google keep their "+1" and aren't affected.
+   *Fix:* store `parsed.e164` when the ten digits alone aren't callable, with a test that what is imported can be read again as callable.
+2. **Low: the test for finding 4 proves nothing.** `services/campaign-service/src/__tests__/callWindow.test.ts:114`. *Run:* calls are allowed at its start time,
+   so it passes with 48 hours too. *Fix:* start at `2027-01-16T01:00:00Z` and expect `2027-01-18T22:00:00.000Z`.
+3. **Low: two ways of writing still block only the US reading.** `shared/src/phone.ts:128-129`. *Run:* a Singapore number without "+" that has an extension or
+   full-width digits. The customer is shown the number we read. Not worse than before. *Fix:* test the text after normalising it and removing the extension.
+4. **Low: a refused country is shown as "Phone number can't be read".** `frontend/src/lib/leadStatus.ts:2`. *Read.* Better than an opt-out, but not the reason.
+   *Fix:* "Phone number can't be called".
+
+I advise fixing notes 1 and 2 before merging; 3 and 4 can go to the backlog. The lawyer's questions are still open.
+
+### After the re-review (main session)
+Notes 1 to 4 are fixed, 1 to 3 with tests.

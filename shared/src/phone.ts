@@ -125,8 +125,9 @@ export function phonesToBlock(raw: unknown): { phones: ReadPhone[] } | { problem
   };
   add(parsed);
   add(digitsOf(raw));
-  const bare = raw.replace(/\D/g, "");
-  if (!raw.includes("+") && SINGAPORE_WITHOUT_PLUS.test(bare)) add(parsePhone(`+${bare}`));
+  const plain = raw.slice(0, 256).normalize("NFKC").trim().replace(EXTENSION, "");
+  const bare = plain.replace(/\D/g, "");
+  if (!plain.includes("+") && SINGAPORE_WITHOUT_PLUS.test(bare)) add(parsePhone(`+${bare}`));
   // Full-width digits. The cut is for normalize(), which is slow on some long text.
   if (!phones.length) add(digitsOf(raw.slice(0, 256).normalize("NFKC")));
   return phones.length ? { phones } : (parsed as { problem: PhoneProblem });

@@ -157,7 +157,9 @@ describe("phonesToBlock", () => {
   });
 
   it("keeps both readings where the old one was another number", () => {
-    expect(numbers("65 9876 5432")).toEqual(["+16598765432", "+6598765432"]);
+    for (const typed of ["65 9876 5432", "65 9876 5432 ext 5", "\uff16\uff15 9876 5432"]) {
+      expect(numbers(typed)).toEqual(expect.arrayContaining(["+16598765432", "+6598765432"]));
+    }
     expect(numbers("+442079460958\u00b2")).toEqual(["+4420794609582", "+442079460958"]);
   });
 

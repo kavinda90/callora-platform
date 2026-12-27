@@ -111,8 +111,8 @@ describe("Canada and Singapore (CAL-173)", () => {
 
   it("next: also when two places are seldom open together", () => {
     const states = callStates("+16715550100", "ON"); // Guam
-    const at = nextAllowedWindow(states, new Date("2027-01-16T00:00:00Z"));
-    expect(isWithinAllowedWindow(states, at)).toBe(true);
+    const at = nextAllowedWindow(states, new Date("2027-01-16T01:00:00Z"));
+    expect(at.toISOString()).toBe("2027-01-18T22:00:00.000Z");
   });
 
   it("a stored state or province counts with the number's, but not for Singapore", () => {
