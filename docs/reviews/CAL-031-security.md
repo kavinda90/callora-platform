@@ -92,3 +92,50 @@ be done before then.
 4. Fixed: one email at a time, half a second apart; after 5 seconds of waiting, 503. Too many reads no longer make other email wait.
 5. Fixed. 6. Fixed. 7. Fixed: the route returns `hasText` instead of the texts.
 8. CAL-121 stays a condition for cold email.
+
+## Recheck
+Commit bc2cdd4, compared with d31475c. **Verdict:** PASS WITH NOTES. Findings 1 to 5 and 7 are fixed. The fix of finding 6 has a new problem (R1), to be fixed before cold email is switched on.
+
+**R1. Medium, run: a different reply can be dropped as a twin, and its opt-out with it.** `routes/coldEmailInbound.ts:256-270`. The check compares only the send, sender and subject, and nearly every reply has the same
+subject. *Run:* the text of "remove me" couldn't be read, the same person then sent a second, friendly reply that could, and when the first was given up it was closed as a duplicate. Nothing was stored for it and its note ended, so
+emails go on. The first review proposed this check, and that advice was wrong.
+*Fix:* call it a twin only when the Message-ID is the same too. For example, write a second claim row without the text (send, Message-ID, sender, subject) when a reply is stored with its text, and look for that row here. Without a
+Message-ID, store the reply. Smallest: remove the check; a reply stored twice does less harm.
+
+**R2. Low, run: between reading and judging, nobody is held.** `routes/coldEmailInbound.ts:312`, `workers/coldReplyWorker.ts:139`. The note ends, or was never made, before the classifier has run. With "stop on reply" off, and
+for outreach, an email or call can still go out until then: normally seconds, but hours if the queue is down. This was so before CAL-031.
+*Fix:* make the note before the reply is stored, and end it in the classifier after the opt-out has been written.
+
+**R3. Low: a note can outlast a reply that was read.** `routes/coldEmailInbound.ts:184-187,253,312`. It errs on the safe side: the person gets nothing.
+- *Run:* a failure right after the reply is stored. The next attempt takes the "already stored" way, which doesn't end the note, so it stays for up to 12 hours.
+- *Run:* one event gives up, and then another event of the same email brings the text. The first note stays for good.
+
+*Fix:* end the note in the "already stored" way too, if the reply has a text. For the second case, end the notes of the same Message-ID, or accept it.
+
+**R4. Low, read: nothing in the product ends a note that is for good.** `lib/unreadReply.ts:20`. A person who has read the reply in another way can't let the emails go on, and the page doesn't say that they are stopped. The person is looked at again every
+30 minutes. *Fix:* say so in the note on the page. A button can wait.
+
+**R5. Low, read: the rows can't be erased with the organisation.** `lib/unreadReply.ts:17-18`. The address is stored only as a hash, but whoever holds the database can check a known address against it, and nothing in the row names the organisation.
+*Fix:* `type` = `inbound.unread:<organizationId>:<hash>`, and add these rows to CAL-121.
+
+**R6. Low, read: one busy sender can crowd out other customers' replies.** `lib/receivedEmail.ts:15-17`. There is one queue for all, about two reads a second. Replies that wait too long are tried again, and at Resend's last attempts are stored without text, which stops those
+people for good. Nobody is mailed wrongly. *Fix:* above a number of replies from one person in 24 hours, store without reading.
+
+**The five questions**
+1. *While unread:* no cold email or outreach step starts once the note is there (*read*, and the branch's tests). What had been claimed a moment before still goes out, which can't be avoided. An outreach row without an email address can't be matched to a reply.
+   Notes left behind: R3 and R4.
+2. *The queue:* with 300 requests, slow answers and errors, never two at once, and it worked afterwards (*run*). Each waits 5 seconds at most, so it doesn't keep growing. Resend's part has a time limit; reading the key from the database has none of its own (*read*).
+3. *Other readers:* none, and nothing cleans the table. The ids can't collide. `type` has an index and the hash is selective, so the query is cheap. A later clean-up must keep `unread:` rows whose `processedAt` is null.
+4. *Twins:* R1.
+5. *Organisations:* a closed one gets no note, because it is checked first. A blocked one does, which is right. Erasure and personal data: R5.
+
+Typecheck clean and 2,356 tests pass for notification-service. The frontend wasn't checked again. Temporary probes were removed.
+
+**For the human:** the holes from the first review are closed. One new one must be closed before cold email is switched on: a request to stop can be mistaken for a copy of another reply and thrown away. The rest is small and errs towards not writing to people, except R2.
+
+### After the recheck (main session)
+R1. Fixed: the check is gone, so a reply without text is always stored.
+R2. Fixed: the note is made before the reply is stored and ends when the reply has been judged and what stops messages is written.
+R3. Fixed by R2; a twin event after one that gave up leaves the wait in place, on the safe side.
+R4. The page says so. R5. The rows name the organisation; erasing them is added to CAL-121.
+R6. After 20 replies of one person in 24 hours the next ones are stored without being read.

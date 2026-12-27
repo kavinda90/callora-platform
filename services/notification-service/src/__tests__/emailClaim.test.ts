@@ -14,7 +14,7 @@ import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { emailSweep, startEmailSweep } from "../workers/emailSweep.js";
 import router from "../routes/coldEmailSequences.js";
-import { replyRead, waitForReply } from "../lib/unreadReply.js";
+import { replyJudged, waitForReply } from "../lib/unreadReply.js";
 import { clearResendPause, noteResendFailure, resendPaused, RESEND_PAUSE_MS } from "../lib/resendPause.js";
 
 const h = vi.hoisted(() => {
@@ -933,7 +933,7 @@ describe("an unread reply (CAL-031)", () => {
     expect(h.cap).not.toHaveBeenCalled();
     expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
     expect(inMinutes(recipient().nextSendAt)).toBe(30);
-    await replyRead("inbound:1");
+    await replyJudged("inbound:1");
     await job();
     expect(h.resend).toHaveBeenCalledOnce();
   });
@@ -972,6 +972,7 @@ describe("an unread reply (CAL-031)", () => {
     expect(h.resend).toHaveBeenCalledOnce();
 
     await waitForReply("inbound:1", "a", EMAIL, true);
+    await replyJudged("inbound:1");
     expect(marker().processedAt).toBeNull();
     await job({ stepId: "s1" });
     expect(h.resend).toHaveBeenCalledOnce();
@@ -987,7 +988,7 @@ describe("an unread reply (CAL-031)", () => {
     // Reading one reply doesn't release the wait for another.
     await waitForReply("inbound:3", "a", EMAIL);
     await waitForReply("inbound:4", "a", EMAIL);
-    await replyRead("inbound:3");
+    await replyJudged("inbound:3");
     await job({ stepId: "s1" });
     expect(h.resend).toHaveBeenCalledOnce();
   });

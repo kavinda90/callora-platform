@@ -125,7 +125,8 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  {rep.summary && <div className="text-xs mt-2 italic">{rep.summary}</div>}
  {rep.hasText === false && (
  <div className="text-xs mt-2 text-amber-700">
- This reply has no text that Callora could read. It may still be a request to stop.
+ This reply has no text that Callora could read. It may be a request to stop. If the text couldn&apos;t be
+ loaded, Callora sends this person no more cold email or outreach.
  </div>
  )}
  </li>

@@ -1,9 +1,10 @@
 /**
- * CAL-031 — someone replied, and Resend couldn't give us the text yet. It may ask
- * us to stop, so cold email and outreach, calls included, wait for it.
+ * CAL-031 — someone replied, and the reply hasn't been read and judged yet. It may
+ * ask us to stop, so cold email and outreach, calls included, wait for it.
  *
  * Kept in ResendWebhookEvent, one row per reply, without the address: `type` names
- * the person by a hash, `processedAt` is the end of the wait, and null is for good.
+ * the organisation and, by a hash, the person. `processedAt` is the end of the
+ * wait; null is for good. Whoever cleans that table must keep the rows with null.
  */
 import crypto from "node:crypto";
 import { prisma } from "@callora/shared";
@@ -15,7 +16,7 @@ type Db = Pick<typeof prisma, "resendWebhookEvent">;
 
 const rowId = (replyId: string) => `unread:${replyId}`;
 const personKey = (organizationId: string, email: string) =>
-  `inbound.unread:${crypto.createHash("sha256").update(JSON.stringify([organizationId, email.toLowerCase()])).digest("hex")}`;
+  `inbound.unread:${organizationId}:${crypto.createHash("sha256").update(JSON.stringify([organizationId, email.toLowerCase()])).digest("hex")}`;
 
 /** `forGood`: the text can never be read. */
 export async function waitForReply(replyId: string, organizationId: string, email: string, forGood = false): Promise<void> {
@@ -25,9 +26,9 @@ export async function waitForReply(replyId: string, organizationId: string, emai
   await prisma.resendWebhookEvent.upsert({ where: { id }, update: { processedAt }, create: { id, type, processedAt } });
 }
 
-/** The reply has been read. */
-export async function replyRead(replyId: string): Promise<void> {
-  await prisma.resendWebhookEvent.updateMany({ where: { id: rowId(replyId) }, data: { processedAt: new Date() } });
+/** The reply has been judged. A wait for good stays. */
+export async function replyJudged(replyId: string): Promise<void> {
+  await prisma.resendWebhookEvent.updateMany({ where: { id: rowId(replyId), processedAt: { not: null } }, data: { processedAt: new Date() } });
 }
 
 export async function hasUnreadReply(db: Db, organizationId: string, email: string): Promise<boolean> {

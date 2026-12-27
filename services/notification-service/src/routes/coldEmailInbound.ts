@@ -38,11 +38,14 @@ import { cutText } from "../lib/mergeTags.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 import { readReceivedText } from "../lib/receivedEmail.js";
-import { replyRead, waitForReply } from "../lib/unreadReply.js";
+import { replyJudged, waitForReply } from "../lib/unreadReply.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
+
+/** Of one person. Everybody's replies are read one after the other (lib/receivedEmail.ts). */
+const MAX_READS_A_DAY = 20;
 
 /** Its last two attempts come about 17.5 and 27.5 hours after the first. */
 const STORE_ANYWAY_MS = 17 * 60 * 60 * 1000;
@@ -247,28 +250,16 @@ router.post(
 
       // Only for an attributed reply: anyone can send mail to the reply domain.
       // Before the claim, which covers the text.
-      const read = await readReply(data.email_id, verification.id, seen.receivedAt);
-      if (read === "later" || read === "never") {
-        // It may ask us to stop.
-        await waitForReply(replyId, recipient.organizationId, recipient.email, read === "never");
-        if (read === "later") return res.status(503).json({ error: "reply_text_unavailable" });
-        // Another event of the same email may have brought its text.
-        const other = await prisma.coldReply.findFirst({
-          where: {
-            sendId: coldSend.id,
-            fromEmail: cutText(fromEmail, Infinity),
-            subject: cutText(subject, Infinity),
-            bodyText: { not: "" },
-            receivedAt: { gte: new Date(seen.receivedAt.getTime() - 60_000) },
-          },
-          select: { id: true },
-        });
-        if (other) {
-          await replyRead(replyId);
-          await markProcessed(eventId);
-          return res.status(200).json({ received: true, matched: true, duplicate: true });
-        }
-      }
+      const lately = await prisma.coldReply.findMany({
+        where: { recipientId: recipient.id, receivedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+        select: { id: true },
+        take: MAX_READS_A_DAY,
+      });
+      const read =
+        lately.length >= MAX_READS_A_DAY ? "never" : await readReply(data.email_id, verification.id, seen.receivedAt);
+      // It may ask us to stop. The classifier ends the wait.
+      await waitForReply(replyId, recipient.organizationId, recipient.email, read === "never");
+      if (read === "later") return res.status(503).json({ error: "reply_text_unavailable" });
       const bodyText = typeof read === "string" ? "" : read.text;
 
       const claimId = mailClaimId(coldSend.id, data.message_id, fromEmail, subject, bodyText);
@@ -309,9 +300,9 @@ router.post(
         });
         return { late: false, paused: true };
       });
-      if (typeof read !== "string") await replyRead(replyId);
       if (!stored) {
-        // The event that stored it also queues it.
+        // The event that stored it also queues it, and has its own wait.
+        await replyJudged(replyId);
         await markProcessed(eventId);
         return res.status(200).json({ received: true, matched: true, duplicate: true });
       }

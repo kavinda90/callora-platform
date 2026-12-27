@@ -1108,7 +1108,6 @@ describe("the text of a reply (CAL-031)", () => {
     expect((await send(body)).body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
     expect(replies()[0].bodyText).toBe("remove me");
     expect([row("coldRecipient", "rcpt-1").status, totalReplied()]).toEqual(["REPLIED", 1]);
-    expect((unread()!.processedAt as Date).getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   it("still unreadable at Resend's last attempts: stored without text, for a human", async () => {
@@ -1123,15 +1122,43 @@ describe("the text of a reply (CAL-031)", () => {
     expect(unread()!.processedAt).toBeNull();
   });
 
-  it("not stored without text when another event of the same email brought it", async () => {
+  it("a reply that can't be read is stored, whatever else the person wrote", async () => {
     mail.get.mockRejectedValueOnce(vendorError(500));
     await send(payload(), SVIX_ID);
     await send(payload({ text: "Yes" }), "msg_in_2");
     await firstSeen(17.5);
     mail.get.mockRejectedValueOnce(vendorError(500));
-    expect((await send(payload(), SVIX_ID)).body).toEqual({ received: true, matched: true, duplicate: true });
-    expect(replies().map((r) => r.bodyText)).toEqual(["Yes"]);
-    expect((unread()!.processedAt as Date).getTime()).toBeLessThanOrEqual(Date.now());
+    expect((await send(payload(), SVIX_ID)).body).toMatchObject({ matched: true, replyId: REPLY_ID });
+    expect(replies().map((r) => r.bodyText)).toEqual(["Yes", ""]);
+    expect(unread()!.processedAt).toBeNull();
+  });
+
+  it("the person waits from before the reply is stored until it is judged", async () => {
+    queueAdd.mockRejectedValueOnce(new Error("redis"));
+    expect((await send()).status).toBe(500);
+    expect((unread()!.processedAt as Date).getTime()).toBeGreaterThan(Date.now() + 11 * HOUR);
+    await send();
+    expect((unread()!.processedAt as Date).getTime()).toBeGreaterThan(Date.now() + 11 * HOUR);
+  });
+
+  it("a second event of the same email leaves no wait of its own", async () => {
+    await send(payload({ text: "Yes", email_id: "m" }));
+    expect((await send(payload({ text: "Yes", email_id: "m" }), "msg_in_2")).body).toMatchObject({ duplicate: true });
+    const second = fakeDb.rows("resendWebhookEvent").find((e) => e.id === "unread:inbound:msg_in_2")!;
+    expect((second.processedAt as Date).getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("after 20 replies of one person in a day, the next is stored unread and nothing more is sent", async () => {
+    const seedReplies = (n: number, receivedAt: Date) => {
+      for (let i = 0; i < n; i++) fakeDb.seed("coldReply", { id: `r${receivedAt.getTime()}-${i}`, recipientId: "rcpt-1", receivedAt });
+    };
+    seedReplies(30, new Date(Date.now() - 25 * HOUR));
+    seedReplies(19, new Date());
+    await send(payload({ text: "one" }));
+    expect(mail.get).toHaveBeenCalledOnce();
+    await send(payload({ text: "two" }), "msg_in_2");
+    expect(mail.get).toHaveBeenCalledOnce();
+    expect(fakeDb.rows("resendWebhookEvent").find((e) => e.id === "unread:inbound:msg_in_2")!.processedAt).toBeNull();
   });
 
   it("one email is read at a time, half a second apart; who waits too long comes back later", async () => {
