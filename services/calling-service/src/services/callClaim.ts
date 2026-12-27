@@ -258,14 +258,14 @@ export const DEMO_RUNNING_MS = 15 * 60_000;
 
 /**
  * The organisation's demo calls to this number. `attempt` numbers the next claim.
- * `running` is the lead of a call that may still be going on. `uncertain`: we never
- * learned whether Vapi took the last one, so the number isn't called again (D-012).
+ * `running` is the lead of a call that may still be going on. One of which we never
+ * learned whether Vapi took it counts as running, and then as over (D-021).
  * `lost`: Vapi took the last one long ago, and its end was never reported.
  */
 export async function latestDemo(
   organizationId: string,
   destination: string,
-): Promise<{ attempt: number; running: string | null; uncertain: boolean; lost: OpenCall | null }> {
+): Promise<{ attempt: number; running: string | null; lost: OpenCall | null }> {
   try {
     const attempts = await prisma.contactAttempt.findMany({
       where: {
@@ -280,11 +280,11 @@ export async function latestDemo(
       select: { state: true, claimedAt: true, leadId: true, vendorId: true },
     });
     const newest = attempts[0];
-    const none = { attempt: attempts.length, running: null, uncertain: false, lost: null };
+    const none = { attempt: attempts.length, running: null, lost: null };
     if (!newest) return none;
     const over = Date.now() - newest.claimedAt.getTime() >= DEMO_RUNNING_MS;
     if (newest.state === "CLAIMED" || newest.state === "UNKNOWN") {
-      if (over) return { ...none, uncertain: true };
+      if (over) return none;
     } else {
       const log = newest.vendorId
         ? await prisma.callLog.findFirst({

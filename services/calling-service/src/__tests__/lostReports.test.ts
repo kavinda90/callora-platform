@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vites
 
 const h = vi.hoisted(() => {
   process.env.VAPI_WEBHOOK_SECRET = "closed-org-webhook-secret";
-  return { get: vi.fn(), queue: vi.fn(async (..._a: unknown[]) => ({})), requests: [] as string[] };
+  return { get: vi.fn(), post: vi.fn(), queue: vi.fn(async (..._a: unknown[]) => ({})), requests: [] as string[] };
 });
 
 vi.mock("@callora/shared", async () => ({
@@ -18,7 +18,7 @@ vi.mock("../../../../shared/src/prisma/index.ts", async () => {
   const { db } = await import("./helpers/closedOrg");
   return { default: db.prisma, prisma: db.prisma };
 });
-vi.mock("axios", () => ({ default: { get: h.get, post: vi.fn(), delete: vi.fn() } }));
+vi.mock("axios", () => ({ default: { get: h.get, post: h.post, delete: vi.fn() } }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: h.queue }, redisConnection: {} }));
 
@@ -48,19 +48,20 @@ beforeEach(() => {
 });
 
 describe("a lost report", () => {
-  it("an opt-out found by the timer is saved with the result, and nothing is queued", async () => {
+  it("an opt-out found by the timer is saved with the result, and nobody is dialled", async () => {
     await readLostCalls();
     expect(db.row("lead", "lead-1")).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
     expect(db.table("dncEntry").map((r) => r.phoneE164)).toContain(LEAD_PHONE);
     expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 10, transcript: "User: stop calling me" });
-    expect(h.queue).not.toHaveBeenCalled();
+    expect(h.queue).toHaveBeenCalledOnce();
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("the report after the timer: the same costs, one job", async () => {
     await readLostCalls();
     await app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, durationSeconds: 30, cost: 0.1, transcript: "User: stop calling me" });
     expect(call()).toMatchObject({ duration: 30, vapiCostCents: 10 });
-    expect(h.queue).toHaveBeenCalledOnce();
+    expect(new Set(h.queue.mock.calls.map((c) => (c[2] as { jobId: string }).jobId)).size).toBe(1);
   });
 
   it("the report while the timer reads: the timer changes nothing", async () => {

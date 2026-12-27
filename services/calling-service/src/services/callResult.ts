@@ -18,11 +18,6 @@ type Tx = Parameters<typeof claimStep>[0];
 export const LOST_AFTER_MS = 15 * 60_000;
 /** A result found later than this after the call's start is only saved: no job, note or index. */
 const FOLLOW_UP_WITHIN_MS = 24 * 60 * 60_000;
-/**
- * Until the owner has decided (CAL-210, question 1), what the timer finds is only
- * saved, at any age. `true` gives it the 24-hour rule of the report and the demo page.
- */
-const TIMER_FOLLOWS_UP: boolean = false;
 /** After a call's end, the timer leaves the report this long to arrive first. */
 const REPORT_GRACE_MS = 5 * 60_000;
 
@@ -122,8 +117,8 @@ export async function saveCallResult(
   if (saved === "closed" || saved === "not_first") return "done";
   const first = saved === "first";
 
-  const followUps =
-    (!timer || TIMER_FOLLOWS_UP) && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
+  // However it was found (D-021). Nothing dials by itself because of it.
+  const followUps = Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
 
   // A demo gets the follow-up job only, which qualifies it once: no push,
   // embedding, prompt result or outreach (CAL-093, CAL-208).
