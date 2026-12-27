@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { prisma } from "@callora/shared";
 import { emailAutomationTick } from "../workers/emailAutomationWorker.js";
+import { SpendCapWaitError } from "../lib/email.js";
 import { emailSweep } from "../workers/emailSweep.js";
 import marketingRouter, { enqueueAutomationRun } from "../routes/emailMarketing.js";
 import { validateAutomationSequence } from "../routes/emailMarketing/automationSchema.js";
@@ -246,7 +247,31 @@ describe("the spend cap (CAL-128)", () => {
       return { ok: true, reservedAt: new Date() };
     });
     await tick();
-    expect([h.cap.mock.calls.length, h.release.mock.calls.length, requests()]).toEqual([1, 0, 1]);
+    expect([h.cap.mock.calls, h.release.mock.calls.length, requests()]).toEqual([[["a"]], 0, 1]);
+  });
+
+  it("asked before midnight and answered after it: waits only until that midnight", () => {
+    expect(new SpendCapWaitError(new Date("2026-12-27T23:59:58Z")).until).toBe(Date.parse("2026-12-28T00:00:00Z"));
+  });
+
+  it("paused while billing is asked: the wait changes nothing", async () => {
+    seed();
+    h.cap.mockImplementationOnce(async () => {
+      await prisma.emailAutomationRun.updateMany({ where: { id: "run" }, data: { status: "PAUSED" } });
+      return { ok: false, scope: "daily" };
+    });
+    await tick();
+    expect([state(), next().tries]).toEqual([["PAUSED", 0], 1]);
+  });
+
+  it("sent, but saving fails: nothing is given back", async () => {
+    seed();
+    h.smtp.mockImplementationOnce(async () => {
+      for (let i = 0; i < 3; i++) db.failOnce("emailLog", "create", new Error("db"));
+      return { messageId: "smtp-1" };
+    });
+    await tick();
+    expect([requests(), attempts(), h.release.mock.calls.length]).toEqual([1, [["automation:run:0", "CLAIMED"]], 0]);
   });
 
   it("the day's is used up: nothing sent, no try counted, sent the next day", async () => {

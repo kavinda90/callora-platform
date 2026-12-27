@@ -55,7 +55,7 @@ vi.mock("../lib/resendClient.js", () => ({
     }
   },
 }));
-vi.mock("../lib/coldEmailBilling.js", () => ({ assertColdEmailSpendCap: h.cap, releaseColdEmailSpend: h.release }));
+vi.mock("../lib/coldEmailBilling.js", () => ({ COLD_EMAIL_COST_CENTS: 1, assertColdEmailSpendCap: h.cap, releaseColdEmailSpend: h.release }));
 vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_CAMPAIGNS_ENABLED: true,
   get EMAIL_AUTOMATIONS_ENABLED() {
@@ -356,12 +356,73 @@ describe("the spend cap (CAL-128)", () => {
     expect(mailed()).toHaveLength(2);
   });
 
-  it("given back for opt-outs and for refused emails, not for unknown ones", async () => {
+  /** Billing with this much left of the day and of the month. */
+  const capWith = (day: number, month = 1e6) => {
+    const left = { daily: day, monthly: month };
+    h.cap.mockImplementation(async (_org: string, emails: number) => {
+      for (const scope of ["daily", "monthly"] as const) {
+        if (emails > left[scope]) return { ok: false, scope, capCents: 1000 + left[scope], currentCents: 1000 };
+      }
+      left.daily -= emails;
+      left.monthly -= emails;
+      return CAP;
+    });
+  };
+
+  it.each([
+    ["the day", 50, 1e6, 50],
+    ["the month", 1e6, 50, 50],
+    ["both", 80, 50, 50],
+    ["a full chunk and a bit", 110, 1e6, 110],
+  ])("less room than a chunk (%s): sends what fits, then pauses; the rest later", async (_what, day, month, fits) => {
+    seedCampaign(130);
+    capWith(day, month);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length]).toEqual(["PAUSED", fits]);
+    capWith(1000);
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, new Set(mailed()).size]).toEqual(["SENT", 130, 130]);
+  });
+
+  const optOut = (n: number) => db.seed("emailSuppression", { email: address(n), organizationId: n % 2 ? "a" : null, reason: "UNSUBSCRIBED" });
+
+  it("people who opted out need no room", async () => {
+    seedCampaign(100);
+    for (let n = 1; n <= 90; n++) optOut(n);
+    capWith(10);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length]).toEqual(["SENT", 10]);
+  });
+
+  it("only people left who opted out: SENT, also without room", async () => {
     seedCampaign(3);
-    db.seed("emailSuppression", { email: address(1), organizationId: "a", reason: "UNSUBSCRIBED" });
+    for (let n = 1; n <= 3; n++) optOut(n);
+    capWith(0);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, h.cap.mock.calls.length]).toEqual(["SENT", 0, 0]);
+  });
+
+  it("sent, but saving fails: nothing is given back", async () => {
+    seedCampaign(1);
+    h.batch.mockImplementationOnce(async () => {
+      for (let i = 0; i < 3; i++) db.failOnce("emailSend", "updateMany", new Error("db"));
+      return ["re-1"];
+    });
+    await expect(dispatch()).rejects.toThrow("db");
+    expect(spent()).toBe(1);
+  });
+
+  it("given back for opt-outs since the look and for refused emails, not for unknown ones", async () => {
+    seedCampaign(3);
+    h.cap.mockImplementationOnce(async () => {
+      optOut(1);
+      return CAP;
+    });
     h.batch.mockRejectedValueOnce(resendError(429));
     await expect(dispatch()).rejects.toThrow();
-    expect([h.cap.mock.calls[0][1], spent()]).toEqual([3, 0]);
+    expect([h.cap.mock.calls[0], spent()]).toEqual([["a", 3], 0]);
+    expect(h.release.mock.calls.every((c) => c[0] === "a")).toBe(true);
     h.batch.mockRejectedValueOnce(new Error("connection lost"));
     await dispatch().catch(() => undefined);
     expect(sends().map((s) => s.status)).toEqual(["UNKNOWN", "UNKNOWN"]);
@@ -370,9 +431,9 @@ describe("the spend cap (CAL-128)", () => {
 
   it("given back when the claim is refused", async () => {
     seedCampaign(3);
-    db.failOnce("emailSuppression", "findMany", new Error("db"));
+    db.failOnce("emailSend", "createMany", new Error("db"));
     await expect(dispatch()).rejects.toThrow("db");
-    expect(spent()).toBe(0);
+    expect([h.cap.mock.calls.length, spent()]).toEqual([1, 0]);
   });
 });
 

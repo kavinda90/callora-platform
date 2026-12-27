@@ -107,9 +107,11 @@ export async function sendCheck<T extends PromiseLike<unknown>>(check: T): Promi
 
 /** The day's spend cap is used up (CAL-128). Nothing was sent; it starts again at `until`. */
 export class SpendCapWaitError extends Error {
-  readonly until = new Date().setUTCHours(24, 0, 0, 0);
-  constructor() {
+  readonly until: number;
+  /** Of the day in which billing was asked: it can answer after midnight. */
+  constructor(askedAt: Date) {
     super("daily spend cap");
+    this.until = new Date(askedAt).setUTCHours(24, 0, 0, 0);
     this.name = "SpendCapWaitError";
   }
 }
@@ -211,11 +213,12 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
   if (stopping.aborted) return;
 
   // Before the claim too. Given back unless the email went out, or may have.
+  const askedAt = new Date();
   const cap = await sendCheck(assertColdEmailSpendCap(organizationId));
   if (!cap.ok) {
     // As over the email quota, which is monthly too.
     if (cap.scope === "monthly") return skip("SPEND_CAP", "spend_cap:monthly");
-    throw new SpendCapWaitError();
+    throw new SpendCapWaitError(askedAt);
   }
   let unspent = true;
   try {

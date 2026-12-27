@@ -35,7 +35,7 @@ import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError, MAX_E
 import { sendResendBatch, isResendBusy, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 import { isReservedReplyAddress } from "../lib/replyToken.js";
-import { assertColdEmailSpendCap, releaseColdEmailSpend, type CapResult } from "../lib/coldEmailBilling.js";
+import { assertColdEmailSpendCap, releaseColdEmailSpend, COLD_EMAIL_COST_CENTS, type CapResult } from "../lib/coldEmailBilling.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
 import type { DispatchJobData } from "../lib/campaignJob.js";
@@ -356,7 +356,21 @@ async function sendChunk(
   let sent = false;
   let requests = 0;
   const ended = (result: ChunkResult["result"]): ChunkResult => ({ result, sent, requests, owed, underWay, upTo });
+  if (todo.length) {
+    // So that they don't count against the spend cap. The claim looks again.
+    const optOuts: Array<{ email: string }> = await prisma.emailSuppression.findMany({
+      where: { email: { in: todo }, OR: [{ organizationId }, { organizationId: null }] },
+      select: { email: true },
+    });
+    const out = new Set(optOuts.map((o) => o.email));
+    todo = todo.filter((e) => !out.has(e));
+  }
   if (!todo.length) return ended("none");
+  /** The next chunk goes on after the last of them, where that address comes first on the lists. */
+  const onlyFirst = (n: number) => {
+    todo = todo.slice(0, n);
+    upTo = stored.get(todo[n - 1])![0];
+  };
 
   // Everything that can fail is done before the claim.
   interface ContactRow {
@@ -394,22 +408,26 @@ async function sendChunk(
     if (mails.size && size > MAX_BATCH) break;
     mails.set(to, { from, to, subject: renderSubject(campaign.subject, ctx), html, reply_to: replyTo });
   }
-  if (mails.size < todo.length) {
-    todo = [...mails.keys()];
-    // Where that address comes first on the lists; the next chunk goes on after it.
-    upTo = stored.get(todo[todo.length - 1])![0];
+  if (mails.size < todo.length) onlyFirst(mails.size);
+  let cap: CapResult | null = null;
+  // Again for as many as there is room for: first of the day, then of the month.
+  for (let asked = 0; asked < 3 && !cap?.ok; asked++) {
+    if (cap) {
+      const room = Math.floor(((cap.capCents ?? 0) - (cap.currentCents ?? 0)) / COLD_EMAIL_COST_CENTS);
+      if (room < 1) break;
+      if (room < todo.length) onlyFirst(room);
+    }
+    cap = await assertColdEmailSpendCap(organizationId, todo.length).catch(() => null);
+    if (!cap) {
+      logger.warn({ campaignId }, "[email-campaign] spend cap not checked");
+      return ended("later");
+    }
   }
-  const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: newSendId() }));
-
-  const cap = await assertColdEmailSpendCap(organizationId, items.length).catch(() => null);
-  if (!cap) {
-    logger.warn({ campaignId }, "[email-campaign] spend cap not checked");
-    return ended("later");
-  }
-  if (!cap.ok) {
+  if (!cap?.ok) {
     await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_SPEND_CAP");
     return ended("stop");
   }
+  const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: newSendId() }));
   spend.cap = cap;
   spend.unspent = items.length;
 
