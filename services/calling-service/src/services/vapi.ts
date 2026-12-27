@@ -17,7 +17,7 @@ import { complianceCheck } from "../compliance/index.js";
 import { assertCallingHours } from "../compliance/callingHours.js";
 import { assertNotOptedOut, UNREADABLE_PHONE } from "../compliance/optOut.js";
 import { VAPI_TOOLS } from "./callTools.js";
-import { callSeconds } from "../lib/vapiEvent.js";
+import { readResult, type VapiResult } from "../lib/vapiEvent.js";
 
 // --------------------------------------------------------------------------
 // Brand scrub — keep in sync with backend/src/services/provisioning/brandScrub.
@@ -45,25 +45,6 @@ function scrubBrandStrings(input: string): string {
   return out;
 }
 
-
-export interface CostBreakdown {
-  transport?: number;
-  stt?: number;
-  llm?: number;
-  tts?: number;
-  vapi?: number;
-  total?: number;
-}
-
-export interface CallResult {
-  status: "COMPLETED" | "NO_ANSWER" | "VOICEMAIL" | "FAILED" | "IN_PROGRESS";
-  durationSeconds: number;
-  transcript?: string;
-  summary?: string;
-  vapiCallId?: string;
-  cost?: number;
-  costBreakdown?: CostBreakdown;
-}
 
 export interface VapiOrgConfig {
   aiCallerName: string;
@@ -352,62 +333,12 @@ export class VapiService {
   }
 
   /**
-   * Fetch a single Vapi call by id and translate its status into CallResult.
+   * How a call ended, or null while Vapi still has it open. Never ask for a
+   * sandbox call: Vapi doesn't know it, and enough failures open a breaker (CAL-093).
    */
-  async fetchCallStatus(callId: string): Promise<CallResult> {
-    // Vapi doesn't know sandbox calls. Asking for one fails, and enough failures
-    // open the circuit breaker that every organisation's calls share (CAL-093).
-    if (callId.startsWith("sandbox_")) {
-      const row = await prisma.callLog.findUnique({
-        where: { vapiCallId: callId },
-        select: { status: true, duration: true, transcript: true, summary: true },
-      });
-      if (!row || row.status === "IN_PROGRESS") {
-        return { status: "IN_PROGRESS", durationSeconds: 0, vapiCallId: callId };
-      }
-      return {
-        status: "COMPLETED",
-        durationSeconds: row.duration,
-        transcript: row.transcript ?? undefined,
-        summary: row.summary ?? undefined,
-        vapiCallId: callId,
-        cost: 0,
-      };
-    }
+  async fetchCallStatus(callId: string): Promise<VapiResult | null> {
     const call = await getCall(callId, { poll: true });
-
-    if (call.status !== "ended") {
-      return {
-        status: "IN_PROGRESS",
-        durationSeconds: 0,
-        vapiCallId: callId,
-      };
-    }
-
-    const reason = call.endedReason;
-    let status: CallResult["status"] = "COMPLETED";
-    if (reason === "customer-did-not-answer" || reason === "ring-timeout") {
-      status = "NO_ANSWER";
-    } else if (reason === "voicemail") {
-      status = "VOICEMAIL";
-    }
-
-    const transcript = call.transcript || call.artifact?.transcript || null;
-    const summary = call.analysis?.summary || null;
-
-    return {
-      status,
-      durationSeconds: callSeconds(call) ?? 0,
-      transcript: transcript
-        ? typeof transcript === "string"
-          ? transcript
-          : JSON.stringify(transcript)
-        : undefined,
-      summary: summary || undefined,
-      vapiCallId: callId,
-      cost: call.cost ?? undefined,
-      costBreakdown: call.costBreakdown ?? undefined,
-    };
+    return call.status === "ended" ? readResult(call) : null;
   }
 }
 

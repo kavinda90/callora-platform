@@ -17,7 +17,9 @@
  * the end-of-call webhook can attribute the outcome.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, type claimStep } from "@callora/shared";
+
+type Tx = Parameters<typeof claimStep>[0];
 
 interface ResolveContext {
   organizationId: string;
@@ -188,11 +190,6 @@ export async function attributePromptOutcome(args: {
   else if (args.rejected) outcome = "REJECTED";
   else if (args.status === "FAILED") outcome = "ERROR";
 
-  await prisma.promptTrial.update({
-    where: { id: trial.id },
-    data: { outcome, attributedAt: new Date() },
-  });
-
   const inc: { connected?: { increment: number }; qualified?: { increment: number }; booked?: { increment: number } } = {};
   if (outcome === "CONNECTED" || outcome === "QUALIFIED" || outcome === "BOOKED") {
     inc.connected = { increment: 1 };
@@ -203,10 +200,17 @@ export async function attributePromptOutcome(args: {
   if (outcome === "BOOKED") {
     inc.booked = { increment: 1 };
   }
-  if (Object.keys(inc).length) {
-    await prisma.promptVariant.update({
+  // The same result can arrive twice at once (CAL-210): whoever takes the trial
+  // out of PENDING counts it, and nobody else.
+  await prisma.$transaction(async (tx: Tx) => {
+    const { count } = await tx.promptTrial.updateMany({
+      where: { id: trial.id, outcome: "PENDING" },
+      data: { outcome, attributedAt: new Date() },
+    });
+    if (count !== 1 || !Object.keys(inc).length) return;
+    await tx.promptVariant.update({
       where: { id: trial.variantId },
       data: inc,
     });
-  }
+  });
 }

@@ -365,7 +365,7 @@ describe("live-call tools", () => {
 
 describe.each(BLOCKED)("a call in progress when the organisation is %s", (status) => {
   beforeEach(() => {
-    db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS", duration: 0, summary: null });
+    db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS", duration: 0, summary: null, createdAt: new Date() });
     setStatus(status);
   });
   async function settle() {

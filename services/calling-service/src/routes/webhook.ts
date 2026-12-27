@@ -1,11 +1,9 @@
 import express, { Request, Response } from "express";
-import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
-import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
 import { signedBody } from "../lib/webhookBody.js";
-import { callSeconds, controlUrl, eventType } from "../lib/vapiEvent.js";
-import { queueCallCompleted } from "../services/callCompleted.js";
+import { controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
+import { saveCallResult } from "../services/callResult.js";
 import {
   handleCheckAvailability,
   handleBookMeeting,
@@ -15,9 +13,7 @@ import {
   handleLogFact,
   handleFindSimilarCalls,
 } from "../services/callTools.js";
-import { attributePromptOutcome } from "../services/promptResolver.js";
-import { indexCallTranscript } from "../services/transcriptRag.js";
-import { handleTranscriptTurn, rollupTalkRatio, saveFinalOptOut } from "../services/callSignals.js";
+import { handleTranscriptTurn } from "../services/callSignals.js";
 import { adoptVendorCall } from "../services/callClaim.js";
 
 const router = express.Router();
@@ -45,8 +41,8 @@ function verifySignature(rawBody: Buffer, signatureHeader: string): boolean {
 /**
  * POST /api/vapi/webhook
  * Public endpoint — Vapi calls this from outside the cluster.
- * Verifies HMAC-SHA256 signature against raw body. Idempotent via
- * CallLog.vapiCallId @unique upsert.
+ * Verifies HMAC-SHA256 signature against raw body. Idempotent: see
+ * services/callResult.ts.
  */
 router.post(
   "/webhook",
@@ -64,9 +60,7 @@ router.post(
     }
 
     const type = eventType(event);
-    const number: unknown = event?.customer?.number ?? event?.call?.customer?.number;
-    const eventPhone =
-      typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
+    const eventPhone = customerNumber(event);
 
     // CAL-081 — a call whose answer we lost: its `name` is our attempt id. Before
     // everything else, so that its transcript (an opt-out included) and tool
@@ -185,202 +179,8 @@ router.post(
     if (type !== "end-of-call-report") return res.status(200).json({ ok: true, ignored: true });
 
     try {
-      const transcriptRaw = event?.transcript || event?.artifact?.transcript;
-      const transcript: string | null = transcriptRaw
-        ? typeof transcriptRaw === "string"
-          ? transcriptRaw
-          : JSON.stringify(transcriptRaw)
-        : null;
-      const summary: string | null = event?.analysis?.summary || event?.summary || null;
-
-      const reason = event?.endedReason || event?.call?.endedReason;
-
-      // First of all, also for voicemail, a demo, an unknown call and a closed
-      // organisation: such a person must not become due again (CAL-096).
-      await saveFinalOptOut({ vapiCallId: callId, transcript, summary, eventPhone, voicemail: reason === "voicemail" });
-
-      const existing = await prisma.callLog.findUnique({
-        where: { vapiCallId: callId },
-      });
-      if (!existing) return res.status(200).json({ ok: true, unknown: true });
-
-      let status = "COMPLETED";
-      if (reason === "customer-did-not-answer" || reason === "ring-timeout") {
-        status = "NO_ANSWER";
-      } else if (reason === "voicemail") {
-        status = "VOICEMAIL";
-      }
-
-      const duration = callSeconds(event) ?? existing.duration;
-
-      // Wave F7 — extract per-call cost + token breakdown from the
-      // Vapi end-of-call event. Vapi reports total cost in $; we store
-      // it as cents on vapiCostCents for the rollup. Token counts come
-      // from event.costBreakdown.llmPromptTokens / llmCompletionTokens
-      // when present.
-      const vapiCostCents =
-        typeof event?.cost === "number" ? Math.round(event.cost * 100) : null;
-      const geminiTokensIn =
-        event?.costBreakdown?.llmPromptTokens ?? event?.usage?.promptTokens ?? null;
-      const geminiTokensOut =
-        event?.costBreakdown?.llmCompletionTokens ?? event?.usage?.completionTokens ?? null;
-
-      // For an organisation that is being deleted, keep what the call cost and
-      // nothing that was said: no transcript, push, embedding or job (CAL-070).
-      const owner = await prisma.lead.findUnique({
-        where: { id: existing.leadId },
-        select: { organizationId: true, campaign: { select: { name: true } } },
-      });
-      if (owner && (await isOrgClosed(owner.organizationId))) {
-        await prisma.callLog.update({
-          where: { vapiCallId: callId },
-          data: {
-            status,
-            duration,
-            cost: event?.cost ?? undefined,
-            costBreakdown: event?.costBreakdown ?? undefined,
-            vapiCostCents: vapiCostCents ?? undefined,
-            geminiTokensIn: geminiTokensIn ?? undefined,
-            geminiTokensOut: geminiTokensOut ?? undefined,
-          },
-        });
-        return res.json({ ok: true });
-      }
-
-      // Before the write below, which removes the outreach tag from the summary: if
-      // this fails, Vapi sends the report again and nothing is lost.
-      const booking = owner && (await prisma.calendarBooking.findFirst({
-        where: { organizationId: owner.organizationId, bookedByCallId: callId, status: { not: "CANCELED" } },
-        select: { id: true },
-      }));
-      const outcome = callOutcome({ status, summary, transcript, booked: !!booking });
-
-      await prisma.callLog.upsert({
-        where: { vapiCallId: callId },
-        update: {
-          status,
-          duration,
-          transcript: transcript ?? existing.transcript,
-          summary: summary ?? existing.summary,
-          cost: event?.cost ?? existing.cost,
-          costBreakdown: event?.costBreakdown ?? (existing as any).costBreakdown,
-          vapiCostCents: vapiCostCents ?? undefined,
-          geminiTokensIn: geminiTokensIn ?? undefined,
-          geminiTokensOut: geminiTokensOut ?? undefined,
-        },
-        create: {
-          vapiCallId: callId,
-          leadId: existing.leadId,
-          status,
-          duration: duration || 0,
-          transcript,
-          summary,
-          cost: event?.cost ?? null,
-          costBreakdown: event?.costBreakdown ?? undefined,
-          vapiCostCents,
-          geminiTokensIn,
-          geminiTokensOut,
-        },
-      });
-
-      // Deleted since the check above: the erase may already have passed this row (CAL-106).
-      if (owner && (await isOrgClosed(owner.organizationId))) {
-        await prisma.callLog.update({
-          where: { vapiCallId: callId },
-          data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
-        });
-        return res.json({ ok: true });
-      }
-
-      // A demo gets the follow-up job only, which qualifies it once: no push,
-      // embedding, prompt result or outreach (CAL-093, CAL-208).
-      if (owner?.campaign?.name === "__DEMO__") {
-        await queueCallCompleted(callId, existing.id, existing.leadId);
-        return res.json({ ok: true });
-      }
-
-      // Wave G1 — push the call summary to GHL as a contact note +
-      // status field bump if the org has an ACTIVE GhlConnection.
-      // Fire-and-forget; crm-service handles the dedupe + idempotency.
-      prisma.lead
-        .findUnique({ where: { id: existing.leadId }, select: { organizationId: true } })
-        .then((leadRow: { organizationId: string } | null) => {
-          if (!leadRow) return;
-          const CRM_URL = process.env.CRM_SERVICE_URL || "http://crm-service:4005";
-          return fetch(`${CRM_URL}/internal/ghl/push/call-log`, {
-            method: "POST",
-            headers: internalHeaders(),
-            body: JSON.stringify({
-              organizationId: leadRow.organizationId,
-              callLogId: existing.id,
-            }),
-          });
-        })
-        .catch((err: unknown) => console.warn("[ghl push] call-log failed:", (err as Error).message));
-
-      // Wave F6 — post-call talk-ratio alert (AI over-talking detector).
-      if (transcript) {
-        rollupTalkRatio(existing.id, typeof transcript === "string" ? transcript : "")
-          .catch((err) => console.warn("[callSignals] rollup failed:", (err as Error).message));
-      }
-
-      // Wave F4 — index the transcript for RAG retrieval. Fire-and-forget;
-      // failures don't block the callCompleted job. Re-runnable: indexCallTranscript
-      // wipes prior chunks for the same callLogId before inserting.
-      if (transcript) {
-        indexCallTranscript(existing.id).catch((err) => {
-          console.warn("[transcriptRag] index failed:", (err as Error).message);
-        });
-      }
-
-      // Wave F3 — attribute outcome to the PromptVariant used for this call.
-      // Uses heuristics for now (qualified/booked); campaign-service's
-      // Gemini classifier later overwrites with a more accurate signal via
-      // the same row (re-attribution is idempotent because attributePromptOutcome
-      // no-ops when outcome != PENDING).
-      try {
-        await attributePromptOutcome({
-          vapiCallId: callId,
-          status,
-          qualified: outcome === "BOOKED" || outcome === "INTERESTED",
-          booked: outcome === "BOOKED",
-          rejected: outcome === "NOT_INTERESTED",
-        });
-      } catch (err) {
-        console.warn("[promptOutcome] attribution failed:", (err as Error).message);
-      }
-
-      await queueCallCompleted(callId, existing.id, existing.leadId);
-
-      // Wave D — outreach orchestrator callback. The /internal/outreach-call
-      // entrypoint stamps the recipient id into CallLog.summary as
-      // "__outreach_recipient__:<id>"; if present, POST the disposition back
-      // to notification-service so the multi-channel state machine advances.
-      const tag = (existing.summary || "").match(
-        /__outreach_recipient__:([a-z0-9_-]+)/i,
-      );
-      if (tag?.[1]) {
-        const recipientId = tag[1];
-        const NOTIF_URL =
-          process.env.NOTIFICATION_SERVICE_URL ||
-          "http://notification-service:4008";
-        fetch(`${NOTIF_URL}/internal/outreach/call-result`, {
-          method: "POST",
-          headers: internalHeaders(),
-          body: JSON.stringify({
-            outreachRecipientId: recipientId,
-            callLogId: existing.id,
-            disposition: outcome,
-            summary: summary?.slice(0, 500) ?? undefined,
-          }),
-        }).catch((err) =>
-          console.error(
-            `[calling-service] outreach result post failed for ${recipientId}:`,
-            err?.message,
-          ),
-        );
-      }
-
+      const saved = await saveCallResult(callId, readResult(event), { report: true });
+      if (saved === "unknown_call") return res.status(200).json({ ok: true, unknown: true });
       res.json({ ok: true });
     } catch (err: any) {
       // Not its text: a database error can quote the transcript or the number.

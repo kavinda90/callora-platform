@@ -106,6 +106,15 @@ async function bootWorkers() {
     reportError("startup", "calling-service", err);
   }
   try {
+    const { startLostReports } = await import(
+      "@callora/calling-service/dist/workers/lostReports.js"
+    );
+    startLostReports();
+    logger.info("[io] calling lost-reports timer booted");
+  } catch (err) {
+    reportError("startup", "calling-service", err);
+  }
+  try {
     await import("@callora/billing-service/dist/workers/index.js");
     logger.info("[io] billing usage reporter + dunning booted");
   } catch (err) {

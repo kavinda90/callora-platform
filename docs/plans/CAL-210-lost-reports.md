@@ -177,3 +177,7 @@ A, then B, then the security review.
   finds is only saved, at any age (result, opt-out, outreach stop or booking; no job, no GoHighLevel note). One named constant in
   `lostReports.ts` or `callResult.ts` turns the 24-hour rule on for the timer too. The 24-hour rule itself holds for the webhook and
   the demo page from the start; it isn't lowered to 15 minutes, because that could cut off a report that is only a little late.
+- 2026-12-26 backend-dev, task A built. Added to the plan: the timer leaves a call alone for 5 minutes after its end (`REPORT_GRACE_MS`), so
+  that it doesn't take the place of a timely report; an opt-out in it is saved at once. `bundles/io/src/types.d.ts` declares the timer.
+  Known and accepted: while the timer only saves, a report that comes after it gets no GoHighLevel note, and a demo that only the timer
+  finds isn't analysed; many calls that Vapi no longer has are given up about five per round.

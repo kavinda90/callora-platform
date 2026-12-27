@@ -53,7 +53,7 @@ beforeEach(() => {
   pending.length = 0;
   queueAdd.mockClear();
   resetWorld();
-  db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS", duration: 0, summary: null });
+  db.seed("callLog", { id: "cl-1", vapiCallId: "call-1", leadId: "lead-1", status: "IN_PROGRESS", duration: 0, summary: null, createdAt: new Date() });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -539,7 +539,7 @@ describe("end-of-call report", () => {
     const res = await endOfCall();
     await settle();
     expect(res.status).toBe(200);
-    expect(db.written()).toEqual(["callLog.update"]);
+    expect(db.written()).toEqual(["callLog.updateMany"]);
     expect(db.row("callLog", "cl-1")).toMatchObject({
       status: "VOICEMAIL", duration: 42, cost: 0.12, vapiCostCents: 12, geminiTokensIn: 11, geminiTokensOut: 7,
     });

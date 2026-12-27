@@ -18,5 +18,8 @@ declare module "@callora/calling-service/dist/workers/numbersWorker.js" {
   export function startNumbersWorker(): unknown;
   export function scheduleWeeklyPoolRotation(): Promise<void>;
 }
+declare module "@callora/calling-service/dist/workers/lostReports.js" {
+  export function startLostReports(): void;
+}
 declare module "@callora/billing-service/dist/workers/index.js" {}
 declare module "@callora/notification-service/dist/workers/index.js" {}
