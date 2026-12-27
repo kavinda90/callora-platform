@@ -525,7 +525,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
             : {
                 status: "FAILED",
                 failedAt: new Date(),
-                errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+                errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
               },
       });
       await tx.coldRecipient.updateMany({ where: stillThere(at), data: { nextSendAt: null } });

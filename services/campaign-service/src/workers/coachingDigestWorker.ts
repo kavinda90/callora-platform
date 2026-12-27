@@ -98,10 +98,9 @@ async function emailDigest(digestId: string): Promise<void> {
       }),
     });
     if (!r.ok) {
-      const body = await r.text().catch(() => "");
       await prisma.coachingDigest.update({
         where: { id: digestId },
-        data: { status: "FAILED", errorMessage: `email_${r.status}:${body.slice(0, 200)}` },
+        data: { status: "FAILED", errorMessage: `email_${r.status}` },
       });
       return;
     }
@@ -109,10 +108,10 @@ async function emailDigest(digestId: string): Promise<void> {
       where: { id: digestId },
       data: { status: "EMAILED", emailedAt: new Date() },
     });
-  } catch (err) {
+  } catch {
     await prisma.coachingDigest.update({
       where: { id: digestId },
-      data: { status: "FAILED", errorMessage: (err as Error).message },
+      data: { status: "FAILED", errorMessage: "email_failed" },
     });
   }
 }

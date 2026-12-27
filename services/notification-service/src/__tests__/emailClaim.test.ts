@@ -38,7 +38,11 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
-  ResendError: class extends Error {},
+  ResendError: class extends Error {
+    static [Symbol.hasInstance](err: unknown) {
+      return (err as Error | null)?.name === "ResendError";
+    }
+  },
 }));
 vi.mock("../lib/senderPool.js", () => ({
   allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: {} }),
@@ -207,7 +211,7 @@ describe("cold email", () => {
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(units()).toBe(0);
     expect(attempts()[0]).toMatchObject({ state: "RELEASED", units: 0 });
-    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED" })]);
+    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED", errorMessage: "resend_422" })]);
     expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0, nextSendAt: null });
     expect(h.senderUse).not.toHaveBeenCalled();
   });

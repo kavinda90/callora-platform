@@ -408,7 +408,7 @@ export async function dispatchAdhocColdSend(
         data: {
           status: "FAILED",
           failedAt: new Date(),
-          errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+          errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
         },
       });
     }

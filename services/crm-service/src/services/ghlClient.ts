@@ -75,7 +75,7 @@ export async function exchangeCodeForTokens(code: string): Promise<GhlTokenRespo
     }),
   });
   if (!r.ok) {
-    throw new Error(`ghl_token_exchange_${r.status}:${(await r.text()).slice(0, 200)}`);
+    throw new Error(`ghl_token_exchange_${r.status}`);
   }
   const j = (await r.json()) as {
     access_token: string;
@@ -99,6 +99,18 @@ export async function exchangeCodeForTokens(code: string): Promise<GhlTokenRespo
   };
 }
 
+/**
+ * What may be stored, shown or logged of an error: one of our own codes, such as
+ * "ghl_post_note_403". Anything else can hold a vendor's or the database's text (CAL-113).
+ */
+export function errorCode(err: unknown): string {
+  const message = err instanceof Error ? err.message : "";
+  return /^\w{1,64}(?::\d{3})?$/.test(message) ? message : "request_failed";
+}
+
+/** For the customer. */
+const RECONNECT = "GoHighLevel no longer lets Callora in. Disconnect it and connect it again.";
+
 async function refreshAccessToken(connectionId: string): Promise<string | null> {
   const conn = await prisma.ghlConnection.findUnique({ where: { id: connectionId } });
   if (!conn) return null;
@@ -116,9 +128,10 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
       }),
     });
     if (!r.ok) {
+      logger.warn({ conn: connectionId, status: r.status }, "[ghl] refresh refused");
       await prisma.ghlConnection.update({
         where: { id: connectionId },
-        data: { status: "ERROR", errorMessage: `refresh_${r.status}:${(await r.text()).slice(0, 200)}` },
+        data: { status: "ERROR", errorMessage: RECONNECT },
       });
       return null;
     }
@@ -137,7 +150,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
     if (!saved.count) return null;
     return j.access_token;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[ghl] refresh failed");
+    logger.warn({ err: errorCode(err) }, "[ghl] refresh failed");
     return null;
   }
 }
@@ -217,8 +230,7 @@ export async function postContactNote(args: {
     body: { body: args.body, userId: args.userId },
   });
   if (!r.ok) {
-    const text = await r.text();
-    throw new Error(`ghl_post_note_${r.status}:${text.slice(0, 200)}`);
+    throw new Error(`ghl_post_note_${r.status}`);
   }
   const j = (await r.json()) as { note: { id: string } };
   return j.note;
@@ -240,7 +252,7 @@ export async function updateContactCustomField(args: {
     },
   });
   if (!r.ok) {
-    throw new Error(`ghl_update_contact_${r.status}:${(await r.text()).slice(0, 200)}`);
+    throw new Error(`ghl_update_contact_${r.status}`);
   }
 }
 
@@ -287,7 +299,7 @@ export async function createCalendarEvent(connectionId: string, input: GhlCalend
     path: "/calendars/events/appointments",
     body: input,
   });
-  if (!r.ok) throw new Error(`ghl_create_event_${r.status}:${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`ghl_create_event_${r.status}`);
   const j = (await r.json()) as { id: string };
   return { id: j.id };
 }
@@ -360,7 +372,7 @@ export async function upsertOpportunity(args: {
   const r = await callWithRefresh(args.connectionId, args.opportunityId
     ? { method: "PUT", path: `/opportunities/${args.opportunityId}`, body }
     : { method: "POST", path: `/opportunities/`, body });
-  if (!r.ok) throw new Error(`ghl_upsert_opp_${r.status}:${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`ghl_upsert_opp_${r.status}`);
   const j = (await r.json()) as { opportunity?: { id: string }; id?: string };
   const id = j.opportunity?.id ?? j.id;
   return id ? { id } : null;
