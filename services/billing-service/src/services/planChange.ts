@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { prisma, logger, timeVendorCall } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "./stripe.js";
+import { withPlanLock } from "../lib/planLock.js";
 import { syncSubscription } from "../lib/subscriptionSync.js";
 
 /**
@@ -20,6 +21,9 @@ export class PlanChangeRefused extends Error {
 }
 
 const READ = { timeout: 5_000, maxNetworkRetries: 1 };
+/** With the reads before it, within the page's 90 seconds and the lock's 120. */
+const CHARGE = { timeout: 25_000, maxNetworkRetries: 1 };
+const WRITE = { timeout: 10_000, maxNetworkRetries: 0 };
 /** How long a customer may look at a price before it has to be shown anew. */
 const QUOTE_SECONDS = 15 * 60;
 
@@ -117,6 +121,10 @@ async function loadChange(organizationId: string, tier: PaidTier) {
   if (loaded.sub.cancel_at || loaded.sub.cancel_at_period_end) {
     throw new PlanChangeRefused(409, "cancelling", "Your subscription is set to end. Renew it in the customer portal first.");
   }
+  if (loaded.schedule && loaded.schedule.end_behavior !== "release") {
+    // Not one of ours: an operator set it up to end the subscription.
+    throw new PlanChangeRefused(409, "unavailable", "Your subscription has a special arrangement. Please contact us to change it.");
+  }
   const target = loaded.plans.find((p) => p.tier === tier);
   if (target === loaded.plan) throw new PlanChangeRefused(409, "same_plan", "You already have this plan.");
   const price = target && (await priceFor(loaded, target.stripePriceId));
@@ -156,8 +164,24 @@ export type Confirmed =
   | { kind: "upgrade"; prorationDate: number; amountDue: number };
 
 /** `confirmed` is what the customer was shown: never more is charged, nor anything else done. */
-export async function changePlan(organizationId: string, tier: PaidTier, confirmed: Confirmed) {
-  const change = await loadChange(organizationId, tier);
+export const changePlan = (organizationId: string, tier: PaidTier, confirmed: Confirmed) =>
+  locked(organizationId, () => makeChange(organizationId, tier, confirmed));
+
+async function locked<T>(organizationId: string, work: () => Promise<T>): Promise<T> {
+  const result = await withPlanLock(organizationId, work);
+  if (result === null) {
+    throw new PlanChangeRefused(409, "in_progress", "Another plan change is being made right now. Please check your plan in a minute.");
+  }
+  return result;
+}
+
+async function makeChange(organizationId: string, tier: PaidTier, confirmed: Confirmed) {
+  let change = await loadChange(organizationId, tier);
+  if (change.sub.pending_update) {
+    // Left by a request that was cut off: paid later, the customer would pay twice.
+    await withdraw(change.s, change.sub, change.item.price.id);
+    change = await loadChange(organizationId, tier);
+  }
   const outdated = () =>
     new PlanChangeRefused(409, "quote_changed", "The price has changed since it was shown. Please look at it again.");
   if (confirmed.kind !== change.kind) throw outdated();
@@ -167,7 +191,7 @@ export async function changePlan(organizationId: string, tier: PaidTier, confirm
     if ((await amountDue(change, confirmed.prorationDate)).amountDue !== confirmed.amountDue) throw outdated();
   }
   // One that has done its work would overwrite this change, or refuse a new schedule.
-  if (change.schedule) await change.s.subscriptionSchedules.release(change.schedule.id);
+  if (change.schedule) await change.s.subscriptionSchedules.release(change.schedule.id, {}, WRITE);
 
   if (confirmed.kind === "downgrade") await scheduleChange(change);
   else await upgrade(organizationId, change, confirmed);
@@ -188,10 +212,10 @@ async function upgrade(organizationId: string, { s, sub, item, price }: Change, 
         payment_behavior: "pending_if_incomplete",
       },
       // A second click on the same offer is the same request.
-      { idempotencyKey: `plan-change:${sub.id}:${item.price.id}:${price.id}:${quote.prorationDate}:${quote.amountDue}` }
+      { ...CHARGE, idempotencyKey: `plan-change:${sub.id}:${item.price.id}:${price.id}:${quote.prorationDate}:${quote.amountDue}` }
     )
   );
-  if (updated.pending_update && !(await withdraw(s, updated, price.id))) {
+  if (updated.pending_update && !(await withdraw(s, updated, item.price.id))) {
     throw new PlanChangeRefused(
       402,
       "payment_failed",
@@ -207,23 +231,39 @@ async function upgrade(organizationId: string, { s, sub, item, price }: Change, 
 }
 
 /** Takes back an upgrade that wasn't paid, or it could be charged hours later. True if it was paid after all. */
-async function withdraw(s: Stripe, updated: Stripe.Subscription, priceId: string): Promise<boolean> {
+async function withdraw(s: Stripe, updated: Stripe.Subscription, oldPriceId: string): Promise<boolean> {
   try {
-    if (updated.latest_invoice) await s.invoices.voidInvoice(idOf(updated.latest_invoice));
+    if (updated.latest_invoice) await s.invoices.voidInvoice(idOf(updated.latest_invoice), {}, WRITE);
     return false;
   } catch (err) {
     const sub = await s.subscriptions.retrieve(updated.id, {}, READ);
-    if (sub.items.data.some((i) => i.price.id === priceId)) return true;
+    if (!sub.items.data.some((i) => i.price.id === oldPriceId)) return true;
     if (!sub.pending_update) return false;
     logger.error({ subscriptionId: sub.id, err: stripeErrorForLog(err) }, "[billing] unpaid plan change not withdrawn");
     throw new PlanChangeRefused(502, "payment_pending", "Your payment is still being processed. Please check your plan again in a few minutes before you retry.");
   }
 }
 
+/**
+ * For Stripe's events: withdraws an upgrade whose request died before it could.
+ * A pending update is never left on purpose. Throws if it fails, so that Stripe
+ * delivers the event again.
+ */
+export async function withdrawUnpaidChange(subscriptionId: string): Promise<void> {
+  const s = await ensureStripe();
+  const sub = await s.subscriptions.retrieve(subscriptionId, {}, READ);
+  const old = sub.items.data.map((i) => i.price.id);
+  const added = sub.pending_update?.subscription_items?.map((i) => i.price.id).find((id) => !old.includes(id));
+  if (!added) return;
+  const kept = sub.pending_update!.subscription_items!.map((i) => i.price.id);
+  await withdraw(s, sub, old.find((id) => !kept.includes(id)) ?? "");
+}
+
 async function scheduleChange({ s, sub, item, price }: Change) {
-  const schedule = await s.subscriptionSchedules.create({ from_subscription: sub.id });
+  const schedule = await s.subscriptionSchedules.create({ from_subscription: sub.id }, WRITE);
   try {
     const phase = schedule.phases[0];
+    const card = phase.default_payment_method ?? sub.default_payment_method;
     // Stripe drops whatever isn't sent again.
     const kept = {
       discounts: phase.discounts.map((d) =>
@@ -235,6 +275,9 @@ async function scheduleChange({ s, sub, item, price }: Change) {
       ),
       default_tax_rates: phase.default_tax_rates?.map((t) => t.id),
       automatic_tax: phase.automatic_tax && { enabled: phase.automatic_tax.enabled },
+      collection_method: phase.collection_method ?? undefined,
+      // Checkout saves the card on the subscription, not on the customer.
+      default_payment_method: card ? idOf(card) : undefined,
     };
     const items = (planPrice: string) =>
       sub.items.data.map((i) => ({
@@ -248,9 +291,9 @@ async function scheduleChange({ s, sub, item, price }: Change) {
         { ...kept, items: items(item.price.id), start_date: phase.start_date, end_date: phase.end_date },
         { ...kept, items: items(price.id), iterations: 1, proration_behavior: "none" },
       ],
-    });
+    }, WRITE);
   } catch (err) {
-    await s.subscriptionSchedules.release(schedule.id).catch((releaseErr: unknown) =>
+    await s.subscriptionSchedules.release(schedule.id, {}, WRITE).catch((releaseErr: unknown) =>
       logger.error({ subscriptionId: sub.id, err: stripeErrorForLog(releaseErr) }, "[billing] empty schedule not released")
     );
     throw err;
@@ -258,10 +301,13 @@ async function scheduleChange({ s, sub, item, price }: Change) {
 }
 
 /** Undoes a lower plan that hasn't started. */
-export async function keepPlan(organizationId: string) {
+export const keepPlan = (organizationId: string) => locked(organizationId, () => keep(organizationId));
+
+async function keep(organizationId: string) {
   const loaded = await load(organizationId);
   if (!loaded?.schedule || !loaded.next) {
     throw new PlanChangeRefused(409, "nothing_scheduled", "No plan change is scheduled.");
   }
-  await loaded.s.subscriptionSchedules.release(loaded.schedule.id);
+  await loaded.s.subscriptionSchedules.release(loaded.schedule.id, {}, WRITE);
+  return true;
 }

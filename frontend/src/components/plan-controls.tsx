@@ -12,8 +12,11 @@ import {
 import { ConfirmationModal } from "@/components/confirmation-modal";
 import { Button } from "@/components/ui/button";
 
-const money = (amount: number, currency: string) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency }).format(amount / 100);
+const money = (amount: number, currency: string) => {
+  const format = new Intl.NumberFormat("en-US", { style: "currency", currency });
+  // Some currencies have no cents.
+  return format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+};
 // The same on the server and in the browser, whatever their time zones.
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
@@ -63,9 +66,9 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
 
   const message =
     preview?.kind === "upgrade"
-      ? `We'll charge your card ${money(preview.amountDue, preview.currency)} now for the rest of this billing period, including any usage so far. From ${day(preview.periodEnd)} you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage. Your new limits apply once the payment succeeds.`
+      ? `We'll charge your card ${money(preview.amountDue, preview.currency)} now for the rest of this billing period, including any usage so far. From ${day(preview.periodEnd)} you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount. Your new limits apply once the payment succeeds.`
       : preview &&
-        `You keep ${current.name} until ${day(preview.periodEnd)}. From then on you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage, and the lower limits apply. Nothing is charged now.`;
+        `You keep ${current.name} until ${day(preview.periodEnd)}. From then on you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount, and the lower limits apply. Nothing is charged now.`;
 
   return (
     <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6 space-y-4">

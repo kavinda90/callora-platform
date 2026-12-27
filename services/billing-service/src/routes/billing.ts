@@ -26,6 +26,7 @@ import {
   getPlanStatus,
   keepPlan,
   previewPlanChange,
+  withdrawUnpaidChange,
 } from "../services/planChange.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
@@ -182,6 +183,24 @@ const planRoute =
     }
   };
 const planAdmin = [jsonParser, authenticate, requireRole("ADMIN")];
+/** Only the customer may agree to a charge, not an operator signed in as them. */
+const refuseImpersonation = (user: object) => {
+  if ("impersonatedBy" in user) {
+    throw new PlanChangeRefused(403, "IMPERSONATION_NOT_ALLOWED", "The plan can't be changed while signed in as this customer.");
+  }
+};
+/** Writes the request before the work, and how it failed after it. */
+async function audited<T>(user: NonNullable<AuthRequest["user"]>, action: string, metadata: Record<string, unknown>, work: () => Promise<T>) {
+  const row = { actorType: "TENANT" as const, actorId: user.userId, organizationId: user.organizationId };
+  await writeAudit({ ...row, action, metadata });
+  try {
+    return await work();
+  } catch (err) {
+    const reason = err instanceof PlanChangeRefused ? err.code : "unknown";
+    await writeAudit({ ...row, action: "billing.plan.change_failed", metadata: { ...metadata, reason } });
+    throw err;
+  }
+}
 const invalidPlan = () => new PlanChangeRefused(400, "invalid_request", "Please choose a plan.");
 
 router.get(
@@ -207,18 +226,13 @@ router.post(
   ...planAdmin,
   orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
   planRoute(async (req, user) => {
+    refuseImpersonation(user);
     const parsed = planChangeSchema.safeParse(req.body);
     if (!parsed.success) throw invalidPlan();
     const { planTier, ...confirmed } = parsed.data;
-    const result = await changePlan(user.organizationId, planTier, confirmed);
-    await writeAudit({
-      actorType: "TENANT",
-      actorId: user.userId,
-      organizationId: user.organizationId,
-      action: "billing.plan.change_requested",
-      metadata: { planTier, ...confirmed },
-    });
-    return result;
+    return audited(user, "billing.plan.change_requested", { planTier, ...confirmed }, () =>
+      changePlan(user.organizationId, planTier, confirmed)
+    );
   })
 );
 
@@ -227,13 +241,8 @@ router.post(
   ...planAdmin,
   orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
   planRoute(async (_req, user) => {
-    await keepPlan(user.organizationId);
-    await writeAudit({
-      actorType: "TENANT",
-      actorId: user.userId,
-      organizationId: user.organizationId,
-      action: "billing.plan.change_undone",
-    });
+    refuseImpersonation(user);
+    await audited(user, "billing.plan.change_undone", {}, () => keepPlan(user.organizationId));
     return { ok: true };
   })
 );
@@ -690,6 +699,7 @@ async function handleStripeEvent(event: Stripe.Event) {
         break;
       }
       if (!kept) break;
+      if (sub.pending_update) await withdrawUnpaidChange(sub.id);
 
       // Make sure all 3 metered items are attached, and refresh the in-memory
       // meter→subscriptionItem cache for this org.
@@ -779,7 +789,9 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
 
   // An upgrade that wasn't paid (CAL-205): the plan paid for goes on, nothing is overdue.
   if (ofStored && invoice.billing_reason === "subscription_update" && sub.stripeSubscriptionId) {
-    if ((await retrieveSubscription(sub.stripeSubscriptionId)).status === "active") return;
+    const { status, pending_update } = await retrieveSubscription(sub.stripeSubscriptionId);
+    if (pending_update) await withdrawUnpaidChange(sub.stripeSubscriptionId);
+    if (status === "active") return;
   }
 
   if (ofStored) {

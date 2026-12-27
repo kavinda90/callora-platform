@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     due: 5000,
     fail: {} as Record<string, unknown>,
     event: {} as Row,
+    locked: new Set<string>(),
   };
 });
 
@@ -61,7 +62,10 @@ vi.mock("stripe", () => {
           if (h.card === "ok") item(p.items[0].id).price = h.prices[p.items[0].price];
           else {
             invoice.status = "open";
-            h.sub.pending_update = { expires_at: 1 };
+            h.sub.pending_update = {
+              expires_at: 1,
+              subscription_items: h.sub.items.data.map((i: Row) => (i.id === p.items[0].id ? { ...i, price: h.prices[p.items[0].price] } : i)),
+            };
           }
           const answer = structuredClone(h.sub);
           h.keyed.set(o.idempotencyKey, answer);
@@ -89,6 +93,7 @@ vi.mock("stripe", () => {
           const schedule = {
             id: `sched_${h.schedules.length + 1}`,
             status: "active",
+            end_behavior: "release",
             phases: [{ start_date: h.sub.current_period_start, end_date: h.sub.current_period_end, discounts: [{ coupon: "co_1" }], items: [] }],
           };
           h.schedules.push(schedule);
@@ -110,7 +115,7 @@ vi.mock("stripe", () => {
 
 import { createApp } from "../app.js";
 
-const db = prisma as unknown as { reset(): void; seed(m: string, r: Row): void; rows(m: string): Row[] };
+const db = prisma as unknown as { reset(): void; seed(m: string, r: Row): void; rows(m: string): Row[]; failOnce(m: string, op: string): void; onRaw(fn: (sql: string, values: unknown[]) => unknown): void };
 let base = "";
 let close: () => void;
 beforeAll(async () => {
@@ -139,7 +144,7 @@ beforeEach(() => {
     price_min: price("price_min", 10, { recurring: { interval: "month", interval_count: 1, usage_type: "metered" } }),
   };
   h.sub = {
-    id: "sub_1", status: "active", customer: "cus_1", metadata: {}, created: 1, pending_update: null, latest_invoice: "in_0",
+    id: "sub_1", status: "active", customer: "cus_1", default_payment_method: "pm_1", metadata: {}, created: 1, pending_update: null, latest_invoice: "in_0",
     cancel_at: null, cancel_at_period_end: false,
     current_period_start: seconds() - 1000, current_period_end: seconds() + 1_000_000,
     items: { data: [{ id: "si_min", price: h.prices.price_min }, { id: "si_plan", quantity: 1, price: h.prices.price_pro }] },
@@ -149,6 +154,12 @@ beforeEach(() => {
   h.card = "ok";
   h.due = 5000;
   h.fail = {};
+  h.locked.clear();
+  db.onRaw((sql, [key]) => {
+    expect(sql).toContain("pg_try_advisory_xact_lock(hashtext(?))");
+    h.calls.push(["lock", key]);
+    return [{ locked: !h.locked.has(String(key)) }];
+  });
   org = `org-plan-${++n}`; // its own rate limit
   db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null });
   for (const tier of ["STARTER", "PRO", "ENTERPRISE", "FREE"]) {
@@ -158,8 +169,8 @@ beforeEach(() => {
   db.seed("user", { id: "u", organizationId: org, role: "ADMIN", tokenVersion: 0, emailVerified: true, email: "a@acme.test" });
 });
 
-async function api(method: string, path: string, body?: object, role = "ADMIN") {
-  const token = jwt.sign({ userId: "u", organizationId: org, email: "a@acme.test", role, tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
+async function api(method: string, path: string, body?: object, role = "ADMIN", claims: Row = {}) {
+  const token = jwt.sign({ userId: "u", organizationId: org, email: "a@acme.test", role, tokenVersion: 0, ...claims }, process.env.NEXTAUTH_SECRET!);
   const res = await fetch(`${base}/api/billing${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -167,7 +178,7 @@ async function api(method: string, path: string, body?: object, role = "ADMIN") 
   });
   return { status: res.status, body: (await res.json()) as Row };
 }
-const names = () => h.calls.map(([name]) => name);
+const names = () => h.calls.map(([name]) => name).filter((name) => name !== "lock");
 const preview = (planTier: string) => api("POST", "/plan/preview", { planTier });
 async function upgrade(planTier = "ENTERPRISE", change: Row = {}) {
   const { body } = await preview(planTier);
@@ -210,7 +221,7 @@ describe("a higher plan", () => {
   it("shows the difference, charges it at once and stores the plan", async () => {
     const shown = await preview("ENTERPRISE");
     expect(shown.body).toMatchObject({ kind: "upgrade", amountDue: 5000, currency: "usd", newAmount: 49900 });
-    expect(names()).toEqual(["preview"]);
+    expect(h.calls.map(([name]) => name)).toEqual(["preview"]);
     const res = await upgrade();
     expect(res).toMatchObject({ status: 200, body: { kind: "upgrade", name: "ENTERPRISE" } });
     const sent = h.calls.find(([name]) => name === "update")![1];
@@ -222,7 +233,7 @@ describe("a higher plan", () => {
     const quoted = h.calls.filter(([name]) => name === "preview").at(-1)![1].subscription_details;
     expect(quoted).toEqual({ items: sent.items, proration_behavior: sent.proration_behavior, proration_date: sent.proration_date });
     expect(planId()).toBe("p-ENTERPRISE");
-    expect(actions()).toEqual(["billing.plan.change", "billing.plan.change_requested"]);
+    expect(actions()).toEqual(["billing.plan.change_requested", "billing.plan.change"]);
   });
 
   it("not paid: the plan stays, the invoice is voided, and trying again works", async () => {
@@ -231,7 +242,8 @@ describe("a higher plan", () => {
     expect(res).toMatchObject({ status: 402, body: { error: "payment_failed" } });
     expect(planId()).toBe("p-PRO");
     expect(h.invoices.map((i) => i.status)).toEqual(["void"]);
-    expect(actions()).toEqual([]);
+    expect(actions()).toEqual(["billing.plan.change_requested", "billing.plan.change_failed"]);
+    expect(db.rows("auditLog")[1].metadata).toMatchObject({ planTier: "ENTERPRISE", amountDue: 5000, reason: "payment_failed" });
     h.card = "ok";
     h.due = 4999; // time has passed
     expect((await upgrade()).status).toBe(200);
@@ -275,6 +287,43 @@ describe("a higher plan", () => {
     expect(names()).not.toContain("update");
   });
 
+  it("while another change runs: refused before Stripe is asked anything", async () => {
+    const { body } = await preview("ENTERPRISE");
+    h.calls.length = 0;
+    h.locked.add(`plan-change:${org}`);
+    const confirm = { planTier: "ENTERPRISE", kind: "upgrade", prorationDate: body.prorationDate, amountDue: 5000 };
+    for (const [path, sent] of [["/plan/change", confirm], ["/plan/change", { planTier: "STARTER", kind: "downgrade" }], ["/plan/keep", {}]] as const) {
+      expect(await api("POST", path, sent), path).toMatchObject({ status: 409, body: { error: "in_progress" } });
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it("one left unpaid by a request that was cut off is withdrawn before the next", async () => {
+    h.card = "declined";
+    h.fail.void = new Error("down");
+    await upgrade();
+    h.fail = {};
+    h.card = "ok";
+    h.due = 4999;
+    expect((await upgrade()).status).toBe(200);
+    expect(h.invoices.map((i) => i.status)).toEqual(["void", "paid"]);
+  });
+
+  it("one left unpaid that can't be withdrawn: nothing more is charged", async () => {
+    h.card = "declined";
+    h.fail.void = new Error("down");
+    await upgrade();
+    h.card = "ok";
+    expect((await upgrade()).body.error).toBe("payment_pending");
+    expect(h.invoices).toHaveLength(1);
+  });
+
+  it("paid, but storing it fails: it's a success, and Stripe's event stores it", async () => {
+    db.failOnce("subscription", "updateMany");
+    expect((await upgrade()).status).toBe(200);
+    expect(h.invoices.map((i) => i.status)).toEqual(["paid"]);
+  });
+
   it("an error from Stripe says nothing of its text", async () => {
     h.fail.update = new Error("sk_live_secret");
     const res = await upgrade();
@@ -291,11 +340,11 @@ describe("a lower plan", () => {
     expect((await preview("STARTER")).body).toMatchObject({ kind: "downgrade", newAmount: 4900 });
     expect((await change()).status).toBe(200);
     expect(names()).toEqual(["schedule.create", "schedule.update"]);
-    const sent = h.calls[1][1];
+    const sent = h.calls.find(([name]) => name === "schedule.update")![1];
     expect(sent.end_behavior).toBe("release");
     expect(sent.phases).toMatchObject([
-      { items: [{ price: "price_min", quantity: undefined }, { price: "price_pro", quantity: 1 }], end_date: h.sub.current_period_end, discounts: [{ coupon: "co_1" }] },
-      { items: [{ price: "price_min", quantity: undefined }, { price: "price_starter", quantity: 1 }], proration_behavior: "none", iterations: 1, discounts: [{ coupon: "co_1" }] },
+      { items: [{ price: "price_min", quantity: undefined }, { price: "price_pro", quantity: 1 }], end_date: h.sub.current_period_end, discounts: [{ coupon: "co_1" }], default_payment_method: "pm_1" },
+      { items: [{ price: "price_min", quantity: undefined }, { price: "price_starter", quantity: 1 }], proration_behavior: "none", iterations: 1, discounts: [{ coupon: "co_1" }], default_payment_method: "pm_1" },
     ]);
     expect(planId()).toBe("p-PRO");
     expect((await api("GET", "/plan")).body.scheduled).toEqual({ name: "STARTER", at: new Date(h.sub.current_period_end * 1000).toISOString() });
@@ -305,20 +354,26 @@ describe("a lower plan", () => {
     expect((await api("POST", "/plan/keep")).status).toBe(200);
     expect((await api("GET", "/plan")).body.scheduled).toBeNull();
     expect((await api("POST", "/plan/keep")).body.error).toBe("nothing_scheduled");
-    expect(actions()).toEqual(["billing.plan.change_requested", "billing.plan.change_undone"]);
+    expect(actions()).toEqual(["billing.plan.change_requested", "billing.plan.change_undone", "billing.plan.change_undone", "billing.plan.change_failed"]);
   });
 
   it("a schedule that has done its work is released before the next change", async () => {
-    h.schedules.push({ id: "sched_old", status: "active", phases: [{ start_date: seconds() - 10, end_date: seconds() + 10, items: [] }] });
+    h.schedules.push({ id: "sched_old", status: "active", end_behavior: "release", phases: [{ start_date: seconds() - 10, end_date: seconds() + 10, items: [] }] });
     expect((await change()).status).toBe(200);
     expect(names()).toEqual(["schedule.release", "schedule.create", "schedule.update"]);
+  });
+
+  it("a schedule that an operator made to end the subscription stays", async () => {
+    h.schedules.push({ id: "sched_end", status: "active", end_behavior: "cancel", phases: [{ start_date: seconds() - 10, end_date: seconds() + 10, items: [] }] });
+    expect((await change()).body.error).toBe("unavailable");
+    expect(h.schedules[0].status).toBe("active");
   });
 
   it("only half set up: the schedule is released again", async () => {
     h.fail["schedule.update"] = new Error("down");
     expect((await change()).status).toBe(502);
     expect(h.schedules.map((s) => s.status)).toEqual(["released"]);
-    expect(actions()).toEqual([]);
+    expect(db.rows("auditLog").map((x) => x.metadata.reason)).toEqual([undefined, "unknown"]);
   });
 });
 
@@ -327,6 +382,13 @@ describe("refused", () => {
     (prisma as any).user.updateMany({ where: { id: "u" }, data: { role } });
     for (const [method, path] of [["GET", "/plan"], ["POST", "/plan/preview"], ["POST", "/plan/change"], ["POST", "/plan/keep"]]) {
       expect((await api(method, path, method === "POST" ? { planTier: "STARTER", kind: "downgrade" } : undefined, role)).status, path).toBe(403);
+    }
+    expect(h.calls).toEqual([]);
+  });
+
+  it("an operator signed in as the customer", async () => {
+    for (const [path, body] of [["/plan/change", { planTier: "STARTER", kind: "downgrade" }], ["/plan/keep", {}]] as const) {
+      expect((await api("POST", path, body, "ADMIN", { impersonatedBy: "op-1" })).status, path).toBe(403);
     }
     expect(h.calls).toEqual([]);
   });
@@ -345,7 +407,7 @@ describe("Stripe's event of an upgrade that wasn't paid", () => {
   const event = async (billing_reason: string, status: string) => {
     h.invoices.push({ id: "in_9", status: "open", customer: "cus_1", subscription: "sub_1", billing_reason });
     h.sub.status = status;
-    h.event = { id: `evt_${n}`, type: "invoice.payment_failed", data: { object: h.invoices[0] } };
+    h.event = { id: `evt_${n}_${h.invoices.length}`, type: "invoice.payment_failed", data: { object: h.invoices[0] } };
     const res = await fetch(`${base}/api/billing/webhook`, { method: "POST", headers: { "stripe-signature": "x", "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(200);
     return db.rows("organization")[0].status;
@@ -353,6 +415,20 @@ describe("Stripe's event of an upgrade that wasn't paid", () => {
   it("doesn't make the customer overdue", async () => {
     expect(await event("subscription_update", "active")).toBe("ACTIVE");
     expect(db.rows("subscription")[0].status).toBe("ACTIVE");
+  });
+  it("withdraws it if the request that made it is gone, and not a paid one", async () => {
+    h.card = "declined";
+    h.fail.void = new Error("down");
+    await upgrade();
+    h.fail = {};
+    Object.assign(h.invoices[0], { customer: "cus_1", subscription: "sub_1", billing_reason: "subscription_update" });
+    expect(await event("subscription_update", "active")).toBe("ACTIVE");
+    expect(h.invoices[0].status).toBe("void");
+    expect(h.sub.pending_update).toBeNull();
+    h.calls.length = 0;
+    h.invoices[0].status = "open";
+    await event("subscription_update", "active");
+    expect(names()).toEqual([]);
   });
   it.each([["subscription_cycle", "active"], ["subscription_update", "past_due"]])("%s, %s: overdue as before", async (reason, status) => {
     expect(await event(reason, status)).toBe("PAST_DUE");
