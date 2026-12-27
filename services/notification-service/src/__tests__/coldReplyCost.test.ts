@@ -21,6 +21,7 @@ vi.mock("@google/generative-ai", () => ({
   },
 }));
 vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
   reserveGemini: vi.fn(async () => budget),
   geminiTokens: () => 42,

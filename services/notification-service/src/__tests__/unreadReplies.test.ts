@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
   report: vi.fn(),
   stopping: new AbortController(),
 }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     coldReply: { findMany: h.findMany, count: h.count },
     $executeRaw: h.sweeps,

@@ -10,6 +10,8 @@ import {
   passwordChecks,
   isStrongPassword,
   internalHeaders,
+  serverError,
+  describeVendorError,
 } from "@callora/shared";
 import {
   requireAuth,
@@ -167,7 +169,7 @@ router.post("/register", async (req: Request, res: Response) => {
         limit: error.limit,
       });
     }
-    res.status(500).json({ error: error.message });
+    serverError(res, error);
   }
 });
 
@@ -212,8 +214,8 @@ router.post("/login", async (req: Request, res: Response) => {
         organizationId: user.organizationId,
       },
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -330,7 +332,7 @@ router.post(
 
       res.json({ ok: true });
     } catch (error: any) {
-      console.error("resend-verify error:", error);
+      console.error("resend-verify error:", describeVendorError(error));
       res.status(500).json({ error: "Failed to resend verification" });
     }
   }

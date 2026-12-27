@@ -14,7 +14,7 @@ import {
   type OwningRows,
 } from "../lib/resendAttribution.js";
 
-vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
+vi.mock("@callora/shared", async () => ({ ...(await vi.importActual<object>("@callora/shared")), prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
 
 beforeEach(() => fakeDb.reset());
 

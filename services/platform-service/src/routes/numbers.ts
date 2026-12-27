@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import {
   authenticatePlatform,
   PlatformAuthRequest,
@@ -66,7 +66,7 @@ router.post("/pool", async (req: Request, res: Response) => {
     }
     return res.status(201).json(body);
   } catch (err: any) {
-    console.error("[platform numbers/pool POST] error:", err?.message);
+    console.error("[platform numbers/pool POST] error:", describeVendorError(err));
     return res.status(502).json({ error: "calling-service unreachable" });
   }
 });
@@ -92,7 +92,7 @@ router.post("/pool/:id/rotate", async (req: Request, res: Response) => {
     }
     return res.status(202).json(body);
   } catch (err: any) {
-    console.error("[platform numbers/pool rotate] error:", err?.message);
+    console.error("[platform numbers/pool rotate] error:", describeVendorError(err));
     return res.status(502).json({ error: "calling-service unreachable" });
   }
 });

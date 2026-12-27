@@ -4,7 +4,8 @@
 import { describe, it, expect, vi } from "vitest";
 
 const txMock = vi.hoisted(() => ({ coldSend: { updateMany: vi.fn() } }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: { $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(txMock) },
 }));
 

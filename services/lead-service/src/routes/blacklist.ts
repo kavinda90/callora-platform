@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma, findBlacklisted, phonesToBlock, PHONE_PROBLEMS, type ReadPhone } from "@callora/shared";
+import { prisma, findBlacklisted, phonesToBlock, PHONE_PROBLEMS, type ReadPhone, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -14,8 +14,8 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
     });
     res.json(list);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -110,8 +110,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
 
     await prisma.blacklist.delete({ where: { id: req.params.id } });
     res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

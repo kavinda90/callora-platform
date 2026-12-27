@@ -1,8 +1,7 @@
 import axios from "axios";
-import { recordUsage, timeVendorCall, logger } from "@callora/shared";
+import { recordUsage, timeVendorCall, logger, describeVendorError, vendorFailure, WRONG_KEY } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
-import { describeVendorError, vendorFailure, WRONG_KEY } from "../lib/vendorError.js";
 
 export interface Lead {
   id: string;

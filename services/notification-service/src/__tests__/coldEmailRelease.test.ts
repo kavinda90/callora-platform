@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { assertColdEmailSpendCap, releaseColdEmailSpend, COLD_EMAIL_COST_CENTS } from "../lib/coldEmailBilling.js";
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   logger: { warn: vi.fn() },
   internalHeaders: () => ({ "x-internal-token": "t" }),
 }));

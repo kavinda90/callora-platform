@@ -22,7 +22,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { releaseUnusedDomains } from "../lib/domainRelease.js";
 import type { Job } from "bullmq";
-import { prisma, logger, reportError } from "@callora/shared";
+import { prisma, logger, reportError, describeVendorError } from "@callora/shared";
 import {
   fetchYesterdayStats,
   summarizeIpReputation,
@@ -31,7 +31,6 @@ import { changeDomain, cooldownEnd, isVerified, VERIFIED, type DomainRead } from
 import { POOL_POINTS_BACK } from "../lib/poolUse.js";
 import { fetchSnds, summarizeSnds } from "../lib/snds.js";
 import { applyDomainRead, readDomain } from "../lib/domainCheck.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 /** Between two domain reads, to stay under Resend's request limit. */
 const CHECK_PAUSE_MS = 1_000;

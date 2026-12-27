@@ -24,6 +24,7 @@ vi.mock("@callora/shared", async () => {
   const check = await vi.importActual<any>("../../../../shared/src/quota/gemini");
   const log = (...a: unknown[]) => void h.lines.push(a);
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
     isOrgClosed: quota.isOrgClosed,
     reserveGemini: check.reserveGemini,

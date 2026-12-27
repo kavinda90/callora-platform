@@ -7,7 +7,7 @@
  * a domain throws, and nothing is written.
  */
 import { z } from "zod";
-import { logger } from "@callora/shared";
+import { logger, describeVendorError } from "@callora/shared";
 import {
   changeDomain,
   cooldownEnd,
@@ -17,7 +17,6 @@ import {
   type DomainStatus,
 } from "./domainStatus.js";
 import { getResendDomain, verifyResendDomain, ResendError } from "./resendClient.js";
-import { describeVendorError } from "./vendorError.js";
 
 const domainSchema = z.object({
   status: z.string().min(1),

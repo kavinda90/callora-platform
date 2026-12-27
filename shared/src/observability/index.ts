@@ -36,6 +36,7 @@ export {
 } from "./sentry";
 export {
   wireObservabilityFront,
+  serverError,
   guardApp,
   installProcessHandlers,
   reportError,
@@ -46,3 +47,4 @@ export {
 } from "./wire";
 export { describeError, type ErrorKind, type ErrorReport } from "./crashGuard";
 export { withSpan, makePrismaSlowQueryMiddleware } from "./trace";
+export { describeVendorError, vendorFailure, WRONG_KEY, type SafeVendorError } from "./vendorError.js";

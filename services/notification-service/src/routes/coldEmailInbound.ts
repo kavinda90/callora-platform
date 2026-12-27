@@ -32,7 +32,7 @@
 
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
-import { prisma, isOrgClosed } from "@callora/shared";
+import { prisma, isOrgClosed, describeVendorError } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
 import { cutText } from "../lib/mergeTags.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
@@ -40,7 +40,6 @@ import { getServiceSecret } from "../config.js";
 import { readReceivedText } from "../lib/receivedEmail.js";
 import { replyJudged, waitForReply } from "../lib/unreadReply.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 

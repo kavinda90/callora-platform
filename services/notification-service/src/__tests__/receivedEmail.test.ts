@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getReceivedEmail } from "../lib/resendClient.js";
 
-vi.mock("@callora/shared", () => ({ giveUp: new AbortController().signal }));
+vi.mock("@callora/shared", async () => ({ ...(await vi.importActual<object>("@callora/shared")), giveUp: new AbortController().signal }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 
 const fetchMock = vi.fn<typeof fetch>();

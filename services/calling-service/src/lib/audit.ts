@@ -7,7 +7,7 @@
  * full platform-aware helper here.
  */
 import type { Request } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
 export async function writeAuditLog(
@@ -39,6 +39,6 @@ export async function writeAuditLog(
   } catch (err) {
     // Audit failures must not break the user's request.
     // eslint-disable-next-line no-console
-    console.error("[calling-service] auditLog write failed:", err);
+    console.error("[calling-service] auditLog write failed:", describeVendorError(err));
   }
 }

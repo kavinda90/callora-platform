@@ -18,7 +18,7 @@ import emailComplianceRouter from "../routes/emailCompliance.js";
 import trackingRouter from "../routes/coldEmailTracking.js";
 
 const reportError = vi.hoisted(() => vi.fn());
-vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client, reportError }));
+vi.mock("@callora/shared", async () => ({ ...(await vi.importActual<object>("@callora/shared")), prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client, reportError }));
 
 const app = express();
 app.use(express.json());

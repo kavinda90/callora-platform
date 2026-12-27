@@ -14,7 +14,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, phonesToBlock, PHONE_PROBLEMS, pageQuery, readPage } from "@callora/shared";
+import { prisma, phonesToBlock, PHONE_PROBLEMS, pageQuery, readPage, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -58,8 +58,8 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
     await writeAuditLog(req, "DNC_ADDED", "DNCEntry", row.id, { reason: reason ?? null });
     // `readAs` lets the person see how their text was understood.
     res.status(201).json({ id: row.id, readAs: e164, phoneMasked: maskPhone(e164), reason: row.reason, createdAt: row.createdAt });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -73,8 +73,8 @@ router.delete("/dnc/:id", async (req: Request, res: Response) => {
     await prisma.dNCEntry.delete({ where: { id: row.id } });
     await writeAuditLog(req, "DNC_REMOVED", "DNCEntry", row.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -86,8 +86,8 @@ router.get("/dnc", async (req: Request, res: Response) => {
       ...pageQuery(req.query),
       select: { id: true, source: true, reason: true, createdAt: true },
     }));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -185,8 +185,8 @@ router.post(
         imported, skipped, total: rowCount,
       });
       res.json({ imported, skipped, refused, total: rowCount, capped: rowCount >= MAX_DNC_ROWS });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -226,8 +226,8 @@ router.get("/suppressions", async (req: Request, res: Response) => {
       createdAt: r.createdAt,
     }));
     res.json({ items, nextCursor });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -248,8 +248,8 @@ router.delete("/suppressions/:id", async (req: Request, res: Response) => {
     await prisma.emailSuppression.delete({ where: { id: row.id } });
     await writeAuditLog(req, "SUPPRESSION_REMOVED", "EmailSuppression", row.id, { reason: row.reason });
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

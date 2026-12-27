@@ -12,6 +12,7 @@ import {
   internalHeaders,
   refusalAnswer,
   reserveSpend,
+  serverError,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
@@ -56,8 +57,8 @@ router.get("/", async (req: Request, res: Response) => {
       include: { _count: { select: { leads: true } } },
     });
     res.json(campaigns);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -81,8 +82,8 @@ router.post("/", async (req: Request, res: Response) => {
       },
     });
     res.status(201).json(campaign);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -125,8 +126,8 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
     });
 
     res.json(updated);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -159,8 +160,8 @@ router.get("/:id", async (req: Request, res: Response) => {
         unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,
       })),
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -458,8 +459,8 @@ router.get("/:id/progress", async (req: Request, res: Response) => {
       progress,
       campaignStatus: campaign.status,
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -483,8 +484,8 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
     });
 
     res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -501,8 +502,8 @@ router.get("/:id/followups/pending", async (req: Request, res: Response) => {
     ]);
 
     res.json({ retryCount, followUpCount, total: retryCount + followUpCount });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

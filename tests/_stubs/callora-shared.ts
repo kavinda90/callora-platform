@@ -83,12 +83,14 @@ export {
   guardApp,
   installProcessHandlers,
   reportError,
+  serverError,
   watchWorker,
   closeWithUpstream,
   plainProxyError,
   wireObservabilityFront,
 } from "../../shared/src/observability/wire";
 export { describeError } from "../../shared/src/observability/crashGuard";
+export { describeVendorError, vendorFailure, WRONG_KEY } from "../../shared/src/observability/vendorError";
 export { registry, errorsCounter, PROM_CONTENT_TYPE } from "../../shared/src/observability/metrics";
 export { requestIdMiddleware } from "../../shared/src/observability/requestId";
 export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetrics";

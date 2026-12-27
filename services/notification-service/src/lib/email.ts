@@ -1,7 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
-import { prisma, giveUp, stopping } from "@callora/shared";
+import { prisma, giveUp, stopping, describeVendorError } from "@callora/shared";
 import { marketingFooter, unsubscribeFor } from "./unsubscribe.js";
-import { describeVendorError } from "./vendorError.js";
 import { assertColdEmailSpendCap, releaseColdEmailSpend } from "./coldEmailBilling.js";
 import {
   automationStepKey,

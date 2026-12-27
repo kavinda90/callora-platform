@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import {
   assertSpendCap,
   peekSpendCap,
@@ -47,8 +47,7 @@ router.post("/spend-cap/check", async (req: Request, res: Response) => {
         attemptedCents: err.attemptedCents,
       });
     }
-    console.error("[/internal/spend-cap/check] error:", err);
-    return res.status(500).json({ error: "internal_error", message: err?.message });
+    return serverError(res, err);
   }
 });
 
@@ -86,8 +85,7 @@ router.get("/spend-cap/:orgId", async (req: Request, res: Response) => {
     const data = await peekSpendCap(req.params.orgId);
     return res.json(data);
   } catch (err: any) {
-    console.error("[/internal/spend-cap/:orgId] error:", err);
-    return res.status(500).json({ error: "internal_error", message: err?.message });
+    return serverError(res, err);
   }
 });
 

@@ -14,11 +14,11 @@ import {
   parsePhone,
   phoneKey,
   type GeminiBudget,
+  describeVendorError,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import { enrichLead } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
 import { scoringBudget } from "../lib/scoringBudget.js";

@@ -8,5 +8,7 @@ export async function realPhone(): Promise<object> {
   const hours = await vi.importActual<object>("../../../../../shared/src/callWindow");
   const countries = await vi.importActual<object>("../../../../../shared/src/callCountries");
   const page = await vi.importActual<object>("../../../../../shared/src/page");
-  return { ...phone, ...blacklist, ...hours, ...countries, ...page };
+  // The stand-in first: it holds the real helpers for errors.
+  const stub = await vi.importActual<object>("@callora/shared");
+  return { ...stub, ...phone, ...blacklist, ...hours, ...countries, ...page };
 }

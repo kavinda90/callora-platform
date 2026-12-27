@@ -25,8 +25,8 @@ import {
   reserveGemini,
   geminiTokens,
   type GeminiBudget,
+  describeVendorError,
 } from "@callora/shared";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const MIN_CALLS_FOR_DIGEST = Number(process.env.COACHING_MIN_CALLS || 10);
 const TRANSCRIPT_SAMPLE_SIZE = 8;

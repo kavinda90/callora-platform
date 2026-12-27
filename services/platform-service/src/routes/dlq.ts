@@ -6,6 +6,7 @@ import {
 } from "../middleware/platformAuth.js";
 import { auditBefore } from "../lib/audit.js";
 import { redisConnection } from "../lib/redis.js";
+import { describeVendorError } from "@callora/shared";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -34,7 +35,7 @@ function getQueue(name: string): Queue | null {
     queueCache.set(name, q);
     return q;
   } catch (err) {
-    console.error(`[dlq] failed to instantiate queue ${name}:`, err);
+    console.error(`[dlq] failed to instantiate queue ${name}:`, describeVendorError(err));
     return null;
   }
 }
@@ -68,7 +69,7 @@ router.get("/", async (_req: Request, res: Response) => {
         }
       }
     } catch (err) {
-      console.error(`[dlq] failed to read ${name}:`, err);
+      console.error(`[dlq] failed to read ${name}:`, describeVendorError(err));
     }
     if (capped) break;
   }

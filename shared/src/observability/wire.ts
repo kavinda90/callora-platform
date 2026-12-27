@@ -17,7 +17,7 @@
  * the shared shutdown.
  */
 
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import { requestIdMiddleware } from "./requestId.js";
 import { httpMetricsMiddleware } from "./httpMetrics.js";
 import { initSentry, sentryRequestHandler, sentryErrorHandler } from "./sentry.js";
@@ -75,6 +75,18 @@ export function installProcessHandlers(name: string): void {
 /** Report a failure that has no request behind it. */
 export function reportError(kind: ErrorKind, name: string, err: unknown, route?: string): void {
   report({ kind, app: name, route, ...describeError(err) });
+}
+
+/**
+ * Answers a request that failed: 500 with a fixed text, as the final handler of
+ * guardApp does. The error is logged and counted without its own text, which can
+ * quote the query, a customer's data or a vendor (CAL-221).
+ */
+export function serverError(res: Response, err: unknown): void {
+  const req = res.req as Request | undefined;
+  const path: unknown = req?.route?.path;
+  reportError("request", "route", err, typeof path === "string" ? `${req?.baseUrl.toLowerCase()}${path}` : undefined);
+  if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
 }
 
 /** The part of a BullMQ Worker that watchWorker needs. */

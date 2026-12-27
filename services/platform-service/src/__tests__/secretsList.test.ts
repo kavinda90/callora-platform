@@ -14,7 +14,7 @@ const h = vi.hoisted(() => {
   return { isSuperAdmin: true, rows: [] as { key: string; valueEncrypted: string }[], writes: [] as unknown[], audits: [] as unknown[] };
 });
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const prisma = {
     $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
     platformSecret: {
@@ -26,6 +26,7 @@ vi.mock("@callora/shared", () => {
     platformUser: { findUnique: async () => ({ id: "p1", email: "p@example.com", isSuperAdmin: h.isSuperAdmin }) },
   };
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
   prisma,
   encryptSecret: (v: string) => `enc:${v}`,
   decryptSecret: (v: string) => {

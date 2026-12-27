@@ -1,5 +1,5 @@
 /**
- * CAL-092: an error from Google's library or API can hold the whole API key, the
+ * CAL-092, CAL-221: an error from a vendor or the database can hold an API key, the
  * request and text about a customer. Only these fields of it may be logged.
  */
 export interface SafeVendorError {
@@ -16,9 +16,10 @@ interface ErrorShape {
   status?: unknown;
   code?: unknown;
   responseCode?: unknown;
-  response?: { status?: unknown; data?: { error?: { status?: unknown } } };
+  response?: { status?: unknown; data?: { error?: { status?: unknown; details?: unknown } } };
 }
 
+export const WRONG_KEY = "API_KEY_INVALID";
 const NAME = /^[A-Za-z]{1,64}$/;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -40,8 +41,18 @@ export function describeVendorError(err: unknown): SafeVendorError {
   const name = token(e.name, NAME) ?? "Error";
   const rawStatus = e.status ?? e.response?.status;
   const status = typeof rawStatus === "number" && Number.isInteger(rawStatus) ? rawStatus : undefined;
-  const code = token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
+  const details = e.response?.data?.error?.details;
+  // Google answers 400 for a wrong key too; only this reason tells it from a bad request.
+  const wrongKey = Array.isArray(details) && details.some((d) => d?.reason === WRONG_KEY);
+  const code = (wrongKey ? WRONG_KEY : undefined) ?? token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
   const { responseCode: r } = e;
   const smtp = typeof r === "number" && Number.isInteger(r) && r >= 200 && r < 600 ? r : undefined;
   return { name, status, code, ...(smtp === undefined ? {} : { smtp }), reason: reasonFor(name, status) };
+}
+
+/** An error to throw in its place: the same status and code, no vendor text and no cause. */
+export function vendorFailure(prefix: string, err: unknown): Error {
+  const { status, code, reason } = describeVendorError(err);
+  const facts = [status === undefined ? "" : `status ${status}`, code ?? ""].filter(Boolean).join(", ");
+  return Object.assign(new Error(`${prefix}: ${reason}${facts ? ` (${facts})` : ""}`), { status, code });
 }
