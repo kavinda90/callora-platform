@@ -27,6 +27,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { pauseReason } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import multer from "multer";
@@ -142,7 +143,7 @@ router.get("/:id", async (req: Request, res: Response) => {
     include: { steps: { orderBy: { order: "asc" } } },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
-  res.json(seq);
+  res.json({ ...seq, pausedReason: await pauseReason("ColdSequence", seq) });
 });
 
 const sequencePatchSchema = sequenceCreateSchema.partial();

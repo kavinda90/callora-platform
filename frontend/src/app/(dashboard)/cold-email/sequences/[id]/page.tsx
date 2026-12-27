@@ -5,6 +5,7 @@ import {
  listColdReplies,
 } from "@/app/actions/cold-email";
 import { AttemptTime } from "@/components/lead-call-details";
+import { PausedReason } from "@/components/paused-reason";
 import SequenceControls from "./SequenceControls";
 import StepsEditor from "./StepsEditor";
 import RecipientsAdder from "./RecipientsAdder";
@@ -46,6 +47,7 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  </div>
  <SequenceControls sequenceId={seq.id} status={seq.status} />
  </div>
+ <PausedReason reason={seq.pausedReason} />
 
  <section>
  <h2 className="text-sm font-semibold mb-2">Steps</h2>

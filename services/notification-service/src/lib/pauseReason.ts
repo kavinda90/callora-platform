@@ -1,0 +1,52 @@
+/**
+ * Why Callora paused a sequence or an email campaign, in words for the customer
+ * (CAL-227). The audit log knows: each such pause writes a row.
+ */
+import { prisma, logger } from "@callora/shared";
+import type { PauseAction } from "./pauseBlockedOrgs.js";
+
+const REASONS: Record<PauseAction, string> = {
+  WORK_PAUSED_ORG_BLOCKED: "Callora paused this because your account couldn't send at that time. Check your billing, then press Resume.",
+  WORK_PAUSED_COLD_EMAIL_OFF: "Callora paused this because sending these emails isn't available yet.",
+  WORK_PAUSED_EMAIL_OFF: "Callora paused this because sending these emails isn't available yet.",
+  WORK_PAUSED_TRIAL_CALL_CAP: "Callora paused this because your trial's calls are used up. Choose a plan, then press Resume.",
+  WORK_PAUSED_EMAIL_JOB_LOST: "Callora paused this because sending stopped unexpectedly. Press Resume to go on. Nobody gets the same email twice.",
+  WORK_PAUSED_EMAIL_QUOTA: "Callora paused this because your plan's emails for this month are used up. Upgrade, or press Resume next month.",
+  WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Raise the limit or wait until it starts again, then press Resume.",
+  WORK_PAUSED_EMAIL_TOO_LARGE: "Callora paused this because the finished email is too large. Shorten it, then press Resume.",
+  WORK_PAUSED_EMAIL_SEND_FAILED: "Callora paused this because the emails couldn't be sent. Press Resume later. If it happens again, contact us.",
+  WORK_PAUSED_SPAM_CHECK: "Callora paused this because the text looks like spam. Change the subject or the text, then press Resume.",
+  WORK_PAUSED_SENDER_DOMAIN: "Callora paused this because your sender domain was refused. Check the domain's settings, then press Resume.",
+  WORK_PAUSED_POOL_CLOSED: "Callora paused this because no shared sender can be used for your account at the moment. Add your own sender domain, or contact us.",
+};
+
+/** What the customer did themselves. After one of these, an older reason is out of date. */
+const OWN = {
+  ColdSequence: ["COLD_SEQUENCE_LAUNCH", "COLD_SEQUENCE_PAUSE", "COLD_SEQUENCE_RESUME"],
+  OutreachSequence: ["OUTREACH_SEQUENCE_LAUNCH", "OUTREACH_SEQUENCE_PAUSE", "OUTREACH_SEQUENCE_RESUME"],
+  EmailCampaign: ["EMAIL_CAMPAIGN_SEND", "EMAIL_CAMPAIGN_SCHEDULE", "EMAIL_CAMPAIGN_PAUSE", "EMAIL_CAMPAIGN_RESUME"],
+};
+
+/** Null if it isn't paused, the customer paused it, or we can't tell. Never throws. */
+export async function pauseReason(
+  entity: keyof typeof OWN,
+  row: { id: string; organizationId: string; status: string },
+): Promise<string | null> {
+  if (row.status !== "PAUSED") return null;
+  try {
+    const last = await prisma.auditLog.findFirst({
+      where: {
+        entity,
+        entityId: row.id,
+        organizationId: row.organizationId,
+        OR: [{ action: { startsWith: "WORK_PAUSED_" } }, { action: { in: OWN[entity] } }],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { action: true },
+    });
+    return REASONS[last?.action as PauseAction] ?? null;
+  } catch (err) {
+    logger.warn({ entity, id: row.id, err: (err as Error)?.name }, "[pause] reason not read");
+    return null;
+  }
+}

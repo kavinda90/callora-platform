@@ -1,5 +1,6 @@
 import { unstable_rethrow } from "next/navigation";
 import { getOutreachSequence } from "@/app/actions/outreach";
+import { PausedReason } from "@/components/paused-reason";
 import OutreachBuilder from "./OutreachBuilder";
 import OutreachControls from "./OutreachControls";
 
@@ -29,6 +30,7 @@ export default async function OutreachDetail({ params }: { params: Promise<{ id:
  </div>
  <OutreachControls sequenceId={seq.id} status={seq.status} />
  </div>
+ <PausedReason reason={seq.pausedReason} />
  <OutreachBuilder sequenceId={seq.id} steps={seq.steps ?? []} />
  </div>
  );

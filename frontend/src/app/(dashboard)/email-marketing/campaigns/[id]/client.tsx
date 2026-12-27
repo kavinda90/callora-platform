@@ -20,6 +20,7 @@ import {
  deleteCampaign,
  getCampaignRecipients,
 } from "@/app/actions/email-marketing";
+import { PausedReason } from "@/components/paused-reason";
 import { Button } from "@/components/ui/button";
 
 const RECIPIENT_STATUSES = [
@@ -178,6 +179,7 @@ export function CampaignDetailClient({
 
  return (
  <div className="space-y-6">
+ <PausedReason reason={campaign.pausedReason} />
  <div className="flex items-start justify-between gap-4">
  <div className="min-w-0">
  <div className="flex items-center gap-3">
