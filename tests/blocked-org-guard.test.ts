@@ -17,7 +17,7 @@ const ROOT = resolve(__dirname, "..");
  * crm's publicPost.ts and lead's publicPage.ts, and their callers are listed.
  */
 const CONTACT =
-  /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|(?<!function )\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
+  /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\.sendMail\(|(?<!function )\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
@@ -58,6 +58,7 @@ const FILES: Record<string, Entry> = {
   "notification-service/src/lib/coldEmailAi.ts": goesOn("openers: the senders check first; replies: how an opt-out is recognised"),
   // claimEmails charges with chargeInTx, which refuses (CAL-169).
   "notification-service/src/lib/email.ts": by("claimEmails"),
+  "notification-service/src/lib/mailServer.ts": CLIENT,
   "notification-service/src/lib/postmaster.ts": NO_CUSTOMER,
   "notification-service/src/lib/resendClient.ts": CLIENT,
   "notification-service/src/lib/snds.ts": NO_CUSTOMER,
@@ -79,6 +80,7 @@ const PLACES: Record<string, number> = {
   "calling-service/src/services/numberReputation.ts": 2,
   "calling-service/src/services/vapiClient.ts": 4,
   "crm-service/src/services/ghlClient.ts": 3,
+  "notification-service/src/lib/email.ts": 2,
   "notification-service/src/lib/postmaster.ts": 2,
 };
 

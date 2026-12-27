@@ -154,8 +154,6 @@ const STILL_KEPT: string[] = [
   // CAL-074: read once from process.env.
   "services/calling-service/src/routes/webhook.ts: WEBHOOK_SECRET",
   // A class that holds the key it is given. Nothing constructs it today.
-  // CAL-074.
-  "services/notification-service/src/lib/email.ts: _transporter",
   // A Google access token kept until it expires. The daily warm-up job uses it.
   "services/notification-service/src/lib/postmaster.ts: cachedToken",
   // CAL-074.

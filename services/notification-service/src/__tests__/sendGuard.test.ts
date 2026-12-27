@@ -59,7 +59,8 @@ describe("who may send", () => {
   });
 
   it("the mail server is used only by lib/email.ts", () => {
-    expect(using(/["']nodemailer["']|\.sendMail\(/)).toEqual(["lib/email.ts"]);
+    expect(using(/["']nodemailer["']/)).toEqual(["lib/mailServer.ts"]);
+    expect(using(/\.sendMail\(|["']\.{1,2}\/(?:lib\/)?mailServer\.js["']/)).toEqual(["lib/email.ts"]);
   });
 
   it("Resend's own package isn't used", () => {
