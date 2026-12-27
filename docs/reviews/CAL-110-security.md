@@ -120,3 +120,26 @@ bill a whole month twice. R3 to R5 can follow, but R3 and R4 belong before the f
 
 ## After the re-review (main session)
 R1 to R5 are fixed: the round's time is only refreshed if it is still there; a new count saves all totals and the round's time in one script (tried on a real Redis, also with 20,000 totals); a report without an answer is given up and logged after 23 hours, unless the look-up failed and nothing was sent; a subscription without the item of a priced meter is logged; the round's time is read before the usage.
+
+## Third review
+Commit cfd292d, 2026-12-26, same reviewer and method.
+
+**Verdict:** PASS WITH NOTES. R1 to R5 are fixed and nothing blocks merging.
+
+*Run* again: R1 and R2 bill 100 each, R3 bills 50 once and goes on with later usage, and R5 bills nothing twice. Redis emptied before or after each step of
+a report never bills too much. Two rounds at once: 7 for 7. A look-up that fails for 40 hours: all 50 are still billed afterwards.
+*Read:* the "tried" mark can't stop billing for good. After 23 hours the total is raised, so the next report starts from another number and gets a new mark.
+
+### Notes
+1. **Low, run: the marks pile up in Redis.** `usageReporterWorker.ts`, `KEEP_S` on `triedKey`. Each report leaves a mark for 70 days: 480 after 20 days of hourly
+   usage, for one meter. That is up to about 3,400 per organisation with two meters, roughly 1 MB by estimate, and Redis has 256 MB in production. They are
+   also written while no metered price is set. *Fix:* keep a mark for 2 days. After 23 hours without a round the count starts again anyway.
+2. **Low, run: usage is given up although nothing was sent.** If the Stripe key can't be read while the item is cached, `reportUsage` throws and the mark stays.
+   After 30 such hours 45 of 55 weren't billed. It is logged, and follows the rule. *Fix:* call `ensureStripe()` inside the `try` of the look-up.
+3. **Low, read: an old copy of Redis and an outage together.** A copy 20 to 23 hours old may lack the mark of a report sent since. If Stripe then can't be reached
+   until its key is over a day old, that report is billed twice. Too unlikely to hold up the merge; no change needed.
+
+All 707 tests of billing-service pass, and it typechecks. I didn't try the script on a real Redis.
+
+## After the third review (main session)
+Notes 1 and 2 are fixed: a mark is kept for two days, and a Stripe key that can't be read counts as a failed look-up. Note 3 stays, as the reviewer suggests.

@@ -22,6 +22,8 @@ const ROUND_KEY = "billing:usage:lastRound";
 const MAX_GAP_MS = 23 * 60 * 60 * 1000;
 /** Longer than a period and the one after it. */
 const KEEP_S = 70 * 24 * 60 * 60;
+/** Longer than MAX_GAP_MS: after that a mark says nothing new. */
+const KEEP_TRIED_S = 2 * 24 * 60 * 60;
 
 const totalKey = (orgId: string, meter: MeterName, period: string) =>
   `billing:usage:reported:${orgId}:${meter}:${period}`;
@@ -67,7 +69,7 @@ async function reportNew(
 
   // When this key was first used. Stripe may have had it although no answer came.
   const triedKey = `${key}:tried:${from}`;
-  const tried = await redisConnection.set(triedKey, String(Date.now()), "EX", KEEP_S, "NX", "GET");
+  const tried = await redisConnection.set(triedKey, String(Date.now()), "EX", KEEP_TRIED_S, "NX", "GET");
   if (tried !== null && Date.now() - Number(tried) >= MAX_GAP_MS) {
     console.warn(`[usageReporter] unknown for a day, not sent again: org=${orgId} ${meter} ${total - from}`);
     await raise([[key, total]]);

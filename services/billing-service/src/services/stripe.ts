@@ -487,10 +487,13 @@ export async function reportUsage(
   }
 
   let itemId: string | null;
+  let s: Stripe;
   try {
+    s = await ensureStripe(); // no key: nothing was sent either
     itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
-  } catch {
-    return { ok: false, reason: LOOKUP_FAILED }; // logged there
+  } catch (err) {
+    logger.warn({ orgId, meter, err: stripeErrorForLog(err) }, "[billing] usage look-up failed");
+    return { ok: false, reason: LOOKUP_FAILED };
   }
   if (!itemId) {
     // A price is set, so somebody has to look: this usage isn't billed later.
@@ -498,7 +501,6 @@ export async function reportUsage(
     return { ok: false, reason: NO_METER };
   }
 
-  const s = await ensureStripe();
   try {
     const rec = await timeVendorCall("stripe", "createUsageRecord", () =>
       s.subscriptionItems.createUsageRecord(
