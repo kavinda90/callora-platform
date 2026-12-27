@@ -9,9 +9,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function fmtUsd(cents: number): string {
- return `$${(cents / 100).toFixed(2)}`;
-}
 function pct(num: number, den: number): string {
  return den ? `${((num / den) * 100).toFixed(1)}%` : "—";
 }
@@ -38,17 +35,15 @@ export default async function AnalyticsProPage() {
  error = (err as Error).message;
  }
 
- const dailyTotalsCents = daily.reduce((s, d) => s + d.vapiCents, 0);
  const dailyTotalCalls = daily.reduce((s, d) => s + d.calls, 0);
  const dailyTotalQual = daily.reduce((s, d) => s + d.qualified, 0);
- const cpq = dailyTotalQual > 0 ? dailyTotalsCents / dailyTotalQual : 0;
 
  return (
  <div className="space-y-8">
  <div>
  <h1 className="text-2xl font-semibold">Analytics Pro</h1>
  <p className="text-sm text-zinc-500 mt-1">
- Cost-per-qualified, cohort funnel, and the AI-flagged bottom-5% calls for human review.
+ Calls per campaign, cohort funnel, and the AI-flagged bottom-5% calls for human review.
  </p>
  </div>
 
@@ -56,30 +51,26 @@ export default async function AnalyticsProPage() {
 
  <section>
  <h2 className="text-sm font-semibold mb-2">Last 30 days</h2>
- <div className="grid grid-cols-4 gap-3">
+ <div className="grid grid-cols-3 gap-3">
  <div className="rounded-lg border border-zinc-200 p-3 text-center">
  <div className="text-2xl font-semibold">{dailyTotalCalls}</div>
  <div className="text-xs text-zinc-500 uppercase tracking-wide mt-1">Calls</div>
- </div>
- <div className="rounded-lg border border-zinc-200 p-3 text-center">
- <div className="text-2xl font-semibold">{fmtUsd(dailyTotalsCents)}</div>
- <div className="text-xs text-zinc-500 uppercase tracking-wide mt-1">Vapi spend</div>
  </div>
  <div className="rounded-lg border border-zinc-200 p-3 text-center">
  <div className="text-2xl font-semibold">{dailyTotalQual}</div>
  <div className="text-xs text-zinc-500 uppercase tracking-wide mt-1">Qualified</div>
  </div>
  <div className="rounded-lg border border-zinc-200 p-3 text-center">
- <div className="text-2xl font-semibold">{cpq ? fmtUsd(cpq) : "—"}</div>
- <div className="text-xs text-zinc-500 uppercase tracking-wide mt-1">Cost per qualified</div>
+ <div className="text-2xl font-semibold">{pct(dailyTotalQual, dailyTotalCalls)}</div>
+ <div className="text-xs text-zinc-500 uppercase tracking-wide mt-1">Qualified rate</div>
  </div>
  </div>
  </section>
 
  <section>
- <h2 className="text-sm font-semibold mb-2">Cost rollup (per campaign × variant × area-code)</h2>
+ <h2 className="text-sm font-semibold mb-2">Calls per campaign, variant and area code</h2>
  {!rollup.length ? (
- <div className="text-xs text-zinc-500">No rollup rows yet (worker runs daily at 02:00 UTC).</div>
+ <div className="text-xs text-zinc-500">No rows yet. They are added once a day.</div>
  ) : (
  <div className="rounded-lg border border-zinc-200 overflow-hidden">
  <table className="w-full text-xs">
@@ -91,8 +82,6 @@ export default async function AnalyticsProPage() {
  <th className="text-left px-3 py-2 font-medium">Area</th>
  <th className="text-right px-3 py-2 font-medium">Calls</th>
  <th className="text-right px-3 py-2 font-medium">Qual</th>
- <th className="text-right px-3 py-2 font-medium">Vapi</th>
- <th className="text-right px-3 py-2 font-medium">$/qual</th>
  </tr>
  </thead>
  <tbody>
@@ -104,8 +93,6 @@ export default async function AnalyticsProPage() {
  <td className="px-3 py-2 font-mono">{r.areaCode ?? "—"}</td>
  <td className="px-3 py-2 text-right">{r.callsTotal}</td>
  <td className="px-3 py-2 text-right">{r.callsQualified}</td>
- <td className="px-3 py-2 text-right">{fmtUsd(r.vapiCostCents)}</td>
- <td className="px-3 py-2 text-right">{r.callsQualified ? fmtUsd(r.vapiCostCents / r.callsQualified) : "—"}</td>
  </tr>
  ))}
  </tbody>

@@ -65,39 +65,28 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
          GROUP BY c."campaignId", c."promptVariantId", c."outboundAreaCode"`;
 
       for (const r of rows) {
-        await prisma.campaignCostRollup.upsert({
-          where: {
-            organizationId_dayUtc_campaignId_promptVariantId_areaCode: {
-              organizationId: org.id,
-              dayUtc: yesterday,
-              campaignId: r.campaignId,
-              promptVariantId: r.promptVariantId,
-              areaCode: r.areaCode,
-            },
-          },
-          create: {
-            organizationId: org.id,
-            dayUtc: yesterday,
-            campaignId: r.campaignId,
-            promptVariantId: r.promptVariantId,
-            areaCode: r.areaCode,
-            callsTotal: Number(r.callsTotal),
-            callsConnected: Number(r.callsConnected),
-            callsQualified: Number(r.callsQualified),
-            callsBooked: Number(r.callsBooked),
-            vapiCostCents: Number(r.vapiCostCents),
-            geminiTokensIn: Number(r.geminiTokensIn),
-            geminiTokensOut: Number(r.geminiTokensOut),
-          },
-          update: {
-            callsTotal: Number(r.callsTotal),
-            callsConnected: Number(r.callsConnected),
-            callsQualified: Number(r.callsQualified),
-            callsBooked: Number(r.callsBooked),
-            vapiCostCents: Number(r.vapiCostCents),
-            geminiTokensIn: Number(r.geminiTokensIn),
-            geminiTokensOut: Number(r.geminiTokensOut),
-          },
+        const key = {
+          organizationId: org.id,
+          dayUtc: yesterday,
+          campaignId: r.campaignId,
+          promptVariantId: r.promptVariantId,
+          areaCode: r.areaCode,
+        };
+        const data = {
+          callsTotal: Number(r.callsTotal),
+          callsConnected: Number(r.callsConnected),
+          callsQualified: Number(r.callsQualified),
+          callsBooked: Number(r.callsBooked),
+          vapiCostCents: Number(r.vapiCostCents),
+          geminiTokensIn: Number(r.geminiTokensIn),
+          geminiTokensOut: Number(r.geminiTokensOut),
+        };
+        // No upsert: Prisma refuses one whose key has a null, as most rows have (CAL-231).
+        // The lock keeps two runs at once from both creating the row.
+        await prisma.$transaction(async (tx: Pick<typeof prisma, "campaignCostRollup" | "$executeRaw">) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cost-rollup:${org.id}`}))`;
+          const { count } = await tx.campaignCostRollup.updateMany({ where: key, data });
+          if (count === 0) await tx.campaignCostRollup.create({ data: { ...key, ...data } });
         });
         totalRows++;
       }

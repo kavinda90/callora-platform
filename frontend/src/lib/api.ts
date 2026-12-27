@@ -74,7 +74,8 @@ function rawRequest(
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly explanation?: string
+    readonly explanation?: string,
+    readonly status?: number
   ) {
     super(message);
   }
@@ -108,7 +109,8 @@ export async function fetchWithAuth(path: string, options: RequestInit & { timeo
   if (!res.ok) {
     throw new ApiError(
       data?.error || `API Error: ${res.status} ${res.statusText}`,
-      [data?.explanation, data?.message].find((text) => typeof text === "string")
+      [data?.explanation, data?.message].find((text) => typeof text === "string"),
+      res.status
     );
   }
   return data;
