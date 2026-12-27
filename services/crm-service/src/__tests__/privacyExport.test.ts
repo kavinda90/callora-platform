@@ -63,8 +63,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@callora/shared", async () => ({
-  checkTenantSession: (await vi.importActual<typeof import("@callora/shared")>("@callora/shared"))
-    .checkTenantSession,
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: h.prisma,
   rawPrisma: {},
 }));
@@ -153,6 +152,13 @@ describe("GET /export", () => {
     await (await get()).text();
     const without = h.queries.filter((q) => !q.args._includeDeleted).map((q) => q.model);
     expect(without.sort()).toEqual(["contactAttempt", "emailLog", "user"]);
+  });
+
+  it("asks for a call's columns without what it cost us (CAL-232)", async () => {
+    await (await get()).text();
+    const { select } = h.queries.find((q) => q.model === "callLog")!.args as unknown as { select: Record<string, boolean> };
+    expect(select).toMatchObject({ id: true, transcript: true, summary: true, duration: true });
+    expect(Object.keys(select).join()).not.toMatch(/cost|token/i);
   });
 
   it("cuts a transcript at 5,000 characters", async () => {

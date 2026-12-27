@@ -589,12 +589,16 @@ describe("GET /demo/call/:id", () => {
   it.each(["COMPLETED", "NO_ANSWER", "VOICEMAIL", "FAILED"])("a %s log: DONE with the result", async (status) => {
     const id = await start();
     await db.callLog.update({ where: { id: logsOfCalls()[0].id }, data: { status, duration: 12, cost: 0.5, transcript: "User: hi", summary: "sum" } });
+    // What it cost us is for no customer (CAL-232).
+    const [shown] = (await history("a")).body;
+    expect(shown).toMatchObject({ duration: 12, transcript: "User: hi", lead: { phone: expect.any(String) } });
+    expect(Object.keys(shown).join()).not.toMatch(/cost|token/i);
     const res = await result(id);
     expect(res.body).toEqual({
       state: "DONE",
       analyzing: status === "COMPLETED",
       result: {
-        status, durationSeconds: 12, transcript: "User: hi", cost: 0.5,
+        status, durationSeconds: 12, transcript: "User: hi",
         analysis: { sentiment: "NEUTRAL", interestScore: 0, summary: "sum", nextSteps: "Try calling again.", isQualified: false },
       },
     });
@@ -745,7 +749,8 @@ describe("a lost webhook", () => {
   it("is read from Vapi: saved and queued once", async () => {
     vapiEnded({ cost: 0.25, analysis: { summary: "sum" } });
     const res = await result(id);
-    expect(res.body).toMatchObject({ state: "DONE", analyzing: true, result: { status: "COMPLETED", durationSeconds: 33, cost: 0.25 } });
+    expect(res.body).toMatchObject({ state: "DONE", analyzing: true, result: { status: "COMPLETED", durationSeconds: 33 } });
+    expect(res.body.result).not.toHaveProperty("cost");
     expect(logsOfCalls()).toEqual([expect.objectContaining({ status: "COMPLETED", transcript: `User: ${WORDS}`, vapiCostCents: 25 })]);
     expect(h.queue.mock.calls).toEqual([["callCompleted", { vapiCallId: "vapi-call-1", callLogId: logsOfCalls()[0].id, leadId: id }, expect.objectContaining({ jobId: "callCompleted-vapi-call-1" })]]);
     await result(id);

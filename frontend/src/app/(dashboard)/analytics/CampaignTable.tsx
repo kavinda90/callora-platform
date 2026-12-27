@@ -7,7 +7,6 @@ type CampaignRow = {
   totalLeads: number;
   conversionRate: number;
   avgDuration: number;
-  totalCost: number;
 };
 
 function formatDuration(seconds: number) {
@@ -36,7 +35,7 @@ export function CampaignTable({ campaigns }: { campaigns: CampaignRow[] }) {
       <table className="min-w-full divide-y divide-ink-100">
         <thead>
           <tr className="bg-ink-50">
-            {["Campaign", "Status", "Calls", "Qualified", "Conversion", "Avg Duration", "Total Cost"].map(
+            {["Campaign", "Status", "Calls", "Qualified", "Conversion", "Avg Duration"].map(
               (h) => (
                 <th
                   key={h}
@@ -70,9 +69,6 @@ export function CampaignTable({ campaigns }: { campaigns: CampaignRow[] }) {
               <td className="px-4 py-3 text-sm text-ink-700">{c.conversionRate}%</td>
               <td className="px-4 py-3 text-sm text-ink-700">
                 {formatDuration(c.avgDuration)}
-              </td>
-              <td className="px-4 py-3 text-sm font-medium text-ink-900">
-                ${c.totalCost.toFixed(4)}
               </td>
             </tr>
           ))}

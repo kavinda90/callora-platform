@@ -33,7 +33,7 @@ const FEATURES = [
   {
     icon: BarChart3,
     title: "Analytics Pro",
-    body: "Per-call scorecards, cohort funnels, cost rollups by campaign × variant × area code.",
+    body: "Per-call scorecards, cohort funnels, results by campaign × variant × area code.",
   },
   {
     icon: Plug,

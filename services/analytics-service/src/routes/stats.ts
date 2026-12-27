@@ -33,7 +33,7 @@ router.get("/activity", async (req: Request, res: Response) => {
     const [recentCalls, recentCampaigns, recentContacts] = await Promise.all([
       prisma.callLog.findMany({
         where: { lead: { organizationId } },
-        include: { lead: { select: { businessName: true, phone: true } } },
+        select: { status: true, createdAt: true, lead: { select: { businessName: true, phone: true } } },
         orderBy: { createdAt: "desc" },
         take: 5,
       }),

@@ -24,7 +24,6 @@ export interface DemoCallResult {
   status: "COMPLETED" | "NO_ANSWER" | "VOICEMAIL" | "FAILED";
   durationSeconds: number;
   transcript?: string;
-  cost?: number;
   analysis: DemoCallAnalysis;
 }
 
@@ -34,7 +33,6 @@ export interface DemoCallLog {
   status: string;
   duration: number;
   summary?: string;
-  cost?: number;
   lead: { businessName: string; phone: string };
 }
 

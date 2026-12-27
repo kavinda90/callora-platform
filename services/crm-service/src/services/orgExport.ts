@@ -5,7 +5,7 @@
  * with the organisation: this process also serves every other customer.
  * `organizationId` must come from the verified login token.
  */
-import { prisma } from "@callora/shared";
+import { CUSTOMER_CALL_FIELDS, prisma } from "@callora/shared";
 
 export const EXPORT_PAGE_SIZE = 250;
 /** Call rows carry whole transcripts. */
@@ -56,6 +56,7 @@ const ENTITIES: Record<string, ReadPage> = {
       ...page,
       take: EXPORT_CALL_PAGE_SIZE,
       ...includeDeleted,
+      select: CUSTOMER_CALL_FIELDS,
     });
     return calls.map((call) => ({
       ...call,
