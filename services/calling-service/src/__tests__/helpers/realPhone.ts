@@ -5,5 +5,6 @@ import { vi } from "vitest";
 export async function realPhone(): Promise<object> {
   const phone = await vi.importActual<object>("../../../../../shared/src/phone");
   const blacklist = await vi.importActual<object>("../../../../../shared/src/blacklist");
-  return { ...phone, ...blacklist };
+  const hours = await vi.importActual<object>("../../../../../shared/src/callWindow");
+  return { ...phone, ...blacklist, ...hours };
 }

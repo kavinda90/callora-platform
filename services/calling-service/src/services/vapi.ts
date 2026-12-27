@@ -15,6 +15,7 @@ import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClai
 import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
+import { assertCallingHours } from "../compliance/callingHours.js";
 import { assertNotOptedOut, UNREADABLE_PHONE } from "../compliance/optOut.js";
 import { VAPI_TOOLS } from "./callTools.js";
 import { callSeconds } from "../lib/vapiEvent.js";
@@ -161,20 +162,20 @@ async function resolveOutboundNumberId(
 
 /**
  * Pre-flight: compliance + TCPA + opt-outs + trial cap. Throws on block.
- * Returns the number to dial, in E.164.
+ * Returns the number to dial, in E.164, and the lead's state.
  */
 async function preflight(
   businessPhone: string,
   organizationId: string,
   leadId: string
-): Promise<string> {
+): Promise<{ phone: string; state: string | null }> {
   // The lead being called decides on consent, never another one that happens to
   // have the same number (CAL-089).
   // Prisma ignores an undefined filter, so a missing id must never reach it.
   if (!leadId) throw new ConsentRequiredError("NO_CONSENT");
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, organizationId },
-    select: { id: true, phone: true, consentGiven: true, doNotCall: true },
+    select: { id: true, phone: true, consentGiven: true, doNotCall: true, state: true },
   });
   if (!lead) throw new ConsentRequiredError("NO_CONSENT", leadId);
   // Only a number that needs no interpreting is dialled (CAL-097).
@@ -205,7 +206,7 @@ async function preflight(
 
   await assertWithinTrialCap(organizationId);
 
-  return number.e164;
+  return { phone: number.e164, state: lead.state };
 }
 
 type Dial =
@@ -228,7 +229,7 @@ async function prepareDial(
     throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
   }
   const systemPrompt = buildSystemPrompt(orgConfig);
-  const phone = await preflight(businessPhone, organizationId, leadId);
+  const { phone, state } = await preflight(businessPhone, organizationId, leadId);
 
   // Wave O2 — sandbox mode: no real Vapi dial, no metered usage. A synthetic
   // vapiCallId keeps the rest of the call-state pipeline identical.
@@ -237,6 +238,7 @@ async function prepareDial(
     select: { sandboxMode: true },
   });
   if (org?.sandboxMode) return { sandbox: true, phone };
+  assertCallingHours(phone, state);
 
   const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
   return { sandbox: false, phone, phoneNumberId, systemPrompt };
@@ -460,6 +462,7 @@ export class VapiService {
         error?.name === "TrialCallCapExceededError" ||
         error?.name === "ConsentRequiredError" ||
         error?.name === "DNCBlockedError" ||
+        error?.name === "OutsideCallingHoursError" ||
         error?.name === "NoAvailableNumberError" ||
         error?.name === "NumberNotProvisionedError"
       ) {

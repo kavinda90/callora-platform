@@ -102,7 +102,7 @@ vi.mock("@callora/shared", async () => {
 vi.mock("../lib/callWindow.js", () => ({
   isWithinAllowedWindow: () => true,
   nextAllowedWindow: () => new Date(Date.now() + 60_000),
-  inferStateFromAreaCode: () => null,
+  callStates: () => [null],
 }));
 
 // Mock the queue module so we don't open a real Redis connection.
