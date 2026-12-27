@@ -29,6 +29,7 @@ import express, { type Request, type Response } from "express";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
 import { htmlToText } from "../lib/htmlToText.js";
+import { cutText } from "../lib/mergeTags.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
@@ -78,10 +79,10 @@ async function markProcessed(eventId: string): Promise<void> {
 }
 
 /** Hand the reply to the classifier, then close out the event. Safe to repeat. */
-async function enqueueAndFinish(eventId: string, replyId: string, late?: boolean): Promise<void> {
+async function enqueueAndFinish(eventId: string, replyId: string, known: { late?: boolean; paused?: boolean } = {}): Promise<void> {
   await coldReplyQueue.add(
     "classify",
-    { replyId, late },
+    { replyId, ...known },
     // BullMQ rejects most custom job ids that contain ":", so strip them all.
     { jobId: `classify-${replyId.replace(/:/g, "-")}` },
   );
@@ -205,6 +206,8 @@ router.post(
         return await unmatched(res, eventId, verification.id, "recipient_mismatch");
       }
 
+      const paused = seq.stopOnReply && !late;
+
       // Only for an attributed reply: anyone can send mail to the reply domain.
       const bodyText =
         (data.text as string | undefined) ||
@@ -220,13 +223,14 @@ router.post(
             recipientId: recipient.id,
             organizationId: recipient.organizationId,
             sendId: coldSend.id,
-            fromEmail,
-            subject,
-            bodyText,
-            bodyHtml: bodyHtml || null,
+            // What the database refuses would lose the reply on every delivery.
+            fromEmail: cutText(fromEmail, Infinity),
+            subject: cutText(subject, Infinity),
+            bodyText: cutText(bodyText, Infinity),
+            bodyHtml: bodyHtml ? cutText(bodyHtml, Infinity) : null,
           },
         }),
-        ...(seq.stopOnReply && !late
+        ...(paused
           ? [
               prisma.coldRecipient.update({
                 where: { id: recipient.id },
@@ -240,7 +244,7 @@ router.post(
           : []),
       ]);
 
-      await enqueueAndFinish(eventId, replyId, late);
+      await enqueueAndFinish(eventId, replyId, { late, paused });
       return res.status(200).json({ received: true, matched: true, replyId });
     } catch (err: unknown) {
       console.error("[cold-email-inbound] handler error:", describeVendorError(err));

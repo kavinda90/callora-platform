@@ -141,8 +141,21 @@ describe("French (CAL-181)", () => {
     "Je ne veux pas recevoir de mails.",
     "Nous ne souhaitons plus être contactés",
     "J'aimerais ne plus recevoir de messages",
-    "Plus de courriels svp",
     "Laissez-moi tranquille",
+    "Arrêtez vos envois",
+    "Merci d'arrêter vos courriels",
+    "Veuillez m'enlever de votre liste",
+    "Je veux être retiré de votre liste",
+    "Je demande à être retirée.",
+    "Ôtez-moi de votre liste",
+    "Je ne veux plus de vos courriels",
+    "N'envoyez plus rien",
+    "Ne pas me contacter",
+    "Veuillez ne plus communiquer avec moi",
+    "Ne communiquez plus avec nous.",
+    "Cessez toute communication",
+    "Stop svp",
+    "Stop merci",
   ])("%j is a clear request", (body) => {
     expect(asksToOptOut(body)).toBe(true);
     expect(asksToOptOut(body.normalize("NFD"))).toBe(true);
@@ -152,6 +165,13 @@ describe("French (CAL-181)", () => {
     "Ne me contactez pas avant lundi, puis parlons-en.",
     "Oui, mardi.\n\nSi vous ne souhaitez plus recevoir nos courriels, cliquez ici pour vous désabonner.",
     "Oui.\n\nPour ne plus recevoir nos courriels, cliquez ici.",
+    "Plus de courriels svp",
+    "Envoyez-moi plus de courriels svp",
+    "Personne ne me contacte jamais",
+    "Je n'ai pas de courriel, merci d'appeler",
+    "Comment arrêter les emails indésirables avec votre outil?",
+    "Mon associé a été retiré de votre liste, pourquoi?",
+    "Ne me contacte plus",
     "On veut se désabonner de notre fournisseur actuel. Quel est votre prix?",
   ])("%j is only a loose one", (body) => {
     expect(asksToOptOut(body)).toBe(false);
@@ -173,17 +193,28 @@ describe("French (CAL-181)", () => {
 
 describe("the subject counts when the sender wrote it", () => {
   it.each([
-    ["Unsubscribe", "Stop losing leads", "Unsubscribe"],
+    ["Unsubscribe", "Stop losing leads", "unsubscribe"],
     ["Re: unsubscribe", "Stop losing leads", "unsubscribe"],
-    ["RE: Re: STOP", "Hello", "STOP"],
+    ["RE: Re: STOP", "Hello", "stop"],
     ["Re: Stop emailing leads by hand", "Stop emailing leads by hand", ""],
-    ["[EXT] RE : Stop  emailing leads", "Re: stop emailing leads", ""],
+    ["RE : Stop  emailing leads", "Re: stop emailing leads", ""],
+    ["Unsubscribe Re: Stop emailing leads", "Stop emailing leads", "unsubscribe"],
+    ["STOP - Re: Hello", "Hello", "stop"],
+    ["Re: Hello - please remove me from your list", "Hello", "please remove me from your list"],
+    ["no Re: Hello (stop)", "Hello", "no\nstop"],
+    ["Unsubscribe", "s", "unsubscribe"],
     ["remove me", null, "remove me"],
     ["remove me", "", "remove me"],
     ["", "Hello", ""],
   ])("%j after %j is %j", (subject, sent, own) => {
     expect(ownSubject(subject, sent)).toBe(own);
   });
+});
+
+it.each([["re:", "x"], ["a ", "a"], ["- ", "-"], ["é", "é"]])("a subject of 2 million characters of %j is quick", (unit, sent) => {
+  const started = performance.now();
+  asksToOptOut(ownSubject(unit.repeat(1_000_000), sent));
+  expect(performance.now() - started).toBeLessThan(300);
 });
 
 describe("not an opt-out", () => {
@@ -306,6 +337,9 @@ describe("hostile text", () => {
     ["retirez-moi de votre", fill("retirez-moi de votre x ")],
     ["accents", fill("e\u0301")],
     ["si", fill("si ")],
+    ["arret x", fill("arret x ")],
+    ["ne plus me", fill("ne plus me contact ")],
+    ["veux etre retire", fill("veux etre retire de votre x ")],
     ["spaces", `don't${fill(" ")}`],
     ["our footer", fill("don't want these? ")],
     ["newlines", fill("\n")],

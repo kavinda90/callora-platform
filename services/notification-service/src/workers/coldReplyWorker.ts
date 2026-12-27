@@ -23,17 +23,22 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgClosed } from "@callora/shared";
+import { prisma, isOrgClosed } from "@callora/shared";
 import { classifyReply } from "../lib/coldEmailAi.js";
+import { cutText } from "../lib/mergeTags.js";
 import { ownSubject } from "../lib/optOut.js";
 import { upsertSuppression } from "../lib/suppression.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 interface ReplyJob {
   replyId: string;
   /** The recipient's emails had already ended. Unknown after a failed first delivery. */
   late?: boolean;
+  /** This reply is what stopped the recipient's emails. */
+  paused?: boolean;
 }
+
+/** More replies than this from one person in 24 hours: no Gemini, and From isn't believed. */
+const MAX_REPLIES_A_DAY = 5;
 
 async function ensureContactForReply(
   organizationId: string,
@@ -63,6 +68,34 @@ async function ensureContactForReply(
   } catch {
     return null;
   }
+}
+
+type Tx = Pick<typeof prisma, "task" | "deal" | "coldReply">;
+
+interface ReplyRef {
+  id: string;
+  recipientId: string;
+  sequenceId: string;
+}
+
+/** Another reply of this person that isn't automatic. */
+async function answered(reply: ReplyRef): Promise<boolean> {
+  const answer = await prisma.coldReply.findFirst({
+    where: { recipientId: reply.recipientId, id: { not: reply.id }, classification: { not: "OOO" } },
+    select: { id: true },
+  });
+  return answer !== null;
+}
+
+/** This person clicked a link, in a sequence that stops on it. */
+async function clicked(reply: ReplyRef): Promise<boolean> {
+  const seq = await prisma.coldSequence.findUnique({ where: { id: reply.sequenceId }, select: { stopOnClick: true } });
+  if (!seq?.stopOnClick) return false;
+  const click = await prisma.coldSend.findFirst({
+    where: { recipientId: reply.recipientId, clickedAt: { not: null } },
+    select: { id: true },
+  });
+  return click !== null;
 }
 
 const OPEN = ["PENDING", "ACTIVE", "PAUSED", "UNKNOWN"] as const;
@@ -104,7 +137,7 @@ async function stopOutreach(
 }
 
 export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
-  const { replyId, late } = job.data;
+  const { replyId, late, paused } = job.data;
   const reply = await prisma.coldReply.findUnique({ where: { id: replyId } });
   if (!reply) return;
   if (reply.handled) return;
@@ -123,20 +156,36 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
   const send = reply.sendId
     ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true } })
     : null;
-  const { classification, summary } = await classifyReply(
-    reply.bodyText,
-    reply.organizationId,
-    ownSubject(reply.subject ?? "", send?.subject),
-  );
+  const recent = await prisma.coldReply.findMany({
+    where: { recipientId: recipient.id, receivedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+    select: { id: true },
+    take: MAX_REPLIES_A_DAY + 1,
+  });
+  const flood = recent.length > MAX_REPLIES_A_DAY;
 
-  let taskId: string | null = null;
-  let dealId: string | null = null;
+  // Judged once: a second try could get another answer from Gemini, and pays again.
+  let { classification, summary } = reply;
+  if (!reply.classifiedAt) {
+    const judged = await classifyReply(
+      reply.bodyText,
+      reply.organizationId,
+      ownSubject(reply.subject ?? "", send?.subject),
+      flood,
+    );
+    classification = judged.classification;
+    summary = judged.summary || null;
+    await prisma.coldReply.update({
+      where: { id: reply.id },
+      data: { classification, summary, classifiedAt: new Date() },
+    });
+  }
 
   // Whatever stops a message comes first and is never swallowed: the job runs
   // again, and each write counts once.
   if (classification === "UNSUBSCRIBE") {
     // The address we wrote to, and the one the request came from.
-    const addresses = new Set([recipient.email.toLowerCase(), reply.fromEmail.toLowerCase()]);
+    const addresses = new Set([recipient.email.toLowerCase()]);
+    if (!flood) addresses.add(reply.fromEmail.toLowerCase());
     for (const email of addresses) {
       await upsertSuppression({
         email,
@@ -168,14 +217,10 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
       where: { id: recipient.id, status: "ACTIVE" },
       data: { nextSendAt },
     });
-    // Resume only what this reply itself paused, and not after a real answer.
-    const answer =
-      late === false &&
-      (await prisma.coldReply.findFirst({
-        where: { recipientId: recipient.id, id: { not: reply.id }, classification: { not: "OOO" } },
-        select: { id: true },
-      }));
-    if (answer === null) {
+    // Resume only what this reply itself paused, and not after a real answer or a
+    // click that stops the sequence.
+    const resume = paused === true && !(await answered(reply)) && !(await clicked(reply));
+    if (resume) {
       await prisma.coldRecipient.updateMany({
         where: { id: recipient.id, status: "REPLIED" },
         data: { status: "ACTIVE", nextSendAt },
@@ -196,54 +241,35 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
       linkedContact ? recipient.contactId : null,
     );
 
-    try {
-      const task = await prisma.task.create({
+    // Together with "handled", so that a second try doesn't make them twice.
+    await prisma.$transaction(async (tx: Tx) => {
+      const task = await tx.task.create({
         data: {
           organizationId: reply.organizationId,
           title: `Reply from ${recipient.email}`,
-          description: summary || reply.bodyText.slice(0, 1000),
-          contactId: contactId ?? null,
+          description: summary || cutText(reply.bodyText, 1000),
+          contactId,
           leadId: linkedLead ? recipient.leadId : null,
         },
       });
-      taskId = task.id;
-    } catch (err) {
-      logger.warn(
-        { err: describeVendorError(err), replyId },
-        "[cold-reply] task create failed",
-      );
-    }
-
-    if (contactId) {
-      try {
-        const deal = await prisma.deal.create({
+      const deal =
+        contactId &&
+        (await tx.deal.create({
           data: {
             organizationId: reply.organizationId,
             title: `Cold inbound — ${recipient.email}`,
             stage: "PROSPECT",
             contactId,
-            notes: summary || null,
+            notes: summary,
           },
-        });
-        dealId = deal.id;
-      } catch (err) {
-        logger.warn(
-          { err: describeVendorError(err), replyId },
-          "[cold-reply] deal create failed",
-        );
-      }
-    }
+        }));
+      await tx.coldReply.update({
+        where: { id: reply.id },
+        data: { taskId: task.id, dealId: deal ? deal.id : null, handled: true },
+      });
+    });
+    return;
   }
 
-  await prisma.coldReply.update({
-    where: { id: reply.id },
-    data: {
-      classification,
-      summary: summary || null,
-      taskId,
-      dealId,
-      classifiedAt: new Date(),
-      handled: true,
-    },
-  });
+  await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
 }

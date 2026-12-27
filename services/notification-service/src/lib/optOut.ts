@@ -119,31 +119,42 @@ const CLEAR = [
 
 // French, matched without its accents. "Vous ne me contactez plus" complains.
 const FR_PLEASE = "(?:s'il (?:vous|te) plait|svp|stp|merci)";
-const FR_MAIL = "(?:e-?mails?|mails?|courriels?|messages?|sollicitations?)";
+const FR_MAIL = "(?:e-?mails?|mails?|courriels?|messages?|sollicitations?|envois?|communications?)";
 const FR_WRITE = "(?:ecri|contact|recontact|envoy|sollicit|relanc|derang|spamm)\\w*";
-const FR_REMOVE = "(?:retire|enleve|supprime|efface|raye)[zr]?";
+const FR_ORDER = "(?:ecrivez|(?:re)?contactez|envoyez|sollicitez|relancez|derangez|spammez)";
+const FR_REMOVE = "(?:retire|enleve|supprime|efface|raye|ote)[zr]?";
+const FR_REMOVED = "(?:retire|enleve|supprime|efface|raye|desabonne|desinscrit)e?s?";
 const FR_LIST = "(?:de|des) (?:votre|vos|cette|ta|tes|la) (?:\\w+ ){0,2}?(?:listes?|base|fichiers?)\\b";
+const FR_WANT = "(?:veux|voulons|voudrais|souhaite|souhaitons|desire|desirons|aimerais|demande)";
+const FR_END = `(?=[.!,;]| ?$| ${FR_PLEASE})`;
 const CLEAR_FR = [
-  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:arret|arrete[zr]?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
+  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:stop|arret|arrete[zr]?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
   "\\b(?:desabonne[zr]?|desinscri(?:s|vez))[- ](?:moi|nous)\\b",
   "\\b(?:veuillez|merci de|pouvez[- ]vous|pourriez[- ]vous|souhaite|veux|voudrais|aimerais) (?:me|nous) (?:desabonner|desinscrire)\\b",
-  `\\b${FR_REMOVE}[- ](?:moi|nous)(?=[.!,;]| ?$| ${FR_PLEASE}| ${FR_LIST})`,
-  `\\b(?:me|nous) (?:retirer|enlever|supprimer|effacer|rayer) ${FR_LIST}`,
+  `\\b${FR_REMOVE}[- ](?:moi|nous)(?:${FR_END}| ${FR_LIST})`,
+  `\\b(?:me |nous |m')(?:retirer|enlever|supprimer|effacer|rayer|oter) ${FR_LIST}`,
+  `\\b${FR_WANT} (?:a )?etre ${FR_REMOVED}(?:${FR_END}| ${FR_LIST})`,
   `\\b${FR_REMOVE} (?:mon|mes|notre|nos) (?:adresse|e-?mail|mail|courriel|coordonnees|donnees|nom|numero)`,
   `\\b(?:arrete|cesse)[zr]? de (?:me |nous |m')${FR_WRITE}`,
-  `\\b(?:arrete|cesse)[zr]? (?:tous |toutes )?(?:vos|ces|les|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
-  `(?<!\\bvous )\\bne (?:me |nous |m')${FR_WRITE} (?:plus|jamais)\\b`,
+  "\\b(?:arrete[zr]?|cesse[zr]?|ne plus) (?:de )?communiquer avec (?:moi|nous)\\b",
+  "\\bne communiquez (?:plus|jamais) avec (?:moi|nous)\\b",
+  `\\b(?:arrete|cesse)z (?:(?:tous |toutes )?(?:vos|ces|les)|toutes?|tout|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
+  `\\b(?:arrete|cesse)r? (?:tous |toutes )?vos ${FR_MAIL}`,
+  `(?<!\\bvous )\\bne (?:me |nous |m')${FR_ORDER} (?:plus|jamais)\\b`,
+  `\\bn'envoyez plus (?:rien|(?:de |d')${FR_MAIL})`,
+  `\\bne pas (?:me |nous |m')${FR_WRITE}${FR_END}`,
   `\\b(?:veux|voulons|souhaite|souhaitons|desire|desirons) (?:plus|pas) (?:recevoir (?:de |d'|vos |ces |aucun )?(?:\\w+ )?${FR_MAIL}|etre (?:contacte|sollicite|derange))`,
+  `\\b(?:veux|voulons) plus de (?:vos |ces )?${FR_MAIL}`,
   `(?<!\\bpour )\\bne plus (?:recevoir (?:de |d'|vos |ces )?${FR_MAIL}|(?:me |nous |m')${FR_WRITE})`,
-  `\\b(?:plus|pas) (?:de |d')${FR_MAIL},? ${FR_PLEASE}`,
   "\\blaisse[zr]?[- ](?:moi|nous) tranquilles?\\b",
 ];
 const LOOSE_FR = [
   "\\b(?:desabonn|desinscri)",
-  `\\bne (?:me |nous |m')${FR_WRITE} pas\\b`,
-  `\\b(?:plus|pas) (?:de |d')${FR_MAIL}\\b`,
-  `\\bplus recevoir\\b`,
-  `\\b${FR_REMOVE} [^\\n!?]{0,80}? ${FR_LIST}`,
+  `(?<!\\bvous )\\bne (?:pas |plus )?(?:me |nous |m')${FR_WRITE}(?: (?:pas|plus|jamais)\\b)?`,
+  `\\b(?:plus|pas) (?:de |d')(?:vos |ces )?${FR_MAIL}\\b`,
+  "\\b(?:plus|pas) recevoir\\b",
+  `\\b(?:retir|enlev|supprim|effac|ray|ot)\\w* (?:[^\\n!?]{0,80}? )?${FR_LIST}`,
+  `\\b(?:arret|cess)\\w* [^\\n!?]{0,40}?\\b${FR_MAIL}\\b`,
 ];
 
 const LOOSE = [
@@ -195,13 +206,42 @@ export function mayAskToOptOut(body: string): boolean {
   return forms(body).some((text) => CLEAR_RE.test(text) || LOOSE_RE.test(text));
 }
 
-const bare = (subject: string) => subject.trim().replace(/\s+/g, " ").toLowerCase();
+const MAX_SUBJECT = 2_000;
+/** Lower case, one space, and without "Re:" and the like, wherever they stand. */
+const bare = (subject: string) =>
+  subject
+    .slice(0, MAX_SUBJECT)
+    .toLowerCase()
+    .replace(/(?<![\p{L}\p{N}])(?:re|fwd?|tr|aw) ?:/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const WORD_BEFORE = /[\p{L}\p{N}]$/u;
+const WORD_AFTER = /^[\p{L}\p{N}]/u;
 
 /**
- * The reply's subject when its sender wrote it, "" when it is still ours ("Re: ..."):
- * our own words can't ask us to stop.
+ * What the sender wrote in the subject, in lower case. Our own subject, still in it
+ * after "Re:", is cut out: our words can't ask us to stop. What stands before and
+ * after it goes on lines of its own.
  */
 export function ownSubject(subject: string, sent: string | null | undefined): string {
-  const ours = bare(sent ?? "").replace(/^(?:(?:re|fwd?|tr|aw) ?: ?)+/, "");
-  return ours && bare(subject).includes(ours) ? "" : subject.replace(/^\s*(?:(?:re|fwd?|tr|aw) ?: ?){1,5}/i, "");
+  const text = bare(subject);
+  const ours = bare(sent ?? "");
+  const parts: string[] = [];
+  let from = 0;
+  if (ours) {
+    for (let at = text.indexOf(ours); at >= 0; at = text.indexOf(ours, at + ours.length)) {
+      const end = at + ours.length;
+      const inWord =
+        (WORD_AFTER.test(ours) && WORD_BEFORE.test(text.slice(Math.max(0, at - 2), at))) ||
+        (WORD_BEFORE.test(ours) && WORD_AFTER.test(text.slice(end, end + 2)));
+      if (inWord) continue;
+      parts.push(text.slice(from, at));
+      from = end;
+    }
+  }
+  parts.push(text.slice(from));
+  return parts
+    .map((part) => part.replace(/^[\s\-–—:|,;>()[\]]+/, "").replace(/(?<![\s\-–—:|,;>()[\]])[\s\-–—:|,;>()[\]]+$/, ""))
+    .filter(Boolean)
+    .join("\n");
 }

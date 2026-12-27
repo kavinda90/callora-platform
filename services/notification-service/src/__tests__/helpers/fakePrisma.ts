@@ -84,6 +84,9 @@ function matches(row: Row, where: Row = {}): boolean {
       const not = condition.not;
       return not === null ? (row[field] ?? null) !== null : row[field] !== not;
     }
+    if (isObject(condition) && condition.gte instanceof Date) {
+      return row[field] instanceof Date && row[field] >= condition.gte;
+    }
     if (condition === null) return (row[field] ?? null) === null;
     return row[field] === condition;
   });

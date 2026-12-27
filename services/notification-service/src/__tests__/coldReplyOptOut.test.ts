@@ -11,25 +11,33 @@ import { coldReplyQueue } from "../lib/queue.js";
 vi.mock("ioredis", () => ({ Redis: class { on() {} } }));
 vi.mock("bullmq", () => ({ Queue: class { constructor(public name: string, public opts: unknown) {} } }));
 const other = vi.hoisted(() => ({ create: vi.fn(async () => ({ id: "new" })), findFirst: vi.fn(async () => null) }));
-const gemini = vi.hoisted(() => ({ answer: "OTHER" }));
+const gemini = vi.hoisted(() => ({ answer: "OTHER", asked: [] as string[] }));
 vi.mock("@google/generative-ai", () => ({
   GoogleGenerativeAI: class {
     getGenerativeModel() {
       return {
-        generateContent: async () => ({
+        generateContent: async (prompt: string) => (gemini.asked.push(prompt), {
           response: { text: () => JSON.stringify({ classification: gemini.answer, summary: "s" }), usageMetadata: {} },
         }),
       };
     }
   },
 }));
-vi.mock("@callora/shared", async () => ({
-  prisma: { ...(await import("./helpers/fakePrisma.js")).fakeDb.client, contact: other, lead: other, task: other, deal: other },
+vi.mock("@callora/shared", async () => {
+  const { fakeDb } = await import("./helpers/fakePrisma.js");
+  const crm = { contact: other, lead: other, task: other, deal: other };
+  return {
+  prisma: {
+    ...fakeDb.client,
+    ...crm,
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => fakeDb.client.$transaction((tx) => work({ ...tx, ...crm })),
+  },
   reserveGemini: vi.fn(async () => ({ next: vi.fn(), record: vi.fn() })),
   geminiTokens: () => 1,
   isOrgClosed: vi.fn(async () => false),
   logger: { warn: vi.fn() },
-}));
+  };
+});
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn(async () => "gemini-test-key") }));
 
 const US = "jane@prospect.test";
@@ -43,7 +51,8 @@ function seed(reply: Record<string, unknown> = {}, status = "REPLIED") {
   fakeDb.seed("coldSequence", { id: "seq-1", totalUnsubscribed: 0 });
   fakeDb.seed("coldSend", { id: "send-1", subject: "Stop losing leads" });
 }
-const run = (late?: boolean) => coldReplyClassify({ data: { replyId: "r1", late } } as Job<{ replyId: string; late?: boolean }>);
+const run = (late?: boolean, paused = late === undefined ? undefined : !late) =>
+  coldReplyClassify({ data: { replyId: "r1", late, paused } } as unknown as Job<{ replyId: string }>);
 const suppressed = () => fakeDb.rows("emailSuppression").map((r) => [r.email, r.organizationId, r.reason]);
 const person = () => fakeDb.rows("coldRecipient")[0];
 const BOTH = [[US, "org-1", "UNSUBSCRIBED"], [ALIAS, "org-1", "UNSUBSCRIBED"]];
@@ -52,6 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   fakeDb.reset();
   gemini.answer = "OTHER";
+  gemini.asked = [];
 });
 
 describe("an opt-out", () => {
@@ -101,6 +111,35 @@ describe("an opt-out", () => {
     expect(fakeDb.rows("coldReply")[0].handled).toBe(true);
   });
 
+  it("Gemini is asked once: a second try keeps its answer", async () => {
+    gemini.answer = "UNSUBSCRIBE";
+    seed({ bodyText: "Enough now." });
+    fakeDb.failOnce("emailSuppression", "create");
+    await expect(run(false)).rejects.toThrow();
+    gemini.answer = "OTHER";
+    await run(false);
+    expect(suppressed()).toEqual(BOTH);
+    expect(gemini.asked).toHaveLength(1);
+  });
+
+  it("written next to our subject counts, and Gemini sees the sender's part", async () => {
+    seed({ subject: "Unsubscribe Re: Stop losing leads" });
+    await run(false);
+    expect(suppressed()).toEqual(BOTH);
+    fakeDb.reset();
+    seed({ subject: "Opt out - Re: Stop losing leads", bodyText: "Sent from my phone" });
+    await run(false);
+    expect(gemini.asked[0]).toContain("Subject: opt out\n");
+  });
+
+  it("after many replies in a day: no Gemini, and only the address we wrote to is blocked", async () => {
+    seed({ bodyText: "This is spam, stop", receivedAt: new Date() });
+    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: new Date() });
+    await run(true);
+    expect(gemini.asked).toEqual([]);
+    expect(suppressed()).toEqual([BOTH[0]]);
+  });
+
   it("the job is tried for hours", () => {
     expect((coldReplyQueue as unknown as { opts: { defaultJobOptions: unknown } }).opts.defaultJobOptions).toMatchObject({
       attempts: 10,
@@ -147,6 +186,26 @@ describe("a late reply only counts as an opt-out", () => {
     other.findFirst.mockResolvedValue({ id: "c1" } as never);
     await run(late);
     expect(other.create).toHaveBeenCalledTimes(made);
+    expect(fakeDb.rows("coldReply")[0]).toMatchObject({ handled: true, ...(made && { taskId: "new", dealId: "new" }) });
+  });
+
+  it("the task, the deal and handled are one transaction", async () => {
+    gemini.answer = "INTERESTED";
+    seed({ bodyText: "Tell me more" });
+    other.findFirst.mockResolvedValue({ id: "c1" } as never);
+    other.create.mockRejectedValueOnce(new Error("away"));
+    await expect(run(false)).rejects.toThrow("away");
+    expect(fakeDb.rows("coldReply")[0].handled).toBe(false);
+    expect(fakeDb.client.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("out of office doesn't undo a stop on click", async () => {
+    gemini.answer = "OOO";
+    seed({ bodyText: "I am away" });
+    fakeDb.client.coldSequence.findUnique.mockImplementation((async () => ({ stopOnClick: true })) as never);
+    fakeDb.seed("coldSend", { id: "s0", recipientId: "rcpt-1", clickedAt: new Date() });
+    await run(false);
+    expect(person().status).toBe("REPLIED");
   });
 
   it.each([

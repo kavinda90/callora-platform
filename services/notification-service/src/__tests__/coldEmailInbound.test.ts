@@ -209,7 +209,7 @@ describe("a valid email.received delivery", () => {
       }),
     ]);
     expect(queueAdd).toHaveBeenCalledTimes(1);
-    expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: false }, { jobId: JOB_ID });
+    expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: false, paused: true }, { jobId: JOB_ID });
     expect(processedAt()).toBeInstanceOf(Date);
     expect(getServiceSecret).toHaveBeenCalledWith("RESEND_INBOUND_SECRET");
     expect(warnLog).not.toHaveBeenCalled();
@@ -231,6 +231,12 @@ describe("a valid email.received delivery", () => {
     expect(replies()).toHaveLength(1);
     expect(fakeDb.rows("coldRecipient")[0].status).toBe("ACTIVE");
     expect(totalReplied()).toBe(0);
+  });
+
+  it("stores a subject and text without what the database refuses", async () => {
+    seedSequence();
+    await send(payload({ subject: "unsub\u0000scribe \ud83d", text: "a\u0000b" }));
+    expect(replies()[0]).toMatchObject({ subject: "unsubscribe ", bodyText: "ab" });
   });
 
   it("also accepts a PENDING recipient", async () => {
@@ -640,7 +646,7 @@ describe("unmatched replies (AC 3, 11)", () => {
 
       expect((await send()).body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
       expect(replies()).toHaveLength(1);
-      expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: true }, { jobId: JOB_ID });
+      expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: true, paused: false }, { jobId: JOB_ID });
       expect(fakeDb.rows("coldRecipient")[0].status).toBe(status);
       expect(totalReplied()).toBe(0);
     },
