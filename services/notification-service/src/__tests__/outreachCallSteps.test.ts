@@ -141,15 +141,18 @@ describe("outreach call step", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("the trial's call limit pauses the sequence, and nobody else in it is tried", async () => {
+  it.each([
+    ["the trial's call limit", "trial_call_cap_exceeded", "WORK_PAUSED_TRIAL_CALL_CAP"],
+    ["the spending cap", "spend_cap_exceeded", "WORK_PAUSED_SPEND_CAP"],
+  ])("%s pauses the sequence, and nobody else in it is tried", async (_what, error, action) => {
     seed(["r1", "r2"]);
-    answer = reply(429, { error: "trial_call_cap_exceeded" });
+    answer = reply(429, { error });
     await tick();
-    answer = reply(200, { callLogId: "call-1" }); // the customer upgrades
+    answer = reply(200, { callLogId: "call-1" }); // the customer upgrades or raises it
     await tick();
     expect(requests).toHaveLength(1);
     expect(db.row("outreachSequence", "s1")!.status).toBe("PAUSED");
-    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_TRIAL_CALL_CAP", entityId: "s1" })]);
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action, entityId: "s1" })]);
     for (const id of ["r1", "r2"]) expect(recipient(id)).toMatchObject({ status: "ACTIVE", currentStep: 3 });
   });
 

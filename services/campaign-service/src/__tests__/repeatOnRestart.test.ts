@@ -112,6 +112,8 @@ vi.mock("@callora/shared", async () => {
   const campaigns = new Proxy(campaign, { get: (d, op: string) => (op === "findMany" ? findMany : d[op]) });
   return {
     ...(await vi.importActual<object>("@callora/shared")),
+    // The real check, which asks `cap`; the stub allows everything.
+    ...(await vi.importActual<any>("../../../../shared/src/quota/gemini").then(({ reserveSpend, refusalAnswer }) => ({ reserveSpend, refusalAnswer }))),
     prisma: new Proxy(fake, { get: (t, p: string) => (p === "campaign" ? campaigns : t[p]) }),
     isOrgBlocked: quota.isOrgBlocked,
     findBlockedOrgs: quota.findBlockedOrgs,
@@ -597,6 +599,23 @@ describe("start", () => {
     seed("a", { status });
     expect((await api("POST", "camp-a/call")).status).toBe(200);
     expect(campaignStatus()).toBe("RUNNING");
+  });
+
+  it.each([
+    ["the cap is reached", () => reply(402, "spend_cap_exceeded")(), 429, "spend_cap_exceeded"],
+    ["the check fails", () => reply(500)(), 503, "spend_cap_check_failed"],
+    ["billing is away", unreachable, 503, "spend_cap_check_failed"],
+  ])("doesn't start when %s, and says so (CAL-180)", async (_what, billing, status, error) => {
+    seed("a", { status: "DRAFT" });
+    cap = billing;
+    const res = await api("POST", "camp-a/call");
+    expect(res).toMatchObject({ status, body: { error, explanation: expect.any(String) } });
+    expect(campaignStatus()).toBe("DRAFT");
+    expect(h.queueAdd).not.toHaveBeenCalled();
+    // Cancelling costs nothing and asks nobody.
+    capChecks.length = 0;
+    expect((await api("POST", "camp-a/cancel")).status).toBe(200);
+    expect(capChecks).toEqual([]);
   });
 
   it("a failed enqueue leaves it STOPPED and says nothing about why", async () => {

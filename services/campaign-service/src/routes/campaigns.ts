@@ -10,9 +10,12 @@ import {
   PHONE_NOT_CALLABLE,
   PHONE_PROBLEMS,
   internalHeaders,
+  refusalAnswer,
+  reserveSpend,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
+  RUN_RESERVATION_CENTS,
   startable,
   startCampaignRun,
 } from "../lib/campaignRun.js";
@@ -402,6 +405,15 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
           });
         }
       }
+    }
+
+    // Each call is checked too, but "started" must be true (D-016, CAL-180).
+    try {
+      await reserveSpend(organizationId, RUN_RESERVATION_CENTS);
+    } catch (err) {
+      const refusal = refusalAnswer(err);
+      if (!refusal) throw err;
+      return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
     }
 
     const jobId = await startCampaignRun(campaignId, organizationId, leads);
