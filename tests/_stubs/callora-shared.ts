@@ -118,3 +118,13 @@ export {
   stateTimezone,
 } from "../../shared/src/callWindow";
 export { callCountry } from "../../shared/src/callCountries";
+// CAL-238: the REAL check of addresses that others supply, never a fake that lets all through.
+export {
+  checkedUrl,
+  destinationChecks,
+  guardedLookup,
+  isPublicAddress,
+  requestErrorCode,
+  DestinationNotAllowedError,
+  PublicRequestError,
+} from "../../shared/src/publicDestination";

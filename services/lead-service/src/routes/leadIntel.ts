@@ -31,6 +31,7 @@ router.post("/:id/enrich", async (req: Request, res: Response) => {
   if (!lead) return res.status(404).json({ error: "not_found" });
 
   const enrichment = await enrichLead({
+    organizationId,
     businessName: lead.businessName,
     notes: lead.notes,
     address: lead.address,

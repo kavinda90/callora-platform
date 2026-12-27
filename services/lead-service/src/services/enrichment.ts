@@ -3,7 +3,7 @@
  *
  * Pulls cheap public context for a Lead:
  *   1. Website meta (title, description, og:* tags) — best-effort fetch
- *      with 8s timeout and a 250 KB cap.
+ *      with 8s timeout and a 250 KB cap, from public addresses only (CAL-238).
  *   2. Industry inference from `Lead.notes` / Places `types` if present in
  *      the existing notes blob.
  *   3. Recent-news placeholder (Wave F2 will hook a real source).
@@ -16,9 +16,7 @@
  */
 
 import { logger } from "@callora/shared";
-
-const FETCH_TIMEOUT_MS = 8_000;
-const MAX_BYTES = 250 * 1024;
+import { readPublicPage } from "../lib/publicPage.js";
 
 export interface Enrichment {
   website?: {
@@ -65,45 +63,14 @@ function extractMeta(html: string): {
   };
 }
 
-async function fetchWebsiteMeta(
-  url: string,
-): Promise<Enrichment["website"] | undefined> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+async function fetchWebsiteMeta(url: string, organizationId: string): Promise<Enrichment["website"] | undefined> {
   try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (compatible; CalloraBot/1.0; +https://callora.com/bot)",
-        Accept: "text/html",
-      },
-      redirect: "follow",
-    });
-    if (!res.ok) return undefined;
-    const reader = res.body?.getReader();
-    if (!reader) return undefined;
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > MAX_BYTES) break;
-      chunks.push(value);
-    }
-    const html = new TextDecoder("utf-8", { fatal: false }).decode(
-      Buffer.concat(chunks.map((c) => Buffer.from(c))),
-    );
-    return { url, ...extractMeta(html) };
+    const html = await readPublicPage(url);
+    return html === null ? undefined : { url, ...extractMeta(html) };
   } catch (err) {
-    logger.info(
-      { url, err: (err as Error).message },
-      "[enrichment] website fetch failed (non-fatal)",
-    );
+    // Neither the address nor the error's text: they tell about the lead (CAL-194).
+    logger.info({ organizationId, code: (err as { code?: string })?.code }, "[enrichment] website not read (non-fatal)");
     return undefined;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -131,6 +98,7 @@ function inferIndustry(text: string | null | undefined): string | undefined {
 }
 
 export async function enrichLead(input: {
+  organizationId: string;
   businessName: string;
   notes?: string | null;
   address?: string | null;
@@ -141,7 +109,7 @@ export async function enrichLead(input: {
   // stuffs the website (when present) into the notes blob.
   const urlMatch = (input.notes || "").match(/https?:\/\/[^\s)>"']+/);
   if (urlMatch) {
-    out.website = await fetchWebsiteMeta(urlMatch[0]);
+    out.website = await fetchWebsiteMeta(urlMatch[0], input.organizationId);
   }
 
   // Rating / review-count parse from notes (Places: "★4.7 (218 reviews)").

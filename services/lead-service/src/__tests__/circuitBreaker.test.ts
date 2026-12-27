@@ -43,6 +43,16 @@ describe("CircuitBreaker", () => {
     expect(cb.getState()).toBe("CLOSED");
   });
 
+  it("an error that isn't the vendor's opens nothing, and forgets no real failure", async () => {
+    const isFailure = (err: unknown) => (err as { status?: number }).status !== 400;
+    const cb = new CircuitBreaker("test", { failureThreshold: 2, isFailure });
+    const fail = (status: number) => () => Promise.reject(Object.assign(new Error("x"), { status }));
+    for (let i = 0; i < 5; i++) await expect(cb.exec(fail(400))).rejects.toThrow();
+    expect(cb.getState()).toBe("CLOSED");
+    for (const status of [500, 400, 500]) await expect(cb.exec(fail(status))).rejects.toThrow();
+    expect(cb.getState()).toBe("OPEN");
+  });
+
   it("re-opens if the half-open probe call fails", async () => {
     const cb = new CircuitBreaker("test", { failureThreshold: 2, openMs: 500 });
     await expect(cb.exec(() => Promise.reject(new Error("a")))).rejects.toThrow();

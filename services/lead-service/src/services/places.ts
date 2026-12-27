@@ -32,7 +32,10 @@ interface PlaceApiResult {
 const BASE_URL = "https://places.googleapis.com/v1/places:searchText";
 
 // Singleton breaker scoped to the Places vendor.
-const placesBreaker = new CircuitBreaker("google-places");
+const placesBreaker = new CircuitBreaker("google-places", {
+  // Google refuses this one search: that must not stop everybody's (CAL-196).
+  isFailure: (err) => describeVendorError(err).status !== 400,
+});
 
 // Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 async function loadKey(): Promise<string> {
