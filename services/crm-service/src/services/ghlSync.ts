@@ -22,8 +22,9 @@
  * has no ACTIVE GhlConnection or the relevant toggle is off.
  */
 
-import { prisma, logger, optOutDigits, phonesToBlock, withTrunkZero, type ReadPhone } from "@callora/shared";
+import { prisma, logger, reportError, optOutDigits, phonesToBlock, withTrunkZero, type ReadPhone } from "@callora/shared";
 import {
+  errorCode,
   getContact,
   postContactNote,
   ensureStatusCustomField,
@@ -133,9 +134,10 @@ export async function ingestGhlContact(args: {
     });
     return { contactId: contact.id };
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
     return { contactId: null };
   }
@@ -206,7 +208,7 @@ export async function pushCallLogNote(args: { organizationId: string; callLogId:
           value: call.lead.status ?? call.status ?? "CALLED",
         });
       } catch (err) {
-        logger.warn({ err: (err as Error).message }, "[ghlSync] status-field update failed (non-fatal)");
+        logger.warn({ err: errorCode(err) }, "[ghlSync] status-field update failed (non-fatal)");
       }
     }
 
@@ -221,9 +223,10 @@ export async function pushCallLogNote(args: { organizationId: string; callLogId:
       pushContactCustomFields({ organizationId: args.organizationId, contactId: call.lead.contact.id }).catch(() => {});
     }
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
   }
 }
@@ -291,13 +294,14 @@ export async function pushBooking(args: { organizationId: string; bookingId: str
       data: { status: "PROCESSED", processedAt: new Date() },
     });
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.calendarBooking.update({
       where: { id: booking.id },
-      data: { syncStatus: "ERROR", syncError: (err as Error).message.slice(0, 500) },
+      data: { syncStatus: "ERROR", syncError: errorCode(err) },
     });
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
   }
 }
@@ -395,9 +399,10 @@ export async function ingestGhlOpportunity(args: {
     });
     return { dealId: deal?.id ?? null };
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
     return { dealId: null };
   }
@@ -459,9 +464,10 @@ export async function pushDeal(args: { organizationId: string; dealId: string })
       data: { status: "PROCESSED", externalId: created?.id ?? deal.ghlOpportunityId, processedAt: new Date() },
     });
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
   }
 }
@@ -590,9 +596,10 @@ export async function pushNote(args: { organizationId: string; noteId: string })
       data: { status: "PROCESSED", processedAt: new Date() },
     });
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
   }
 }
@@ -668,9 +675,10 @@ export async function pushContactCustomFields(args: { organizationId: string; co
       data: { status: "PROCESSED", processedAt: new Date(), payloadJson: { count: values.length } as never },
     });
   } catch (err) {
+    reportError("job", "crm-service", err); // name, code and place only
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "FAILED", errorMessage: (err as Error).message.slice(0, 500), processedAt: new Date() },
+      data: { status: "FAILED", errorMessage: errorCode(err), processedAt: new Date() },
     });
   }
 }
