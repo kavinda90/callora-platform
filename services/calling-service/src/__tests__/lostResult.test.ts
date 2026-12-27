@@ -291,8 +291,8 @@ describe("once, however often and however close together", () => {
     await settle();
     expect(asked()).toEqual(["call-a", "call-a"]);
     countedOnce();
-    expect(jobs()).toEqual([]);
-    expect(notes()).toEqual([]);
+    expect(jobs()).toEqual(["callCompleted-call-a"]);
+    expect(notes()).toEqual([{ organizationId: "a", callLogId: "cl-a" }]);
     // Only the first goes on to outreach.
     expect(outreach().map((o) => o.disposition)).toEqual(["BOOKED"]);
   });
@@ -311,9 +311,9 @@ describe("once, however often and however close together", () => {
     await settle();
     countedOnce();
     expect(call().transcript).toBe(TALKED);
-    expect(jobs()).toEqual(["callCompleted-call-a"]);
-    // Accepted in the plan's log: no GoHighLevel note after the timer.
-    expect(notes()).toEqual([]);
+    // The same job id twice is one job.
+    expect(new Set(jobs())).toEqual(new Set(["callCompleted-call-a"]));
+    expect(notes()).toEqual([{ organizationId: "a", callLogId: "cl-a" }]);
   });
 
   it("the report claims first while the timer waits: the timer overwrites nothing", async () => {
@@ -364,7 +364,19 @@ describe("once, however often and however close together", () => {
     await settle();
     countedOnce();
     expect(new Set(jobs())).toEqual(new Set(["callCompleted-call-a"]));
-    expect(notes()).toEqual([]);
+    expect(notes()).toEqual([{ organizationId: "a", callLogId: "cl-a" }]);
+  });
+
+  it("a talk the timer finds without its words: the job waits for the report that has them", async () => {
+    seedAll();
+    vapi["call-a"] = ended({ transcript: undefined });
+    await readLostCalls();
+    await settle();
+    expect(call().status).toBe("COMPLETED");
+    expect([jobs(), notes()]).toEqual([[], []]);
+    expect(await report()).toBe(200);
+    expect(call().transcript).toBe(TALKED);
+    expect(jobs()).toEqual(["callCompleted-call-a"]);
   });
 
   it("the prompt counts don't move when the count itself can't be written", async () => {
@@ -432,16 +444,18 @@ describe("a spoken opt-out in a lost report", () => {
   };
 
   it.each([
-    ["20 minutes", 20 * MIN],
-    ["30 days", 30 * DAY],
-  ])("is saved %s later", async (_age, ageMs) => {
+    ["20 minutes", 20 * MIN, 1],
+    ["30 days", 30 * DAY, 0],
+  ])("is saved %s later", async (_age, ageMs, followUps) => {
     seedCall("a", ageMs);
     vapi["call-a"] = ended({ transcript: STOP });
     await readLostCalls();
     optedOut();
     expect(call().status).toBe("COMPLETED");
-    expect(jobs()).toEqual([]);
-    expect(notes()).toEqual([]);
+    await settle();
+    expect(jobs()).toHaveLength(followUps);
+    expect(notes()).toHaveLength(followUps);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("is saved for a closed organisation, and nothing said is stored", async () => {
@@ -573,18 +587,20 @@ describe("24 hours after the call's start", () => {
     expect(jobs()).toEqual([]);
   });
 
-  // TIMER_FOLLOWS_UP is false until the owner has decided.
   it.each([
-    ["20 minutes", 20 * MIN],
-    ["just under 24 hours", DAY - MIN],
-    ["just over 24 hours", DAY + MIN],
-  ])("what the timer finds after %s is only saved", async (_what, ageMs) => {
+    ["20 minutes", 20 * MIN, true],
+    ["just under 24 hours", DAY - MIN, true],
+    ["just over 24 hours", DAY + MIN, false],
+  ])("what the timer finds after %s: saved, nobody is dialled, followed up: %s", async (_what, ageMs, followed) => {
     seedAll(ageMs);
     await readLostCalls();
     await settle();
     expect(call()).toMatchObject({ status: "COMPLETED", transcript: TALKED });
     expect(outreach().map((o) => o.disposition)).toEqual(["BOOKED"]);
-    expect([jobs(), notes(), h.index.mock.calls, h.post.mock.calls]).toEqual([[], [], [], []]);
+    expect(jobs()).toEqual(followed ? ["callCompleted-call-a"] : []);
+    expect(notes()).toEqual(followed ? [{ organizationId: "a", callLogId: "cl-a" }] : []);
+    expect(h.index.mock.calls).toHaveLength(followed ? 1 : 0);
+    expect(h.post).not.toHaveBeenCalled();
     expect(lead().status).toBe("CALLED");
   });
 });
@@ -888,7 +904,7 @@ describe("the 5 minutes after a call's end", () => {
 });
 
 describe("two organisations in one round", () => {
-  it("each gets its own result, opt-out, outreach stop and alert, and later its own job and note", async () => {
+  it("each gets its own result, opt-out, outreach stop, alert and job", async () => {
     seedCall("a", 20 * MIN, { summary: "__outreach_recipient__:ra" });
     seedCall("b", 30 * MIN, { summary: "__outreach_recipient__:rb" });
     // Organisation b's booking under a's call id is not a's.
@@ -907,8 +923,6 @@ describe("two organisations in one round", () => {
     ]);
     expect(alerts().filter((s) => s.kind === "TALK_RATIO_ALERT").map((s) => [s.organizationId, s.callLogId])).toEqual([["a", "cl-a"], ["b", "cl-b"]]);
 
-    for (const org of ["a", "b"]) await report(`call-${org}`);
-    await settle();
     expect(h.queue.mock.calls.map((c) => c[1])).toEqual([
       { vapiCallId: "call-a", callLogId: "cl-a", leadId: "lead-a" },
       { vapiCallId: "call-b", callLogId: "cl-b", leadId: "lead-b" },

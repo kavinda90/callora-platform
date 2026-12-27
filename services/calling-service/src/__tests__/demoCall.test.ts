@@ -392,19 +392,20 @@ describe("the claim: one call", () => {
     expect(dials()).toBe(2);
   });
 
-  it.each(["UNKNOWN", "CLAIMED"])("uncertain (%s) stays refused after 15 minutes: no lead, no charge, no dial", async (state) => {
+  it.each(["UNKNOWN", "CLAIMED"])("uncertain (%s): no second call within 15 minutes, then only a press makes one (D-021)", async (state) => {
     h.post.mockRejectedValueOnce(axiosError());
     await press();
     await db.contactAttempt.update({ where: { id: attempt().id }, data: { state } });
-    for (const minutes of [15, 60 * 24 * 40]) {
-      await age(minutes * MIN);
-      const before = db.snapshot();
-      const res = await press("a", { phone: "(415) 555-2671" });
-      expect(res).toMatchObject({ status: 409, body: { error: "call_result_unknown", explanation: expect.stringContaining("Nobody was called now") } });
-      expect(db.snapshot()).toEqual(before);
-    }
-    expect(dials()).toBe(1);
-    expect(used()).toBe(1);
+    const first = attempt().leadId;
+    await age(15 * MIN - 5_000);
+    expect((await press("a", { phone: "(415) 555-2671" })).body).toEqual({ id: first, alreadyRunning: true });
+    await age(15 * MIN);
+    await readLostCalls();
+    expect([dials(), used()]).toEqual([1, 1]);
+    const [again, twice] = await Promise.all([press("a", { phone: "(415) 555-2671" }), press()]);
+    expect([again.status, twice.status]).toEqual([202, 202]);
+    expect(again.body.id === first || twice.body.id === first).toBe(false);
+    expect([dials(), used()]).toEqual([2, 2]);
   });
 
   it("uncertain until Vapi's report names the attempt: then the number works again", async () => {
@@ -981,14 +982,14 @@ describe("a lost webhook and the timer (CAL-210)", () => {
     expect(queuedJobs()).toEqual(["callCompleted-vapi-call-1"]);
   });
 
-  it("timer first: one result, and no job while the timer only saves", async () => {
+  it("timer first: one result, one job", async () => {
     const both = await bothReading();
     both.answerTimer();
     await both.timer;
     both.answerPage();
     expect((await both.page).body).toMatchObject({ state: "DONE" });
     expect(logsOfCalls()).toHaveLength(1);
-    expect(queuedJobs()).toEqual([]);
+    expect(queuedJobs()).toHaveLength(1);
   });
 
   it("an opt-out read by both at once is saved once", async () => {
