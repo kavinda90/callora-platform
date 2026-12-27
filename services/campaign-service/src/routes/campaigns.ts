@@ -31,7 +31,7 @@ const MAX_REFUSED_LISTED = 100;
 
 /**
  * The text a lead's number is stored as: ten digits for North America, `+` and
- * the country code elsewhere. Only a number that needs no interpreting is
+ * the country code elsewhere, or where ten digits alone can't be called (CAL-173). Only a number that needs no interpreting is
  * imported (CAL-097); otherwise the reason, for the customer.
  */
 function importedPhone(raw: unknown): { phone: string } | { reason: string } {
@@ -40,7 +40,8 @@ function importedPhone(raw: unknown): { phone: string } | { reason: string } {
   if ("problem" in parsed) return { reason: PHONE_PROBLEMS[parsed.problem] };
   if (!parsed.callable) return { reason: PHONE_NOT_CALLABLE };
   // No country code but North America's starts with 1.
-  return { phone: parsed.e164[1] === "1" ? parsed.national : parsed.e164 };
+  const short = parsed.e164[1] === "1" ? parsePhone(parsed.national) : null;
+  return { phone: short && "callable" in short && short.callable ? parsed.national : parsed.e164 };
 }
 
 router.use(authenticate);

@@ -311,11 +311,12 @@ export async function placeCall(
   if (resp.status === 451) {
     // Compliance block (consent, DNC, unreadable number). Per-lead skip — do NOT
     // pause the campaign, do NOT count against quota.
-    // A number nobody can read is not an opt-out, and is not shown as one (CAL-097).
+    // A number nobody can read, or in a country we don't call, is not an opt-out, and
+    // is not shown as one (CAL-097, CAL-173).
     const [status, callStatus, action] =
       error !== "dnc_blocked"
         ? ["SKIPPED_NO_CONSENT", "BLOCKED_NO_CONSENT", "CALL_BLOCKED_NO_CONSENT"]
-        : body?.source === "unreadable_phone_number"
+        : body?.source === "unreadable_phone_number" || body?.source === "country_not_called"
           ? ["INVALID_PHONE", "BLOCKED_INVALID_PHONE", "CALL_BLOCKED_INVALID_PHONE"]
           : ["SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"];
     const skipped = await updateWaitingLead(lead, attempt, { status });

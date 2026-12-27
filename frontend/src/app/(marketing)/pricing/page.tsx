@@ -79,7 +79,7 @@ const FAQS = [
   },
   {
     q: "What countries do you call?",
-    a: "US and Canada at launch. Reach out for international.",
+    a: "The US, Canada and Singapore at launch.",
   },
 ];
 

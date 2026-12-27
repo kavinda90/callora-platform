@@ -11,6 +11,9 @@
  * idempotently at boot.
  */
 
+import { REGIONS, regionOf } from "./callCountries.js";
+import { parsePhone } from "./phone.js";
+
 export interface StateWindow {
   state: string;       // 2-letter code or "DEFAULT"
   allowedFrom: string; // "HH:MM"
@@ -113,7 +116,12 @@ function parseHM(hm: string): { h: number; m: number } {
   return { h: h || 0, m: m || 0 };
 }
 
-function isWithin(w: StateWindow, timezone: string, at: Date): boolean {
+/** The time zone to show a time in. */
+export function stateTimezone(state: string | null | undefined): string {
+  return REGIONS[state ?? ""]?.zones[0] ?? getStaticWindow(state).timezone;
+}
+
+function isWithin(w: Pick<StateWindow, "allowedFrom" | "allowedTo">, timezone: string, at: Date): boolean {
   const { hour, minute } = getLocalHM(timezone, at);
   const cur = (hour % 24) * 60 + minute;
   const from = parseHM(w.allowedFrom);
@@ -124,13 +132,17 @@ function isWithin(w: StateWindow, timezone: string, at: Date): boolean {
 type States = string | null | undefined | readonly (string | null)[];
 
 /**
- * The states a lead may be in: the area code's and the one stored for the lead.
+ * The states or provinces a lead may be in: the area code's and the one stored for the lead.
  * If they differ, a call must be allowed in both (CAL-090).
  */
 export function callStates(phone: string, leadState: string | null | undefined): (string | null)[] {
+  const ofNumber = inferStateFromAreaCode(phone);
+  if (ofNumber === "SG") return ["SG"];
   const stored = leadState?.trim().toUpperCase();
-  const states = [inferStateFromAreaCode(phone), stored && stored in STATE_TZ ? stored : null].filter((s) => s !== null);
-  return states.length ? [...new Set(states)] : [null];
+  const known = stored && (stored in STATE_TZ || (stored in REGIONS && stored !== "SG"));
+  // A number whose state we don't know keeps the strict hours, whatever is stored:
+  // these are not always the same person's (CAL-173).
+  return [...new Set([ofNumber, ...(known ? [stored] : [])])];
 }
 
 /** Is `at` within the calling hours of these states, in every time zone they have? */
@@ -141,6 +153,15 @@ export function isWithinAllowedWindow(states: States, at: Date = new Date()): bo
 }
 
 function isWithinState(state: string | null | undefined, at: Date): boolean {
+  const region = REGIONS[state ?? ""];
+  if (region) {
+    return region.zones.every((zone) => {
+      const { weekday } = getLocalHM(zone, at);
+      const [allowedFrom, allowedTo] =
+        weekday === "Sat" ? region.saturday : weekday === "Sun" ? region.sunday : region.weekday;
+      return isWithin({ allowedFrom, allowedTo }, zone, at);
+    });
+  }
   const w = getStaticWindow(state);
   const second = SECOND_TZ[w.state];
   return isWithin(w, w.timezone, at) && (!second || isWithin(w, second, at));
@@ -152,11 +173,11 @@ export function nextAllowedWindow(states: States, at: Date = new Date()): Date {
   // Calling hours start on a quarter of an hour in every zone.
   const STEP_MS = 15 * 60_000;
   let cursor = Math.floor(at.getTime() / STEP_MS) * STEP_MS;
-  for (let i = 0; i < 4 * 48; i++) {
+  for (let i = 0; i < 4 * 96; i++) {
     cursor += STEP_MS;
     if (isWithinAllowedWindow(states, new Date(cursor))) return new Date(cursor);
   }
-  // Not reached within 48 hours: only for two states whose hours never meet.
+  // Not reached within four days: only for two states whose hours never meet.
   return new Date(at.getTime() + 8 * 3600_000);
 }
 
@@ -284,7 +305,8 @@ const AREA_CODE_TO_STATE: Record<string, string> = {
  * Best-effort area-code → state lookup. Returns null when:
  *  - input is unparseable
  *  - the area code is multi-state (we don't guess)
- *  - the number is outside North America
+ *  - the number is outside the US, Canada and Singapore
+ * A Canadian number gives a province, one in Singapore "SG" (CAL-173).
  */
 export function inferStateFromAreaCode(phone: string): string | null {
   if (!phone) return null;
@@ -292,6 +314,7 @@ export function inferStateFromAreaCode(phone: string): string | null {
   let area: string | null = null;
   if (digits.length === 10 && !phone.trim().startsWith("+")) area = digits.slice(0, 3);
   else if (digits.length === 11 && digits.startsWith("1")) area = digits.slice(1, 4);
-  if (!area) return null;
-  return AREA_CODE_TO_STATE[area] ?? null;
+  if (area && AREA_CODE_TO_STATE[area]) return AREA_CODE_TO_STATE[area];
+  const read = parsePhone(phone);
+  return "problem" in read ? null : regionOf(read.e164);
 }

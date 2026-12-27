@@ -276,6 +276,7 @@ describe("worker: the answers of calling-service", () => {
 
   it.each([
     ["unreadable_phone_number", "INVALID_PHONE", "BLOCKED_INVALID_PHONE", "CALL_BLOCKED_INVALID_PHONE"],
+    ["country_not_called", "INVALID_PHONE", "BLOCKED_INVALID_PHONE", "CALL_BLOCKED_INVALID_PHONE"],
     ["lead_do_not_call", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
     ["blacklist", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],
     ["dnc_tenant:TENANT_UPLOAD", "SKIPPED_DNC", "BLOCKED_DNC", "CALL_BLOCKED_DNC"],

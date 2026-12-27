@@ -6,7 +6,7 @@
 // Logs use a redacted phone (last 4 digits) to avoid leaking PII into
 // log aggregators.
 
-import { prisma } from "@callora/shared";
+import { callCountry } from "@callora/shared";
 
 import { classifyNumber } from "./numberPolicy.js";
 import { injectConsentDisclosure } from "./consent.js";
@@ -19,8 +19,7 @@ export interface ComplianceResult {
   code?: string;
 }
 
-// Plan tiers permitted to dial international (non-NANP) numbers.
-const INTERNATIONAL_ALLOWED_TIERS = new Set<string>(["PRO", "ENTERPRISE"]);
+export const COUNTRY_NOT_CALLED = "country_not_called";
 
 function redactPhone(phoneE164: string): string {
   if (!phoneE164 || phoneE164.length < 4) return "****";
@@ -72,28 +71,10 @@ export async function complianceCheck(
     return { allowed: false, reason: "premium_rate_blocked" };
   }
 
-  // 3. International requires plan tier
-  if (classification.kind === "international") {
-    let tier: string | null = null;
-    try {
-      const sub = await prisma.subscription.findUnique({
-        where: { organizationId: orgId },
-        include: { plan: true },
-      });
-      tier = sub?.plan?.tier ?? null;
-    } catch (err) {
-      log("warn", "compliance_check_failed_subscription", { phoneTag, orgId });
-      return { allowed: false, reason: "compliance_check_failed" };
-    }
-    if (!tier || !INTERNATIONAL_ALLOWED_TIERS.has(tier)) {
-      log("warn", "blocked_international_plan", {
-        phoneTag,
-        orgId,
-        countryCode: classification.countryCode,
-        tier,
-      });
-      return { allowed: false, reason: "international_not_allowed_on_plan" };
-    }
+  // 3. Only countries whose calling hours are known (CAL-173)
+  if (!callCountry(phoneE164)) {
+    log("warn", "blocked_country", { phoneTag, orgId, countryCode: classification.countryCode });
+    return { allowed: false, reason: COUNTRY_NOT_CALLED };
   }
 
   log("info", "allowed", {

@@ -107,6 +107,13 @@ describe("POST /campaigns/:id/import", () => {
     ]);
   });
 
+  it("a number in Florida that could be one in Singapore keeps its +1, or it could not be called (CAL-173)", async () => {
+    await importRows([{ phone: "+1 656 234 5678" }]);
+    expect(stored()).toEqual(["+16562345678"]);
+    expect(parsePhone(stored()[0])).toMatchObject({ callable: true });
+    expect((await importRows([{ phone: "65 6234 5678" }])).body.count).toBe(0);
+  });
+
   it.each([["+1 415-555-0101", "4155550101"], ["(415) 555-0101", "+14155550101"], ["+44 20 7946 0958", "+44-2079-460958"]])(
     "skips %s when the campaign has it as %s (CAL-198)",
     async (typed, saved) => {
