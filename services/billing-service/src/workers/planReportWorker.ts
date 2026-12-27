@@ -15,7 +15,7 @@ export const PLAN_MISMATCH = "billing.plan_mismatch";
 /** Newer changes may still be on their way to us as an event. */
 const SETTLE_S = 60 * 60;
 const READ = { timeout: 20_000, maxNetworkRetries: 2 };
-const LIVE = new Set<Stripe.Subscription.Status>(["active", "trialing", "past_due", "unpaid"]);
+const LIVE = new Set<string>(["active", "trialing", "past_due", "unpaid"]);
 
 type Finding =
   | { kind: "other_plan"; has: string; pays: string }
@@ -126,7 +126,7 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
     }
     const current = await findRow(organizationId);
     // Changed meanwhile, or both say the same by now.
-    if (current?.stripeSubscriptionId !== id || LIVE.has(status as Stripe.Subscription.Status)) continue;
+    if (current?.stripeSubscriptionId !== id || LIVE.has(status)) continue;
     if (status !== "missing" && mapStripeStatus(status) === current.status) continue;
     await note(organizationId, id, { kind: "not_running_at_stripe", status });
   }

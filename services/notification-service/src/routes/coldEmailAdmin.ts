@@ -21,6 +21,7 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
+import { isOwnDomain } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
@@ -38,12 +39,6 @@ router.use(requirePlatformAdmin);
 // ---------------------------------------------------------------------
 // Domain registration
 // ---------------------------------------------------------------------
-
-const PRIMARY_DOMAIN_DENYLIST = new Set([
-  "callora.com",
-  "callora.ai",
-  "redot.global",
-]);
 
 const domainCreateSchema = z.object({
   domain: z
@@ -63,7 +58,7 @@ router.post(
     const body = req.body as z.infer<typeof domainCreateSchema>;
     const lowered = body.domain.trim().toLowerCase();
 
-    if (PRIMARY_DOMAIN_DENYLIST.has(lowered)) {
+    if (isOwnDomain(lowered)) {
       return res.status(400).json({
         error: "primary_domain_blocked",
         message:

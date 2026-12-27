@@ -16,6 +16,11 @@ export default function NewDomainPage() {
  setSubmitting(true);
  try {
  const r = await createColdDomain({ domain: domain.trim().toLowerCase() });
+ if (r.explanation) {
+ setError(r.explanation);
+ setSubmitting(false);
+ return;
+ }
  router.push(`/cold-email/domains/${r.domain.id}`);
  } catch (err) {
  setError((err as Error).message);
