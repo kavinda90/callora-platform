@@ -24,6 +24,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   reportError,
+  requireSigningSecrets,
 } from "@callora/shared";
 
 import {
@@ -84,14 +85,7 @@ finishGuard();
 // imports, so that coldEmailBilling.ts, which reads it on load, keeps its old address.
 process.env.BILLING_SERVICE_URL ||= "http://localhost:" + PORT;
 
-// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
-// so a misconfigured container fails at deploy time instead of rejecting every request.
-for (const key of ["NEXTAUTH_SECRET"]) {
-  if (!process.env[key]) {
-    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
-    process.exit(1);
-  }
-}
+requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]);
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);

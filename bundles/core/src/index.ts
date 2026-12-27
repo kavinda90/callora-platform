@@ -22,6 +22,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   reportError,
+  requireSigningSecrets,
 } from "@callora/shared";
 
 import { createApp as createCampaignApp } from "@callora/campaign-service/dist/app.js";
@@ -70,14 +71,7 @@ app.use(createAnalyticsApp());
 
 finishGuard();
 
-// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
-// so a misconfigured container fails at deploy time instead of rejecting every request.
-for (const key of ["NEXTAUTH_SECRET"]) {
-  if (!process.env[key]) {
-    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
-    process.exit(1);
-  }
-}
+requireSigningSecrets(["NEXTAUTH_SECRET"]);
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);

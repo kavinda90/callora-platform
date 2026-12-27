@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { startOtel, reportError } from "@callora/shared";
+import { startOtel, reportError, requireSigningSecrets } from "@callora/shared";
 if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "calling-service" });
 
 import "./lib/env.js"; // boot-time env validation, fails loud on missing vars
@@ -22,14 +22,7 @@ if (process.env.NODE_ENV !== "test") {
   startLostReports();
 }
 
-// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
-// so a misconfigured container fails at deploy time instead of rejecting every request.
-for (const key of ["NEXTAUTH_SECRET"]) {
-  if (!process.env[key]) {
-    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
-    process.exit(1);
-  }
-}
+requireSigningSecrets(["NEXTAUTH_SECRET"]);
 
 app.listen(PORT, () => {
   console.log(`[Callora] ${SERVICE} listening on port ${PORT}`);
