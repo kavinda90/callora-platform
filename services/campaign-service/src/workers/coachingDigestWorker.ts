@@ -130,16 +130,14 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
   for (const org of orgs) {
     // Per-user digests (only users that own at least one call last week).
     const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000);
-    const userRows = await prisma.$queryRawUnsafe<Array<{ user_id: string }>>(
-      `SELECT DISTINCT l."assignedToId" AS user_id
+    const userRows = await prisma.$queryRaw<Array<{ user_id: string }>>`
+      SELECT DISTINCT l."assignedToId" AS user_id
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-        WHERE l."organizationId" = $1
+        WHERE l."organizationId" = ${org.id}
           AND l."assignedToId" IS NOT NULL
-          AND c."createdAt" >= $2
-          AND c."createdAt" <  $3`,
-      org.id, weekStart, weekEnd,
-    );
+          AND c."createdAt" >= ${weekStart}
+          AND c."createdAt" <  ${weekEnd}`;
 
     let refused = false;
     for (const u of userRows) {
