@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 import { prisma, logger } from "@callora/shared";
+import { ensureStripe } from "../services/stripe.js";
 
 /**
  * Credit is added here and nowhere else, for the top-up route and the webhook
@@ -141,16 +142,22 @@ export async function declineTopup(
   return count === 1;
 }
 
+async function readMetadata(paymentIntentId: string): Promise<Stripe.Metadata> {
+  const stripe = await ensureStripe();
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, { timeout: 10_000, maxNetworkRetries: 1 });
+  return intent.metadata;
+}
+
 /**
  * Money of a top-up going back (refund, failed refund, dispute): one audit row
- * for an operator. The balance isn't changed. `metadata` is that of the event's
- * object, which for a charge is a copy of the payment's.
+ * for an operator. The balance isn't changed. `metadata` is the payment's; without
+ * it, a payment that isn't credited (yet) is read from Stripe.
  */
 export async function recordTopupEvent(
   action: "credits.topup.refunded" | "credits.topup.refund_failed" | "credits.topup.disputed",
   paymentIntent: string | { id: string } | null | undefined,
   details: Record<string, string | number>,
-  metadata?: Record<string, string> | null
+  metadata?: Stripe.Metadata
 ): Promise<void> {
   const paymentIntentId = typeof paymentIntent === "string" ? paymentIntent : paymentIntent?.id;
   if (!paymentIntentId) return;
@@ -158,8 +165,11 @@ export async function recordTopupEvent(
     where: { ref: paymentIntentId, kind: TOPUP_KIND.paid },
     select: { organizationId: true },
   });
-  const organizationId =
-    row?.organizationId ?? (metadata?.kind === "credits-topup" ? metadata.organizationId : undefined);
+  let organizationId = row?.organizationId;
+  if (!organizationId) {
+    const about = metadata ?? (await readMetadata(paymentIntentId));
+    if (about.kind === "credits-topup") organizationId = about.organizationId;
+  }
   if (!organizationId) return;
   // Errors are not swallowed: the event is then delivered again.
   await prisma.auditLog.create({

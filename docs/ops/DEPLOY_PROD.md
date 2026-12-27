@@ -137,6 +137,13 @@ and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
 
+**Top-ups (CAL-091).** Deploy `io` before the frontend. Stripe's webhook must send the events listed in
+`docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`; without `payment_intent.succeeded`, a payment whose answer was lost is credited only when the
+customer presses the button again. Refunds and disputes made in Stripe only leave an audit row: the balance doesn't change. To find paid
+top-ups without credit, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
+`node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. In Stripe's **test mode** try: a double click, a
+reload while paying, a card that is declined, a card that asks for confirmation (must be declined), and sending an event again.
+
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
 Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Set no `STRIPE_METER_*` price before CAL-209 is

@@ -7,7 +7,6 @@
  * Changes nothing: Stripe is only listed, and our tables only read (reading the
  * Stripe key is logged, as always). Prints ids, amounts and dates only.
  */
-import "dotenv/config";
 import type Stripe from "stripe";
 import { prisma } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";

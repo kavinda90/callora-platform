@@ -151,7 +151,14 @@ function answerFor(r: Recorded): [number, unknown] {
   }
   if (r.path === "/v1/checkout/sessions") return [200, { id: "cs_1", url: "https://checkout.stripe.test/s" }];
   if (r.path === "/v1/setup_intents") return [200, { id: "seti_1", client_secret: "seti_secret" }];
-  if (r.path === "/v1/payment_intents") return [200, { id: "pi_1", status: "processing" }];
+  if (r.path === "/v1/payment_intents") {
+    // Paid as asked, so that a top-up's control case adds its credit (CAL-091).
+    const amount = Number(r.params.get("amount"));
+    const metadata = Object.fromEntries(
+      ["organizationId", "kind", "topupId"].map((k) => [k, r.params.get(`metadata[${k}]`)])
+    );
+    return [200, { id: "pi_1", status: "succeeded", currency: "usd", amount_received: amount, metadata }];
+  }
   if (/^\/v1\/payment_methods\/[^/]+\/attach$/.test(r.path)) return [200, { id: "pm_1" }];
   if (/^\/v1\/customers(\/[^/]+)?$/.test(r.path)) return [200, { id: "cus_new" }];
   if (r.path === "/v1/subscription_items") return [200, { id: "si_1", object: "subscription_item" }];
@@ -1229,7 +1236,7 @@ const CLOSED: [string, unknown][] = [
   ["GET /credits", undefined],
   ["POST /credits/setup-intent", {}],
   ["POST /credits/payment-method", { paymentMethodId: "pm_2" }],
-  ["POST /credits/topup", { amountCents: 500 }],
+  ["POST /credits/topup", { amountCents: 500, key: "3f2b8c1e-9d4a-4f6b-8a2e-1c7d5e9f0a3b" }],
 ];
 // Work for an ACTIVE admin in planChange.test.ts (CAL-205).
 const PLAN: [string, unknown][] = [
@@ -1266,9 +1273,17 @@ describe("the other billing routes", () => {
     db.seed("plan", { id: "plan_pro", tier: "PRO", stripePriceId: "price_pro" });
     const o = org({ status: "ACTIVE" });
 
+    // The ledger's row lock is raw SQL.
+    (db as unknown as { onRaw(fn: (sql: string, values: unknown[]) => unknown): void }).onRaw((_sql, [id]) =>
+      db.rows("creditLedger").filter((l) => l.organizationId === id)
+    );
+
     const res = await request(route, body, o);
 
     expect(res.status).toBe(200);
     if (route !== "GET /credits") expect(stripe.requests.length).toBeGreaterThan(0);
+    if (route === "POST /credits/topup") {
+      expect(db.rows("creditLedger")).toMatchObject([{ organizationId: o.id, balanceCents: 500 }]);
+    }
   });
 });

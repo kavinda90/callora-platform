@@ -109,6 +109,8 @@ function PaymentForm({
  const elements = useElements();
  const [error, setError] = useState<string | null>(initialError);
  const [cardSaved, setCardSaved] = useState(false);
+ /** Confirmed with Stripe, maybe not yet saved with us. */
+ const confirmedMethod = useRef<string | null>(null);
  const [paid, setPaid] = useState(false);
  const [amountCents, setAmountCents] = useState(TOPUP_CENTS);
  const [unfinished, setUnfinished] = useState(false);
@@ -143,6 +145,11 @@ function PaymentForm({
  if (!stripe || !elements) return false;
 
  setStage("confirming");
+ if (confirmedMethod.current) {
+ await attachPaymentMethod(confirmedMethod.current);
+ setCardSaved(true);
+ return true;
+ }
  const { error: confirmErr, setupIntent } = await stripe.confirmSetup({
  elements,
  confirmParams: { return_url: window.location.href },
@@ -160,6 +167,7 @@ function PaymentForm({
  return false;
  }
 
+ confirmedMethod.current = paymentMethodId;
  await attachPaymentMethod(paymentMethodId);
  setCardSaved(true);
  return true;
