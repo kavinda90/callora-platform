@@ -127,11 +127,11 @@ export async function getCampaignRecipients(
   return await fetchWithAuth(`${BASE}/campaigns/${id}/recipients${q ? `?${q}` : ""}`);
 }
 
-export async function sendTestEmail(id: string, testRecipient: string) {
+export async function sendTestEmail(id: string, testRecipient: string, text: { subject?: string; htmlBody: string }) {
   return await explained(
     fetchWithAuth(`${BASE}/campaigns/${id}/test-send`, {
       method: "POST",
-      body: JSON.stringify({ testRecipient }),
+      body: JSON.stringify({ testRecipient, ...text }),
     }),
   );
 }

@@ -224,8 +224,16 @@ router.patch(
       sequenceId: req.params.id,
       sequence: { organizationId },
     };
-    const { count } = await prisma.coldSequenceStep.updateMany({ where, data: req.body });
-    if (!count) return res.status(404).json({ error: "step_not_found" });
+    // The status again, in the write itself: the sequence may have started meanwhile.
+    const { count } = await prisma.coldSequenceStep.updateMany({
+      where: { ...where, sequence: { organizationId, status: { notIn: ["RUNNING", "COMPLETED"] } } },
+      data: req.body,
+    });
+    if (!count) {
+      const started = (await assertSequenceOwnedAndEditable(req.params.id, organizationId)).error === "sequence_locked";
+      if (started) return res.status(409).json({ error: "sequence_locked", explanation: STEPS_LOCKED });
+      return res.status(404).json({ error: "step_not_found" });
+    }
     await writeAuditLog(req, "COLD_STEP_UPDATE", "ColdSequenceStep", req.params.stepId, {
       sequenceId: req.params.id,
       changed: Object.keys(req.body),

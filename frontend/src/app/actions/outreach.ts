@@ -60,7 +60,7 @@ export async function addOutreachStep(
 export async function patchOutreachStep(
   sequenceId: string,
   stepId: string,
-  patch: Omit<Partial<Parameters<typeof addOutreachStep>[1]>, "kind">,
+  patch: Omit<Partial<Parameters<typeof addOutreachStep>[1]>, "kind"> & { textBodyTemplate?: null },
 ) {
   const r = await explained(fetchWithAuth(`${BASE}/${sequenceId}/steps/${stepId}`, {
     method: "PATCH",

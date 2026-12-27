@@ -97,6 +97,10 @@ function forAudit(change: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(change).map(([key, value]) => [key, long.includes(key) ? "changed" : value]));
 }
 
+const CAMPAIGN_LOCKED = {
+  error: "campaign_locked",
+  explanation: "This campaign has started, so it can't be changed. Pause it first; a finished one stays as it is.",
+};
 const SENDER_NOT_YOURS = {
   error: "from_domain_not_registered",
   message: "Add and verify this email address's domain under Cold email, Domains first.",
@@ -199,9 +203,7 @@ router.patch(
       });
       if (!existing) return res.status(404).json({ error: "not_found" });
       if (existing.status === "SENDING" || existing.status === "SENT") {
-        return res
-          .status(409)
-          .json({ error: "campaign_locked", message: `Cannot edit a ${existing.status} campaign` });
+        return res.status(409).json(CAMPAIGN_LOCKED);
       }
       if (
         body.fromEmail !== undefined &&
@@ -218,21 +220,26 @@ router.patch(
           return res.status(404).json({ error: "not_found" });
         }
       }
-      const updated = await prisma.emailCampaign.update({
-        where: { id: existing.id },
-        data: {
-          ...rest,
-          ...(listIds !== undefined
-            ? {
-                recipientLists: {
-                  deleteMany: {},
-                  create: listIds.map((listId) => ({ listId })),
-                },
-              }
-            : {}),
-        },
+      // The status again, in the write itself: a campaign that starts meanwhile stays as it was.
+      const changed = await prisma.$transaction(async (tx: Pick<typeof prisma, "emailCampaign" | "emailCampaignList">) => {
+        const { count } = await tx.emailCampaign.updateMany({
+          where: { id: existing.id, organizationId, deletedAt: null, status: { notIn: ["SENDING", "SENT"] } },
+          data: { ...rest, updatedAt: new Date() },
+        });
+        if (count && listIds !== undefined) {
+          await tx.emailCampaignList.deleteMany({ where: { campaignId: existing.id } });
+          await tx.emailCampaignList.createMany({
+            data: [...new Set(listIds)].map((listId) => ({ campaignId: existing.id, listId })),
+          });
+        }
+        return count;
       });
-      await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", updated.id, forAudit(rest));
+      if (!changed) return res.status(409).json(CAMPAIGN_LOCKED);
+      await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", existing.id, {
+        changed: Object.keys(body),
+        ...(listIds && { lists: new Set(listIds).size }),
+      });
+      const updated = await prisma.emailCampaign.findFirst({ where: { id: existing.id, organizationId } });
       res.json(updated);
     } catch (err) {
       serverError(res, err);
@@ -479,7 +486,11 @@ function refuseTestSend(res: Response, error: keyof typeof TEST_SEND_REFUSALS): 
   res.status(status).json({ error, message });
 }
 
-const testSendSchema = z.object({ testRecipient: z.string().email() });
+/** With the text as it stands on the page, which may not be saved yet. */
+const testSendSchema = campaignCreateSchema
+  .pick({ subject: true, htmlBody: true })
+  .partial()
+  .extend({ testRecipient: z.string().email() });
 
 async function logTestSend(data: {
   organizationId: string;
@@ -525,8 +536,8 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
       email: recipient,
       contact: { businessName: "Test Recipient", email: recipient },
     });
-    const subject = `[TEST] ${renderSubject(campaign.subject, ctx)}`;
-    const html = renderMergeTags(campaign.htmlBody, ctx);
+    const subject = `[TEST] ${renderSubject(input.data.subject ?? campaign.subject, ctx)}`;
+    const html = renderMergeTags(input.data.htmlBody ?? campaign.htmlBody, ctx);
     const log = { organizationId, recipient, subject };
 
     const suppression = await isSuppressed(recipient, organizationId);
