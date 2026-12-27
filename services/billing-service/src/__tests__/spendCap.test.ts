@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => {
       },
       spendCap: {
         findUniqueOrThrow: async ({ where }: any) => ({ ...store.get(where.organizationId) }),
+        findUnique: async ({ where }: any) =>
+          store.has(where.organizationId) ? { ...store.get(where.organizationId) } : null,
         createMany: async ({ data, skipDuplicates }: any) => {
           if (store.has(data.organizationId) && !skipDuplicates) throw new Error("P2002");
           if (!store.has(data.organizationId)) store.set(data.organizationId, { ...data });
@@ -61,7 +63,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@callora/shared", () => ({ prisma: mocks.prisma }));
 
-import { assertSpendCap, SpendCapExceededError, peekSpendCap } from "../spendCap.js";
+import { assertSpendCap, releaseSpendCap, SpendCapExceededError, peekSpendCap } from "../spendCap.js";
 
 beforeEach(() => {
   mocks.store.clear();
@@ -128,5 +130,40 @@ describe("assertSpendCap", () => {
     const out = await peekSpendCap("org_fresh");
     expect(out.currentDayCents).toBe(0);
     expect(out.dailyCapCents).toBe(1000);
+  });
+});
+
+describe("releaseSpendCap (CAL-188)", () => {
+  const totals = (org: string) => [mocks.store.get(org).currentDayCents, mocks.store.get(org).currentMonthCents];
+
+  it("gives back one reservation, also when many come at once", async () => {
+    await assertSpendCap("org_r", 100);
+    await Promise.all([1, 2, 3].map(() => releaseSpendCap("org_r", 10, new Date())));
+    expect(totals("org_r")).toEqual([70, 70]);
+  });
+
+  it("never goes below zero, and leaves other organisations alone", async () => {
+    await assertSpendCap("org_r", 5);
+    await assertSpendCap("org_s", 5);
+    await releaseSpendCap("org_r", 10, new Date());
+    expect(totals("org_r")).toEqual([0, 0]);
+    expect(totals("org_s")).toEqual([5, 5]);
+  });
+
+  it("a reservation of yesterday or last month isn't taken off a newer total", async () => {
+    await assertSpendCap("org_r", 50);
+    const row = mocks.store.get("org_r");
+    const month = new Date(row.lastMonthResetAt);
+    row.lastDayResetAt = new Date(month.getTime() + 9 * 86_400_000);
+    await releaseSpendCap("org_r", 10, new Date(month.getTime() + 8 * 86_400_000));
+    expect(totals("org_r")).toEqual([50, 40]);
+    await releaseSpendCap("org_r", 10, new Date(month.getTime() - 1));
+    expect(totals("org_r")).toEqual([50, 40]);
+  });
+
+  it("does nothing without a row, and refuses a wrong amount", async () => {
+    await releaseSpendCap("org_none", 10, new Date());
+    expect(mocks.store.has("org_none")).toBe(false);
+    for (const cents of [0, -5, 1.5, NaN]) await expect(releaseSpendCap("org_r", cents, new Date())).rejects.toThrow();
   });
 });

@@ -179,10 +179,11 @@ async function fakeResend(port) {
 }
 
 async function fakeBilling(port) {
-  const billing = { asked: [], reports: [], answer: () => 200 };
+  const billing = { asked: [], released: [], reports: [], answer: () => 200 };
   billing.server = await listen(port, (req, res) =>
     read(req, ({ orgId }) => {
       if (req.url === "/internal/usage/report") billing.reports.push(orgId);
+      else if (req.url === "/internal/spend-cap/release") billing.released.push(orgId);
       else billing.asked.push(orgId);
       res.writeHead(billing.answer(orgId), { "content-type": "application/json", connection: "close" });
       res.end(JSON.stringify({ scope: "daily" }));
@@ -965,10 +966,21 @@ for (const kind of KINDS) {
     test(`${k}: a ${status}: nothing kept, then sent once`, async (ctx) => {
       const t = await ctx.seed(kind);
       ctx.vendor.status = () => status;
-      await ctx.start();
+      const io = await ctx.start();
       await ctx.tick(kind);
       await triedLater(ctx, t, 1);
+      await waitFor("the reservation to be given back", () => ctx.billing.released.length === 1);
       ctx.vendor.status = () => 200;
+      if (status === 401) {
+        // Our key is refused: for a while nobody is tried, and nothing reserved (CAL-188).
+        const asked = ctx.billing.asked.length;
+        await ctx.makeDue(t);
+        await ctx.tick(kind);
+        assert.equal(ctx.asked(t.emails[0]), 1, "tried while our key is refused");
+        assert.equal(ctx.billing.asked.length, asked, "reserved while our key is refused");
+        await io.kill();
+        await ctx.start();
+      }
       await thenSentOnce(ctx, t);
     });
   }

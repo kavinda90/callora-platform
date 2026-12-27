@@ -37,8 +37,10 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
+import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
@@ -303,6 +305,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "resend_paused");
+    return;
+  }
+
   // Sender allocation (sticky; prefer tenant-owned domains).
   const allocated = await allocateSender(recipient.assignedSenderId, organizationId);
   if (!allocated) {
@@ -425,6 +433,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
       },
     );
   } catch (err) {
+    await releaseColdEmailSpend(organizationId, cap);
     if (err instanceof StepGoneError) {
       logger.info({ recipientId }, "[cold-send] recipient or sequence changed; not emailed");
       return;
@@ -433,10 +442,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
   if (claim.suppressed.length) {
+    await releaseColdEmailSpend(organizationId, cap);
     await unsubscribe(at, claim.suppressed[0].reason);
     return;
   }
   if (claim.taken.length) {
+    await releaseColdEmailSpend(organizationId, cap);
     const other = await findEmailAttempt(organizationId, stepKey);
     await alreadyClaimed(at, claim.taken[0].state, other?.recipientId ?? null);
     return;
@@ -460,6 +471,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
         },
       });
     });
+    await releaseColdEmailSpend(organizationId, cap);
     // Harmless without this person's own data: stop only them, or they would
     // stop everyone else again after each resume.
     if (!lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep }).shouldBlock) {
@@ -497,6 +509,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -536,7 +549,10 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     // Name, code and place only: a vendor's text can quote the address.
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
-    if (outcome.kind === "refused") return;
+    if (outcome.kind === "refused") {
+      await releaseColdEmailSpend(organizationId, cap);
+      return;
+    }
   }
 
   // Maybe sent counts against the mailbox's daily limit too.

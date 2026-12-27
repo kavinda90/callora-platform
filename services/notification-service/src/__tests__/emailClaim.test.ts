@@ -14,6 +14,7 @@ import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { emailSweep, startEmailSweep } from "../workers/emailSweep.js";
 import router from "../routes/coldEmailSequences.js";
+import { clearResendPause, noteResendFailure, resendPaused, RESEND_PAUSE_MS } from "../lib/resendPause.js";
 
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => {
     resend: vi.fn(),
     cap: vi.fn(),
     report: vi.fn(async () => undefined),
+    release: vi.fn(async () => undefined),
     senderUse: vi.fn(async () => undefined),
     opener: vi.fn(),
     lint: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("../lib/senderPool.js", () => ({
 }));
 vi.mock("../lib/coldEmailBilling.js", () => ({
   assertColdEmailSpendCap: h.cap,
+  releaseColdEmailSpend: h.release,
   reportColdEmailSend: h.report,
 }));
 vi.mock("../lib/coldEmailAi.js", () => ({ generateOpener: h.opener }));
@@ -145,6 +148,7 @@ async function markUnknown(sql: string): Promise<number> {
 beforeEach(() => {
   vi.stubEnv("COLD_EMAIL_SENDING_ENABLED", "true");
   db.reset();
+  clearResendPause();
   vi.clearAllMocks();
   let n = 0;
   h.resend.mockImplementation(async () => ({ id: `re-${++n}` }));
@@ -551,6 +555,7 @@ describe("outreach email", () => {
     expect(db.rows("coldSequenceStep")).toEqual([]);
     expect(units()).toBe(0);
 
+    clearResendPause();
     await prisma.outreachRecipient.update({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
     await tick();
     expect(h.resend).toHaveBeenCalledTimes(2);
@@ -811,5 +816,79 @@ describe("the timer", () => {
     expect(db.row("emailSend", "campaign")!.status).toBe("UNKNOWN");
     expect(db.row("contactAttempt", "fresh")!.state).toBe("CLAIMED");
     expect(h.resend).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refused email costs nothing (CAL-188)", () => {
+  const refusal = (status: number, name?: string) => Object.assign(resendError(status), { body: { name } });
+  const channels = [
+    ["cold", seedCold, () => job()],
+    ["outreach", seedOutreach, () => adhoc()],
+  ] as const;
+
+  describe.each(channels)("%s", (_name, seed, run) => {
+    beforeEach(() => seed());
+
+    it.each([[422, "missing_required_field"], [429, "rate_limit_exceeded"], [403, "validation_error"], [401, "missing_api_key"]])(
+      "%i %s: the reservation goes back once",
+      async (status, name) => {
+        h.resend.mockRejectedValueOnce(refusal(status, name));
+        await run();
+        expect(h.release).toHaveBeenCalledTimes(1);
+        expect(h.release).toHaveBeenCalledWith("a", { ok: true });
+      },
+    );
+
+    it("sent, or maybe sent: it stays", async () => {
+      await run();
+      h.resend.mockRejectedValueOnce(refusal(500));
+      db.reset();
+      seedOrg("a");
+      seed();
+      await run();
+      expect(h.resend).toHaveBeenCalledTimes(2);
+      expect(h.release).not.toHaveBeenCalled();
+    });
+
+    it("stopped by the spam check: it goes back", async () => {
+      h.lint.mockReturnValue({ shouldBlock: true, score: 9, issues: [] });
+      await run();
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(h.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("while our key is refused, nothing is reserved, generated or asked", async () => {
+      noteResendFailure(refusal(401));
+      const result = await run();
+      expect(h.cap).not.toHaveBeenCalled();
+      expect(h.opener).not.toHaveBeenCalled();
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(attempts()).toEqual([]);
+      if (result) expect(result).toMatchObject({ kind: "refused", retry: "later" });
+      else expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    });
+  });
+
+  it.each([
+    [401, undefined, true],
+    [401, "validation_error", true],
+    [403, "restricted_api_key", true],
+    [403, "suspended_api_key", true],
+    [429, "daily_quota_exceeded", true],
+    [429, "monthly_quota_exceeded", true],
+    [403, "validation_error", false],
+    [403, undefined, false],
+    [429, "rate_limit_exceeded", false],
+    [422, "invalid_parameter", false],
+    [500, "application_error", false],
+  ])("%i %s stops everyone: %s", (status, name, stops) => {
+    noteResendFailure(refusal(status, name));
+    expect(resendPaused()).toBe(stops);
+    expect(resendPaused(Date.now() + RESEND_PAUSE_MS + 1_000)).toBe(false);
+  });
+
+  it("another error never does", () => {
+    for (const err of [undefined, null, "x", new Error("x"), { status: 401 }]) noteResendFailure(err);
+    expect(resendPaused()).toBe(false);
   });
 });

@@ -8,6 +8,8 @@
  *      reservation succeeds, or { ok: false, scope } on cap violation so the
  *      send worker can pause the sequence.
  *
+ *      `releaseColdEmailSpend` gives it back for an email that wasn't sent.
+ *
  *   2. reportColdEmailSend(orgId)
  *      Reports a single metered usage event to Stripe via
  *      POST /internal/usage/report (meter `cold_email_sends`). Idempotent
@@ -35,6 +37,8 @@ export const COLD_EMAIL_COST_CENTS = Number(
 
 export interface CapResult {
   ok: boolean;
+  /** For `releaseColdEmailSpend`. */
+  reservedAt?: Date;
   scope?: "daily" | "monthly";
   capCents?: number;
   currentCents?: number;
@@ -44,13 +48,14 @@ export interface CapResult {
 export async function assertColdEmailSpendCap(orgId: string): Promise<CapResult> {
   // Read per request: the io bundle sets it after its imports.
   const billingUrl = process.env.BILLING_SERVICE_URL || DEFAULT_URL;
+  const reservedAt = new Date();
   const res = await fetch(`${billingUrl}/internal/spend-cap/check`, {
     method: "POST",
     headers: internalHeaders(),
     body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (res.ok) return { ok: true };
+  if (res.ok) return { ok: true, reservedAt };
   if (res.status === 402) {
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return {
@@ -62,6 +67,26 @@ export async function assertColdEmailSpendCap(orgId: string): Promise<CapResult>
     };
   }
   throw new Error(`spend-cap check answered ${res.status}`);
+}
+
+/**
+ * Give back what `assertColdEmailSpendCap` reserved for an email that certainly
+ * didn't go out (CAL-188). Tried once: twice could give back too much.
+ */
+export async function releaseColdEmailSpend(orgId: string, cap: CapResult): Promise<void> {
+  if (!cap.ok || !cap.reservedAt) return;
+  const billingUrl = process.env.BILLING_SERVICE_URL || DEFAULT_URL;
+  try {
+    const res = await fetch(`${billingUrl}/internal/spend-cap/release`, {
+      method: "POST",
+      headers: internalHeaders(),
+      body: JSON.stringify({ orgId, costCents: COLD_EMAIL_COST_CENTS, reservedAt: cap.reservedAt }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) logger.warn({ orgId, status: res.status }, "[cold-billing] reservation not given back");
+  } catch {
+    logger.warn({ orgId }, "[cold-billing] reservation not given back");
+  }
 }
 
 export async function reportColdEmailSend(orgId: string): Promise<void> {

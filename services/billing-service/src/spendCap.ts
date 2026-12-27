@@ -133,6 +133,32 @@ export async function assertSpendCap(
 }
 
 /**
+ * Give back a reservation for something that certainly didn't happen (CAL-188).
+ * Only from the day and month it was counted in, and never below zero.
+ */
+export async function releaseSpendCap(orgId: string, costCents: number, reservedAt: Date): Promise<void> {
+  if (!Number.isInteger(costCents) || costCents <= 0) {
+    throw new Error(`releaseSpendCap: invalid costCents=${costCents}`);
+  }
+  await prisma.$transaction(async (tx: any) => {
+    await tx.$queryRaw`SELECT set_config('lock_timeout', '2s', true)`;
+    await tx.$queryRaw`SELECT "id" FROM "SpendCap" WHERE "organizationId" = ${orgId} FOR UPDATE`;
+    const cap = await tx.spendCap.findUnique({ where: { organizationId: orgId } });
+    if (!cap) return;
+    // Counted before a reset: that total is gone already.
+    const sameDay = startOfUtcDay(reservedAt) >= startOfUtcDay(cap.lastDayResetAt);
+    const sameMonth = startOfUtcMonth(reservedAt) >= startOfUtcMonth(cap.lastMonthResetAt);
+    await tx.spendCap.update({
+      where: { organizationId: orgId },
+      data: {
+        currentDayCents: sameDay ? Math.max(0, cap.currentDayCents - costCents) : cap.currentDayCents,
+        currentMonthCents: sameMonth ? Math.max(0, cap.currentMonthCents - costCents) : cap.currentMonthCents,
+      },
+    });
+  });
+}
+
+/**
  * Read-only peek at the current cap state (with virtual reset applied).
  * Does NOT mutate counters.
  */

@@ -36,8 +36,10 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
 } from "../lib/coldEmailBilling.js";
+import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
 import { SHADOW_NAME, type PauseAction } from "../lib/pauseBlockedOrgs.js";
@@ -206,6 +208,9 @@ export async function dispatchAdhocColdSend(
   const earlier = await earlierResult(input, stepKey);
   if (earlier) return earlier;
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) return { kind: "refused", retry: "later", error: "resend_paused" };
+
   // Allocate sender (prefer tenant-owned)
   const allocated = await allocateSender(null, organizationId);
   if (!allocated) return soon("no_sender_capacity");
@@ -329,11 +334,16 @@ export async function dispatchAdhocColdSend(
       },
     );
   } catch (err) {
+    await releaseColdEmailSpend(organizationId, cap);
     if (err instanceof StepGoneError) return { kind: "gone" };
     return onQuotaError(err);
   }
-  if (claim.suppressed.length) return { kind: "suppressed" };
+  if (claim.suppressed.length) {
+    await releaseColdEmailSpend(organizationId, cap);
+    return { kind: "suppressed" };
+  }
   if (claim.taken.length) {
+    await releaseColdEmailSpend(organizationId, cap);
     const other = await findEmailAttempt(organizationId, stepKey);
     return { kind: "taken", state: claim.taken[0].state, coldSendId: other?.recipientId ?? null };
   }
@@ -356,6 +366,7 @@ export async function dispatchAdhocColdSend(
         },
       });
     });
+    await releaseColdEmailSpend(organizationId, cap);
     // Harmless without this person's own data: stop only them.
     const withoutData = lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep });
     return withoutData.shouldBlock
@@ -384,6 +395,7 @@ export async function dispatchAdhocColdSend(
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -419,6 +431,7 @@ export async function dispatchAdhocColdSend(
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId: input.outreachRecipientId, outcome: outcome.kind }, "[outreach] email not confirmed as sent");
     if (outcome.kind === "refused") {
+      await releaseColdEmailSpend(organizationId, cap);
       return { kind: "refused", retry: outcome.retry ? "later" : "never", error: "vendor_refused" };
     }
   }
