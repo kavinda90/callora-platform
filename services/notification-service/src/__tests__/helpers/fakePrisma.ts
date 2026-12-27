@@ -28,6 +28,7 @@ interface Args {
   update?: Row;
   orderBy?: Record<string, "asc" | "desc">;
   include?: Row;
+  select?: Row;
 }
 
 const MODELS = [
@@ -155,6 +156,9 @@ function execute(model: Model, method: Method, args: Args): unknown {
     case "findUnique":
     case "findFirst": {
       const row = select(model, args)[0];
+      if (row && model === "coldEmailSender" && args.select?.domain) {
+        return { ...row, domain: { ...table("coldEmailDomain").find((d) => d.id === row.domainId) } };
+      }
       return row ? { ...row } : null;
     }
     case "findMany":

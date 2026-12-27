@@ -13,10 +13,12 @@
  * coldEmailDomain) matches coldEmailInbound's lock order to avoid deadlocks.
  */
 import { prisma } from "@callora/shared";
+import { BOUNCE_POINTS, COMPLAINT_POINTS, poolClosedTo } from "./poolUse.js";
 import { auditStatusChange, cooldownEnd, MIN_REPUTATION, type DomainRead } from "./domainStatus.js";
 
 export interface ColdSendRow {
   id: string;
+  organizationId: string;
   sequenceId: string;
   recipientId: string;
   senderId: string | null;
@@ -43,7 +45,7 @@ export interface ColdSendPlan {
   data: Record<string, unknown>;
   counter: ColdSequenceCounter;
   stopRecipient: "BOUNCED" | "UNSUBSCRIBED" | null;
-  /** Reputation points: 2 bounce, 10 complaint. */
+  /** Reputation points of the domain. */
   penalty: number | null;
 }
 
@@ -85,7 +87,7 @@ export function planColdSendEvent(
       data: { bouncedAt: now, status: "BOUNCED" },
       counter: "totalBounced",
       stopRecipient: "BOUNCED",
-      penalty: 2,
+      penalty: BOUNCE_POINTS,
     };
   }
   if (type === "email.complained" && !coldSend.complainedAt) {
@@ -94,7 +96,7 @@ export function planColdSendEvent(
       data: { complainedAt: now, status: "COMPLAINED" },
       counter: "totalComplained",
       stopRecipient: "UNSUBSCRIBED",
-      penalty: 10,
+      penalty: COMPLAINT_POINTS,
     };
   }
   if (
@@ -154,9 +156,16 @@ export async function applyColdSendPlan(
       if (plan.penalty !== null && coldSend.senderId) {
         const sender = await tx.coldEmailSender.findUnique({
           where: { id: coldSend.senderId },
-          select: { domainId: true },
+          select: { domainId: true, domain: { select: { organizationId: true } } },
         });
-        if (sender) {
+        // One customer can't stop a pool domain for everybody (CAL-149).
+        let spared = false;
+        if (sender?.domain.organizationId === null) {
+          // Takes the row lock first, so that events arriving together count each other.
+          await tx.coldEmailDomain.update({ where: { id: sender.domainId }, data: { reputationScore: { decrement: 0 } } });
+          spared = await poolClosedTo(coldSend.organizationId, tx, coldSend.id);
+        }
+        if (sender && !spared) {
           // Atomic decrement takes the domain row lock until commit, so the
           // follow-up cooldown write can safely be computed from `after`.
           const after = await tx.coldEmailDomain.update({

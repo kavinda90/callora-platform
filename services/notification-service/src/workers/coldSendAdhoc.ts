@@ -42,6 +42,7 @@ import {
   reportColdEmailSend,
   type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { onlySpamStops } from "../lib/spamStops.js";
 import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
@@ -229,7 +230,11 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
 
   // Allocate sender (prefer tenant-owned)
   const allocated = await allocateSender(null, organizationId);
-  if (!allocated) return soon("no_sender_capacity");
+  if (!allocated) {
+    return (await nothingLeftToSendFrom(organizationId))
+      ? { kind: "pause", action: "WORK_PAUSED_POOL_CLOSED" }
+      : soon("no_sender_capacity");
+  }
 
   // Before the spend cap is reserved and an opener is paid for.
   try {

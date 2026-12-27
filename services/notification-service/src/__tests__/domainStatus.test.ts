@@ -15,13 +15,14 @@ import { join, relative } from "node:path";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { prisma, logger } from "@callora/shared";
-import domainsRouter from "../routes/coldEmailDomains.js";
+import domainsRouter, { senderRouter } from "../routes/coldEmailDomains.js";
 import adminRouter from "../routes/coldEmailAdmin.js";
 import resendRouter from "../routes/resendWebhook.js";
 import { coldWarmupTick } from "../workers/coldWarmupWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { allocateSender } from "../lib/senderPool.js";
+import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { verifyOutcome } from "../lib/domainCheck.js";
 import { svixHeaders, EMAIL_KEY } from "./helpers/svix.js";
@@ -189,6 +190,7 @@ beforeAll(async () => {
   app.use("/api/email", resendRouter);
   app.use(express.json());
   app.use("/domains", domainsRouter);
+  app.use("/senders", senderRouter);
   app.use("/admin", adminRouter);
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
@@ -874,6 +876,19 @@ describe("a customer with a suspended domain", () => {
     expect(sentTo().sort()).toEqual(["cold@b.prospect.test", "outreach@b.prospect.test"]);
   });
 
+  it.each(["cold", "outreach"])("CAL-149: %s, customer B's emails cost the pool too much: paused, nothing sent", async (kind) => {
+    for (const id of ["1", "2", "3"])
+      db.seed("coldSend", { id, organizationId: "b", senderId: "shared", status: "COMPLAINED", bouncedAt: null, complainedAt: ago(HOUR) });
+    if (kind === "cold") seedCold("b");
+    else seedOutreach("b");
+    await (kind === "cold" ? coldJob("b") : outreach());
+
+    expect([sentTo(), db.rows("coldSend").length, db.rows("usageRecord")]).toEqual([[], 3, []]);
+    const [table, id] = kind === "cold" ? ["coldSequence", "cold-b"] : ["outreachSequence", "out-b"];
+    expect(db.row(table, id)!.status).toBe("PAUSED");
+    expect(db.rows("auditLog").map((r) => r.action)).toContain("WORK_PAUSED_POOL_CLOSED");
+  });
+
   it("their other verified domain still sends", async () => {
     seedDomain("second");
     seedSender("own", "second");
@@ -1469,4 +1484,117 @@ it("no other source file sets a domain's status after it is created", () => {
     return writes.some((w) => /\bstatus\b|\.\.\.body\b/.test(w.slice(Math.max(0, w.indexOf("data:")))));
   });
   expect(writers.map((f) => relative(src, join(src, f))).sort()).toEqual(["lib/coldSendEvents.ts", "lib/domainStatus.ts"]);
+});
+
+// ---------------------------------------------------------------------------
+// CAL-149: one customer's bounces and complaints in the shared pool
+// ---------------------------------------------------------------------------
+describe("the shared pool", () => {
+  /** An earlier outcome of a pool email of this customer. */
+  const earlier = (field: "bouncedAt" | "complainedAt", n: number, over: Row = {}) => {
+    for (let i = 0; i < n; i++)
+      db.seed("coldSend", { id: `old-${++events}`, organizationId: "a", senderId: "shared", status: "CLICKED", bouncedAt: null, complainedAt: null, [field]: ago(HOUR), ...over });
+  };
+  beforeEach(() => {
+    seedDomain("pool", { organizationId: null });
+    seedSender("shared", "pool");
+  });
+
+  it("one customer's complaints don't stop it for everybody", async () => {
+    for (let i = 0; i < 8; i++) await penalty("email.complained", "pool");
+    expect(domain("pool")).toMatchObject({ status: "ACTIVE", reputationScore: 70 });
+    expect(await allocateSender(null, "a")).toBeNull();
+    expect(await allocateSender("shared", "a")).toBeNull();
+    expect((await allocateSender(null, "b"))?.domain.id).toBe("pool");
+  });
+
+  it("events arriving together count each other: the domain is locked before the count", async () => {
+    db.after("coldEmailDomain", "update", () => earlier("complainedAt", 3));
+    await penalty("email.complained", "pool");
+    expect(domain("pool").reputationScore).toBe(100);
+  });
+
+  it.each([
+    ["no data", null, 62],
+    ["ok", { ipReputations: [] }, 62],
+    ["a problem", { ipReputations: [], dkimSuccessRatio: 0.5 }, 55],
+  ])("it recovers day by day: Postmaster %s", async (_what, stats, score) => {
+    set("pool", { reputationScore: 60 });
+    seedDomain("mine", { reputationScore: 60 });
+    h.postmaster.mockResolvedValue(stats && { date: "2026-12-24", ...stats });
+    await tick();
+    expect(domain("pool").reputationScore).toBe(score);
+    expect(domain("mine").reputationScore).toBe(!stats ? 60 : score === 62 ? 61 : 55);
+  });
+
+  it("another customer's complaint still counts", async () => {
+    earlier("complainedAt", 3, { organizationId: "b" });
+    await penalty("email.complained", "pool");
+    expect(domain("pool").reputationScore).toBe(90);
+  });
+
+  it.each([
+    ["3 complaints", "complainedAt", 3, {}, true],
+    ["2 complaints", "complainedAt", 2, {}, false],
+    ["15 bounces", "bouncedAt", 15, {}, true],
+    ["14 bounces", "bouncedAt", 14, {}, false],
+    ["31 days ago", "complainedAt", 3, { complainedAt: ago(31 * 24 * HOUR) }, false],
+    ["from their own domain", "complainedAt", 3, { senderId: "own" }, false],
+  ] as const)("%s", async (_what, field, n, over, closed) => {
+    seedDomain("mine", { status: "COOLDOWN", cooldownUntil: ahead(HOUR) });
+    seedSender("own", "mine");
+    earlier(field, n, over);
+    expect((await allocateSender(null, "a")) === null).toBe(closed);
+  });
+
+  it("a customer's own domain still takes every penalty", async () => {
+    earlier("complainedAt", 3);
+    seedDomain("mine");
+    await penalty("email.complained", "mine");
+    expect(domain("mine").reputationScore).toBe(90);
+    seedSender("own", "mine");
+    expect((await allocateSender(null, "a"))?.domain.id).toBe("mine");
+  });
+
+  it.each([
+    ["no domain of their own", null, true],
+    ["their own is cooling down", { status: "COOLDOWN" }, false],
+    ["their own is at its daily cap", { dailyCapCurrent: 0 }, false],
+    ["their own isn't set up", { status: "PENDING_DNS" }, true],
+  ])("the sequence is paused only if nothing is left to wait for: %s", async (_what, own, paused) => {
+    earlier("complainedAt", 3);
+    if (own) {
+      seedDomain("mine", own);
+      seedSender("own", "mine");
+    }
+    expect(await nothingLeftToSendFrom("a")).toBe(paused);
+    expect(await nothingLeftToSendFrom("b")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CAL-150: a mailbox that has sent stays
+// ---------------------------------------------------------------------------
+describe("deleting a mailbox", () => {
+  const remove = {
+    customer: () => request("DELETE", "/senders/box", undefined, as("a")),
+    operator: () => request("DELETE", "/admin/senders/box", undefined, operator),
+  };
+  beforeEach(() => {
+    seedDomain("d");
+    seedSender("box", "d");
+  });
+
+  it.each(["customer", "operator"] as const)("%s: only one that never sent", async (who) => {
+    db.seed("coldSend", { id: "sent", organizationId: "a", senderId: "box" });
+    const res = await remove[who]();
+    expect([res.status, res.body.error]).toEqual([409, "sender_has_sent"]);
+    expect(db.row("coldEmailSender", "box")).toBeDefined();
+
+    seedSender("new", "d");
+    const path = who === "customer" ? "/senders/new" : "/admin/senders/new";
+    const headers = who === "customer" ? as("a") : operator;
+    expect((await request("DELETE", path, undefined, headers)).status).toBe(204);
+    expect((await request("DELETE", path, undefined, headers)).status).toBe(404);
+  });
 });

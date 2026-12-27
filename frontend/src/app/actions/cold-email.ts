@@ -164,9 +164,9 @@ export async function patchColdStep(
 }
 
 export async function deleteColdStep(sequenceId: string, stepId: string) {
-  const r = await fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
+  const r = await explained(fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
     method: "DELETE",
-  });
+  }));
   revalidatePath(`/cold-email/sequences/${sequenceId}`);
   return r;
 }
