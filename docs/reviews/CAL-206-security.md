@@ -90,3 +90,31 @@ a short check, it can be merged; the other findings are small, and most of them 
 - **3 fixed for these links.** The same answer on all other proxies is filed in CAL-215.
 - **4 fixed:** the gateway wants a user and an organisation in the token, and no longer reads `orgId`.
 - **5** is CAL-181, the next item. **6** is filed as CAL-215. CAL-034 is closed.
+
+## Re-review
+
+Commit 7786296, 2026-12-26, same reviewer and method: the real edge and gateway in front of the real io app, fake database, loopback.
+
+**Verdict:** PASS. Findings 1 to 4 are fixed (3 for these links), and I found nothing new that needs a change.
+
+- **1 fixed.** *Run:* the same 100 requests through edge take 0.08 s instead of 8.7 s, all saved, and io answers others within 18 ms. The gateway:
+  0.09 s. In notification-service's own app the branch's new test covers it (*run*).
+- **2 fixed.** *Run:* a foreign or `null` origin is saved.
+- **3 fixed for these links.** *Run:* GET and HEAD lead to our error page and POST gets an empty 503 when the service is away, cuts the connection
+  or answers nonsense. If it dies in the middle of its answer, the client sees a cut answer. The other proxies are CAL-215.
+- **4 fixed.** *Run:* an unsubscribe token gets 401 at edge and at the gateway.
+
+What I looked for besides:
+
+- **The earlier position.** *Run:* request id, security headers, the limit and the crash guard still apply. Metrics hold no token. For io, the
+  CORS headers now come from io itself and allow only our own site.
+- **Clients that hang up.** *Run:* 50 that left at once and 50 that never finished their body: every unsubscribe was saved, and no
+  connection stayed open to edge, the gateway or io. No uncaught error in edge or the gateway.
+- **Bodies.** *Run:* 1,500 requests at each entry with 26 bytes to 200 KB were all saved and answered with 204. From about 1 MB, some get 503 or a cut
+  connection, nearly always after the unsubscribe was saved, and a few connections stay open for some seconds. Real one-click bodies have 26 bytes, so
+  nothing needs to change.
+- **Logins.** *Read:* both places that sign customer logins, the normal one and the support login, always include the user and the
+  organisation, and nothing signs a login with `orgId`. *Run:* both kinds pass edge and reach the service's session check. API keys and `/api/me` don't
+  use this check.
+
+*Run:* the branch's tests for this route, the limits, origins, email size, login checks and the crash guard pass. All four changed packages typecheck.
