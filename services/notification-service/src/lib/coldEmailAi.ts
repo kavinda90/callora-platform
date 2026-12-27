@@ -23,6 +23,7 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
 import { geminiTokens, logger, reserveGemini } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { cutText } from "./mergeTags.js";
 import { asksToOptOut, mayAskToOptOut } from "./optOut.js";
 import { describeVendorError } from "./vendorError.js";
 
@@ -127,22 +128,27 @@ Output ONLY the JSON. No prose.`;
 export async function classifyReply(
   bodyText: string,
   organizationId: string,
+  /** Only what the sender wrote: see ownSubject. */
+  subject = "",
+  /** Too many replies from one person: no Gemini. */
+  wordsOnly = false,
 ): Promise<ClassifiedReply> {
-  // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
-  if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
-  const summary = bodyText.slice(0, 200);
+  const summary = cutText(bodyText.trim() ? bodyText : subject, 200);
   // Such a request must not depend on a model, a limit or billing, and Gemini can't overrule it.
-  if (asksToOptOut(bodyText)) return { classification: "UNSUBSCRIBE", summary };
+  if (asksToOptOut(bodyText) || asksToOptOut(subject)) return { classification: "UNSUBSCRIBE", summary };
   // Without an answer from Gemini, looser words count too.
   const byWords = (): ClassifiedReply => ({
-    classification: mayAskToOptOut(bodyText) ? "UNSUBSCRIBE" : "OTHER",
+    classification: mayAskToOptOut(bodyText) || mayAskToOptOut(subject) ? "UNSUBSCRIBE" : "OTHER",
     summary,
   });
+
+  // Nothing for Gemini to read (inbound events carry no body), so no cost.
+  if (wordsOnly || !bodyText.trim()) return byWords();
 
   const model = await getModel();
   if (!model) return byWords();
 
-  const prompt = `${CLASSIFY_SYSTEM}\n\nReply:\n${bodyText.slice(0, 4000)}`;
+  const prompt = `${CLASSIFY_SYSTEM}${subject && `\n\nSubject: ${subject.slice(0, 300)}`}\n\nReply:\n${bodyText.slice(0, 4000)}`;
 
   try {
     const budget = await reserveGemini(organizationId);
@@ -165,7 +171,7 @@ export async function classifyReply(
     if (!valid) return byWords();
     return {
       classification: cls,
-      summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 500) : "",
+      summary: typeof parsed.summary === "string" ? cutText(parsed.summary, 500) : "",
     };
   } catch (err) {
     logger.warn(

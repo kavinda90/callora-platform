@@ -209,7 +209,7 @@ describe("a valid email.received delivery", () => {
       }),
     ]);
     expect(queueAdd).toHaveBeenCalledTimes(1);
-    expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID }, { jobId: JOB_ID });
+    expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: false, paused: true }, { jobId: JOB_ID });
     expect(processedAt()).toBeInstanceOf(Date);
     expect(getServiceSecret).toHaveBeenCalledWith("RESEND_INBOUND_SECRET");
     expect(warnLog).not.toHaveBeenCalled();
@@ -231,6 +231,12 @@ describe("a valid email.received delivery", () => {
     expect(replies()).toHaveLength(1);
     expect(fakeDb.rows("coldRecipient")[0].status).toBe("ACTIVE");
     expect(totalReplied()).toBe(0);
+  });
+
+  it("stores a subject and text without what the database refuses", async () => {
+    seedSequence();
+    await send(payload({ subject: "unsub\u0000scribe \ud83d", text: "a\u0000b" }));
+    expect(replies()[0]).toMatchObject({ subject: "unsubscribe ", bodyText: "ab" });
   });
 
   it("also accepts a PENDING recipient", async () => {
@@ -632,13 +638,15 @@ describe("unmatched replies (AC 3, 11)", () => {
   });
 
   it.each(["REPLIED", "BOUNCED", "UNSUBSCRIBED", "COMPLETED"])(
-    "a valid token whose recipient is %s: recipient_not_active, status untouched",
+    "a valid token whose recipient is %s: kept and read, as it may be an opt-out (CAL-181); status and count untouched",
     async (status) => {
       fakeDb.seed("coldRecipient", recipient({ status }));
       fakeDb.seed("coldSequence", { id: "seq-1", organizationId: "org-1", stopOnReply: true, totalReplied: 0 });
       fakeDb.seed("coldSend", { id: SEND_1, recipientId: "rcpt-1", sequenceId: "seq-1", organizationId: "org-1" });
 
-      await expectUnmatched(await send(), "recipient_not_active", [SEND_1]);
+      expect((await send()).body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
+      expect(replies()).toHaveLength(1);
+      expect(queueAdd).toHaveBeenCalledWith("classify", { replyId: REPLY_ID, late: true, paused: false }, { jobId: JOB_ID });
       expect(fakeDb.rows("coldRecipient")[0].status).toBe(status);
       expect(totalReplied()).toBe(0);
     },
@@ -839,7 +847,8 @@ describe("retry after a partial failure", () => {
       expect(totalReplied()).toBe(expectedCount);
       expect(fakeDb.client.coldSequence.update).toHaveBeenCalledTimes(expectedCount);
       expect(queueAdd).toHaveBeenCalledTimes(2);
-      expect(queueAdd.mock.calls[1]).toEqual(queueAdd.mock.calls[0]);
+      // Whether it was late can no longer be told.
+      expect(queueAdd.mock.calls[1].slice(0, 2)).toEqual(["classify", { replyId: REPLY_ID }]);
       expect(queueAdd.mock.calls[1][2]).toEqual({ jobId: JOB_ID });
       expect(processedAt()).toBeInstanceOf(Date);
     },

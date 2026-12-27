@@ -1,6 +1,6 @@
 /** CAL-174 — the words that decide an opt-out in an email reply, and their cost on hostile text. */
 import { describe, it, expect } from "vitest";
-import { asksToOptOut, mayAskToOptOut, MAX_CHARS } from "../lib/optOut.js";
+import { asksToOptOut, mayAskToOptOut, ownSubject, MAX_CHARS } from "../lib/optOut.js";
 import { htmlToText, MAX_HTML_CHARS } from "../lib/htmlToText.js";
 
 const FOOTER = `Sent by Sam.\nDon't want these? Unsubscribe.\nCallora — Redot Global, 25 Outreach Way`;
@@ -119,6 +119,115 @@ describe("a loose phrase", () => {
   });
 });
 
+describe("French (CAL-181)", () => {
+  it.each([
+    "Désabonnez-moi",
+    "desabonner",
+    "Désabonnement, svp.",
+    "ARRÊT",
+    "Arrêtez!",
+    "Bonjour,\n\nVeuillez me désabonner.\nJeanne",
+    "Merci de me retirer de votre liste.",
+    "Retirez-moi de vos listes de diffusion",
+    "Enlevez-nous de la liste svp",
+    "Retirez-moi, s'il vous plaît.",
+    "Supprimez mon adresse courriel.",
+    "Arrêtez de m\u2019écrire",
+    "Cessez de nous contacter.",
+    "Arrêtez vos courriels",
+    "Ne m'écrivez plus.",
+    "Merci, mais ne me contactez plus jamais",
+    "Je ne souhaite plus recevoir vos courriels.",
+    "Je ne veux pas recevoir de mails.",
+    "Nous ne souhaitons plus être contactés",
+    "J'aimerais ne plus recevoir de messages",
+    "Laissez-moi tranquille",
+    "Arrêtez vos envois",
+    "Merci d'arrêter vos courriels",
+    "Veuillez m'enlever de votre liste",
+    "Je veux être retiré de votre liste",
+    "Je demande à être retirée.",
+    "Ôtez-moi de votre liste",
+    "Je ne veux plus de vos courriels",
+    "N'envoyez plus rien",
+    "Ne pas me contacter",
+    "Veuillez ne plus communiquer avec moi",
+    "Ne communiquez plus avec nous.",
+    "Cessez toute communication",
+    "Stop svp",
+    "Stop merci",
+    "Stoppez vos envois",
+    "Arrêtez ça",
+    "Je ne veux plus rien recevoir de vous",
+    "Lâchez-moi",
+  ])("%j is a clear request", (body) => {
+    expect(asksToOptOut(body)).toBe(true);
+    expect(asksToOptOut(body.normalize("NFD"))).toBe(true);
+  });
+
+  it.each([
+    "Ne me contactez pas avant lundi, puis parlons-en.",
+    "Oui, mardi.\n\nSi vous ne souhaitez plus recevoir nos courriels, cliquez ici pour vous désabonner.",
+    "Oui.\n\nPour ne plus recevoir nos courriels, cliquez ici.",
+    "Plus de courriels svp",
+    "Envoyez-moi plus de courriels svp",
+    "Je veux plus de messages comme celui-ci",
+    "Personne ne me contacte jamais",
+    "Je n'ai pas de courriel, merci d'appeler",
+    "Comment arrêter les emails indésirables avec votre outil?",
+    "Mon associé a été retiré de votre liste, pourquoi?",
+    "Ne me contacte plus",
+    "On veut se désabonner de notre fournisseur actuel. Quel est votre prix?",
+  ])("%j is only a loose one", (body) => {
+    expect(asksToOptOut(body)).toBe(false);
+    expect(mayAskToOptOut(body)).toBe(true);
+  });
+
+  it.each([
+    "Oui, appelez-moi mardi.",
+    "Combien ça coûte?",
+    "Pas intéressé, merci.",
+    "Je suis absent jusqu'à lundi.",
+    "Vous ne me contactez plus! Je suis toujours intéressé.",
+    "Pouvez-vous me retirer un doute?",
+    "Votre courriel est arrivé.",
+  ])("%j is none", (body) => {
+    expect(mayAskToOptOut(body)).toBe(false);
+  });
+});
+
+describe("the subject counts when the sender wrote it", () => {
+  it.each([
+    ["Unsubscribe", "Stop losing leads", "unsubscribe"],
+    ["Re: unsubscribe", "Stop losing leads", "unsubscribe"],
+    ["RE: Re: STOP", "Hello", "stop"],
+    ["Re: Stop emailing leads by hand", "Stop emailing leads by hand", ""],
+    ["RE : Stop  emailing leads", "Re: stop emailing leads", ""],
+    ["Unsubscribe Re: Stop emailing leads", "Stop emailing leads", "unsubscribe"],
+    ["STOP - Re: Hello", "Hello", "stop"],
+    ["Re: Hello - please remove me from your list", "Hello", "please remove me from your list"],
+    ["no Re: Hello (stop)", "Hello", "no\nstop"],
+    ["Unsubscribe", "s", "unsubscribe"],
+    ["[External] STOP", "Hello", "stop"],
+    ["[EXT] Re: Hello", "Hello", ""],
+    ["STOP / Hello", "Hello", "stop"],
+    ["Hello? STOP!", "Hello", "stop"],
+    ["STOP (was: Hello)", "Hello", "stop"],
+    ["\u{1F6D1} STOP", "Hello", "stop"],
+    ["remove me", null, "remove me"],
+    ["remove me", "", "remove me"],
+    ["", "Hello", ""],
+  ])("%j after %j is %j", (subject, sent, own) => {
+    expect(ownSubject(subject, sent)).toBe(own);
+  });
+});
+
+it.each([["re:", "x"], ["a ", "a"], ["- ", "-"], ["é", "é"]])("a subject of 2 million characters of %j is quick", (unit, sent) => {
+  const started = performance.now();
+  asksToOptOut(ownSubject(unit.repeat(1_000_000), sent));
+  expect(performance.now() - started).toBeLessThan(300);
+});
+
 describe("not an opt-out", () => {
   it.each([
     "How much is it?",
@@ -232,6 +341,16 @@ describe("hostile text", () => {
     ["schrieb", fill("Am 1 schrieb")],
     ["headers over quotes", fill("On 1 wrote:\n> x\n")],
     ["dashes", fill("-")],
+    ["arretez de", fill("arretez de ")],
+    ["retire", fill("retire x ")],
+    ["ne me contact", fill("ne me contact")],
+    ["veux plus recevoir", fill("veux plus recevoir vos ")],
+    ["retirez-moi de votre", fill("retirez-moi de votre x ")],
+    ["accents", fill("e\u0301")],
+    ["si", fill("si ")],
+    ["arret x", fill("arret x ")],
+    ["ne plus me", fill("ne plus me contact ")],
+    ["veux etre retire", fill("veux etre retire de votre x ")],
     ["spaces", `don't${fill(" ")}`],
     ["our footer", fill("don't want these? ")],
     ["newlines", fill("\n")],

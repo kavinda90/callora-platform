@@ -3,7 +3,7 @@
  * two lists. A clear request stands whatever Gemini says. A loose phrase, which
  * an interested reply may hold too, counts only when Gemini gave no answer. Only
  * the sender's own text counts: what they quote holds our unsubscribe footer.
- * Requests in English only; quote headers also in French and German.
+ * Requests in English and French (Canada); quote headers also in German.
  *
  * The text is a stranger's: it is capped, and every pattern takes linear time.
  */
@@ -117,6 +117,48 @@ const CLEAR = [
   "\\bleave (?:me|us) alone\\b",
 ];
 
+// French, matched without its accents. "Vous ne me contactez plus" complains.
+const FR_PLEASE = "(?:s'il (?:vous|te) plait|svp|stp|merci)";
+const FR_MAIL = "(?:e-?mails?|mails?|courriels?|messages?|sollicitations?|envois?|communications?)";
+const FR_WRITE = "(?:ecri|contact|recontact|envoy|sollicit|relanc|derang|spamm)\\w*";
+const FR_ORDER = "(?:ecrivez|(?:re)?contactez|envoyez|sollicitez|relancez|derangez|spammez)";
+const FR_REMOVE = "(?:retire|enleve|supprime|efface|raye|ote)[zr]?";
+const FR_REMOVED = "(?:retire|enleve|supprime|efface|raye|desabonne|desinscrit)e?s?";
+const FR_LIST = "(?:de|des) (?:votre|vos|cette|ta|tes|la) (?:\\w+ ){0,2}?(?:listes?|base|fichiers?)\\b";
+const FR_WANT = "(?:veux|voulons|voudrais|souhaite|souhaitons|desire|desirons|aimerais|demande)";
+const FR_END = `(?=[.!,;]| ?$| ${FR_PLEASE})`;
+const CLEAR_FR = [
+  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:stop|stoppez|arret|arrete[zr]?(?: (?:ca|cela))?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
+  "\\b(?:desabonne[zr]?|desinscri(?:s|vez))[- ](?:moi|nous)\\b",
+  "\\b(?:veuillez|merci de|pouvez[- ]vous|pourriez[- ]vous|souhaite|veux|voudrais|aimerais) (?:me|nous) (?:desabonner|desinscrire)\\b",
+  `\\b${FR_REMOVE}[- ](?:moi|nous)(?:${FR_END}| ${FR_LIST})`,
+  `\\b(?:me |nous |m')(?:retirer|enlever|supprimer|effacer|rayer|oter) ${FR_LIST}`,
+  `\\b${FR_WANT} (?:a )?etre ${FR_REMOVED}(?:${FR_END}| ${FR_LIST})`,
+  `\\b${FR_REMOVE} (?:mon|mes|notre|nos) (?:adresse|e-?mail|mail|courriel|coordonnees|donnees|nom|numero)`,
+  `\\b(?:arrete|cesse)[zr]? de (?:me |nous |m')${FR_WRITE}`,
+  "\\b(?:arrete[zr]?|cesse[zr]?|ne plus) (?:de )?communiquer avec (?:moi|nous)\\b",
+  "\\bne communiquez (?:plus|jamais) avec (?:moi|nous)\\b",
+  `\\b(?:arrete|cesse|stoppe)z (?:(?:tous |toutes )?(?:vos|ces|les)|toutes?|tout|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
+  `\\b(?:arrete|cesse)r? (?:tous |toutes )?vos ${FR_MAIL}`,
+  `(?<!\\bvous )\\bne (?:me |nous |m')${FR_ORDER} (?:plus|jamais)\\b`,
+  `\\bn'envoyez plus (?:rien|(?:de |d')${FR_MAIL})`,
+  `\\bne pas (?:me |nous |m')${FR_WRITE}${FR_END}`,
+  `\\b(?:veux|voulons|souhaite|souhaitons|desire|desirons) (?:plus|pas) (?:recevoir (?:de |d'|vos |ces |aucun )?(?:\\w+ )?${FR_MAIL}|etre (?:contacte|sollicite|derange))`,
+  `\\bne (?:veux|voulons) plus de (?:vos |ces )?${FR_MAIL}`,
+  "\\bplus rien recevoir\\b",
+  "\\blache[zr]?[- ](?:moi|nous)\\b",
+  `(?<!\\bpour )\\bne plus (?:recevoir (?:de |d'|vos |ces )?${FR_MAIL}|(?:me |nous |m')${FR_WRITE})`,
+  "\\blaisse[zr]?[- ](?:moi|nous) tranquilles?\\b",
+];
+const LOOSE_FR = [
+  "\\b(?:desabonn|desinscri)",
+  `(?<!\\bvous )\\bne (?:pas |plus )?(?:me |nous |m')${FR_WRITE}(?: (?:pas|plus|jamais)\\b)?`,
+  `\\b(?:plus|pas) (?:de |d')(?:vos |ces )?${FR_MAIL}\\b`,
+  "\\b(?:plus|pas) recevoir\\b",
+  `\\b(?:retir|enlev|supprim|effac|ray|ot)\\w* (?:[^\\n!?]{0,80}? )?${FR_LIST}`,
+  `\\b(?:arret|cess)\\w* [^\\n!?]{0,40}?\\b${FR_MAIL}\\b`,
+];
+
 const LOOSE = [
   "\\bun-?(?:subscri|suscri|subcri)",
   "[,.] ?stop[.!]* ?$",
@@ -139,15 +181,17 @@ const LOOSE = [
 
 // "If you no longer wish to get these, unsubscribe": a condition or a footer. Up to
 // the end of its sentence or paragraph.
-const IF_SENTENCE = /(?<=^|[.!?] |\n)if\b(?:(?!\n\n)[^.!?])*/g;
+const IF_SENTENCE = /(?<=^|[.!?] |\n)(?:if|si)\b(?:(?!\n\n)[^.!?])*/g;
 
-const CLEAR_RE = new RegExp(CLEAR.join("|"), "m");
-const LOOSE_RE = new RegExp(LOOSE.join("|"), "m");
+const CLEAR_RE = new RegExp([...CLEAR, ...CLEAR_FR].join("|"), "m");
+const LOOSE_RE = new RegExp([...LOOSE, ...LOOSE_FR].join("|"), "m");
 
 /** The own text as written, and with wrapped lines joined: plain-text mail wraps mid-sentence. */
 function forms(body: string): string[] {
   const lines = ownText(body)
     .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[*_]/g, "")
     .replace(/[ \t]+/g, " ")
     .replace(/ ?\n ?/g, "\n");
@@ -162,4 +206,50 @@ export function asksToOptOut(body: string): boolean {
 /** A clear request or a loose phrase: for when nothing better can judge the reply. */
 export function mayAskToOptOut(body: string): boolean {
   return forms(body).some((text) => CLEAR_RE.test(text) || LOOSE_RE.test(text));
+}
+
+const MAX_SUBJECT = 2_000;
+/** Lower case, one space, and without "Re:" and the like, wherever they stand. */
+const bare = (subject: string) =>
+  subject
+    .slice(0, MAX_SUBJECT)
+    .toLowerCase()
+    .replace(/(?<![\p{L}\p{N}])(?:re|fwd?|tr|aw) ?:/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const WORD_BEFORE = /[\p{L}\p{N}]$/u;
+const WORD_AFTER = /^[\p{L}\p{N}]/u;
+
+/**
+ * What the sender wrote in the subject, in lower case. Our own subject, still in it
+ * after "Re:", is cut out: our words can't ask us to stop. What stands before and
+ * after it goes on lines of its own.
+ */
+export function ownSubject(subject: string, sent: string | null | undefined): string {
+  const text = bare(subject);
+  const ours = bare(sent ?? "");
+  const parts: string[] = [];
+  let from = 0;
+  if (ours) {
+    for (let at = text.indexOf(ours); at >= 0; at = text.indexOf(ours, at + ours.length)) {
+      const end = at + ours.length;
+      const inWord =
+        (WORD_AFTER.test(ours) && WORD_BEFORE.test(text.slice(Math.max(0, at - 2), at))) ||
+        (WORD_BEFORE.test(ours) && WORD_AFTER.test(text.slice(end, end + 2)));
+      if (inWord) continue;
+      parts.push(text.slice(from, at));
+      from = end;
+    }
+  }
+  parts.push(text.slice(from));
+  return parts
+    .map((part) =>
+      part
+        .replace(/^ ?[[(](?:ext|external|externe)[\])]/, "")
+        .replace(/\((?:was|etait|était) ?:? ?$/, "")
+        .replace(/^[^\p{L}\p{N}]+/u, "")
+        .replace(/(?<=[\p{L}\p{N}])[^\p{L}\p{N}]+$/u, ""),
+    )
+    .filter(Boolean)
+    .join("\n");
 }

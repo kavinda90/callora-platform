@@ -11,7 +11,7 @@ const TEXTS: Record<string, { title: string; text: string }> = {
   },
   error: {
     title: "We couldn't unsubscribe you.",
-    text: "Open the unsubscribe link in the email again. If that doesn't work, reply to the email with the word “unsubscribe”.",
+    text: "Open the unsubscribe link in the email again. If that doesn't work, reply to the email and change its subject to “unsubscribe”.",
   },
 };
 
