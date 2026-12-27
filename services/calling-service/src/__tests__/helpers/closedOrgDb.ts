@@ -183,8 +183,7 @@ export function createDb() {
             return [];
           };
         }
-        if (name === "$queryRawUnsafe") return async () => [];
-        if (name === "$executeRaw" || name === "$executeRawUnsafe") {
+        if (name === "$executeRaw") {
           return async (...args: unknown[]) => (writes.push({ model: "$raw", op: name, args }), 0);
         }
         return (models[name] ??= new Proxy(

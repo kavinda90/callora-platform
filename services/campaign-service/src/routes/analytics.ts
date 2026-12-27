@@ -29,21 +29,18 @@ router.get("/cost", async (req: Request, res: Response) => {
 router.get("/cost/daily", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const rows = await prisma.$queryRawUnsafe<Array<{
+  const rows = await prisma.$queryRaw<Array<{
     day: Date; calls: bigint; vapi: bigint; tokens: bigint; qualified: bigint; booked: bigint;
-  }>>(
-    `SELECT "dayUtc" AS day,
+  }>>`SELECT "dayUtc" AS day,
             SUM("callsTotal")::bigint     AS calls,
             SUM("vapiCostCents")::bigint  AS vapi,
             SUM("geminiTokensIn" + "geminiTokensOut")::bigint AS tokens,
             SUM("callsQualified")::bigint AS qualified,
             SUM("callsBooked")::bigint    AS booked
      FROM "CampaignCostRollup"
-     WHERE "organizationId" = $1 AND "dayUtc" >= $2
+     WHERE "organizationId" = ${organizationId} AND "dayUtc" >= ${since}
      GROUP BY "dayUtc"
-     ORDER BY "dayUtc" DESC`,
-    organizationId, since,
-  );
+     ORDER BY "dayUtc" DESC`;
   res.json({
     items: rows.map((r: typeof rows[number]) => ({
       day: r.day,

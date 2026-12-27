@@ -303,7 +303,6 @@ export function createFakeDb() {
     },
     $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
     $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
-    $queryRawUnsafe: async (sql: string, ...values: unknown[]) => raw(sql, values),
   };
 
   /** The database as seen outside a transaction, or inside the one `undo` belongs to. */

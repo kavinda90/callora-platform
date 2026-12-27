@@ -13,7 +13,6 @@ launch (see `docs/factory/WORKFLOW.md`). Score = impact × confidence ÷ effort 
 | ID | Title | Type | Score | Owner | Needs approval |
 |---|---|---|---|---|---|
 | CAL-002 | DB-backed tenant-isolation test harness + tests for crm-service routes | tech-debt | 5×5÷3 = 8.3 | qa | no |
-| CAL-004 | Security audit of `$queryRawUnsafe` uses (~8 files in campaign, calling, platform) | security | 5×4÷2 = 10 | security-reviewer | no |
 | CAL-028 | GHL webhooks: verify `X-GHL-Signature` (Ed25519, GHL public key) instead of a shared-secret HMAC — inbound GHL sync can't work today. Also needed (CAL-067 and CAL-068 reviews): `edge` has no `/api/ghl-webhook` route, so production deliveries get a 404; in `core` the campaign app's JSON parser reads the body before crm's raw parser; check the body is a buffer. Until CAL-067 lands, exposing this route is High: with the secret set, one unsigned request crashes the process. HighLevel changed its signing key on 2026-12-21, so look the key up by `X-GHL-Signature-Kid` (HighLevel Webhook Integration Guide, read 2026-12-25; confirm before building). `ghlLocationId` isn't unique, so two orgs on one location get each other's events. The compact stack sets no `CRM_SERVICE_URL`, so call notes and bookings aren't pushed | bug | 4×5÷2 = 10 | backend-dev | no |
 
 ## Next
@@ -259,3 +258,4 @@ _Feature proposals accepted for after launch go here._
 | CAL-149 | One customer's bounces and complaints no longer stop a shared pool domain for everyone: at 30 points in 30 days (3 complaints or 15 bounces) the pool is closed to that customer, and their sequence is paused if they have no domain of their own | security | backend-dev | PR of `cal-149-pool-domain`; review `docs/reviews/CAL-149-security.md` |
 | CAL-150 | A mailbox that has sent can't be deleted, only paused, so that later bounces and complaints still count | security | backend-dev | PR of `cal-149-pool-domain`; review `docs/reviews/CAL-149-security.md` |
 | CAL-151 | A mailbox that an operator paused can be switched on again only by an operator; the pause is in the audit log, and the customer can't delete the mailbox meanwhile | security | backend-dev | PR of `cal-151-paused-mailbox`; review `docs/reviews/CAL-151-security.md` |
+| CAL-004 | Audit of the ten unsafe raw queries: none could be abused; all now use the parameterised form, and `tests/raw-sql.test.ts` refuses the unsafe one | security | security-reviewer | PR of `cal-004-raw-sql`; review `docs/reviews/CAL-004-security.md` |

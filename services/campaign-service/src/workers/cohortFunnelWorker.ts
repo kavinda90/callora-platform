@@ -47,8 +47,7 @@ export async function cohortFunnelWorker(_job: Job): Promise<{ orgs: number; cel
   let cells = 0;
   for (const org of orgs) {
     try {
-      const rows = await prisma.$queryRawUnsafe<FunnelRow[]>(
-        `SELECT
+      const rows = await prisma.$queryRaw<FunnelRow[]>`SELECT
            l.industry           AS industry,
            c."outboundAreaCode" AS "areaCode",
            EXTRACT(HOUR FROM c."createdAt")::int AS "hourBucket",
@@ -65,12 +64,10 @@ export async function cohortFunnelWorker(_job: Job): Promise<{ orgs: number; cel
          LEFT JOIN LATERAL (
            SELECT stage FROM "Deal" WHERE "contactId" = co.id ORDER BY "updatedAt" DESC LIMIT 1
          ) d ON TRUE
-         WHERE l."organizationId" = $1
-           AND c."createdAt" >= $2
-           AND c."createdAt" <  $3
-         GROUP BY l.industry, c."outboundAreaCode", EXTRACT(HOUR FROM c."createdAt"), c."promptVariantId"`,
-        org.id, weekStart, weekEnd,
-      );
+         WHERE l."organizationId" = ${org.id}
+           AND c."createdAt" >= ${weekStart}
+           AND c."createdAt" <  ${weekEnd}
+         GROUP BY l.industry, c."outboundAreaCode", EXTRACT(HOUR FROM c."createdAt"), c."promptVariantId"`;
       for (const r of rows) {
         const key = cohortKey({
           industry: r.industry,

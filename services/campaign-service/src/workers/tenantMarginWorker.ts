@@ -53,8 +53,7 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
   let rows = 0;
   for (const org of orgs) {
     try {
-      const aggArr = await prisma.$queryRawUnsafe<AggRow[]>(
-        `SELECT
+      const aggArr = await prisma.$queryRaw<AggRow[]>`SELECT
            COUNT(c.id)::bigint AS "callsTotal",
            SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS "callsQualified",
            COALESCE(SUM(c."vapiCostCents"), 0)::bigint AS "vapiCents",
@@ -63,11 +62,9 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
            0::bigint AS "emails"
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-         WHERE l."organizationId" = $1
-           AND c."createdAt" >= $2
-           AND c."createdAt" <  $3`,
-        org.id, yesterday, today,
-      );
+         WHERE l."organizationId" = ${org.id}
+           AND c."createdAt" >= ${yesterday}
+           AND c."createdAt" <  ${today}`;
       const a = aggArr[0] ?? { callsTotal: 0n, callsQualified: 0n, vapiCents: 0n, geminiTokensIn: 0n, geminiTokensOut: 0n, emails: 0n };
 
       // Email volume from ColdSend rows.

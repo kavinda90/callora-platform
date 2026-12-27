@@ -42,8 +42,7 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
   let totalRows = 0;
   for (const org of orgs) {
     try {
-      const rows = await prisma.$queryRawUnsafe<AggRow[]>(
-        `SELECT
+      const rows = await prisma.$queryRaw<AggRow[]>`SELECT
            c."campaignId" AS "campaignId",
            c."promptVariantId" AS "promptVariantId",
            c."outboundAreaCode" AS "areaCode",
@@ -60,12 +59,10 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
          LEFT JOIN LATERAL (
            SELECT stage FROM "Deal" WHERE "contactId" = co.id ORDER BY "updatedAt" DESC LIMIT 1
          ) d ON TRUE
-         WHERE l."organizationId" = $1
-           AND c."createdAt" >= $2
-           AND c."createdAt" <  $3
-         GROUP BY c."campaignId", c."promptVariantId", c."outboundAreaCode"`,
-        org.id, yesterday, today,
-      );
+         WHERE l."organizationId" = ${org.id}
+           AND c."createdAt" >= ${yesterday}
+           AND c."createdAt" <  ${today}
+         GROUP BY c."campaignId", c."promptVariantId", c."outboundAreaCode"`;
 
       for (const r of rows) {
         await prisma.campaignCostRollup.upsert({

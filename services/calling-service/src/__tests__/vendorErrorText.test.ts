@@ -21,7 +21,7 @@ vi.mock("@callora/shared", async () => {
       promptShadowResult: { create: write },
       promptVariant: { findFirst: async () => ({ body: "prompt" }) },
       callLog: { findMany: async () => [{ id: "c1", transcript: "hello", lead: null }] },
-      $queryRawUnsafe: async () => [],
+      $queryRaw: async () => [],
     },
     logger: { info: log, warn: log, error: log, debug: log },
     isOrgClosed: async () => false,

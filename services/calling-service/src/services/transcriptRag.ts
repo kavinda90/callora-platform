@@ -142,15 +142,14 @@ export async function indexCallTranscript(
   }
 
   try {
-    await prisma.$transaction(async (tx: Pick<typeof prisma, "callEmbedding" | "$executeRawUnsafe">) => {
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "callEmbedding" | "$executeRaw">) => {
       await tx.callEmbedding.deleteMany({ where: { callLogId, organizationId: orgId } });
       for (let i = 0; i < pieces.length; i++) {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO "CallEmbedding"
+        await tx.$executeRaw`
+          INSERT INTO "CallEmbedding"
              ("id","organizationId","callLogId","leadId","chunkIndex","content","outcome","embedding")
-           VALUES ($1,$2,$3,$4,$5,$6,$7::"CallOutcomeBucket",$8::vector)`,
-          `ce_${callLogId}_${i}`, orgId, callLogId, leadId, i, pieces[i], outcome, vectors[i],
-        );
+           VALUES (${`ce_${callLogId}_${i}`},${orgId},${callLogId},${leadId},${i},${pieces[i]},
+                   ${outcome}::"CallOutcomeBucket",${vectors[i]}::vector)`;
       }
     });
   } catch (err) {
@@ -190,29 +189,17 @@ export async function searchTranscripts(
   const k = Math.max(1, Math.min(args.topK ?? TOP_K, 20));
   const lit = vectorLiteral(v);
 
-  const rows = args.outcome
-    ? await prisma.$queryRawUnsafe<SimilarCallHit[]>(
-        `SELECT "callLogId","leadId","chunkIndex","content","outcome",
-                ("embedding" <=> $1::vector) AS distance, "createdAt"
-           FROM "CallEmbedding"
-          WHERE "organizationId" = $2
-            AND "outcome" = $3::"CallOutcomeBucket"
-            AND "embedding" IS NOT NULL
-          ORDER BY "embedding" <=> $1::vector
-          LIMIT ${k}`,
-        lit, args.organizationId, args.outcome,
-      )
-    : await prisma.$queryRawUnsafe<SimilarCallHit[]>(
-        `SELECT "callLogId","leadId","chunkIndex","content","outcome",
-                ("embedding" <=> $1::vector) AS distance, "createdAt"
-           FROM "CallEmbedding"
-          WHERE "organizationId" = $2
-            AND "embedding" IS NOT NULL
-          ORDER BY "embedding" <=> $1::vector
-          LIMIT ${k}`,
-        lit, args.organizationId,
-      );
-  return rows;
+  const outcome = args.outcome ?? null;
+
+  return prisma.$queryRaw<SimilarCallHit[]>`
+    SELECT "callLogId","leadId","chunkIndex","content","outcome",
+           ("embedding" <=> ${lit}::vector) AS distance, "createdAt"
+      FROM "CallEmbedding"
+     WHERE "organizationId" = ${args.organizationId}
+       AND (${outcome}::"CallOutcomeBucket" IS NULL OR "outcome" = ${outcome}::"CallOutcomeBucket")
+       AND "embedding" IS NOT NULL
+     ORDER BY "embedding" <=> ${lit}::vector
+     LIMIT ${k}`;
 }
 
 /**

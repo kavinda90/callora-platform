@@ -20,7 +20,7 @@ vi.mock("@callora/shared", () => {
       callLog: { findMany: async () => Array.from({ length: 12 }, () => call), findUnique: async () => call },
       coachingDigest: { findFirst: async () => null, upsert: write, update: write },
       callScorecard: { upsert: write },
-      $queryRawUnsafe: async () => [],
+      $queryRaw: async () => [],
     },
     getSecret: async () => "key-1",
     reserveGemini: async () => budget,
