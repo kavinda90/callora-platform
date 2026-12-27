@@ -12,7 +12,7 @@
  * The `List-Unsubscribe` and `List-Unsubscribe-Post` headers are returned
  * separately so the send worker can pass them through to Resend.
  *
- * `signTrackingHash` produces a short HMAC tied to SEND-id so /track endpoints
+ * `signTrackingHash` and `signClickHash` produce short HMACs tied to SEND-id so /track endpoints
  * can reject forged URLs.
  */
 
@@ -31,46 +31,45 @@ export function trackSecret(): string {
   return s;
 }
 
-export function signTrackingHash(sendId: string): string {
-  return crypto
-    .createHmac("sha256", trackSecret())
-    .update(sendId)
-    .digest("hex")
-    .slice(0, 16);
-}
+const hmac = (text: string, length: number) =>
+  crypto.createHmac("sha256", trackSecret()).update(text).digest("hex").slice(0, length);
 
-export function verifyTrackingHash(sendId: string, hash: string): boolean {
-  let expected: string;
+/** False too without a key. */
+function verified(expected: () => string, hash: string): boolean {
   try {
-    expected = signTrackingHash(sendId);
-  } catch {
-    return false; // misconfigured: fail closed
-  }
-  if (expected.length !== hash.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hash));
+    return crypto.timingSafeEqual(Buffer.from(expected()), Buffer.from(hash));
   } catch {
     return false;
   }
 }
 
+/** Of an open. */
+export const signTrackingHash = (sendId: string) => hmac(sendId, 16);
+export const verifyTrackingHash = (sendId: string, hash: string) => verified(() => signTrackingHash(sendId), hash);
+
+/** Of a click: with the target, or anyone could point our link at their own page (CAL-057). */
+export const signClickHash = (sendId: string, target: string) => hmac(JSON.stringify(["click", sendId, target]), 32);
+export const verifyClickHash = (sendId: string, target: string, hash: string) =>
+  verified(() => signClickHash(sendId, target), hash);
+
+/** Tracked, and followed from a click. */
+export const isWebLink = (url: string) => /^https?:\/\//i.test(url);
+
+const ENTITIES: Record<string, string> = { amp: "&", "#38": "&", "#x26": "&", quot: '"', "#39": "'", lt: "<", gt: ">" };
+
 const HREF_RE = /href\s*=\s*"([^"]+)"/gi;
 
 function rewriteLinks(html: string, sendId: string): string {
-  const hash = signTrackingHash(sendId);
-  return html.replace(HREF_RE, (full, url: string) => {
-    if (
-      !url ||
-      url.startsWith("mailto:") ||
-      url.startsWith("tel:") ||
-      url.startsWith("#") ||
-      url.startsWith(TRACK_BASE) ||
-      url.startsWith(UNSUB_BASE)
-    ) {
-      return full;
-    }
-    const wrapped = `${TRACK_BASE}/click/${sendId}/${hash}?u=${encodeURIComponent(url)}`;
-    return `href="${wrapped}"`;
+  return html.replace(HREF_RE, (full, value: string) => {
+    // As a browser reads it: in HTML an address has `&amp;` for `&`.
+    const url = value
+      .replace(/[\t\r\n]/g, "")
+      .trim()
+      .replace(/&(amp|#0*38|#x0*26|quot|#0*39|lt|gt);/gi, (_e, name: string) => ENTITIES[name.toLowerCase().replace(/^(#x?)0+/, "$1")]);
+    if (!isWebLink(url) || url.startsWith(TRACK_BASE) || url.startsWith(UNSUB_BASE)) return full;
+    // `'` too: the link may stand inside a single-quoted attribute.
+    const target = encodeURIComponent(url).replace(/'/g, "%27");
+    return `href="${TRACK_BASE}/click/${sendId}/${signClickHash(sendId, url)}?u=${target}"`;
   });
 }
 
