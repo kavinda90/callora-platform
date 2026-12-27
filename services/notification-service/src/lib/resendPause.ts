@@ -30,8 +30,10 @@ export function resendPaused(now = Date.now()): boolean {
 
 /** Call with every failure of a send. By name, so that this file doesn't load the client. */
 export function noteResendFailure(err: unknown, now = Date.now()): void {
-  const e = (err ?? {}) as { name?: unknown; status?: unknown; body?: { name?: unknown } | null };
+  const e = (err ?? {}) as { name?: unknown; busy?: unknown; status?: unknown; body?: { name?: unknown } | null };
   if (e.name === "ResendNotSentError") {
+    // Too many at once ends within seconds, and lib/resendRate.ts waits for it.
+    if (e.busy === true) return;
     pausedUntil = Math.max(pausedUntil, now + NOT_REACHED_PAUSE_MS);
     logger.warn("[resend] no key, or not reachable; cold and outreach email waits");
     return;

@@ -905,6 +905,11 @@ describe("a refused email costs nothing (CAL-188)", () => {
     expect(resendPaused(Date.now() + 61_000)).toBe(true);
   });
 
+  it("too many requests at once pauses nobody", () => {
+    noteResendFailure(Object.assign(new Error(), { name: "ResendNotSentError", busy: true }));
+    expect(resendPaused()).toBe(false);
+  });
+
   it("another error never does", () => {
     for (const err of [undefined, null, "x", new Error("x"), { status: 401 }]) noteResendFailure(err);
     expect(resendPaused()).toBe(false);
