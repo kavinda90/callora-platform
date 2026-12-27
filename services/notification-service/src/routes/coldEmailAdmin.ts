@@ -31,7 +31,6 @@ import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
 import {
   createResendDomain,
   getResendDomain,
-  ResendError,
 } from "../lib/resendClient.js";
 
 const router = express.Router();
@@ -131,7 +130,7 @@ router.get("/domains/:id", async (req: Request, res: Response) => {
       resendRecords = remote.records ?? null;
     } catch (err) {
       // Surface but don't fail — the local row is the source of truth.
-      resendRecords = err instanceof ResendError ? { error: err.body } : null;
+      logger.warn({ domainId: domain.id, err: describeVendorError(err) }, "[cold-domains] read failed");
     }
   }
 

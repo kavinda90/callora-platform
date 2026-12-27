@@ -16,7 +16,8 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "dummy" }));
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
-vi.mock("../middleware/orgRateLimit.js", () => ({ orgRateLimit: () => (_q: unknown, _s: unknown, next: () => void) => next() }));
+const limited = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../middleware/orgRateLimit.js", () => ({ orgRateLimit: () => (_q: unknown, _s: unknown, next: () => void) => (limited.count++, next()) }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
     req.user = { userId: "u", organizationId: req.headers["x-org"], role };
@@ -94,11 +95,14 @@ const register = (name: string, org?: string) => call("POST", "/", { domain: nam
 it("only an admin registers or deletes a domain", async () => {
   domain("mine");
   role = "MEMBER";
+  limited.count = 0;
   for (const refused of [await register("new.test"), await call("DELETE", "/mine")]) {
     expect(refused).toEqual({ status: 403, body: { error: "forbidden", explanation: "Only an admin of your organisation can do this." } });
   }
   expect(ids()).toEqual(["mine"]);
   expect(asked).toEqual([]);
+  // Nor does it use up what the admins may do.
+  expect(limited.count).toBe(0);
 });
 
 describe("registering", () => {
