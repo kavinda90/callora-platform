@@ -36,10 +36,10 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@callora/shared", async () => {
-  const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession">>("@callora/shared");
+  const stub = await vi.importActual<object>("@callora/shared");
   return {
+    ...stub,
     prisma: h.prisma,
-    checkTenantSession: stub.checkTenantSession,
     meterAndCharge: h.meterAndCharge,
     QuotaExceededError: class extends Error {},
   };

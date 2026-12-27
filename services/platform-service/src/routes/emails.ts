@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, readPage } from "@callora/shared";
 import {
   authenticatePlatform,
   PlatformAuthRequest,
@@ -50,20 +50,8 @@ router.get("/", async (req: Request, res: Response) => {
     ...(status ? { status } : {}),
   };
 
-  const items = await prisma.emailLog.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-
-  const hasMore = items.length > limit;
-  const trimmed = hasMore ? items.slice(0, limit) : items;
-
-  res.json({
-    items: trimmed,
-    nextCursor: hasMore ? trimmed[trimmed.length - 1].id : null,
-  });
+  // An operator sees every organisation's rows.
+  res.json(await readPage(prisma.emailLog, { scope: {}, filter: where, cursor, limit }));
 });
 
 const sendSchema = z.object({

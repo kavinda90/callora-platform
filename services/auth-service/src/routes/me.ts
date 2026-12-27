@@ -7,8 +7,8 @@
  * check (including revocation) with no org-status rule. The failed-payment
  * banner and the onboarding wizard are rendered in those states, and the
  * dashboard always needs to learn whether to show the dunning banner. The
- * exception is `provisioning/start` and `/retry`, which use
- * `requireAuthNotBlocked` (CAL-071).
+ * exceptions are `provisioning/start`, `/retry` (CAL-071) and `business-profile`,
+ * which use `requireAuthNotBlocked`.
  *
  * The `enqueueProvisioning` action delegates to calling-service via
  * `POST /internal/numbers/provision` (the same idempotent endpoint
@@ -196,12 +196,13 @@ function stripHtml(s: string): string {
 }
 
 /**
- * PATCH /api/me/business-profile — saves caller persona.
+ * PATCH /api/me/business-profile — saves caller persona. Admins only, and not
+ * while the account is blocked, like the same fields in the settings (CAL-135).
  */
 router.patch(
   "/business-profile",
   express.json(),
-  requireAuthAnyOrgStatus,
+  requireAuthNotBlocked,
   async (req: Request, res: Response) => {
     const parsed = businessProfileSchema.safeParse(req.body);
     if (!parsed.success) {

@@ -67,7 +67,8 @@ export async function requireAuthAnyOrgStatus(req: Request, res: Response, next:
 const BLOCKED_STATUSES = new Set(["PAST_DUE", "SUSPENDED", "CANCELED"]);
 
 /**
- * For `provisioning/start` and `/retry`, which can buy a phone number: refuses
+ * For what only an admin of a paying account may change, such as
+ * `provisioning/start`, which can buy a phone number: refuses
  * overdue, suspended, cancelled and being-deleted organisations, then anyone but
  * an ADMIN. No email-verified rule (CAL-071).
  */

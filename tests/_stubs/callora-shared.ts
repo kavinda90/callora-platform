@@ -108,6 +108,7 @@ export const expireClaims = async (...args: any[]) => ((await claims()).expireCl
 export const chargeInTx = async (...args: any[]) =>
   ((await import("../../shared/src/quota/index")).chargeInTx as any)(...args);
 export { internalHeaders } from "../../shared/src/internal";
+export { pageLimit, pageQuery, readPage } from "../../shared/src/page";
 export {
   buildStateDefaults,
   callStates,

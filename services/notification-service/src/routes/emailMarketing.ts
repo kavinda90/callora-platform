@@ -13,7 +13,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -54,18 +54,6 @@ router.use(authenticate);
 // =====================================================================
 // Helpers
 // =====================================================================
-
-const cursorPaging = z.object({
-  cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-
-function pageQuery(req: Request) {
-  return cursorPaging.parse({
-    cursor: req.query.cursor,
-    limit: req.query.limit ?? 50,
-  });
-}
 
 function emailLower(s: string): string {
   return s.trim().toLowerCase();
@@ -171,21 +159,15 @@ router.post(
 router.get("/campaigns", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const status = (req.query.status as string | undefined) || undefined;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
-    const items = await prisma.emailCampaign.findMany({
-      where: { organizationId, deletedAt: null, ...(status ? { status: status as any } : {}) },
+    res.json(await readPage(prisma.emailCampaign, {
+      scope: { organizationId },
+      filter: { deletedAt: null, ...(status && { status }) },
+      cursor,
+      limit,
       select: CAMPAIGN_IN_LIST,
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({
-      items: page,
-      nextCursor: hasMore ? page[page.length - 1].id : null,
-    });
+    }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -659,7 +641,7 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
 router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const status = (req.query.status as string | undefined) || undefined;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
     const campaign = await prisma.emailCampaign.findFirst({
       where: { id: req.params.id, organizationId, deletedAt: null },
@@ -667,15 +649,11 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
 
-    const items = await prisma.emailSend.findMany({
-      where: {
-        campaignId: campaign.id,
-        organizationId,
-        ...(status ? { status: status as any } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    res.json(await readPage(prisma.emailSend, {
+      scope: { campaignId: campaign.id, organizationId },
+      filter: status ? { status } : {},
+      cursor,
+      limit,
       select: {
         id: true,
         email: true,
@@ -689,13 +667,7 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
         complainedAt: true,
         errorMessage: true,
       },
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({
-      items: page,
-      nextCursor: hasMore ? page[page.length - 1].id : null,
-    });
+    }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -735,17 +707,14 @@ router.post(
 
 router.get("/lists", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
-    const items = await prisma.emailRecipientList.findMany({
-      where: { organizationId, deletedAt: null },
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({ items: page, nextCursor: hasMore ? page[page.length - 1].id : null });
+    res.json(await readPage(prisma.emailRecipientList, {
+      scope: { organizationId },
+      filter: { deletedAt: null },
+      cursor,
+      limit,
+    }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -883,18 +852,18 @@ router.post(
 
 router.get("/lists/:id/members", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
     const list = await prisma.emailRecipientList.findFirst({
       where: { id: req.params.id, organizationId, deletedAt: null },
       select: { id: true },
     });
     if (!list) return res.status(404).json({ error: "not_found" });
-    const items = await prisma.emailRecipientListMember.findMany({
-      where: { listId: list.id },
-      orderBy: { subscribedAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    res.json(await readPage(prisma.emailRecipientListMember, {
+      scope: { listId: list.id },
+      by: "subscribedAt",
+      cursor,
+      limit,
       select: {
         id: true,
         email: true,
@@ -902,10 +871,7 @@ router.get("/lists/:id/members", async (req: Request, res: Response) => {
         subscribedAt: true,
         unsubscribedAt: true,
       },
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({ items: page, nextCursor: hasMore ? page[page.length - 1].id : null });
+    }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

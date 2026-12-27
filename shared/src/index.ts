@@ -102,3 +102,4 @@ export {
   type SecretBackendName,
 } from "./secrets/index.js";
 export * from "./quota/gemini.js";
+export * from "./page.js";

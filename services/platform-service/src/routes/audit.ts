@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, readPage } from "@callora/shared";
 import { authenticatePlatform } from "../middleware/platformAuth.js";
 
 const router = express.Router();
@@ -27,25 +27,18 @@ router.get("/", async (req: Request, res: Response) => {
   }
   const { organizationId, actorType, action, limit = 50, cursor } = parsed.data;
 
-  const logs = await prisma.auditLog.findMany({
-    where: {
+  res.json(await readPage(prisma.auditLog, {
+    // An operator sees every organisation's rows.
+    scope: {},
+    filter: {
       ...(organizationId ? { organizationId } : {}),
       // Some rows say PLATFORM_USER or TENANT_USER instead of PLATFORM or TENANT.
       ...(actorType ? { actorType: { startsWith: actorType } } : {}),
       ...(action ? { action: { contains: action, mode: "insensitive" } } : {}),
     },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-
-  const hasMore = logs.length > limit;
-  const items = hasMore ? logs.slice(0, limit) : logs;
-
-  res.json({
-    items,
-    nextCursor: hasMore ? items[items.length - 1].id : null,
-  });
+    cursor,
+    limit,
+  }));
 });
 
 export default router;
