@@ -806,6 +806,27 @@ describe("what the timer asks", () => {
     expect(h.reported.map((r) => (r[2] as Error).name)).toEqual([expected ? "LostCallsGivenUpError" : "NoCallKnownError"]);
   });
 
+  it("young calls count too: Vapi knows none of 25, so the 5 old ones stay open", async () => {
+    const givenUp = manyGone(5);
+    for (let i = 0; i < 20; i++) {
+      db.seed("callLog", { id: `y${i}`, vapiCallId: `y${i}`, leadId: "lead-a", status: "IN_PROGRESS", createdAt: new Date(Date.now() - HOUR) });
+    }
+    h.get.mockRejectedValue(refusal(404));
+    await readLostCalls();
+    expect(givenUp()).toBe(0);
+    expect(h.reported.map((r) => (r[2] as Error).name)).toEqual(["NoCallKnownError"]);
+  });
+
+  it("a round that an outage ends gives nothing up, unless Vapi knew a call", async () => {
+    const givenUp = manyGone(30);
+    let n = 0;
+    h.get.mockImplementation(async () => {
+      throw refusal(++n <= 9 ? 404 : 500);
+    });
+    await readLostCalls();
+    expect(givenUp()).toBe(0);
+  });
+
   it("ten failed reads stop neither a call going out nor the reads that act on an opt-out", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     for (let i = 0; i < 10; i++) {

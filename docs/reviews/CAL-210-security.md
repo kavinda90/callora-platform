@@ -118,3 +118,70 @@ know that a result found within a day still gets its nightly scorecard, at the u
   is given up and an error is reported. A 400 or 422 leaves the call open, to be asked for daily.
 - **2 fixed as proposed:** the save and the second closed-organisation check are one transaction. `reopen` is gone.
 - **3:** told to the owner with question 1.
+
+## Re-review
+
+Commit 824862a against a13a6e7. Same reviewer, 2026-12-26.
+
+**Verdict:** PASS WITH NOTES. Findings 1 and 2 are fixed. Nothing new has to be fixed before merging; R1 is small and worth doing with it.
+
+How two transactions behave together on PostgreSQL is *read*, not run: the tests' fake database takes a failed transaction back, but doesn't
+imitate two at once.
+
+### New, both low
+
+**R1. The check for a wrong key judges on too few calls.** `services/calling-service/src/workers/lostReports.ts:68-69`, `:92`. Only calls over a day
+old count towards the ten, and a round that ended early is judged like a full one. *Run:*
+- 5 old and 20 young calls, all answered 404: the 5 are given up, although Vapi knew none of 25.
+- 30 old calls, nine answered 404, then an outage or the stop signal: the nine are given up.
+
+It needs a key of another account that Vapi answers with 404. It is reported, and the rows can be put back by hand.
+
+*Fix:* count every 404 and 410 in the round, young calls too, and compare that number with `SUSPICIOUS`. If the loop ended early and Vapi
+returned no call, give nothing up. Nine or fewer calls in a full round can still be given up; that is acceptable.
+
+**R2. The save now fails sooner when the database is busy.** `services/calling-service/src/services/callResult.ts:93`. *Read:* with Prisma's defaults
+a transaction waits 2 seconds for a connection and may last 5. No `connection_limit` is set, and the io bundle shares one pool (CAL-047).
+*Run:* the transaction refused once gives 500 and an open call, and the report sent again does everything once. If Vapi doesn't send
+it again, the timer finds the call, but only saves it, so the retry or qualification is lost.
+
+*Fix:* none needed now. Add this transaction to CAL-047.
+
+### What was asked
+
+1. **The erase at the same time.** No order leaves words behind.
+   - **Marked before the check in the transaction:** the check sees it, because each statement reads what is committed by then. The words
+     are replaced before anybody else can see them.
+   - **Marked between the check and the commit:** the words are committed. But the erase is a later transaction than the mark, so its
+     update starts after the check. It either sees the saved words, or sees the open row, which matches too because its words are empty,
+     waits for the save, looks at the row again and clears it.
+   - **The one row it would pass without waiting** is one that is already `[REDACTED]`. An erase had then finished before, so the mark was
+     there long before the check, and the check finds it.
+   - The late erases, 15 minutes later and daily, use the same statements.
+2. **Two reports at once.** The second waits for the row. If the first commits, it is a repeat; if the first is rolled back, it is the first.
+   A failed repeat takes back only its own write.
+3. **Locks and connections.** The transaction locks one row, the call log, and holds nothing while it waits for it. The organisation is
+   read without a lock. So it can't be part of a deadlock with the erase, the claim or the job. All its queries use the transaction's
+   own connection, and no request to another service is made inside.
+4. **A long erase.** It can hold the row for minutes. A result then fails after 5 seconds with 500 and is saved by a later report or the
+   timer. The organisation is closed by then, so only costs are late. The opt-out is saved before and doesn't depend on this transaction.
+5. **A report that always gets a 500.** Only while the database refuses the write or the check every time, as on main. The timer then tries
+   once an hour, later once a day, and reports each failure. No job is queued for a call that wasn't saved, which is right: it
+   would use up its id on an open call.
+6. **The loop ends early.** `gone` is still written, once, and only where the call is still open, so a report that came in between stays. If the
+   process is killed before, the calls stay open and are asked for again. See R1 for the wrong-key check.
+7. **Finding 1.** 400 and 422 leave the call open and are asked for daily, so a demo number stays refused. They still don't open the breaker.
+
+### What I ran
+
+calling-service tests 1080 of 1080, its typecheck, the root tests 1489 of 1489, and 4 probes in a temporary test file, now removed. Not run: the crash
+checks, Vapi, a real database.
+
+### Summary
+
+Both fixes do what they should. A result is now saved together with the check that its words may be kept, or not at all, and an erase
+running at that moment still clears them. An answer that only refuses our request no longer closes a call. What is left is a rare case:
+with a wrong key and only a few old calls, those few could still be given up, with an error report.
+
+### After the re-review (main session)
+**R1 fixed:** young calls count too, and a round that ended early gives nothing up unless Vapi knew at least one call. **R2** is noted in CAL-047.

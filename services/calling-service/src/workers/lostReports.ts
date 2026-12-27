@@ -51,10 +51,16 @@ export async function readLostCalls(): Promise<void> {
   const vapi = new VapiService();
   let read = 0;
   let saved = 0;
+  /** Calls Vapi doesn't have, and of those the ones old enough to give up. */
+  let unknown = 0;
   const gone: string[] = [];
+  let endedEarly = false;
   // One after the other: no burst of requests.
   for (const { id, vapiCallId, createdAt } of logs) {
-    if (stopping.aborted) break;
+    if (stopping.aborted) {
+      endedEarly = true;
+      break;
+    }
     if (!vapiCallId) continue;
     const old = now - createdAt.getTime() >= DAY_MS;
     // Before asking, so that one bad call can't hold up the rest.
@@ -66,6 +72,7 @@ export async function readLostCalls(): Promise<void> {
       read++;
     } catch (err: unknown) {
       if (isAboutThisCall(err)) {
+        if (isNoSuchCall(err)) unknown++;
         if (old && isNoSuchCall(err)) gone.push(id);
         continue;
       }
@@ -74,6 +81,7 @@ export async function readLostCalls(): Promise<void> {
       if (err instanceof CircuitOpenError) askAfter.delete(id);
       warn("reading failed, round ended", id, err);
       report(err);
+      endedEarly = true;
       break;
     }
 
@@ -89,10 +97,10 @@ export async function readLostCalls(): Promise<void> {
   }
 
   let givenUp = 0;
-  if (gone.length && !read && gone.length >= SUSPICIOUS) {
+  if (!read && unknown >= SUSPICIOUS) {
     // Vapi knows none of our calls: a key of another account, say. They stay open.
     report(Object.assign(new Error("Vapi knows none of the calls"), { name: "NoCallKnownError" }));
-  } else if (gone.length) {
+  } else if (gone.length && (read || !endedEarly)) {
     try {
       ({ count: givenUp } = await prisma.callLog.updateMany({
         where: { id: { in: gone }, status: "IN_PROGRESS" },
