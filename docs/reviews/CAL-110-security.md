@@ -77,3 +77,46 @@ All five are fixed:
 3. Each round saves its time first; after 23 hours without one the count starts again.
 4. Usage that isn't sent again is logged with organisation, meter and quantity.
 5. Usage from before there was a subscription or a metered price is never sent.
+
+## Re-review
+Commit f82508f, 2026-12-26, same reviewer and method. Line numbers are those of the new `usageReporterWorker.ts`.
+
+**Verdict:** FAIL. The five findings are fixed as described, and both earlier cases now bill the right amount (*run*). But Redis can still be emptied at two
+other moments with the same result: a whole month billed again. Both have small fixes. R2 and R3 were already in the first commit and I missed them;
+answer 1 above, on a crash while the count is being started, holds for a crash but not for Redis losing its data.
+
+### R1. Medium: Redis emptied between reading and saving the round's time
+`:108-112`. The time is read, Redis is emptied, and the save puts the time into an empty Redis. Every organisation then has a time but no total, which counts
+as 0. *Run:* two organisations with 100 each: both billed 200. The window is milliseconds, but it affects everybody at once.
+*Fix:* save it only if it still exists: `set(ROUND_KEY, now, "XX")`. *Run* with this change: 100 each.
+
+### R2. Medium: Redis emptied while a new count is being saved
+`:118-121`. Totals saved before the loss are gone, but the round's time is still written at the end. *Run:* the organisation saved first is billed 200 for 100.
+A new count mostly runs just after Redis lost its data, so a Redis that restarts twice is enough.
+*Fix:* save all totals and the round's time in one `MULTI`.
+
+### R3. Low: an answer that got lost, then a day without reaching Stripe
+`:66`, `:112`. If Stripe took a report but the answer was lost, it counts as failed and is tried again under the same key. The hourly rounds keep the round's
+time fresh, so nothing notices when that key is over a day old. *Run:* 50 used, the answer lost, 25 hours of failed connections: 100 billed.
+*Fix:* save when a key was first tried (`SET … NX`, before sending). If that is over 23 hours ago, save the total, log it and send nothing.
+
+### R4. Low: a missing meter item now loses usage without a trace
+`:39`, `:66`; `services/stripe.ts:493`. "No meter" also covers a price that is set but whose item isn't on the subscription, for example because attaching
+it failed (`stripe.ts:448-451`) or the price id is wrong. *Run:* 495 used while the item was missing, then attached: none of it is billed and nothing is
+logged. Before the fix it was sent later. *Fix:* log a warning with organisation, meter and quantity if a price is set but the item is missing.
+
+### R5. Low: a new count can start from usage read too early
+`:80`, `:108`. The usage is read before the round's time. *Run:* one round reads 103, another sends up to 105, then Redis is emptied: the count starts at 103
+and 2 are billed twice. It takes two rounds at once and a loss of Redis in the same moment. *Fix:* read the round's time first, then the usage.
+
+### Checked, no finding
+*Run:* a new count beside a normal round (bills too little, never twice); a new count that fails halfway (done again); a copy with a recent round time and
+older totals (Stripe refuses the keys, 9 billed for 9). *Read:* the script only raises totals; I didn't try it on a real Redis. An unreadable time starts a
+new count, so reporting never stops for good, except as in R4. All 703 tests of billing-service pass, and it typechecks.
+
+### Summary
+The fixes work, and what is left is rarer than before. R1 and R2 should still be closed before merging, with a test each: each takes a few lines, and both can
+bill a whole month twice. R3 to R5 can follow, but R3 and R4 belong before the first metered price is set.
+
+## After the re-review (main session)
+R1 to R5 are fixed: the round's time is only refreshed if it is still there; a new count saves all totals and the round's time in one script (tried on a real Redis, also with 20,000 totals); a report without an answer is given up and logged after 23 hours, unless the look-up failed and nothing was sent; a subscription without the item of a priced meter is logged; the round's time is read before the usage.

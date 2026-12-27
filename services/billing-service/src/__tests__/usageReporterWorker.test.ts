@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   records: [] as Array<{ organizationId: string; periodStart: Date; vapiSpendCents: number; leadsScraped: number }>,
   numbers: [] as Array<{ id: string }>,
   report: vi.fn(),
+  afterGet: vi.fn(),
   reportError: vi.fn(),
 }));
 vi.mock("@callora/shared", () => ({
@@ -21,12 +22,24 @@ vi.mock("@callora/shared", () => ({
 }));
 vi.mock("../lib/queue.js", () => ({
   redisConnection: {
-    get: async (key: string) => h.redis.get(key) ?? null,
-    set: async (key: string, value: string) => void h.redis.set(key, value),
+    get: async (key: string) => {
+      const value = h.redis.get(key) ?? null;
+      h.afterGet();
+      return value;
+    },
+    set: async (key: string, value: string, ...flags: unknown[]) => {
+      const old = h.redis.get(key) ?? null;
+      if (!(flags.includes("XX") && old === null) && !(flags.includes("NX") && old !== null)) h.redis.set(key, value);
+      return flags.includes("GET") ? old : "OK";
+    },
+    del: async (key: string) => void h.redis.delete(key),
     mget: async (...keys: string[]) => keys.map((key) => h.redis.get(key) ?? null),
-    // What the script does; tests/integration has no billing check with a real Redis.
-    eval: async (_script: string, _n: number, key: string, value: string) => {
-      if (Number(value) > Number(h.redis.get(key) ?? -1)) h.redis.set(key, value);
+    // What the script does; tried by hand on a real Redis.
+    eval: async (_script: string, n: number, ...args: Array<string | number>) => {
+      for (let i = 0; i < n; i++) {
+        const key = String(args[i]);
+        if (Number(args[n + i]) > Number(h.redis.get(key) ?? -1)) h.redis.set(key, String(args[n + i]));
+      }
     },
   },
 }));
@@ -34,6 +47,7 @@ vi.mock("../services/stripe.js", () => ({
   ALREADY_REPORTED: "already reported",
   NO_SUBSCRIPTION: "no subscription",
   NO_METER: "no meter",
+  LOOKUP_FAILED: "lookup failed",
   reportUsage: h.report,
 }));
 
@@ -56,6 +70,7 @@ beforeEach(async () => {
   h.records = [];
   h.numbers = [];
   h.reportError.mockReset();
+  h.afterGet.mockReset();
   h.report.mockReset().mockResolvedValue({ ok: true, usageRecordId: "u" } satisfies Result);
   await run(); // the first round only starts the count
 });
@@ -98,6 +113,47 @@ describe("usageReporterWorker", () => {
     expect(sent()).toEqual([["a", 1]]);
   });
 
+  it("nor right after the time of the last round was read", async () => {
+    h.records = [usage("a", 50), usage("b", 50)];
+    await run();
+    sent();
+    h.afterGet.mockImplementationOnce(() => h.redis.clear());
+    await run();
+    await run();
+    expect(sent()).toEqual([]);
+  });
+
+  it("the count and the time of the round are saved in one step", async () => {
+    h.redis.clear();
+    const { redisConnection } = await import("../lib/queue.js");
+    const save = vi.spyOn(redisConnection, "eval");
+    h.records = [usage("a", 50), usage("b", 50)];
+    await run();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]).toContain("billing:usage:lastRound");
+    save.mockRestore();
+  });
+
+  it("without an answer for a day, it isn't sent any more", async () => {
+    h.records = [usage("a", 5)];
+    h.report.mockResolvedValue({ ok: false, reason: "stripe error" });
+    for (let hour = 0; hour < 30; hour++) {
+      await run();
+      vi.advanceTimersByTime(3_600_000);
+    }
+    expect(sent()).toHaveLength(23);
+  });
+
+  it("but a failed look-up sent nothing, so that usage is still billed", async () => {
+    h.records = [usage("a", 5)];
+    h.report.mockResolvedValue({ ok: false, reason: "lookup failed" });
+    for (let hour = 0; hour < 30; hour++) {
+      await run();
+      vi.advanceTimersByTime(3_600_000);
+    }
+    expect(sent()).toHaveLength(30);
+  });
+
   it("an older copy of Redis, or a day without a round, starts the count again", async () => {
     h.records = [usage("a", 5)];
     await run();
@@ -137,7 +193,7 @@ describe("usageReporterWorker", () => {
 
   it("a new month starts at 0, and the rest of the old one is sent", async () => {
     vi.setSystemTime(new Date(2026, 11, 31, 23, 30));
-    h.redis.set("billing:usage:lastRound", new Date().toISOString());
+    h.redis.set("billing:usage:lastRound", String(Date.now()));
     h.records = [usage("a", 50)];
     await run();
     sent();

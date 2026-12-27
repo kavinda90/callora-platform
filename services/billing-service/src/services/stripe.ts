@@ -457,6 +457,8 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
 export const ALREADY_REPORTED = "already reported";
 export const NO_SUBSCRIPTION = "no stripe subscription";
 export const NO_METER = "no item id for the meter";
+/** Nothing was sent. */
+export const LOOKUP_FAILED = "stripe lookup failed";
 
 /**
  * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{bucket}.
@@ -488,9 +490,13 @@ export async function reportUsage(
   try {
     itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
   } catch {
-    return { ok: false, reason: "stripe lookup failed" }; // logged there
+    return { ok: false, reason: LOOKUP_FAILED }; // logged there
   }
-  if (!itemId) return { ok: false, reason: NO_METER };
+  if (!itemId) {
+    // A price is set, so somebody has to look: this usage isn't billed later.
+    if (meterToPriceId(meter)) logger.warn({ orgId, meter, quantity }, "[billing] subscription has no item for this meter");
+    return { ok: false, reason: NO_METER };
+  }
 
   const s = await ensureStripe();
   try {

@@ -1,6 +1,6 @@
 import { Job } from "bullmq";
 import { prisma, reportError } from "@callora/shared";
-import { ALREADY_REPORTED, NO_METER, NO_SUBSCRIPTION, reportUsage, type MeterName } from "../services/stripe.js";
+import { ALREADY_REPORTED, LOOKUP_FAILED, NO_METER, NO_SUBSCRIPTION, reportUsage, type MeterName } from "../services/stripe.js";
 import { redisConnection } from "../lib/queue.js";
 
 /**
@@ -26,14 +26,17 @@ const KEEP_S = 70 * 24 * 60 * 60;
 const totalKey = (orgId: string, meter: MeterName, period: string) =>
   `billing:usage:reported:${orgId}:${meter}:${period}`;
 
-/** Never lowers it: two rounds may run at once. */
+/** All or nothing, and never lower than what is there: two rounds may run at once. */
 const RAISE = `
-  local saved = tonumber(redis.call("GET", KEYS[1]))
-  if not saved or tonumber(ARGV[1]) > saved then
-    redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[2])
+  for i, key in ipairs(KEYS) do
+    local saved = tonumber(redis.call("GET", key))
+    if not saved or tonumber(ARGV[i]) > saved then
+      redis.call("SET", key, ARGV[i], "EX", ARGV[#KEYS + 1])
+    end
   end
   return 1`;
-const saveTotal = (key: string, total: number) => redisConnection.eval(RAISE, 1, key, String(total), KEEP_S);
+const raise = (entries: Array<[key: string, value: number]>) =>
+  redisConnection.eval(RAISE, entries.length, ...entries.map(([key]) => key), ...entries.map(([, value]) => value), KEEP_S);
 
 /** Nothing was sent for good, or it must not be: count from here. */
 const SETTLED = new Set([ALREADY_REPORTED, NO_SUBSCRIPTION, NO_METER]);
@@ -62,9 +65,19 @@ async function reportNew(
   const from = Number(saved ?? "0");
   if (total <= from) return "skipped";
 
+  // When this key was first used. Stripe may have had it although no answer came.
+  const triedKey = `${key}:tried:${from}`;
+  const tried = await redisConnection.set(triedKey, String(Date.now()), "EX", KEEP_S, "NX", "GET");
+  if (tried !== null && Date.now() - Number(tried) >= MAX_GAP_MS) {
+    console.warn(`[usageReporter] unknown for a day, not sent again: org=${orgId} ${meter} ${total - from}`);
+    await raise([[key, total]]);
+    return "skipped";
+  }
+
   const result = await reportUsage(orgId, meter, total - from, `${period}:${from}`);
+  if (!result.ok && result.reason === LOOKUP_FAILED && tried === null) await redisConnection.del(triedKey);
   if (!result.ok && !SETTLED.has(result.reason)) return "failed";
-  await saveTotal(key, total);
+  await raise([[key, total]]);
   return result.ok ? "reported" : "skipped";
 }
 
@@ -76,6 +89,8 @@ async function reportRental(orgId: string, bucket: string): Promise<Outcome> {
 export async function usageReporterWorker(_job: Job) {
   const now = new Date();
   const bucket = hourBucketUtc(now);
+  // Before the usage is read: another round may start the count meanwhile.
+  const lastRound = Number(await redisConnection.get(ROUND_KEY));
   // The same local months as `currentPeriod` in shared/src/quota.
   const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -105,20 +120,19 @@ export async function usageReporterWorker(_job: Job) {
     }
   };
 
-  const lastRound = Date.parse((await redisConnection.get(ROUND_KEY)) ?? "");
-  // False too if there was none.
   if (now.getTime() - lastRound < MAX_GAP_MS) {
-    // Before anything is sent, so that an older copy of Redis shows its age.
-    await redisConnection.set(ROUND_KEY, now.toISOString());
+    // Before anything is sent, so that an older copy of Redis shows its age. XX:
+    // not into a Redis that has lost its data since; then nothing is sent.
+    await redisConnection.set(ROUND_KEY, String(now.getTime()), "EX", KEEP_S, "XX");
     for (const { orgId, meter, periodStart, total } of usage) {
       await attempt(() => reportNew(orgId, meter, periodStart, total, periodStart < thisMonth));
     }
   } else {
     // What was sent before is unknown.
-    for (const { orgId, meter, periodStart, total } of usage) {
-      await saveTotal(totalKey(orgId, meter, periodStart.toISOString()), total);
-    }
-    await redisConnection.set(ROUND_KEY, now.toISOString());
+    await raise([
+      ...usage.map((u): [string, number] => [totalKey(u.orgId, u.meter, u.periodStart.toISOString()), u.total]),
+      [ROUND_KEY, now.getTime()],
+    ]);
     console.warn("[usageReporter] no round in the last day: counting starts at the present totals");
   }
 
