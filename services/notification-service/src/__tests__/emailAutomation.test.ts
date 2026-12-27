@@ -627,6 +627,8 @@ describe("waits and branches", () => {
     const check = (...steps: unknown[]) => validateAutomationSequence(steps);
     expect(check(branch(1, 2, "tag"), SEND, SEND)).toBeNull();
     expect(check(SEND, branch(0, 2, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 2), SEND, SEND)).toMatch(/^Step 1: a condition can only use/);
+    expect(check({ ...branch(1, 2, "tag"), condition: { field: "tag", op: "=", value: " " } }, SEND, SEND)).toMatch(/^Step 1: the condition needs a value/);
     expect(check(branch(1, 0, "tag"), SEND)).toMatch(/^Step 1: choose a later step/);
     expect(check(SEND, branch(2, 1, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
   });
