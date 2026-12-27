@@ -13,7 +13,7 @@ import { publishCampaignProgress } from "../lib/queue.js";
 import {
   isWithinAllowedWindow,
   nextAllowedWindow,
-  inferStateFromAreaCode,
+  callStates,
 } from "../lib/callWindow.js";
 
 /**
@@ -60,6 +60,7 @@ type Outcome =
   | "leftover" // left as it is, to be tried again
   | "run_stopped"
   | "unavailable" // nothing was sent; the whole run waits
+  | "busy" // the same, because Vapi has too many calls at once; never ends the run
   | "key_unavailable"
   | "blocked"
   | "quota";
@@ -190,9 +191,9 @@ async function dialLead(
   const { organizationId } = lead;
 
   // ----- Call-window enforcement (Phase 2 Agent 9) -----
-  const state = lead.state ?? inferStateFromAreaCode(phone) ?? null;
-  if (!isWithinAllowedWindow(state)) {
-    const next = nextAllowedWindow(state);
+  const states = callStates(phone, lead.state);
+  if (!isWithinAllowedWindow(states)) {
+    const next = nextAllowedWindow(states);
     if (await updateWaitingLead(lead, attempt, { status: "PENDING_CALL_WINDOW", nextCallAt: next })) {
       await prisma.auditLog.create({
         data: {
@@ -203,7 +204,7 @@ async function dialLead(
           action: "CALL_DEFERRED_WINDOW",
           entity: "Lead",
           entityId: lead.id,
-          metadata: { state, nextCallAt: next.toISOString() },
+          metadata: { state: states.join(" and "), nextCallAt: next.toISOString() },
         },
       });
     }
@@ -347,6 +348,7 @@ export async function placeCall(
   if (resp.status === 422 && error === "call_rejected") return "handled";
   if (resp.status === 504 && error === "result_unknown") return "handled";
   if (resp.status === 503 && (error === "vendor_unavailable" || error === "spend_cap_check_failed")) return "unavailable";
+  if (resp.status === 503 && error === "vendor_busy") return "busy";
   if (resp.status === 503 && error === "vendor_key_unavailable") return "key_unavailable";
 
   console.warn(`[campaignWorker] lead ${lead.id} left as it is: calling-service answered ${resp.status}`);
@@ -416,6 +418,10 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
         await pauseCampaign(campaignId, organizationId, outcome === "blocked", runId);
         console.warn(`[campaignWorker] campaign ${campaignId} paused: ${outcome}`);
         return { status: "PAUSED_QUOTA", processed: index };
+      }
+      if (outcome === "busy") {
+        if (handled > 0) await job.updateData({ ...job.data, emptyRounds: 0 });
+        return await handBack(job, token, RETRY_MS);
       }
       if (outcome === "unavailable") return await retryRound(job, token, handled);
       if (outcome === "handled" || outcome === "called") handled++;

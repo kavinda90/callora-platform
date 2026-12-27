@@ -28,6 +28,7 @@ import {
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
+import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -258,6 +259,9 @@ router.post("/call", async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error instanceof QuotaError || error instanceof QuotaExceededError) {
       return res.status((error as any).status ?? 429).json({ error: error.message });
+    }
+    if (error instanceof OutsideCallingHoursError) {
+      return res.status(409).json({ error: error.message, explanation: error.message });
     }
     const refusal = refusalAnswer(error);
     if (refusal) {
