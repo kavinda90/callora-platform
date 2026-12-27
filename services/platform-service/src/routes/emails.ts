@@ -51,7 +51,7 @@ router.get("/", async (req: Request, res: Response) => {
   };
 
   // An operator sees every organisation's rows.
-  res.json(await readPage(prisma.emailLog, { scope: {}, filter: where, cursor, limit }));
+  res.json(await readPage(prisma.emailLog, { scope: "everyone", filter: where, cursor, limit }));
 });
 
 const sendSchema = z.object({

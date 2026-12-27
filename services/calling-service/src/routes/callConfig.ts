@@ -24,7 +24,7 @@ import {
   refusalAnswer,
   type GeminiBudget,
 } from "@callora/shared";
-import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
 
@@ -371,7 +371,7 @@ router.get("/prompts", async (req: Request, res: Response) => {
   res.json({ items });
 });
 
-router.post("/prompts", validateBody(promptVariantSchema), async (req: Request, res: Response) => {
+router.post("/prompts", requireRole("ADMIN"), validateBody(promptVariantSchema), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const body = req.body as z.infer<typeof promptVariantSchema>;
   const created = await prisma.promptVariant.create({
@@ -388,7 +388,7 @@ router.post("/prompts", validateBody(promptVariantSchema), async (req: Request, 
   res.status(201).json(created);
 });
 
-router.patch("/prompts/:id", validateBody(promptVariantSchema.partial()), async (req: Request, res: Response) => {
+router.patch("/prompts/:id", requireRole("ADMIN"), validateBody(promptVariantSchema.partial()), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const r = await prisma.promptVariant.updateMany({
     where: { id: req.params.id, organizationId },
@@ -398,7 +398,7 @@ router.patch("/prompts/:id", validateBody(promptVariantSchema.partial()), async 
   res.json({ ok: true });
 });
 
-router.delete("/prompts/:id", async (req: Request, res: Response) => {
+router.delete("/prompts/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const r = await prisma.promptVariant.deleteMany({
     where: { id: req.params.id, organizationId },

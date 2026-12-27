@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
 
 export interface AiCallerSettings {
@@ -16,11 +17,11 @@ export async function getAiCallerSettings(): Promise<AiCallerSettings> {
 
 export async function updateAiCallerSettings(
   data: AiCallerSettings
-): Promise<AiCallerSettings> {
-  const result = await fetchWithAuth("/settings/ai-caller", {
+): Promise<Partial<AiCallerSettings> & { explanation?: string }> {
+  const result = await explained(fetchWithAuth("/settings/ai-caller", {
     method: "PATCH",
     body: JSON.stringify(data),
-  });
+  }));
   revalidatePath("/settings");
   return result;
 }
