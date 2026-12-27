@@ -10,7 +10,8 @@
  *   - recipient.status = ACTIVE
  *   - recipient.nextSendAt <= now()
  *   - now() falls inside sequence.sendingDays + window (in defaultTimezone)
- *   - sequence has a step at recipient.currentStep (else mark COMPLETED)
+ *   - sequence has a step at recipient.currentStep (if it was deleted: go on to
+ *     the next one; if there is none: mark COMPLETED)
  *
  * For window-misses we push nextSendAt forward to the next allowed start
  * — no job is enqueued and we move on. This keeps the tick idempotent.
@@ -24,6 +25,7 @@ import { pauseBlockedOrgs, SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
 
 const SCAN_BATCH = 250;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function coldSequenceTick(_job: Job): Promise<void> {
   // Before the scan, so nothing is queued for a blocked organisation (CAL-124).
@@ -72,8 +74,9 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
     const seq = r.sequence;
 
     // Step lookup — required to know where to send next.
-    const step = await prisma.coldSequenceStep.findUnique({
-      where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
+    const step = await prisma.coldSequenceStep.findFirst({
+      where: { sequenceId: seq.id, order: { gte: r.currentStep } },
+      orderBy: { order: "asc" },
     });
 
     if (!step) {
@@ -83,6 +86,19 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
         data: { status: "COMPLETED", nextSendAt: null },
       });
       completed++;
+      continue;
+    }
+
+    // Their step was deleted: the next one goes out when it would have (CAL-147).
+    if (step.order !== r.currentStep) {
+      await prisma.coldRecipient.updateMany({
+        where: { id: r.id, status: "ACTIVE", currentStep: r.currentStep },
+        data: {
+          currentStep: step.order,
+          nextSendAt: new Date((r.nextSendAt ?? now).getTime() + step.waitDays * DAY_MS),
+        },
+      });
+      deferred++;
       continue;
     }
 

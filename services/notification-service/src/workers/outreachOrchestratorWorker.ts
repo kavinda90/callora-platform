@@ -8,7 +8,7 @@
  *
  * Per tick:
  *   1. Scan OutreachRecipient WHERE status=ACTIVE AND nextActionAt<=now()
- *   2. For each, look up steps[currentStep]. No step → COMPLETED.
+ *   2. For each, look up steps[currentStep]. Deleted → the next one. None left → COMPLETED.
  *   3. Dispatch by kind:
  *      - EMAIL : create a one-shot ColdSequence/ColdSend pair (or call
  *                cold-send dispatcher directly) using the step's templates.
@@ -202,13 +202,24 @@ export async function outreachTick(_job: Job): Promise<void> {
       select: { id: true },
     });
     if (!there) continue;
-    const step = await prisma.outreachStep.findUnique({
-      where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
+    const step = await prisma.outreachStep.findFirst({
+      where: { sequenceId: seq.id, order: { gte: r.currentStep } },
+      orderBy: { order: "asc" },
     });
 
     if (!step) {
       await updateRecipient(r, { status: "COMPLETED", nextActionAt: null });
       completed++;
+      continue;
+    }
+
+    // Their step was deleted: the next one runs when it would have (CAL-147).
+    if (step.order !== r.currentStep) {
+      await updateRecipient(r, {
+        currentStep: step.order,
+        nextActionAt: new Date((r.nextActionAt ?? now).getTime() + step.waitDays * 24 * 60 * 60 * 1000),
+      });
+      deferred++;
       continue;
     }
 
