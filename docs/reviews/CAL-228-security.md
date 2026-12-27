@@ -125,3 +125,32 @@ a number costs the customer.
 - **Fixed:** 1 (both files load and pass), 4, 10, and 7 to 8 in the plan.
 - **Tests added:** the worker's "skipped", the 409 and the weekly rotation while buying is off; answers without a list; the stand-in no longer filters, so the client's own comparison is tested.
 - **Filed as CAL-246,** required before buying is switched on: 2, 3, 5, 6, 8 (the "rotate" button), 9, 11, and the untested time limit of the lock.
+
+## Recheck
+
+Commit d1cd489, 2026-12-27, security-reviewer. Looked at `services/calling-service`, the plan, this file and CAL-246 in the backlog.
+
+**Verdict:** PASS WITH NOTES. Findings 1, 4 and 10 are fixed and nothing blocks the merge. Buying must stay off until CAL-246 is done.
+
+- **1, fixed** (*run in the worktree*): both files load; `crashGuard` passes 5 tests and `oauthCallbackXss` 26. The whole service: 29 files, 1144 tests. Typecheck is clean.
+- **4, fixed** (*run*): a number whose name doesn't start with `callora:pool:` stays at Twilio and an error is logged. Two small cases are left. If another
+  *pool* row has got the same digits since, its number is still given back. And a pool number renamed by hand stays paid for, with only the log line to say so,
+  because the row then holds the new number. Do both with CAL-246.
+- **10, fixed** (*run*): a live `vapi` row is released without asking Twilio, also with half filled in settings. Nothing bought is missed by that: a customer with an
+  active `vapi` row never gets as far as a purchase, and saving a purchase sets the row to `twilio`. If a purchase after a *released* `vapi` row is interrupted,
+  the release still looks at Twilio and gives the number back (tried with an extra test of mine).
+- **Buying is still off:** the constant is `false`, and `acquireNumber` is still the only way to `buyNumber` and `importNumber`.
+- **7, 8, 9, 11 and the rest:** the plan's steps 6 to 8 and CAL-246 hold everything that was left open, except the two tests below.
+
+**The new tests** (*run*, by breaking the code they cover): they fail as they should for the pool's name check, Twilio not being asked for a `vapi` row, the worker's
+"skipped", the 409, the weekly rotation, the comparison of name and digits, Twilio's answer without a list, and the purchase guards.
+
+### 12. Low: two protections still have no test that notices
+- **Vapi's answer without a list.** "An answer without a list isn't taken for none" stays green when Vapi's check is removed: `withoutLists` empties both vendors' answers,
+  so the last step already stops at Twilio. *Fix:* a separate switch for Vapi, and expect "Vapi answered without a list".
+- **A Twilio setting that can't be read** (`twilioClient.ts:47`). It was in the list above, but has no test and isn't in CAL-246. Taken for "not set", a release would end as
+  done without looking at Twilio. *Fix:* one test where reading the setting fails with another error.
+
+The code is right in both places, so this doesn't block. Add them here or to CAL-246.
+
+**After the recheck (main session):** both tests of finding 12 added; the two leftovers of finding 4 are in CAL-246.

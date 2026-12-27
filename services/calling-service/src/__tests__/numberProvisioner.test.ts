@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   secrets: {} as Record<string, string>,
   axios: {} as Record<string, unknown>,
   logs: [] as unknown[],
+  unreadable: "",
   locks: new Set<string>(),
 }));
 
@@ -16,6 +17,7 @@ vi.mock("../lib/numberPurchases.js", () => h.on);
 vi.mock("axios", () => ({ default: h.axios }));
 vi.mock("../config.js", () => ({
   getServiceSecret: async (name: string) => {
+    if (name === h.unreadable) throw new Error("database down");
     if (name in h.secrets) return h.secrets[name];
     throw Object.assign(new Error(name), { name: "SecretNotFoundError" });
   },
@@ -72,6 +74,7 @@ beforeEach(() => {
   h.on.NUMBER_PURCHASES_ENABLED = true;
   h.secrets = { VAPI_PRIVATE_KEY: "fake-vapi-key", ...TWILIO };
   h.logs.length = 0;
+  h.unreadable = "";
   v = numberVendors();
   Object.assign(h.axios, v.axios);
   db.seed("organization", { id: "org_1", name: "Acme", status: "ACTIVE", gdprDeletedAt: null, vapiPhoneNumberId: null, vapiPhoneNumber: null });
@@ -157,15 +160,20 @@ describe("buying", () => {
   });
 
   it("an answer without a list isn't taken for none", async () => {
-    v.withoutLists(true);
-    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("without a list");
+    v.withoutList("twilio");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("Twilio answered without a list");
     expect(v.twilio).toEqual([]);
-    v.withoutLists(false);
-    v.fail("vapi import");
-    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
-    v.withoutLists(true);
-    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("without a list");
+    v.withoutList("vapi");
+    const error = await provisionDedicated("org_1", "415").catch((e: unknown) => e);
+    expect(String(error)).toContain("Vapi answered without a list");
     expect(v.vapi).toEqual([]);
+  });
+
+  it("Twilio settings that can't be read aren't taken for none", async () => {
+    h.unreadable = "TWILIO_API_KEY";
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("can't be read");
+    await expect(releaseForOrg("org_1")).rejects.toThrow("can't be read");
+    expect(v.requests).toEqual([]);
   });
 
   it("no Vapi key: nothing is bought", async () => {
