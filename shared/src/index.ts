@@ -64,6 +64,7 @@ export {
   reportError,
   watchWorker,
   closeWithUpstream,
+  plainProxyError,
   describeError,
   type ErrorKind,
   type ErrorReport,

@@ -28,12 +28,13 @@ import {
   installProcessHandlers as installHandlers,
   describeError,
   closeWithUpstream,
+  plainProxyError,
   type ErrorKind,
   type ErrorReport,
 } from "./crashGuard.js";
 import { trackServer, trackWorker } from "../shutdown.js";
 
-export { closeWithUpstream };
+export { closeWithUpstream, plainProxyError };
 
 /** One counter increment and one log line, safe fields only. Never throws. */
 function report(r: ErrorReport): void {

@@ -14,6 +14,7 @@
 
 import type { ErrorRequestHandler, Express } from "express";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 
 export type ErrorKind = "request" | "rejection" | "exception" | "job" | "worker" | "startup";
 
@@ -386,4 +387,15 @@ export function closeWithUpstream(proxyRes: IncomingMessage, _req: unknown, res:
   proxyRes.once("close", () => {
     if (!proxyRes.complete) res.destroy();
   });
+}
+
+/**
+ * Proxy `error` listener. The library's own answer names our internal address and
+ * repeats the path, which can hold a token (CAL-215).
+ */
+export function plainProxyError(_err: unknown, _req: unknown, res: ServerResponse | Socket): void {
+  if (!("writeHead" in res)) return void res.destroy();
+  if (res.headersSent) return void res.destroy();
+  res.writeHead(504, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: "Service unavailable" }));
 }

@@ -25,7 +25,7 @@ import {
   callsMinuteLimiter,
 } from "./middleware/rateLimitOrg";
 import { spendCap } from "./middleware/spendCap";
-import { guardApp, closeWithUpstream, type ErrorReport } from "./crashGuard";
+import { guardApp, closeWithUpstream, plainProxyError, type ErrorReport } from "./crashGuard";
 
 const app = express();
 const SERVICE = "api-gateway";
@@ -190,7 +190,7 @@ app.get("/api/status", async (_req, res) => {
 const stripeWebhookProxy: Options = {
   target: BILLING_SERVICE_URL,
   changeOrigin: true,
-  on: { proxyRes: closeWithUpstream },
+  on: { proxyRes: closeWithUpstream, error: plainProxyError },
   // Preserve original path (/api/billing/webhook).
 };
 app.post(
@@ -202,7 +202,7 @@ app.post(
 const vapiWebhookProxy: Options = {
   target: CALLING_SERVICE_URL,
   changeOrigin: true,
-  on: { proxyRes: closeWithUpstream },
+  on: { proxyRes: closeWithUpstream, error: plainProxyError },
 };
 app.post(
   "/api/vapi/webhook",
@@ -217,7 +217,7 @@ app.post(
 const resendWebhookProxy: Options = {
   target: NOTIFICATION_SERVICE_URL,
   changeOrigin: true,
-  on: { proxyRes: closeWithUpstream },
+  on: { proxyRes: closeWithUpstream, error: plainProxyError },
 };
 app.post(
   "/api/email/webhook/resend",
@@ -234,7 +234,7 @@ app.post(
 const ghlWebhookProxy: Options = {
   target: CRM_SERVICE_URL,
   changeOrigin: true,
-  on: { proxyRes: closeWithUpstream },
+  on: { proxyRes: closeWithUpstream, error: plainProxyError },
 };
 app.post(
   "/api/ghl-webhook",
@@ -247,7 +247,7 @@ const tenantProxy = (target: string): RequestHandler =>
     changeOrigin: true,
     // Express takes the mount path off, and the services expect the whole path.
     pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
-    on: { proxyRes: closeWithUpstream },
+    on: { proxyRes: closeWithUpstream, error: plainProxyError },
   }) as unknown as RequestHandler;
 
 // Email marketing goes on as it came, before the parser: an email may be larger than
@@ -272,7 +272,7 @@ app.use(
   createProxyMiddleware({
     target: PLATFORM_SERVICE_URL,
     changeOrigin: true,
-    on: { proxyRes: closeWithUpstream },
+    on: { proxyRes: closeWithUpstream, error: plainProxyError },
   }) as unknown as RequestHandler
 );
 

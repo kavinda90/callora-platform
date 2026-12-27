@@ -138,8 +138,9 @@ describe("with the upstream down", () => {
     upstream.close();
   });
 
-  it.each(cases)("%s answers 504 on %s %s, and stays up", async (name, method, path) => {
-    expect((await send(name, method, path)).status).toBe(504);
+  it.each(cases)("%s answers a plain 504 on %s %s, and stays up", async (name, method, path) => {
+    // Nothing about our own addresses or the path, which can hold a token (CAL-215).
+    expect(await send(name, method, path)).toMatchObject({ status: 504, body: '{"error":"Service unavailable"}' });
     expect((await request(servers[name].port, "/health")).status).toBe(200);
   });
 });
