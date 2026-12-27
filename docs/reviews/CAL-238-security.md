@@ -39,3 +39,14 @@ Not rechecked by the reviewer.
 - **1.** Each of the three has a test.
 - **2.** A 400 with the reason `API_KEY_INVALID` counts as a failure again.
 - **Older points**, fixed here too: a page is read tag by tag in a time that grows with its length only (`lib/pageMeta.ts`), one organisation has at most three lookups by hand at once, and the title of a prospect's website is a short quote in the call's instructions, named as such (`campaign-service/src/lib/prospectContext.ts`).
+
+## Second look
+Commit 090065d9, security-reviewer, 2026-12-27. **Verdict:** PASS WITH NOTES.
+
+- **Findings 1 and 2** are fixed. Undoing each of the three changes, or the rule for a wrong key, now fails a test (*run*).
+- **Reading the page.** 3,700 made-up pages of 256,000 bytes took at most about 10 ms each, and notes of 9 MB at most about 0.2 s (*run*).
+- **Lookups.** At most three per organisation and process. The place is freed after an error too, and nothing waits between the check and the count (*read*; limit and release also *run*).
+- **Title in the call.** It can't close its quote with a double quote or start a new line (*read*, tests *run*). Marking text as a quote lowers the risk that a model follows it, but doesn't remove it.
+- **Low, older:** `services/lead-service/src/lib/pageMeta.ts:18` can cut a character such as an emoji in half (*run*). The database probably refuses such text, so that lead's result isn't saved (*read*). *Fix:* drop a half character at the end, as `publicPost.ts` does; the same in `services/campaign-service/src/lib/prospectContext.ts:20`.
+
+After the second look: neither cut leaves half an emoji any more, with a test for each (main session).

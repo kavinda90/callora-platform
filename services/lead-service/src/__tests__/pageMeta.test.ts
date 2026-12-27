@@ -29,6 +29,10 @@ it("cuts long texts", () => {
   expect([meta.title!.length, meta.description!.length]).toEqual([200, 500]);
 });
 
+it("cuts no emoji in half", () => {
+  expect(readPageMeta(`<title>${"x".repeat(199)}😀</title>`).title).toBe("x".repeat(199));
+});
+
 const fill = (part: string) => part.repeat(Math.ceil(256_000 / part.length));
 it.each([
   "<meta ", "<meta name=", '<meta name="description" ', '<meta name="description" content=', "<title", "<title>", "<title ", "<", " ",

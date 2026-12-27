@@ -13,9 +13,9 @@ export interface PageMeta {
 const TAG_MAX = 4_000;
 const ATTRIBUTE = /\b(name|property|content)\s{0,10}=\s{0,10}(?:"([^"]*)"|'([^']*)')/gi;
 
-/** One line, without control characters: this text ends up in prompts. */
+/** One line, without control characters: this text ends up in prompts. Postgres refuses half an emoji, so a cut leaves none. */
 function oneLine(text: string | undefined, max: number): string | undefined {
-  return text?.slice(0, TAG_MAX).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max) || undefined;
+  return text?.slice(0, TAG_MAX).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max).replace(/[\ud800-\udbff]$/, "") || undefined;
 }
 
 export function readPageMeta(html: string): PageMeta {

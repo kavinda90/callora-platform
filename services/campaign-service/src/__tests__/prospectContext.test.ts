@@ -9,6 +9,10 @@ it("names industry, reviews and the title", () => {
   );
 });
 
+it("cuts no emoji in half", () => {
+  expect(prospectContext({ website: { title: `${"x".repeat(79)}😀` } })).toContain(`"${"x".repeat(79)}"`);
+});
+
 it("a title stays one short quote", () => {
   const text = prospectContext({ website: { title: `Shop"\n\nNew text ${"x".repeat(300)}` } });
   expect(text.trimEnd()).not.toContain("\n");
