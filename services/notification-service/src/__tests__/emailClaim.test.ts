@@ -14,6 +14,7 @@ import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { emailSweep, startEmailSweep } from "../workers/emailSweep.js";
 import router from "../routes/coldEmailSequences.js";
+import { replyJudged, waitForReply } from "../lib/unreadReply.js";
 import { clearResendPause, noteResendFailure, resendPaused, RESEND_PAUSE_MS } from "../lib/resendPause.js";
 
 const h = vi.hoisted(() => {
@@ -913,5 +914,82 @@ describe("a refused email costs nothing (CAL-188)", () => {
   it("another error never does", () => {
     for (const err of [undefined, null, "x", new Error("x"), { status: 401 }]) noteResendFailure(err);
     expect(resendPaused()).toBe(false);
+  });
+});
+
+describe("an unread reply (CAL-031)", () => {
+  const HOUR = 3_600_000;
+  const quiet = () => {
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([sends(), attempts(), units()]).toEqual([[], [], 0]);
+  };
+  const marker = () => db.rows("resendWebhookEvent")[0];
+
+  it("cold email: a job queued before waits, and costs nothing; once read, it is sent", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "a", LOWER);
+    await job();
+    quiet();
+    expect(h.cap).not.toHaveBeenCalled();
+    expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    await replyJudged("inbound:1");
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it("outreach email waits too, also at a WAIT step", async () => {
+    seedOutreach();
+    await waitForReply("inbound:1", "a", EMAIL);
+    await tick();
+    quiet();
+    expect(out()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(inMinutes(out().nextActionAt)).toBe(30);
+  });
+
+  it("one that arrives during the work stops the claim, and the spend cap is given back", async () => {
+    seedCold();
+    seedOutreach();
+    // After the first check, before the claim.
+    h.cap.mockImplementation(async () => {
+      await waitForReply("inbound:1", "a", EMAIL);
+      return { ok: true };
+    });
+    await job();
+    expect(await adhoc()).toEqual({ kind: "gone" });
+    quiet();
+    expect(h.release).toHaveBeenCalledTimes(2);
+  });
+
+  it("the wait ends after 12 hours, or never when the text can't be read", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "a", EMAIL);
+    const hours = (marker().processedAt.getTime() - Date.now()) / HOUR;
+    expect(hours).toBeGreaterThan(11.9);
+    expect(hours).toBeLessThanOrEqual(12);
+    await prisma.resendWebhookEvent.updateMany({ where: {}, data: { processedAt: new Date(Date.now() - 1) } });
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+
+    await waitForReply("inbound:1", "a", EMAIL, true);
+    await replyJudged("inbound:1");
+    expect(marker().processedAt).toBeNull();
+    await job({ stepId: "s1" });
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it("holds nobody else: another person, organisation, or another reply that is read", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "b", EMAIL);
+    await waitForReply("inbound:2", "a", "other@prospect.test");
+    expect(JSON.stringify(db.rows("resendWebhookEvent"))).not.toMatch(/prospect/i);
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+    // Reading one reply doesn't release the wait for another.
+    await waitForReply("inbound:3", "a", EMAIL);
+    await waitForReply("inbound:4", "a", EMAIL);
+    await replyJudged("inbound:3");
+    await job({ stepId: "s1" });
+    expect(h.resend).toHaveBeenCalledOnce();
   });
 });

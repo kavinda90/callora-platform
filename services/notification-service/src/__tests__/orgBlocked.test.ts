@@ -81,6 +81,7 @@ vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
   sendResendBatch: h.batch,
+  getReceivedEmail: async () => ({ text: "Please send pricing", html: "" }),
   ResendError: class extends Error {},
 }));
 vi.mock("@google/generative-ai", () => ({
@@ -680,7 +681,7 @@ describe.each(BLOCKED)("incoming, %s", (status) => {
   const suppressed = () => db.rows("emailSuppression").map((r) => [r.email, r.reason]);
 
   it("a reply is stored and queued for classification", async () => {
-    const body = JSON.stringify({ type: "email.received", data: { from: who, to: [replyAddressFor(SEND_ID)], subject: "Re", text: "Stop" } });
+    const body = JSON.stringify({ type: "email.received", data: { from: who, to: [replyAddressFor(SEND_ID)], subject: "Re", email_id: "mail-1" } });
 
     const res = await request("POST", "/api/cold-email/inbound/resend", body, svixHeaders(body, { key: INBOUND_KEY, id: "msg_in" }));
 

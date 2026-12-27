@@ -44,6 +44,7 @@ import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence, type PauseAction } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
+import { hasUnreadReply } from "../lib/unreadReply.js";
 import { afterDeletedStep } from "../lib/deletedStep.js";
 import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS, outreachStepKey, outreachStepPrefix } from "../lib/emailClaim.js";
 
@@ -248,6 +249,13 @@ export async function outreachTick(_job: Job): Promise<void> {
     // check and the "no email address" skip, which would move the recipient on.
     if (step.kind === "EMAIL" && !coldSendingEnabled()) {
       await pauseOutreachSequence(r.organizationId, seq.id, COLD_EMAIL_OFF_ACTION);
+      continue;
+    }
+
+    // They replied, and we can't read it yet: no email and no call (CAL-031).
+    if (r.email && (await hasUnreadReply(prisma, r.organizationId, r.email))) {
+      await updateRecipient(r, { nextActionAt: new Date(Date.now() + RETRY_AFTER_MS) });
+      deferred++;
       continue;
     }
 

@@ -696,11 +696,21 @@ router.get("/:id/replies", async (req: Request, res: Response) => {
     orderBy: { receivedAt: "desc" },
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    // Without the texts, which can be long: the page shows the summary.
+    select: {
+      id: true, sequenceId: true, recipientId: true, sendId: true, fromEmail: true, subject: true,
+      classification: true, summary: true, taskId: true, dealId: true, receivedAt: true, handled: true,
+    },
   });
   const hasMore = items.length > limit;
   const page = hasMore ? items.slice(0, limit) : items;
+  const empty = await prisma.coldReply.findMany({
+    where: { id: { in: page.map((r: { id: string }) => r.id) }, bodyText: "" },
+    select: { id: true },
+  });
+  const withoutText = new Set(empty.map((r: { id: string }) => r.id));
   res.json({
-    items: page,
+    items: page.map((r: { id: string }) => ({ ...r, hasText: !withoutText.has(r.id) })),
     nextCursor: hasMore ? page[page.length - 1].id : null,
   });
 });

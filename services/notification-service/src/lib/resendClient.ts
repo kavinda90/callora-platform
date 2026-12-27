@@ -10,6 +10,7 @@
  *     POST /domains/:id/verify
  *     POST /emails
  *     POST /emails/batch
+ *     GET  /emails/receiving/:id
  * - Returns plain JSON; consumers decide how to map errors (route-level
  *   try/catch is fine — we deliberately surface the upstream message).
  *
@@ -36,6 +37,26 @@ class ResendNotSentError extends Error {
     super("Resend was not asked");
     this.name = "ResendNotSentError";
   }
+}
+
+/** The answer is larger than this request may read. */
+class ResendTooLargeError extends Error {
+  constructor() {
+    super("Resend's answer is too large");
+    this.name = "ResendTooLargeError";
+  }
+}
+
+async function readText(res: Response, maxBytes: number | undefined): Promise<string> {
+  if (!maxBytes || !res.body) return res.text();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new ResendTooLargeError();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 const NEVER_CONNECTED = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
@@ -101,7 +122,7 @@ async function sendInTurn<T>(path: string, body: unknown): Promise<T> {
 
 async function resendFetch<T>(
   path: string,
-  init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number } = { method: "GET" },
+  init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number; holdsAll?: boolean } = { method: "GET" },
 ): Promise<T> {
   let apiKey: string;
   try {
@@ -140,7 +161,7 @@ async function resendFetch<T>(
     let json: unknown = null;
     let text = "";
     try {
-      text = await res.text();
+      text = await readText(res, init.maxBytes);
     } catch (err) {
       // The status of a refusal is known even if its body is lost.
       if (res.ok) throw err;
@@ -155,7 +176,7 @@ async function resendFetch<T>(
 
     if (!res.ok) {
       const err = new ResendError(res.status, json);
-      if (tooMany(err)) holdRequests(res.headers.get("retry-after"));
+      if (init.holdsAll !== false && tooMany(err)) holdRequests(res.headers.get("retry-after"));
       throw err;
     }
     return json as T;
@@ -280,4 +301,38 @@ export async function sendResendBatch(inputs: SendEmailInput[]): Promise<Array<s
   });
 }
 
-export { ResendError, ResendNotSentError };
+// =====================================================================
+// Received emails
+// =====================================================================
+
+/** Resend's webhook is waiting for us. */
+const RECEIVED_TIMEOUT_MS = 8_000;
+const RECEIVED_MAX_BYTES = 5 * 1024 * 1024;
+
+export interface ReceivedEmail {
+  text: string;
+  html: string;
+}
+
+/**
+ * What a received email says: its webhook event doesn't. Needs an API key with
+ * full access. Takes no turn, like the domain requests: lib/receivedEmail.ts keeps
+ * them apart, and too many of them don't make everybody's email wait.
+ * resend.com/docs/api-reference/emails/retrieve-received-email
+ */
+export async function getReceivedEmail(emailId: unknown): Promise<ReceivedEmail> {
+  if (typeof emailId !== "string" || !/^[\w-]{1,100}$/.test(emailId)) throw new Error("no email id");
+  // "cid": without the pictures, which would otherwise be inside the HTML.
+  const mail = await resendFetch<Record<string, unknown> | null>(`/emails/receiving/${emailId}?html_format=cid`, {
+    method: "GET",
+    timeoutMs: RECEIVED_TIMEOUT_MS,
+    maxBytes: RECEIVED_MAX_BYTES,
+    holdsAll: false,
+  });
+  // An answer of another kind must not pass for an empty email.
+  if (!mail || !("text" in mail || "html" in mail)) throw new ResendError(200, null);
+  const str = (value: unknown) => (typeof value === "string" ? value : "");
+  return { text: str(mail.text), html: str(mail.html) };
+}
+
+export { ResendError, ResendNotSentError, ResendTooLargeError };

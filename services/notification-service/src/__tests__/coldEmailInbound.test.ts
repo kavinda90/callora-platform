@@ -26,6 +26,8 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn() }));
 vi.mock("../lib/queue.js", () => ({ coldReplyQueue: { add: vi.fn() } }));
+const mail = vi.hoisted(() => ({ get: vi.fn(), byId: new Map<string, { text?: string; html?: string }>() }));
+vi.mock("../lib/resendClient.js", () => ({ getReceivedEmail: mail.get }));
 vi.mock("../lib/htmlToText.js", async (original) => {
   const real = await original<typeof import("../lib/htmlToText.js")>();
   return { ...real, htmlToText: vi.fn(real.htmlToText) };
@@ -58,8 +60,12 @@ const tokenFor = (sendId: string): string => {
   return addr;
 };
 
-/** Real `email.received` shape: metadata only, no body or headers. */
-function payload(data: Record<string, unknown> = {}, type = "email.received"): string {
+/** Real `email.received` shape: metadata only. `text` and `html` are what Resend's API has. */
+function payload({ text, html, ...data }: Record<string, unknown> = {}, type = "email.received"): string {
+  if (text !== undefined || html !== undefined) {
+    data.email_id ??= `inbound-email-with-text-${mail.byId.size}`;
+    mail.byId.set(data.email_id as string, { text: text as string, html: html as string });
+  }
   return JSON.stringify({
     type,
     created_at: "2026-11-28T10:00:00.000Z",
@@ -137,6 +143,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   fakeDb.reset();
   queueAdd.mockReset();
+  mail.byId.clear();
+  mail.get.mockReset().mockImplementation(async (id: string) => {
+    const { text = "", html = "" } = mail.byId.get(id) ?? {};
+    return { text, html };
+  });
   vi.stubEnv("COLD_EMAIL_TRACK_SECRET", TRACK_KEY);
   vi.stubEnv("COLD_EMAIL_REPLY_DOMAIN", REPLY_DOMAIN);
   vi.mocked(getServiceSecret).mockImplementation(async (name) => SECRETS[name]);
@@ -1041,5 +1052,136 @@ describe("HTML of a mail that isn't attributed", () => {
 
     expect(res.body).toMatchObject({ matched: false });
     expect(htmlToText).not.toHaveBeenCalled();
+  });
+});
+
+describe("the text of a reply (CAL-031)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const firstSeen = (hoursAgo: number) =>
+    fakeDb.client.resendWebhookEvent.update({
+      where: { id: REPLY_ID },
+      data: { receivedAt: new Date(Date.now() - hoursAgo * HOUR) },
+    });
+  const vendorError = (status: number) =>
+    Object.assign(new Error("Jane <jane@prospect.test> remove me"), { name: "ResendError", status });
+
+  beforeEach(() => seedSequence());
+
+  it("is asked once by the event's email id and stored; no HTML is kept", async () => {
+    await send(payload({ text: "Yes, call me", html: "<p>other</p>" }));
+    expect(mail.get.mock.calls).toEqual([["inbound-email-with-text-0"]]);
+    expect(replies()[0]).toMatchObject({ bodyText: "Yes, call me" });
+    expect(replies()[0].bodyHtml ?? null).toBeNull();
+  });
+
+  it("comes from the HTML when the text part is blank", async () => {
+    await send(payload({ text: " \r\n", html: "<div>remove me</div>" }));
+    expect(replies()[0].bodyText).toBe("remove me");
+  });
+
+  it("is cut at 100,000 characters", async () => {
+    await send(payload({ text: "x".repeat(200_000) }));
+    expect(String(replies()[0].bodyText)).toHaveLength(100_000);
+  });
+
+  it("isn't asked for a reply that belongs to nobody, or one that is stored", async () => {
+    await send(payload({ to: ["someone@reply.test"] }));
+    expect(mail.get).not.toHaveBeenCalled();
+    queueAdd.mockRejectedValueOnce(new Error("redis"));
+    expect((await send(payload(), "msg_in_2")).status).toBe(500);
+    expect((await send(payload(), "msg_in_2")).status).toBe(200);
+    expect(mail.get).toHaveBeenCalledOnce();
+  });
+
+  const unread = () => fakeDb.rows("resendWebhookEvent").find((e) => e.id === `unread:${REPLY_ID}`);
+
+  it.each([404, 429, 401, 500])("a %i: nothing stored or claimed, the person waits, and the next attempt goes on", async (status) => {
+    mail.get.mockRejectedValueOnce(vendorError(status));
+    const body = payload({ text: "remove me" });
+    expect(await send(body)).toMatchObject({ status: 503, body: { error: "reply_text_unavailable" } });
+    expect([replies(), queueAdd.mock.calls, processedAt() ?? null]).toEqual([[], [], null]);
+    expect(fakeDb.rows("resendWebhookEvent").map((e) => e.id)).toEqual([REPLY_ID, `unread:${REPLY_ID}`]);
+    expect((unread()!.processedAt as Date).getTime()).toBeGreaterThan(Date.now() + 11 * HOUR);
+    expect(row("coldRecipient", "rcpt-1")).toEqual(recipient());
+    expect(JSON.stringify(errorLog.mock.calls)).not.toMatch(/jane|remove me/i);
+
+    expect((await send(body)).body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
+    expect(replies()[0].bodyText).toBe("remove me");
+    expect([row("coldRecipient", "rcpt-1").status, totalReplied()]).toEqual(["REPLIED", 1]);
+  });
+
+  it("still unreadable at Resend's last attempts: stored without text, for a human", async () => {
+    mail.get.mockRejectedValue(vendorError(500));
+    await send();
+    await firstSeen(8);
+    expect((await send()).status).toBe(503);
+    await firstSeen(17.5);
+    expect((await send()).body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
+    expect(replies()[0].bodyText).toBe("");
+    expect(row("coldRecipient", "rcpt-1").status).toBe("REPLIED");
+    expect(unread()!.processedAt).toBeNull();
+  });
+
+  it("a reply that can't be read is stored, whatever else the person wrote", async () => {
+    mail.get.mockRejectedValueOnce(vendorError(500));
+    await send(payload(), SVIX_ID);
+    await send(payload({ text: "Yes" }), "msg_in_2");
+    await firstSeen(17.5);
+    mail.get.mockRejectedValueOnce(vendorError(500));
+    expect((await send(payload(), SVIX_ID)).body).toMatchObject({ matched: true, replyId: REPLY_ID });
+    expect(replies().map((r) => r.bodyText)).toEqual(["Yes", ""]);
+    expect(unread()!.processedAt).toBeNull();
+  });
+
+  it("the person waits from before the reply is stored until it is judged", async () => {
+    queueAdd.mockRejectedValueOnce(new Error("redis"));
+    expect((await send()).status).toBe(500);
+    expect((unread()!.processedAt as Date).getTime()).toBeGreaterThan(Date.now() + 11 * HOUR);
+    await send();
+    expect((unread()!.processedAt as Date).getTime()).toBeGreaterThan(Date.now() + 11 * HOUR);
+  });
+
+  it("a second event of the same email leaves no wait of its own", async () => {
+    await send(payload({ text: "Yes", email_id: "m" }));
+    expect((await send(payload({ text: "Yes", email_id: "m" }), "msg_in_2")).body).toMatchObject({ duplicate: true });
+    const second = fakeDb.rows("resendWebhookEvent").find((e) => e.id === "unread:inbound:msg_in_2")!;
+    expect((second.processedAt as Date).getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("after 20 replies of one person in a day, the next is stored unread and nothing more is sent", async () => {
+    const seedReplies = (n: number, receivedAt: Date) => {
+      for (let i = 0; i < n; i++) fakeDb.seed("coldReply", { id: `r${receivedAt.getTime()}-${i}`, recipientId: "rcpt-1", receivedAt });
+    };
+    seedReplies(30, new Date(Date.now() - 25 * HOUR));
+    seedReplies(19, new Date());
+    await send(payload({ text: "one" }));
+    expect(mail.get).toHaveBeenCalledOnce();
+    await send(payload({ text: "two" }), "msg_in_2");
+    expect(mail.get).toHaveBeenCalledOnce();
+    expect(fakeDb.rows("resendWebhookEvent").find((e) => e.id === "unread:inbound:msg_in_2")!.processedAt).toBeNull();
+  });
+
+  it("one email is read at a time, half a second apart; who waits too long comes back later", async () => {
+    let open = 0;
+    let most = 0;
+    const starts: number[] = [];
+    mail.get.mockImplementation(async () => {
+      starts.push(performance.now());
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 1_500));
+      open--;
+      return { text: "Yes", html: "" };
+    });
+    const ids = ["msg_in_1", "msg_in_2", "msg_in_3", "msg_in_4", "msg_in_5"];
+    const answers = await Promise.all(ids.map((id, i) => send(payload({ message_id: `<${i}@x>` }), id)));
+    expect(most).toBe(1);
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(1_990);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 200, 503, 503]);
+  }, 15_000);
+
+  it("too large: stored without text at once", async () => {
+    mail.get.mockRejectedValue(Object.assign(new Error("x"), { name: "ResendTooLargeError" }));
+    expect((await send()).status).toBe(200);
+    expect(replies()[0].bodyText).toBe("");
   });
 });

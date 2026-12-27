@@ -2,6 +2,7 @@
  * CAL-181 — an opt-out in a reply to a cold email is never lost: it is saved for
  * both addresses, stops everything, survives a failed write, and counts once.
  */
+import { waitForReply } from "../lib/unreadReply.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Job } from "bullmq";
 import { fakeDb } from "./helpers/fakePrisma.js";
@@ -65,6 +66,23 @@ beforeEach(() => {
 });
 
 describe("an opt-out", () => {
+  it.each([
+    ["ends the wait for the reply, but only once it is saved", false],
+    ["doesn't end a wait for good", true],
+  ])("%s (CAL-031)", async (_what, forGood) => {
+    seed({ bodyText: "please remove me" });
+    const { id, organizationId } = fakeDb.rows("coldReply")[0] as { id: string; organizationId: string };
+    await waitForReply(id, organizationId, "jane@prospect.test", forGood);
+    const end = () => fakeDb.rows("resendWebhookEvent")[0].processedAt as Date | null;
+    fakeDb.failOnce("coldRecipient", "updateMany", "down");
+    await expect(run(true)).rejects.toThrow();
+    if (!forGood) expect(end()!.getTime()).toBeGreaterThan(Date.now() + 3_600_000);
+    await run(true);
+    expect(suppressed()).toEqual(BOTH);
+    if (forGood) expect(end()).toBeNull();
+    else expect(end()!.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
   it.each([
     ["in the text", { bodyText: "please remove me" }],
     ["in the subject, with no text", { subject: "unsubscribe" }],
@@ -142,7 +160,7 @@ describe("an opt-out", () => {
 
   it("after many replies in a day: no Gemini, and only the address we wrote to is blocked", async () => {
     seed({ bodyText: "This is spam, stop", receivedAt: new Date() });
-    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: new Date() });
+    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: new Date(Date.now() - 60_000) });
     await run(true);
     expect(gemini.asked).toEqual([]);
     expect(suppressed()).toEqual([BOTH[0]]);

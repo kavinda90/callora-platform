@@ -28,6 +28,7 @@ import { classifyReply } from "../lib/coldEmailAi.js";
 import { cutText } from "../lib/mergeTags.js";
 import { ownSubject } from "../lib/optOut.js";
 import { upsertSuppression } from "../lib/suppression.js";
+import { replyJudged } from "../lib/unreadReply.js";
 
 interface ReplyJob {
   replyId: string;
@@ -231,6 +232,8 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     // Not the From address: anyone who holds the reply address can write any there.
     await stopOutreach(reply.organizationId, [recipient.email], "REPLIED");
   }
+  // Everything that stops a message is written.
+  await replyJudged(reply.id);
 
   if (classification === "OOO") {
     // Defer 7 days, keep recipient ACTIVE so the sequence resumes.
