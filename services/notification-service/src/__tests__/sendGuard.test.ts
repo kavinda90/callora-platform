@@ -40,7 +40,7 @@ describe("who may send", () => {
     [BATCH_SENDER, "sendParts"],
   ])("%s claims before it sends and saves the result after", (file, sender) => {
     const text = code.get(file)!;
-    expect(text.match(new RegExp(`\\bawait ${sender}\\(`, "g"))).toHaveLength(1);
+    expect(text.match(new RegExp(`\\b${sender}\\(`, "g"))).toHaveLength(1);
     const send = text.indexOf(`await ${sender}(`);
     expect(text.indexOf("await claimEmails(")).toBeGreaterThan(-1);
     expect(text.indexOf("await claimEmails(")).toBeLessThan(send);

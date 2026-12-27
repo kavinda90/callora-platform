@@ -217,6 +217,51 @@ describe("one bad address (CAL-190)", () => {
     expect(new Set(sends().map((s) => s.providerMessageId).filter(Boolean)).size).toBe(248);
   });
 
+  it("a shutdown during a refusal: nobody is refused for good, and no try is used", async () => {
+    seedCampaign(100);
+    h.batch.mockImplementationOnce(async () => {
+      h.stopping.aborted = true;
+      throw resendError(422);
+    });
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect([sends(), units(), h.batch.mock.calls.length]).toEqual([[], 0, 1]);
+
+    h.stopping.aborted = false;
+    refuse(new Set([address(7)]));
+    await dispatchToTheEnd({ run: queued.data.run });
+    expect([campaign().status, got().length]).toEqual(["SENT", 99]);
+  });
+
+  it("a slow Resend: the parts left after 30 seconds wait for another try, below the claim's expiry", async () => {
+    seedCampaign(100);
+    let clock = 0;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const starts: number[] = [];
+    h.batch.mockImplementation(async (mails: Row[]) => {
+      starts.push(clock);
+      clock += 20_000;
+      if (mails.some((m) => m.to === address(1))) throw resendError(422);
+      return mails.map(() => `re-${++ids}`);
+    });
+    await dispatch().catch(() => undefined);
+    spy.mockRestore();
+    expect(Math.max(...starts)).toBeLessThan(30_000);
+    expect(sends().every((s) => s.status !== "FAILED" && s.status !== "UNKNOWN")).toBe(true);
+    expect(campaign().status).toBe("SENDING");
+  });
+
+  it("many bad addresses: other campaigns get a turn after about 60 requests", async () => {
+    seedCampaign(1_000);
+    const bad = new Set(Array.from({ length: 20 }, (_, i) => address(i * 50 + 3)));
+    refuse(bad);
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch.mock.calls.length).toBeGreaterThanOrEqual(60);
+    expect(h.batch.mock.calls.length).toBeLessThan(95);
+    expect(queued.data.next.after).toBeTruthy();
+  });
+
   it("a campaign refused for everybody: a few requests, then paused", async () => {
     seedCampaign(500);
     refuse(new Set(Array.from({ length: 500 }, (_, i) => address(i + 1))));

@@ -50,12 +50,16 @@ import {
 const CHUNK_SIZE = 100;
 /** Bytes of HTML as sent: a control character takes six. */
 const MAX_BATCH = 4_000_000;
-/** Requests before other campaigns have a turn. */
+/** Good batches, or requests, before other campaigns have a turn. */
 const TURN_CHUNKS = 10;
+const TURN_REQUESTS = 60;
 /** Parts of one refused batch: in all, and while none of them has gone out. */
-const MAX_PARTS = 60;
+const MAX_PARTS = 30;
 const MAX_PARTS_NONE_SENT = 14;
-/** Until when a part may be split. */
+/**
+ * Until when another part may be asked. With the longest request (45 s) it must
+ * stay below the claim expiry of workers/emailSweep.ts.
+ */
 const SPLIT_MS = 30_000;
 /** Whole batches in a row with no email sent, before the rest is kept back. */
 const MAX_FAILED = 2;
@@ -133,6 +137,7 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
   // Everybody up to here is done, but for someone whose email was under way.
   let after = job.data.next?.after;
   let underWay = job.data.next?.underWay ?? false;
+  let batches = 0;
   let requests = 0;
   let owed = job.data.next?.owed ?? false;
   let again = job.data.next?.again ?? false;
@@ -173,15 +178,19 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     const chunk = await sendChunk(current, run, listIds, members, again);
     if (chunk.result === "stop") return;
     if (chunk.owed) owed = true;
-    if (chunk.sent) sentAny = true;
+    if (chunk.sent) {
+      sentAny = true;
+      failed = 0;
+    }
+    requests += chunk.requests ?? 0;
     if (chunk.result === "busy") await putBack(LOOK_AGAIN_MS, here());
     if (chunk.result === "later") {
+      if (stopping.aborted) await putBack(HAND_BACK_MS, here());
       // Only tries that send nothing count towards the queue's 3; after those
       // the timer pauses the campaign.
       if (sentAny) await putBack(LOOK_AGAIN_MS, here());
       throw new Error("campaign batch not sent, try later");
     }
-    if (chunk.result === "sent") failed = 0;
     if (chunk.result === "failed" && ++failed >= MAX_FAILED) {
       // Resend is down, or refuses this campaign: don't use up the whole list.
       await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_EMAIL_SEND_FAILED");
@@ -189,7 +198,9 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     }
     if (chunk.underWay) underWay = true;
     after = chunk.upTo;
-    if (chunk.result === "sent" && ++requests >= TURN_CHUNKS) await putBack(HAND_BACK_MS, here(true));
+    const good = chunk.result === "sent";
+    if (good) batches++;
+    if (batches >= TURN_CHUNKS || requests >= TURN_REQUESTS) await putBack(HAND_BACK_MS, here(good));
   }
   // Again from the beginning; someone may also have been added there since.
   if (underWay) await putBack(LOOK_AGAIN_MS);
@@ -207,6 +218,8 @@ interface ChunkResult {
   result: "stop" | "busy" | "later" | "sent" | "failed" | "none";
   /** At least one email went out. */
   sent?: boolean;
+  /** Made to Resend. */
+  requests?: number;
   /** Someone refused in an earlier run was left for the end. */
   owed?: boolean;
   /** Another run has someone's email under way. */
@@ -229,15 +242,26 @@ interface Result {
 async function sendParts<K extends { to: string; recipientId: string }>(
   kept: K[],
   mails: Map<string, SendEmailInput>,
-): Promise<{ results: Map<string, Result>; failure: unknown }> {
+): Promise<{ results: Map<string, Result>; failure: unknown; requests: number }> {
   const results = new Map<string, Result>();
   const until = performance.now() + SPLIT_MS;
   const parts = [kept];
   let made = 0;
   let sentAny = false;
   let failure: unknown;
+  let requests = 0;
+  /** Certainly not sent: for another try of the job. */
+  const later = (people: K[]) => {
+    for (const k of people) results.set(k.recipientId, { outcome: { kind: "refused", retry: true } });
+  };
   let part: K[] | undefined;
   while ((part = parts.shift())) {
+    // The first is always asked. After a refusal, a shutdown or a slow Resend ends it.
+    if (requests && (stopping.aborted || performance.now() >= until)) {
+      later([part, ...parts].flat());
+      break;
+    }
+    requests++;
     try {
       const ids = await sendResendBatch(part.map((k) => mails.get(k.to)!));
       part.forEach((k, i) => {
@@ -250,8 +274,7 @@ async function sendParts<K extends { to: string; recipientId: string }>(
       const outcome = outcomeOf(err);
       const status = err instanceof ResendError ? err.status : undefined;
       const forGood = outcome.kind === "refused" && !outcome.retry;
-      const room = made < (sentAny ? MAX_PARTS : MAX_PARTS_NONE_SENT) && performance.now() < until;
-      if (forGood && part.length > 1 && room && !stopping.aborted) {
+      if (forGood && part.length > 1 && made < (sentAny ? MAX_PARTS : MAX_PARTS_NONE_SENT)) {
         const half = Math.ceil(part.length / 2);
         parts.push(part.slice(0, half), part.slice(half));
         made += 2;
@@ -260,11 +283,11 @@ async function sendParts<K extends { to: string; recipientId: string }>(
       for (const k of part) results.set(k.recipientId, { outcome, status });
       if (forGood) continue;
       // Not about an address: the other parts, refused before, wait too.
-      for (const k of parts.flat()) results.set(k.recipientId, { outcome: { kind: "refused", retry: true } });
+      later(parts.flat());
       break;
     }
   }
-  return { results, failure };
+  return { results, failure, requests };
 }
 
 /** Throws when a result couldn't be saved. */
@@ -315,7 +338,8 @@ async function sendChunk(
   let upTo = members[members.length - 1].email;
   let underWay = rows.some((r) => r.status === "QUEUED");
   let sent = false;
-  const ended = (result: ChunkResult["result"]): ChunkResult => ({ result, sent, owed, underWay, upTo });
+  let requests = 0;
+  const ended = (result: ChunkResult["result"]): ChunkResult => ({ result, sent, requests, owed, underWay, upTo });
   if (!todo.length) return ended("none");
 
   // Everything that can fail is done before the claim.
@@ -330,7 +354,7 @@ async function sendChunk(
   const contacts: ContactRow[] = await prisma.$queryRaw`
     SELECT "id", "email", left("businessName", 500) AS "businessName",
       left("phone", 500) AS "phone", left("address", 500) AS "address"
-    FROM "Contact" WHERE "organizationId" = ${organizationId} AND "email" = ANY(${todo})`;
+    FROM "Contact" WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL AND "email" = ANY(${todo})`;
   const contactOf = new Map<string, ContactRow>(
     contacts.filter((c: ContactRow) => !!c.email).map((c: ContactRow) => [c.email!.toLowerCase(), c]),
   );
@@ -422,7 +446,8 @@ async function sendChunk(
   }
   if (!kept.length) return ended("none");
 
-  const { results, failure } = await sendParts(kept, mails);
+  const { results, failure, requests: made } = await sendParts(kept, mails);
+  requests = made;
 
   let unsaved: unknown;
   let unconfirmed = 0;
