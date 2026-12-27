@@ -101,3 +101,48 @@ Changing the text of cold email and outreach steps is safe and works in the API 
 6. An edit of a step's text clears its own plain-text version. The missing link in that version is older and stays open, before cold email is switched on.
 7. The campaign's own lists are always shown.
 Tests for the organisation filter, the audit row's owner and the campaign lock are added.
+
+## Recheck
+- **Commit:** `74c53d9`, 2026-12-27
+- **Verdict: PASS WITH NOTES.** This replaces the FAIL above. Findings 1, 2, 3, 5, 7 and 8 are fixed. Of finding 4 the product decision is open; of finding 6 the older missing link. There is one new note.
+
+### New note (medium, usability): "Back" from step 2 drops what was typed there
+`F/new/wizard.tsx`, Step2Content (`onBack={() => setStep(1)}`)
+
+The body and plain text go into the wizard's own state only on "Next: Recipients". After typing, or after a test send, "Back" and then "Next: Content" show the old text again, without a warning. Someone can approve a test email and then save the old text. "Back" lost untested text before too, but the test send used to save it.
+
+It loses work, but sends nothing by itself and touches no other customer's data, so it doesn't block. **Fix:** pass the text along on "Back", as "Next" does.
+
+### In a headless browser
+The real pages, wizard and server actions in a production build of Next 16.1.0, against a stub API that recorded each request:
+
+| Case | Result |
+|---|---|
+| New campaign: all steps, test send, back to steps 2 and 1, send | works; one send, only after "Send campaign" |
+| Draft, scheduled, paused: saved unchanged | every value as before; PATCH only, no send, schedule or resume |
+| The same three: edited, test send, back from step 3 to 1 and forward | nothing saved before the last step, then one PATCH with all changes |
+| Two clicks on Save in the same instant | two identical PATCH requests, harmless |
+| Default choice | "Save without sending" or "Save and keep the date"; a paused campaign has no choice |
+| Campaign starts while the page is open | the API's explanation is shown, the page stays |
+| Page of a campaign that is sending | goes to the campaign's page |
+| Own list missing from the page of lists; a deleted list | the first is shown and kept, the second left out |
+| Empty reply-to, preview and plain text | stay empty |
+| Test send with an empty body | refused in the page, no request |
+| Cold email and outreach step: text unchanged, changed, sequence running | plain-text version cleared only when the text changed; no Edit button while running |
+
+### Locks, test send and tests
+- **Locks:** the campaign and both step routes refuse a start between the check and the write. A campaign's lists change only if its own row did, in the same transaction.
+- **Test send:** still only to confirmed users of the organisation, after the suppression, account, spend and quota checks. It changes no campaign.
+- **Tests fail** when any of these is undone: the status in each of the three writes, the lists' dependence on it, the organisation in both step queries or in the list check, field names only and the number of lists in the campaign's audit row, the page's text in the test send, and the confirmed-user rule.
+- Removing only the campaign's first status check fails no test. That is fine: the write still refuses, and removing both fails three tests.
+- The whole notification-service suite passes (2,635 tests), and its type check is clean.
+
+### Not checked in the recheck
+- The transaction against a real database, and the pages together with the real API, gateway and login.
+- Loading a template in the wizard, and how mail programs show the emails.
+
+### Summary for the human
+Editing a saved campaign now works, saves everything at once at the end, and never sends or schedules by itself. It can be merged from a security point of view. Better fix the "Back" button first: it is a small change, and today it can lose text without a word. Still to decide before campaigns are switched on: whether a partly sent campaign may be given other lists.
+
+## After the recheck (main session)
+"Back" in step 2 keeps the text that was typed. Not tried in a browser again.
