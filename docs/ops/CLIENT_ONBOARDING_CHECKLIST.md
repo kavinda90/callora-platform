@@ -20,7 +20,7 @@ These must be done before the next live customer attempt to sign up.
     - Events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `refund.failed`, `charge.dispute.created`
   Copy the `whsec_…` signing secret.
 
-- [ ] **Populate prod `/srv/callora/.env`** (SSH `ubuntu@54.254.167.197`):
+- [ ] **Populate prod `/srv/callora/.env`**:
   ```
   STRIPE_SECRET_KEY=sk_live_...
   STRIPE_WEBHOOK_SECRET=whsec_...

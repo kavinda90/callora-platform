@@ -31,6 +31,7 @@ import {
   closeWithUpstream,
   plainProxyError,
   requireSigningSecrets,
+  warnWeakPepper,
 } from "@callora/shared";
 
 // In-process service apps (no HTTP hop).
@@ -438,7 +439,8 @@ app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
 
 finishGuard();
 
-requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]);
+requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
+warnWeakPepper();
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);
