@@ -37,14 +37,20 @@ describe("who may send", () => {
 
   it.each([
     ...CLAIMING_SENDERS.map((file) => [file, "sendResendEmail"]),
-    [BATCH_SENDER, "sendResendBatch"],
+    [BATCH_SENDER, "sendParts"],
   ])("%s claims before it sends and saves the result after", (file, sender) => {
     const text = code.get(file)!;
-    expect(text.match(new RegExp(`\\b${sender}\\(`, "g"))).toHaveLength(1);
+    expect(text.match(new RegExp(`\\bawait ${sender}\\(`, "g"))).toHaveLength(1);
     const send = text.indexOf(`await ${sender}(`);
     expect(text.indexOf("await claimEmails(")).toBeGreaterThan(-1);
     expect(text.indexOf("await claimEmails(")).toBeLessThan(send);
     expect(text.lastIndexOf("await settleEmail(")).toBeGreaterThan(send);
+  });
+
+  it("the campaign worker asks Resend only in `sendParts`", () => {
+    const text = code.get(BATCH_SENDER)!;
+    expect(text.match(/\bsendResendBatch\(/g)).toHaveLength(1);
+    expect(text).toMatch(/\bfunction sendParts\b(?:(?!\n}\n)[^])*\bsendResendBatch\(/);
   });
 
   it("only the Resend client names Resend's host, and its raw request stays private", () => {
