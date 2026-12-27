@@ -151,6 +151,16 @@ const vapiWebhookLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Rate limit exceeded." },
 });
+// An unsubscribe must never be refused (CASL, CAN-SPAM). Mail providers send opens,
+// clicks and unsubscribes of many people from a few addresses, so it shares no limit
+// with them. This only stops a flood (CAL-206).
+const unsubscribeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Rate limit exceeded." },
+});
 const platformLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 60,
@@ -290,6 +300,10 @@ const tenantProxy = (target: string): RequestHandler =>
 // with /api/auth or /api/platform inside createApp(); mounting here at the
 // same prefix would double it (e.g. /api/platform/api/platform/auth/login).
 // The limiters do need their path: without one they count every request (CAL-072).
+// Above the address limit and every parser. The link carries its own signed token.
+const unsubscribe = [unsubscribeLimiter, tenantProxy(IO_URL)];
+app.get("/api/email/unsubscribe", unsubscribe);
+app.post("/api/email/unsubscribe", unsubscribe);
 // On every path: "//api/x" is not under "/api" for Express, but is still parsed.
 app.use(addressLimiter);
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);
@@ -377,8 +391,7 @@ app.use("/api/calendar-oauth", apiLimiter, tenantProxy(IO_URL));
 // `cal_*` bearer token isn't rejected by the JWT middleware.
 app.use("/api/v1", apiLimiter, tenantProxy(CORE_URL));
 
-// Email compliance lives in notification-service (io bundle). The unsubscribe
-// endpoints carry their own JWT (no bearer auth), so we proxy without tenantAuth.
+// The unsubscribe links are further up.
 app.use("/api/email", apiLimiter, tenantProxy(IO_URL));
 
 // Cold email (Wave A-E) — notification-service in io bundle.

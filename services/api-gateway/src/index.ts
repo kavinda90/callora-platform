@@ -70,6 +70,16 @@ const vapiWebhookLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Rate limit exceeded." },
 });
+// An unsubscribe must never be refused (CASL, CAN-SPAM). Mail providers send opens,
+// clicks and unsubscribes of many people from a few addresses, so it shares no limit
+// with them. This only stops a flood (CAL-206).
+const unsubscribeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Rate limit exceeded." },
+});
 const platformLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 60,
@@ -217,6 +227,11 @@ const tenantProxy = (target: string): RequestHandler =>
     on: { proxyRes: closeWithUpstream },
   }) as unknown as RequestHandler;
 
+// Before the parser. The link carries its own signed token.
+const unsubscribe = [unsubscribeLimiter, tenantProxy(NOTIFICATION_SERVICE_URL)];
+app.get("/api/email/unsubscribe", unsubscribe);
+app.post("/api/email/unsubscribe", unsubscribe);
+
 // Email marketing goes on as it came, before the parser: an email may be larger than
 // the parser's 100 KB. notification-service has its own limit, and checks the JWT too.
 app.use(
@@ -363,10 +378,7 @@ app.use("/api/analytics", apiLimiter, tenantAuth, tenantProxy(ANALYTICS_SERVICE_
 app.use("/api/settings", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
 app.use("/api/blacklist", apiLimiter, tenantAuth, tenantProxy(LEAD_SERVICE_URL));
 
-// Email compliance lives on notification-service: /api/email/unsubscribe (GET/POST).
-// `/api/email/webhook/resend` is already proxied above (raw body).
-// The unsubscribe endpoints carry their own JWT (no bearer auth), so we
-// proxy without tenantAuth.
+// `/api/email/webhook/resend` (raw body) and the unsubscribe links are further up.
 app.use("/api/email", apiLimiter, tenantProxy(NOTIFICATION_SERVICE_URL));
 
 // Cold email — Wave A.

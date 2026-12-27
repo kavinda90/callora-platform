@@ -12,18 +12,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import jwt from "jsonwebtoken";
-import { prisma } from "@callora/shared";
+import { fakeDb } from "./helpers/fakePrisma.js";
 import { renderColdEmail, signTrackingHash, verifyTrackingHash, type RenderArgs } from "../lib/coldEmailRender.js";
 import emailComplianceRouter from "../routes/emailCompliance.js";
 
-vi.mock("@callora/shared", () => ({
-  prisma: {
-    emailSuppression: { upsert: vi.fn(async () => ({})) },
-    emailLog: { update: vi.fn(async () => ({})) },
-    emailSend: { findUnique: vi.fn(async () => null), update: vi.fn(async () => ({})) },
-    coldRecipient: { update: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({ count: 1 })) },
-  },
-}));
+const reportError = vi.hoisted(() => vi.fn());
+vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client, reportError }));
 
 const app = express();
 app.use(express.json());
@@ -67,9 +61,13 @@ function unsubTokenFrom(html: string): string {
   return decodeURIComponent(m[1]);
 }
 
+const suppressed = () =>
+  fakeDb.rows("emailSuppression").map((r) => [r.email, r.organizationId, r.reason, r.source]);
+
 const saved = { ...process.env };
 beforeEach(() => {
-  vi.clearAllMocks();
+  fakeDb.reset();
+  reportError.mockClear();
   process.env.NEXTAUTH_SECRET = "nextauth-test-secret";
   process.env.COLD_EMAIL_TRACK_SECRET = "a-different-tracking-secret";
 });
@@ -86,11 +84,7 @@ describe("cold-email unsubscribe links", () => {
     const status = await post(`/api/email/unsubscribe?t=${encodeURIComponent(token)}`);
 
     expect(status).toBe(204);
-    expect(prisma.emailSuppression.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({ email: "prospect@example.test", organizationId: "org-1", reason: "UNSUBSCRIBED" }),
-      })
-    );
+    expect(suppressed()).toEqual([["prospect@example.test", "org-1", "UNSUBSCRIBED", "ONE_CLICK"]]);
   });
 
   it("also verify when only NEXTAUTH_SECRET is set", async () => {
@@ -104,7 +98,7 @@ describe("cold-email unsubscribe links", () => {
     async (key) => {
       const forged = jwt.sign({ recipient: "victim@example.test", orgId: "org-1" }, key);
       expect(await post(`/api/email/unsubscribe?t=${encodeURIComponent(forged)}`)).toBe(400);
-      expect(prisma.emailSuppression.upsert).not.toHaveBeenCalled();
+      expect(suppressed()).toEqual([]);
     }
   );
 
@@ -112,6 +106,54 @@ describe("cold-email unsubscribe links", () => {
     delete process.env.NEXTAUTH_SECRET;
     delete process.env.COLD_EMAIL_TRACK_SECRET;
     expect(() => renderColdEmail(ARGS)).toThrow(/not configured/);
+  });
+});
+
+describe("an unsubscribe is saved (CAL-206)", () => {
+  const link = (orgId: string | null = "org-1") =>
+    `/api/email/unsubscribe?t=${encodeURIComponent(jwt.sign({ recipient: "Prospect@Example.test", orgId }, "nextauth-test-secret"))}`;
+  const click = async (path: string) => {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { redirect: "manual" });
+      return res.headers.get("location")?.replace(/^https?:\/\/[^/]+/, "");
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  };
+
+  it("when the organisation has been deleted: for everybody", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    fakeDb.failOnce("emailSuppression", "create", Object.assign(new Error("fk"), { code: "P2003" }));
+    expect(await post(link())).toBe(204);
+    expect(suppressed()).toEqual([["prospect@example.test", null, "UNSUBSCRIBED", "ONE_CLICK"]]);
+  });
+
+  it("when the link names no organisation", async () => {
+    expect(await post(link(null))).toBe(204);
+    expect(suppressed()).toEqual([["prospect@example.test", null, "UNSUBSCRIBED", "ONE_CLICK"]]);
+  });
+
+  it("twice is once, and a complaint stays a complaint", async () => {
+    await post(link());
+    await post(link());
+    expect(suppressed()).toHaveLength(1);
+    fakeDb.reset();
+    fakeDb.seed("emailSuppression", { email: "prospect@example.test", organizationId: "org-1", reason: "COMPLAINED", source: "RESEND" });
+    expect(await post(link())).toBe(204);
+    expect(suppressed()).toEqual([["prospect@example.test", "org-1", "COMPLAINED", "RESEND"]]);
+  });
+
+  it("the browser is told whether it worked, and a failure is reported", async () => {
+    expect(await click(link())).toBe("/unsubscribe/success");
+    expect(await click("/api/email/unsubscribe?t=x")).toBe("/unsubscribe/error");
+    expect(reportError).not.toHaveBeenCalled();
+    for (const act of [click, post]) {
+      fakeDb.failOnce("emailSuppression", "findFirst", new Error("database away"));
+      expect(await act(link())).toBe(act === click ? "/unsubscribe/error" : 500);
+    }
+    expect(reportError).toHaveBeenCalledTimes(2);
   });
 });
 
