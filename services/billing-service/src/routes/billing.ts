@@ -776,11 +776,11 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice): Promise<SendAf
   const invoice = await retrieveInvoice(eventInvoice.id);
   const invoiceSubscriptionId =
     typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription?.id;
-  // An invoice of another subscription doesn't change the stored one's status.
+  // An invoice of another subscription, or of none (written by hand at Stripe,
+  // CAL-144), doesn't change the stored one's status.
   const ofStored =
-    !invoiceSubscriptionId ||
-    !sub.stripeSubscriptionId ||
-    invoiceSubscriptionId === sub.stripeSubscriptionId;
+    !!invoiceSubscriptionId &&
+    (!sub.stripeSubscriptionId || invoiceSubscriptionId === sub.stripeSubscriptionId);
   const isSettled = (i: Stripe.Invoice) => i.status === "paid" || i.status === "void";
 
   if (isSettled(invoice)) {
@@ -825,7 +825,7 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice): Promise<SendAf
     }
   }
 
-  // An invoice of another subscription blocks nothing, and the app can't show it.
+  // It blocks nothing, so there is nothing to ask for.
   if (!ofStored) return;
 
   // As it is now, after the requests to Stripe. Only an overdue organisation can

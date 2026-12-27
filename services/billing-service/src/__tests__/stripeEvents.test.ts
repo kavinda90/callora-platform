@@ -451,6 +451,7 @@ describe("the order of events doesn't matter", () => {
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
+    ["none, CAL-144", null],
   ])("an invoice of another subscription (%s) changes no status and sends nothing: the app can't show it", async (_n, subscription) => {
     seed();
     stripe.invoices.get("in_1")!.subscription = subscription;

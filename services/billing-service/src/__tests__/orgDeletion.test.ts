@@ -162,7 +162,7 @@ const fakeStripe = http.createServer((req, res) => {
     }
     const invoicePath = /^\/v1\/invoices\/([^/]+)$/.exec(url.pathname);
     if (invoicePath) {
-      return send(200, { id: invoicePath[1], object: "invoice", status: "open", subscription: null });
+      return send(200, { id: invoicePath[1], object: "invoice", status: "open", subscription: `sub_${invoicePath[1].slice(3)}` });
     }
     if (/\/usage_records$/.test(url.pathname)) return send(200, { id: "mbur_1", object: "usage_record" });
     if (/^\/v1\/invoices\/[^/]+\/pay$/.test(url.pathname)) return send(200, { id: "in_1", object: "invoice", status: "open" });
