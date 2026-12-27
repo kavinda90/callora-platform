@@ -4,10 +4,12 @@
  *
  * Before each chunk: still SENDING, organisation, sender domain and who is on the
  * lists. For each chunk:
- *   1. Leave out who has an `EmailSend` row, unless that was a refusal in an
- *      earlier run.
+ *   1. Leave out who has an `EmailSend` row. Those refused in an earlier run are
+ *      asked again after everybody else, or they could stop each run before it
+ *      reaches new people (CAL-190).
  *   2. In one transaction: opt-outs, claim, EMAIL units and the rows in QUEUED.
- *   3. One request to Resend.
+ *   3. One request to Resend. Refused for good, it is split, so that one bad
+ *      address doesn't cost 99 others their email (CAL-190).
  *   4. Each result: SENT; FAILED (refused for good); row removed and the job
  *      tried again (certainly not sent); UNKNOWN, never mailed again.
  *
@@ -48,8 +50,17 @@ import {
 const CHUNK_SIZE = 100;
 /** Bytes of HTML as sent: a control character takes six. */
 const MAX_BATCH = 4_000_000;
-/** Requests before other campaigns have a turn. */
+/** Good batches, or requests, before other campaigns have a turn. */
 const TURN_CHUNKS = 10;
+const TURN_REQUESTS = 60;
+/** Parts of one refused batch: in all, and while none of them has gone out. */
+const MAX_PARTS = 30;
+const MAX_PARTS_NONE_SENT = 14;
+/**
+ * Until when another part may be asked. With the longest request (45 s) it must
+ * stay below the claim expiry of workers/emailSweep.ts.
+ */
+const SPLIT_MS = 30_000;
 /** Whole batches in a row with no email sent, before the rest is kept back. */
 const MAX_FAILED = 2;
 const HAND_BACK_MS = 1_000;
@@ -126,8 +137,12 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
   // Everybody up to here is done, but for someone whose email was under way.
   let after = job.data.next?.after;
   let underWay = job.data.next?.underWay ?? false;
+  let batches = 0;
   let requests = 0;
-  const here = (sent = false) => (after === undefined ? undefined : { after, underWay, failed, sent });
+  let owed = job.data.next?.owed ?? false;
+  let again = job.data.next?.again ?? false;
+  const here = (sent = false) =>
+    after === undefined ? undefined : { after, underWay, failed, sent, owed, again };
   let sentAny = job.data.next?.sent ?? false;
   let failed = job.data.next?.failed ?? 0;
   for (;;) {
@@ -154,19 +169,27 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
           select: { email: true },
         })
       : [];
-    if (!members.length) break;
-    const chunk = await sendChunk(current, run, listIds, members);
+    if (!members.length) {
+      if (again || !owed) break;
+      again = true;
+      after = undefined;
+      continue;
+    }
+    const chunk = await sendChunk(current, run, listIds, members, again);
     if (chunk.result === "stop") return;
+    if (chunk.owed) owed = true;
+    if (chunk.sent) {
+      sentAny = true;
+      failed = 0;
+    }
+    requests += chunk.requests ?? 0;
     if (chunk.result === "busy") await putBack(LOOK_AGAIN_MS, here());
     if (chunk.result === "later") {
+      if (stopping.aborted) await putBack(HAND_BACK_MS, here());
       // Only tries that send nothing count towards the queue's 3; after those
       // the timer pauses the campaign.
       if (sentAny) await putBack(LOOK_AGAIN_MS, here());
       throw new Error("campaign batch not sent, try later");
-    }
-    if (chunk.result === "sent") {
-      sentAny = true;
-      failed = 0;
     }
     if (chunk.result === "failed" && ++failed >= MAX_FAILED) {
       // Resend is down, or refuses this campaign: don't use up the whole list.
@@ -175,7 +198,9 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     }
     if (chunk.underWay) underWay = true;
     after = chunk.upTo;
-    if (chunk.result === "sent" && ++requests >= TURN_CHUNKS) await putBack(HAND_BACK_MS, here(true));
+    const good = chunk.result === "sent";
+    if (good) batches++;
+    if (batches >= TURN_CHUNKS || requests >= TURN_REQUESTS) await putBack(HAND_BACK_MS, here(good));
   }
   // Again from the beginning; someone may also have been added there since.
   if (underWay) await putBack(LOOK_AGAIN_MS);
@@ -191,10 +216,78 @@ interface ChunkResult {
    * `busy`: not sent only because all customers' emails reached Resend's limit.
    */
   result: "stop" | "busy" | "later" | "sent" | "failed" | "none";
+  /** At least one email went out. */
+  sent?: boolean;
+  /** Made to Resend. */
+  requests?: number;
+  /** Someone refused in an earlier run was left for the end. */
+  owed?: boolean;
   /** Another run has someone's email under way. */
   underWay?: boolean;
   /** Done up to this member: not all, if their emails are large. */
   upTo: string;
+}
+
+interface Result {
+  outcome: Outcome;
+  /** Resend's, never its text: that can quote an address. */
+  status?: number;
+}
+
+/**
+ * Resend takes or refuses a request as a whole. One refused for good is asked again
+ * in halves, down to the address that is the reason: a refusal is certain, so nobody
+ * is mailed twice. Limited, for a campaign that is refused whoever it is for.
+ */
+async function sendParts<K extends { to: string; recipientId: string }>(
+  kept: K[],
+  mails: Map<string, SendEmailInput>,
+): Promise<{ results: Map<string, Result>; failure: unknown; requests: number }> {
+  const results = new Map<string, Result>();
+  const until = performance.now() + SPLIT_MS;
+  const parts = [kept];
+  let made = 0;
+  let sentAny = false;
+  let failure: unknown;
+  let requests = 0;
+  /** Certainly not sent: for another try of the job. */
+  const later = (people: K[]) => {
+    for (const k of people) results.set(k.recipientId, { outcome: { kind: "refused", retry: true } });
+  };
+  let part: K[] | undefined;
+  while ((part = parts.shift())) {
+    // The first is always asked. After a refusal, a shutdown or a slow Resend ends it.
+    if (requests && (stopping.aborted || performance.now() >= until)) {
+      later([part, ...parts].flat());
+      break;
+    }
+    requests++;
+    try {
+      const ids = await sendResendBatch(part.map((k) => mails.get(k.to)!));
+      part.forEach((k, i) => {
+        const id = ids[i];
+        if (id) sentAny = true;
+        results.set(k.recipientId, { outcome: id ? { kind: "sent", vendorId: id } : { kind: "unknown" } });
+      });
+    } catch (err) {
+      failure = err;
+      const outcome = outcomeOf(err);
+      const status = err instanceof ResendError ? err.status : undefined;
+      const forGood = outcome.kind === "refused" && !outcome.retry;
+      if (forGood && part.length > 1 && made < (sentAny ? MAX_PARTS : MAX_PARTS_NONE_SENT)) {
+        const half = Math.ceil(part.length / 2);
+        parts.push(part.slice(0, half), part.slice(half));
+        made += 2;
+        continue;
+      }
+      for (const k of part) results.set(k.recipientId, { outcome, status });
+      if (forGood) continue;
+      // Not about an address: the other parts, refused before, wait too.
+      later(parts.flat());
+      break;
+    }
+  }
+  return { results, failure, requests };
 }
 
 /** Throws when a result couldn't be saved. */
@@ -203,6 +296,8 @@ async function sendChunk(
   run: number,
   listIds: string[],
   members: Array<{ email: string }>,
+  /** The turn of those refused in an earlier run. */
+  again: boolean,
 ): Promise<ChunkResult> {
   const { id: campaignId, organizationId } = campaign;
   /** Lower-case address → as stored on the lists. */
@@ -219,16 +314,16 @@ async function sendChunk(
   const refusedEarlier = (r: { status: string; failedAt: Date | null }) =>
     r.status === "FAILED" && r.failedAt !== null && r.failedAt.getTime() < run;
   const mailed = new Set(rows.filter((r) => !refusedEarlier(r)).map((r) => r.email));
-  const again = rows.filter((r) => !mailed.has(r.email)).map((r) => r.email);
+  const refused = rows.filter((r) => !mailed.has(r.email)).map((r) => r.email);
   // Only a released claim says it certainly didn't go out. A row from before
   // there were claims counts as mailed, also a failed one.
   const released = new Set<string>(
-    again.length
+    refused.length
       ? (
           await prisma.contactAttempt.findMany({
             where: {
               organizationId,
-              stepKey: { in: again.map((e) => marketingStepKey(campaignId, e)) },
+              stepKey: { in: refused.map((e) => marketingStepKey(campaignId, e)) },
               state: "RELEASED",
             },
             select: { stepKey: true },
@@ -237,20 +332,29 @@ async function sendChunk(
       : [],
   );
   const withRow = new Set(rows.map((r) => r.email));
-  let todo = [...stored.keys()].filter(
-    (e) => !withRow.has(e) || (!mailed.has(e) && released.has(marketingStepKey(campaignId, e))),
-  );
+  const askAgain = refused.filter((e) => released.has(marketingStepKey(campaignId, e)));
+  const owed = !again && askAgain.length > 0;
+  let todo = [...stored.keys()].filter((e) => !withRow.has(e) || (again && askAgain.includes(e)));
   let upTo = members[members.length - 1].email;
   let underWay = rows.some((r) => r.status === "QUEUED");
-  const ended = (result: ChunkResult["result"]): ChunkResult => ({ result, underWay, upTo });
+  let sent = false;
+  let requests = 0;
+  const ended = (result: ChunkResult["result"]): ChunkResult => ({ result, sent, requests, owed, underWay, upTo });
   if (!todo.length) return ended("none");
 
   // Everything that can fail is done before the claim.
-  const contacts = await prisma.contact.findMany({
-    where: { organizationId, email: { in: todo } },
-    select: { id: true, email: true, businessName: true, phone: true, address: true },
-  });
-  type ContactRow = (typeof contacts)[number];
+  interface ContactRow {
+    id: string;
+    email: string | null;
+    businessName: string | null;
+    phone: string | null;
+    address: string | null;
+  }
+  // Only the start: a stored field can be megabytes, and this reads 100 people.
+  const contacts: ContactRow[] = await prisma.$queryRaw`
+    SELECT "id", "email", left("businessName", 500) AS "businessName",
+      left("phone", 500) AS "phone", left("address", 500) AS "address"
+    FROM "Contact" WHERE "organizationId" = ${organizationId} AND "deletedAt" IS NULL AND "email" = ANY(${todo})`;
   const contactOf = new Map<string, ContactRow>(
     contacts.filter((c: ContactRow) => !!c.email).map((c: ContactRow) => [c.email!.toLowerCase(), c]),
   );
@@ -342,21 +446,13 @@ async function sendChunk(
   }
   if (!kept.length) return ended("none");
 
-  let ids: Array<string | null> = [];
-  let failure: unknown;
-  let notSent: Outcome | undefined;
-  try {
-    ids = await sendResendBatch(kept.map((k) => mails.get(k.to)!));
-  } catch (err) {
-    failure = err;
-    notSent = outcomeOf(err);
-  }
+  const { results, failure, requests: made } = await sendParts(kept, mails);
+  requests = made;
 
   let unsaved: unknown;
   let unconfirmed = 0;
-  for (const [i, k] of kept.entries()) {
-    const id = ids[i];
-    const outcome: Outcome = notSent ?? (id ? { kind: "sent", vendorId: id } : { kind: "unknown" });
+  for (const k of kept) {
+    const { outcome, status } = results.get(k.recipientId) ?? { outcome: { kind: "unknown" } };
     if (outcome.kind !== "sent") unconfirmed++;
     const row = { id: k.recipientId, organizationId };
     try {
@@ -381,8 +477,7 @@ async function sendChunk(
                 : {
                     status: "FAILED",
                     failedAt: new Date(),
-                    // The status only: a vendor's text can quote the address.
-                    errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
+                    errorMessage: status ? `resend_${status}` : "send_failed",
                   },
           });
         }
@@ -398,8 +493,11 @@ async function sendChunk(
     logger.warn({ campaignId, count: unconfirmed }, "[email-campaign] not confirmed as sent");
   }
   if (unsaved) throw unsaved;
-  if (notSent?.kind === "refused" && notSent.retry) return ended(isResendBusy(failure) ? "busy" : "later");
-  return ended(unconfirmed === kept.length ? "failed" : "sent");
+  sent = unconfirmed < kept.length;
+  if ([...results.values()].some(({ outcome }) => outcome.kind === "refused" && outcome.retry)) {
+    return ended(isResendBusy(failure) ? "busy" : "later");
+  }
+  return ended(sent ? "sent" : "failed");
 }
 
 /** Nobody left. Only the copy that changes the status triggers automations. */

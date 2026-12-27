@@ -18,7 +18,7 @@
 
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
-import { renderMergeTags } from "./mergeTags.js";
+import { renderMergeTags, renderSubject } from "./mergeTags.js";
 
 const PUBLIC_BASE =
   process.env.PUBLIC_GATEWAY_URL || process.env.APP_URL || "http://localhost:4000";
@@ -148,7 +148,7 @@ export function renderColdEmail(args: RenderArgs): RenderedEmail {
     ...args.vars,
   };
 
-  const subject = renderMergeTags(args.subjectTemplate, ctx).trim();
+  const subject = renderSubject(args.subjectTemplate, ctx);
   let body = renderMergeTags(args.bodyTemplate, ctx);
 
   if (args.signatureHtml) {
