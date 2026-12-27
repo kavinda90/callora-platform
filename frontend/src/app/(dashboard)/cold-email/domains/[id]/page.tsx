@@ -57,7 +57,13 @@ export default async function DomainDetail({ params }: { params: Promise<{ id: s
  </div>
  )}
 
- <DomainActions domainId={domain.id} />
+ {!domain.warmupStartedAt && (domain.status === "PENDING_DNS" || domain.status === "VERIFYING") && (
+ <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-600">
+ Publish the DNS records below and press Verify DNS. A domain that isn&apos;t verified within 14 days is removed. You can register it again.
+ </div>
+ )}
+
+ <DomainActions domainId={domain.id} domain={domain.domain} />
 
  <div>
  <h2 className="text-sm font-semibold mb-2">DNS Records to Publish</h2>

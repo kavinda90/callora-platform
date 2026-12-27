@@ -8,6 +8,7 @@
  *     GET  /domains
  *     GET  /domains/:id
  *     POST /domains/:id/verify
+ *     DELETE /domains/:id
  *     POST /emails
  *     POST /emails/batch
  *     GET  /emails/receiving/:id
@@ -238,6 +239,10 @@ export function verifyResendDomain(domainId: string): Promise<{ id: string }> {
     method: "POST",
     timeoutMs: DOMAIN_TIMEOUT_MS,
   });
+}
+
+export function deleteResendDomain(domainId: string): Promise<unknown> {
+  return resendFetch(`/domains/${domainId}`, { method: "DELETE", timeoutMs: DOMAIN_TIMEOUT_MS });
 }
 
 // =====================================================================

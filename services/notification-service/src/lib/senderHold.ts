@@ -26,7 +26,7 @@ const SENDER_HAS_SENT = {
 const lock = (tx: Tx, id: string) =>
   tx.$queryRaw`SELECT 1 FROM "ColdEmailSender" WHERE "id" = ${id} FOR UPDATE`;
 
-async function heldByOperator(tx: Tx, id: string): Promise<boolean> {
+export async function heldByOperator(tx: Tx, id: string): Promise<boolean> {
   const last = await tx.auditLog.findFirst({
     where: { entity: "ColdEmailSender", entityId: id, action: { in: [PAUSED, RESUMED] } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
