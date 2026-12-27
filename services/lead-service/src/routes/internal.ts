@@ -125,7 +125,8 @@ router.post("/qualify", async (req: Request, res: Response) => {
         : null;
     const newest = call && {
       calls: {
-        none: { createdAt: { gt: call.createdAt }, status: "COMPLETED" as const, transcript: { not: null, notIn: [""] } },
+        // The lead again: Prisma's subquery would read every customer's calls.
+        none: { leadId: lead.id, createdAt: { gt: call.createdAt }, status: "COMPLETED" as const, transcript: { not: null, notIn: [""] } },
       },
     };
 
