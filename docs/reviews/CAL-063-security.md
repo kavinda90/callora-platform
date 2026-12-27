@@ -51,3 +51,33 @@ The new paging is safe: every list shows only the caller's own rows, and a curso
 2. `readPage` refuses an empty scope; the two operator lists say `"everyone"`. A test lists the scope of all 16 calls and fails when one changes.
 3. The tests now fail when any of the three is undone.
 Other call settings open to every member: CAL-243.
+
+## Recheck
+Commit 9e11d03. Reviewer: security-reviewer, 2026-12-27.
+
+**Verdict:** PASS WITH NOTES. All three findings are fixed. The two notes below don't block the merge.
+
+- **Finding 1: fixed.** `PATCH /api/settings/ai-caller` and creating, changing and deleting prompt variants need an admin. In a temporary copy, each of the four guards was removed in turn, and each time a test failed (*run*).
+- **Finding 2: fixed.** `readPage` refuses a scope that is empty or holds anything but filled-in text. Only the two operator lists say `"everyone"`. Setting one customer list's scope to `{}` and to `"everyone"` failed the new test both times (*run*). That test reads the source; it doesn't query rows.
+- **Finding 3: fixed.** Each of the three undone cases now fails a test in `tests/list-pages.test.ts` (*run*).
+
+### Note 1. Low, older than the branch, a product decision: the prompt of an outreach call step
+Every member can set `callPrompt` on a step (`services/notification-service/src/routes/outreachSequences.ts:124` and `:159`). For that call it replaces the organisation's prompt (`services/calling-service/src/routes/internal.ts:505`). It doesn't change the saved settings, and a running sequence can't be edited (*read*). Writing steps may well be a member's work.
+*Fix:* add it to CAL-243, and don't read CAL-135 as covering every prompt.
+
+### Note 2. Low, new, no security effect: Prompt Lab still offers members the buttons
+`frontend/src/app/(dashboard)/call-config/PromptLabTab.tsx:66-71` and `:131`: Activate, Pause, Archive and Delete don't catch the new refusal, so a member who presses one should get the general error page (*read*, not tried in a browser).
+*Fix:* hide or disable them for members, as the settings page does.
+
+### Other routes
+No other route writes the assistant's name, company, phone or prompt in the organisation's settings, or a prompt variant. The remaining writers are the admin-only routes, account deletion and the background jobs that count and promote variants (*read*).
+
+### Checks
+All tests of calling (1,111), campaign (534), platform (119), lead (263) and notification (2,612) pass, as do `list-pages` and `tenant-auth-guard` (271 together) (*run*). The frontend wasn't typechecked, because its packages aren't installed in this worktree. No off-limits file, migration, dependency or secret is in the diff.
+
+### Summary for the human
+This can be merged. Only admins can now change the assistant's saved name, company, phone and prompt, and a list can no longer be left without an owner by mistake. Decide with CAL-243 whether members may still write the prompt of a single outreach step.
+
+## After the recheck (main session)
+1. The prompt of an outreach call step is added to CAL-243.
+2. Prompt Lab shows members the variants without the form and the buttons.
