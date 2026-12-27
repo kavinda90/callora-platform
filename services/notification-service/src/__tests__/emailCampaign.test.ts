@@ -329,6 +329,8 @@ describe("the dispatch job", () => {
     await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     expect(run.moveToDelayed).toHaveBeenCalledTimes(1);
     expect([sends().length, units(), campaign().status]).toEqual([100, 100, "SENDING"]);
+    // Its place was kept, so it looks once more from the beginning.
+    await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     await emailCampaignDispatch(run as never);
     expect([campaign().status, campaign().totalSent]).toEqual(["SENT", 150]);
   });
@@ -338,21 +340,26 @@ describe("the dispatch job", () => {
     const queued = job();
     await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
     expect(h.batch).toHaveBeenCalledTimes(10);
-    expect(queued.data.next).toEqual({ after: address(1_000), underWay: false });
+    expect(queued.data.next).toEqual({ after: address(1_000), underWay: false, failed: 0, sent: true });
     expect(campaign().status).toBe("SENDING");
 
-    await emailCampaignDispatch(queued as never, "token");
+    // Added before the place where the next turn goes on.
+    db.seed("emailRecipientListMember", { id: "early", listId: "list", email: "early@prospect.test", unsubscribedAt: null });
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
     expect(h.batch).toHaveBeenCalledTimes(13);
-    expect(new Set(mailed()).size).toBe(1_250);
-    expect(mailed()).toHaveLength(1_250);
-    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 1_250 });
+    expect(campaign().status).toBe("SENDING");
+    await emailCampaignDispatch(queued as never, "token");
+    expect(h.batch).toHaveBeenCalledTimes(14);
+    expect(new Set(mailed()).size).toBe(1_251);
+    expect(mailed()).toHaveLength(1_251);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 1_251 });
   });
 
   it("someone under way in an earlier turn is looked at again from the beginning", async () => {
     seedCampaign(150);
     db.seed("contactAttempt", { id: "x", organizationId: "a", stepKey: keyOf(address(1)), state: "CLAIMED", channel: "EMAIL", claimedAt: new Date() });
     db.seed("emailSend", { id: "s", campaignId: "c", organizationId: "a", email: address(1), status: "QUEUED" });
-    const queued = job({ next: { after: address(100), underWay: true } });
+    const queued = job({ next: { after: address(100), underWay: true, failed: 0, sent: true } });
     await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
     expect(mailed()).toHaveLength(50);
     expect(queued.data.next).toBeUndefined();
@@ -371,6 +378,28 @@ describe("the dispatch job", () => {
     expect(sends()).toHaveLength(250);
     expect(campaign()).toMatchObject({ status: "SENT", totalSent: 250 });
     expect(audits()).not.toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("busy between two failed batches: paused all the same", async () => {
+    seedCampaign(1_000);
+    h.batch
+      .mockRejectedValueOnce(resendError(500))
+      .mockRejectedValueOnce(Object.assign(resendError(429), { busy: true }))
+      .mockRejectedValueOnce(resendError(500));
+    await dispatchToTheEnd();
+    expect(h.batch).toHaveBeenCalledTimes(3);
+    expect(campaign().status).toBe("PAUSED");
+    expect(audits()).toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("refused at the start of a turn after a good one: put back, no try used", async () => {
+    seedCampaign(200);
+    h.batch.mockRejectedValueOnce(resendError(401));
+    const queued = job({ next: { after: address(100), underWay: false, failed: 0, sent: true } });
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    // Not for ever: the next refusal does use one.
+    h.batch.mockRejectedValueOnce(resendError(401));
+    await expect(emailCampaignDispatch(queued as never)).rejects.toThrow("try later");
   });
 
   it("a batch is measured as it is sent", async () => {

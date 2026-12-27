@@ -249,10 +249,10 @@ describe("the limit all customers share (CAL-192)", () => {
     "retry-after %j holds for %i ms",
     async (header, ms) => {
       const never = new AbortController().signal;
-      const now = Date.now();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const now = performance.now();
       holdRequests(header, now);
       expect(await takeTurn(now + ms - 60, never)).toBe(false);
-      vi.useFakeTimers({ now });
       const turn = takeTurn(now + ms, never);
       await vi.advanceTimersByTimeAsync(ms);
       expect(await turn).toBe(true);

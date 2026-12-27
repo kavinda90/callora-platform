@@ -16,23 +16,27 @@ let nextTurn = 0;
 let heldUntil = 0;
 
 /** `retry-after` is in seconds. */
-export function holdRequests(retryAfter: string | null, now = Date.now()): void {
+export function holdRequests(retryAfter: string | null, now = performance.now()): void {
   const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
   const ms = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : DEFAULT_HOLD_MS;
   heldUntil = Math.max(heldUntil, now + Math.min(Math.max(ms, GAP_MS), MAX_HOLD_MS));
 }
 
-/** True at this request's turn; false if that isn't before `deadline`, or `signal` aborts. */
+/**
+ * Times are from `performance.now()`, which doesn't change with the server's clock.
+ *
+ * True at this request's turn; false if that isn't before `deadline`, or `signal` aborts.
+ */
 export async function takeTurn(deadline: number, signal: AbortSignal): Promise<boolean> {
   for (;;) {
     if (signal.aborted) return false;
-    const now = Date.now();
+    const now = performance.now();
     const at = Math.max(now, nextTurn, heldUntil);
     if (at > deadline) return false;
     nextTurn = at + GAP_MS;
     if (at > now) await sleep(at - now, signal);
     // Not if everybody was told to wait meanwhile.
-    if (!signal.aborted && Date.now() >= heldUntil) return true;
+    if (!signal.aborted && performance.now() >= heldUntil) return true;
   }
 }
 

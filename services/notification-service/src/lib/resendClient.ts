@@ -88,7 +88,7 @@ export function isResendBusy(err: unknown): boolean {
 
 /** An email request, at its turn. */
 async function sendInTurn<T>(path: string, body: unknown): Promise<T> {
-  const deadline = Date.now() + MAX_WAIT_MS;
+  const deadline = performance.now() + MAX_WAIT_MS;
   for (let tries = 1; ; tries++) {
     if (!(await takeTurn(deadline, giveUp))) throw new ResendNotSentError(true);
     try {

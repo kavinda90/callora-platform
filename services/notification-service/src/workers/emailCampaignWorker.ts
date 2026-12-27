@@ -127,9 +127,9 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
   let after = job.data.next?.after;
   let underWay = job.data.next?.underWay ?? false;
   let requests = 0;
-  const here = () => (after === undefined ? undefined : { after, underWay });
-  let sentAny = false;
-  let failed = 0;
+  const here = (sent = false) => (after === undefined ? undefined : { after, underWay, failed, sent });
+  let sentAny = job.data.next?.sent ?? false;
+  let failed = job.data.next?.failed ?? 0;
   for (;;) {
     if (stopping.aborted) await putBack(HAND_BACK_MS, here());
     const current = await prisma.emailCampaign.findFirst({ where: { ...own, status: "SENDING" } });
@@ -175,11 +175,11 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     }
     if (chunk.underWay) underWay = true;
     after = chunk.upTo;
-    // Only after a good batch, so that the count of failed ones isn't lost.
-    if (chunk.result === "sent" && ++requests >= TURN_CHUNKS) await putBack(HAND_BACK_MS, here());
+    if (chunk.result === "sent" && ++requests >= TURN_CHUNKS) await putBack(HAND_BACK_MS, here(true));
   }
-  // From the beginning.
+  // Again from the beginning; someone may also have been added there since.
   if (underWay) await putBack(LOOK_AGAIN_MS);
+  if (job.data.next) await putBack(HAND_BACK_MS);
 
   await finish(campaignId, organizationId);
 }
