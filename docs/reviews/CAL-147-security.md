@@ -113,3 +113,7 @@ the test for the cold kind. If an out-of-office reply sets a date again, the nex
 
 ## After the re-review (main session)
 Finding 4 is fixed as suggested: a cold-email person is held with `nextSendAt: null` and stays `ACTIVE`. The new tests now also check every status they leave against the schema. The reviewer hasn't looked at this again.
+
+## Second re-review, commit 1e7de8e (security-reviewer, 2026-12-26)
+**Verdict:** PASS; finding 4 is fixed, and nothing new was found. *Run,* with the fake database refusing values outside the enum: no error, the other customer's due email is
+queued, the next scan doesn't find the held person, and after an out-of-office date they are held again. The owner's approval of the new calls is still needed before merging.
