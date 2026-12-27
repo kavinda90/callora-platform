@@ -459,6 +459,13 @@ describe("the order of events doesn't matter", () => {
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
     expect(sent).toEqual([]);
   });
+
+  it("a paid invoice of no subscription doesn't read the stored one again (CAL-144)", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    Object.assign(stripe.invoices.get("in_1")!, { subscription: null, status: "paid" });
+    expect(await paymentFailed()).toBe(200);
+    expect([orgStatus(), subRow().status]).toEqual(["PAST_DUE", "PAST_DUE"]);
+  });
 });
 
 describe("the plan (CAL-204)", () => {

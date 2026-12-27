@@ -17,6 +17,7 @@ import { getDeletionState } from "@/app/actions/gdpr";
 import ClosedScreen from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
 import BlockedScreen from "./blocked-screen";
+import { storedBlock } from "@/lib/storedBlock";
 
 export default async function DashboardLayout({
   children,
@@ -52,7 +53,7 @@ export default async function DashboardLayout({
   // No onboarding step means settings didn't answer, which is what happens to a
   // closed organisation. This replaces every dashboard page, without a redirect,
   // so an admin with an unfinished deletion can always finish it.
-  let mayBeBlocked = false;
+  let deletionKind: string | null = null;
   if (!status?.onboardingStep) {
     const deletion = await getDeletionState();
     if (deletion.kind === "unfinished") {
@@ -67,18 +68,14 @@ export default async function DashboardLayout({
     // Overdue or suspended (CAL-071). Also without a redirect.
     const blocked = await getBlockedStatus();
     if (blocked) return <BlockedScreen status={blocked} />;
-    // Settings gave no answer. The stored status below does, but it also calls a
-    // half-deleted organisation overdue, so only when we know it isn't one.
-    mayBeBlocked = deletion.kind === "open" || deletion.kind === "blocked";
+    deletionKind = deletion.kind;
   }
 
   // Fetch billing status, for the credit banners.
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
-  const stored = billing?.orgStatus;
-  if (mayBeBlocked && (stored === "PAST_DUE" || stored === "SUSPENDED")) {
-    return <BlockedScreen status={stored} />;
-  }
+  const stored = storedBlock(deletionKind, billing?.orgStatus);
+  if (stored) return <BlockedScreen status={stored} />;
 
   return (
     <ToastProvider>
