@@ -21,7 +21,7 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
-import { isOwnDomain } from "../lib/domainRelease.js";
+import { isOwnDomain, undoRegistration } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
@@ -87,16 +87,23 @@ router.post(
       return res.status(502).json({ error: "resend_create_failed", status: reason.status });
     }
 
-    const created = await prisma.coldEmailDomain.create({
-      data: {
-        domain: lowered,
-        resendDomainId: resendDomain.id,
-        region: resendDomain.region ?? body.region ?? null,
-        status: "PENDING_DNS",
-        warmupRampPerDay: body.warmupRampPerDay ?? 20,
-        dailyCapTarget: body.dailyCapTarget ?? 200,
-      },
-    });
+    let created;
+    try {
+      created = await prisma.coldEmailDomain.create({
+        data: {
+          domain: lowered,
+          resendDomainId: resendDomain.id,
+          region: resendDomain.region ?? body.region ?? null,
+          status: "PENDING_DNS",
+          warmupRampPerDay: body.warmupRampPerDay ?? 20,
+          dailyCapTarget: body.dailyCapTarget ?? 200,
+        },
+      });
+    } catch (err) {
+      await undoRegistration(resendDomain.id);
+      logger.error({ err: (err as Error)?.name }, "[cold-admin] registered domain not stored");
+      return res.status(500).json({ error: "internal_error" });
+    }
 
     await auditSavedChange({
       action: "COLD_DOMAIN_CREATE",
@@ -250,7 +257,9 @@ router.patch(
           where: needsVerified ? VERIFIED : undefined,
         });
         if (changed) {
-          const changes = changedFields(row, { ...fields, cooldownUntil: end });
+          const { notes, ...shown } = fields;
+          // A customer reads the rows of their own domain, and never our notes.
+          const changes = changedFields(row, { ...shown, ...(!row.organizationId && { notes }), cooldownUntil: end });
           if (Object.keys(changes).length) {
             await auditSavedChange({
               action: "COLD_DOMAIN_SETTINGS_CHANGE",
@@ -333,7 +342,8 @@ router.post(
       if (code === "P2002") {
         return res.status(409).json({ error: "sender_exists" });
       }
-      throw err;
+      logger.error({ domainId: domain.id, err: (err as Error)?.name }, "[cold-admin] mailbox not stored");
+      return res.status(500).json({ error: "internal_error" });
     }
   },
 );

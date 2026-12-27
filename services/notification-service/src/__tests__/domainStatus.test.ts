@@ -22,7 +22,7 @@ import { coldWarmupTick } from "../workers/coldWarmupWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { allocateSender } from "../lib/senderPool.js";
-import { patchSenderAsOperator } from "../lib/senderHold.js";
+import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
 import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { verifyOutcome } from "../lib/domainCheck.js";
@@ -65,7 +65,7 @@ vi.mock("@callora/shared", async () => {
       ...(include?.senders ? { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id) } : {}),
       ...(include?._count ? { _count: { senders: fake.rows("coldEmailSender").filter((s: any) => s.domainId === row.id).length } } : {}),
     };
-  const domains = {
+  const domains = (fake: any) => ({
     findFirst: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findFirst(args)),
     findUnique: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findUnique(args)),
     findMany: async ({ include, ...args }: any = {}) =>
@@ -74,16 +74,20 @@ vi.mock("@callora/shared", async () => {
     create: (args: any) => fake.coldEmailDomain.create(args),
     update: ({ data, ...args }: any) => fake.coldEmailDomain.update({ ...args, data: plain(data) }),
     updateMany: (args: any) => fake.coldEmailDomain.updateMany(args),
-  };
-  const client: any = new Proxy(fake, {
-    get: (target, prop: string) => {
-      if (prop === "coldEmailDomain") return domains;
-      if (prop === "$transaction") {
-        return async (arg: any) => (typeof arg === "function" ? arg(client) : Promise.all(arg));
-      }
-      return target[prop];
-    },
   });
+  const clientOver = (db: any): any =>
+    new Proxy(db, {
+      get: (target, prop: string) => {
+        if (prop === "coldEmailDomain") return domains(target);
+        if (prop === "$transaction") {
+          // The fake's own takes a failed transaction's writes back.
+          return async (arg: any) =>
+            typeof arg === "function" ? fake.$transaction((tx: any) => arg(clientOver(tx))) : Promise.all(arg);
+        }
+        return target[prop];
+      },
+    });
+  const client = clientOver(fake);
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: client,
@@ -739,6 +743,42 @@ describe("every operator change is audited (CAL-148)", () => {
     seedSender("box", "own");
     expect((await request("DELETE", "/senders/box", undefined, as("a"))).status).toBe(204);
     expect(audit()).toHaveLength(2);
+  });
+
+  it("the end of a cooldown, and never our notes to a customer", async () => {
+    seedDomain("d", { status: "COOLDOWN", cooldownUntil: ahead(HOUR) });
+    const until = ahead(5 * HOUR).toISOString();
+    for (let i = 0; i < 2; i++) expect((await patch({ cooldownUntil: until, notes: `n${i}` })).status).toBe(200);
+    expect(audit().map((r) => r.metadata.changes)).toEqual([{ cooldownUntil: { from: expect.any(String), to: until } }]);
+  });
+
+  it("no mailbox change without its row", async () => {
+    seedDomain("d");
+    seedSender("box", "d");
+    const before = db.snapshot().coldEmailSender;
+    db.failOnce("auditLog", "create");
+    const added = await request("POST", "/admin/domains/d/senders", { fromEmail: "jo@d.test", fromName: "Jo" }, operator);
+    expect(added).toMatchObject({ status: 500, body: { error: "internal_error" } });
+    db.failOnce("auditLog", "create");
+    await expect(patchSenderAsOperator("box", { dailyCap: 5 })).rejects.toThrow();
+    db.failOnce("auditLog", "create");
+    await expect(deleteSender("box", "operator")).rejects.toThrow();
+    expect(db.snapshot().coldEmailSender).toEqual(before);
+  });
+
+  it("a domain change stays when its row fails", async () => {
+    seedDomain("d");
+    db.failOnce("auditLog", "create");
+    expect((await patch({ dailyCapTarget: 300 })).status).toBe(200);
+    expect(domain().dailyCapTarget).toBe(300);
+  });
+
+  it("a new domain that can't be stored is taken back at Resend", async () => {
+    resendDomains = (call) => (call === "POST /domains" ? json({ id: "rd-new", records: [] }) : undefined);
+    db.failOnce("coldEmailDomain", "create");
+    expect((await request("POST", "/admin/domains", { domain: "get-pool.test" }, operator)).status).toBe(500);
+    expect(resendCalls).toContain("DELETE /domains/rd-new");
+    expect(audit()).toEqual([]);
   });
 
   it("a refused delete leaves no row", async () => {
