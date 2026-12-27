@@ -29,6 +29,7 @@ import {
   renderColdEmail,
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
+import { isFirstEmail } from "../lib/firstEmail.js";
 import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
@@ -363,7 +364,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
 
   reached.unspent = cap;
 
-  const isFirstStep = step.order === 0;
+  // `threadId` is set by an email that went out. Its row goes when its step is deleted.
+  const isFirstStep = !recipient.threadId && (await isFirstEmail(organizationId, recipient.id));
   let vars = (recipient.vars as Record<string, unknown>) ?? {};
 
   // AI opener — only when the step opted in. Cached on recipient.vars so a
@@ -412,7 +414,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
   let references: string | undefined;
   if (!isFirstStep && step.threadWithPrev) {
     const firstSend = await prisma.coldSend.findFirst({
-      where: { recipientId: recipient.id, organizationId, stepId: { not: step.id } },
+      where: { recipientId: recipient.id, organizationId, stepId: { not: step.id }, providerMessageId: { not: null } },
       orderBy: { createdAt: "asc" },
       select: { providerMessageId: true },
     });

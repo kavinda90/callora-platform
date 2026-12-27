@@ -30,6 +30,7 @@ import {
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
+import { isFirstEmail } from "../lib/firstEmail.js";
 import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isSuppressed } from "../lib/email.js";
 import { buildReplyTo } from "../lib/replyToken.js";
@@ -274,7 +275,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
 
   // Render
   const sendId = newSendId();
-  const isFirstStep = input.stepOrder === 0;
+  const isFirstStep = await isFirstEmail(organizationId, shadowRecipientId);
   const renderArgs: RenderArgs = {
     sendId,
     recipientId: shadowRecipientId,
