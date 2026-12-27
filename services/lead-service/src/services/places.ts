@@ -2,7 +2,7 @@ import axios from "axios";
 import { recordUsage, timeVendorCall, logger } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
-import { describeVendorError, vendorFailure } from "../lib/vendorError.js";
+import { describeVendorError, vendorFailure, WRONG_KEY } from "../lib/vendorError.js";
 
 export interface Lead {
   id: string;
@@ -32,7 +32,14 @@ interface PlaceApiResult {
 const BASE_URL = "https://places.googleapis.com/v1/places:searchText";
 
 // Singleton breaker scoped to the Places vendor.
-const placesBreaker = new CircuitBreaker("google-places");
+const placesBreaker = new CircuitBreaker("google-places", {
+  // Google refuses this one search: that must not stop everybody's (CAL-196). A
+  // wrong key of ours is no such case.
+  isFailure: (err) => {
+    const { status, code } = describeVendorError(err);
+    return status !== 400 || code === WRONG_KEY;
+  },
+});
 
 // Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 async function loadKey(): Promise<string> {

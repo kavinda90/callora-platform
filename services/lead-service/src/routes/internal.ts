@@ -273,7 +273,12 @@ router.post("/scrape", async (req: Request, res: Response) => {
         },
       });
       created.push(lead.id);
-      await recordUsage(organizationId, "lead", 1);
+      try {
+        await recordUsage(organizationId, "lead", 1);
+      } catch (error) {
+        // The other results are paid for: a failed count doesn't lose them (CAL-194).
+        console.error("[lead-service] lead not counted:", { organizationId, code: describeVendorError(error).code });
+      }
       scoring ??= scoringBudget(organizationId, limited.length);
 
       // Wave F1 — fire-and-forget enrichment + scoring + best-time predict.
@@ -283,6 +288,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
       (async () => {
         try {
           const enrichment = await enrichLead({
+            organizationId,
             businessName: place.name,
             notes: place.notes ?? null,
             address: place.address ?? null,

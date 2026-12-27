@@ -35,7 +35,8 @@ vi.mock("bullmq", () => ({
   },
 }));
 vi.mock("ioredis", () => ({ Redis: class { on() {} } }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {},
   rawPrisma: { auditLog: { findMany: h.findMany }, $transaction: h.transaction },
   reportError: h.reportError,
