@@ -11,7 +11,7 @@ quotas, super-admin platform layer.
 
 For the architectural overview, conventions, and route map see
 [CLAUDE.md](CLAUDE.md). For production deployment, see
-[docs/deployment/RUNBOOK.md](docs/deployment/RUNBOOK.md).
+[docs/ops/DEPLOY_PROD.md](docs/ops/DEPLOY_PROD.md).
 
 ---
 
@@ -120,4 +120,4 @@ cd admin && npm run dev       # port 3001
 
 - Issues: open a GitHub issue
 - Architecture questions: see [CLAUDE.md](CLAUDE.md)
-- Deployment / incidents: see [docs/deployment/RUNBOOK.md](docs/deployment/RUNBOOK.md)
+- Deployment / incidents: see [docs/ops/DEPLOY_PROD.md](docs/ops/DEPLOY_PROD.md)

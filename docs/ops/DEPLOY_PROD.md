@@ -9,7 +9,7 @@ GitHub push to main ─▶ Actions builds 4 images (edge/core/io/frontend)
                        ─▶ SSHes to VPS
                        ─▶ pulls images, retags, runs prisma migrate deploy
                        ─▶ docker compose up -d
-VPS (54.254.167.197): Ubuntu 24.04 — 2 vCPU / 3.7 GiB RAM / 19 GB disk
+VPS (<VPS_HOST>): Ubuntu 24.04 — 2 vCPU / 3.7 GiB RAM / 19 GB disk
    ├─ Caddy (80/443) ──▶ /api/*  ──▶ edge:4000
    │                  └─▶ /     ──▶ frontend:3000
    ├─ edge / core / io   (3-bundle compact deploy)
@@ -29,7 +29,7 @@ Do these steps in order. Most of the work is automated by
 SSH to the VPS as the `ubuntu` user:
 
 ```bash
-ssh ubuntu@54.254.167.197
+ssh <VPS_USER>@<VPS_HOST>
 ```
 
 Pull and run the bootstrap script (idempotent — safe to re-run):
@@ -125,16 +125,17 @@ openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leav
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
 
-The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET` or a filled-in `COLD_EMAIL_TRACK_SECRET` is
-shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
-(CAL-058); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
+The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` or a filled-in
+`COLD_EMAIL_TRACK_SECRET` or `VAPI_WEBHOOK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
+(CAL-058, CAL-242); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
 holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
 `io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
 already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
 email goes out.
 
 Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never change `DNC_HASH_PEPPER`**: saved do-not-call
-numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
+numbers and customers' API keys would stop matching. A weak one is only reported in the log for that reason: replace it only
+while no do-not-call number and no API key is saved. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). 
@@ -188,8 +189,8 @@ repo (Repository secrets, not Environment secrets):
 
 | Name           | Value                                      |
 |----------------|--------------------------------------------|
-| `VPS_HOST`     | `54.254.167.197`                           |
-| `VPS_USER`     | `ubuntu`                                   |
+| `VPS_HOST`     | the server's address                       |
+| `VPS_USER`     | the login name on the server               |
 | `VPS_SSH_PORT` | `22` (omit if 22)                          |
 | `VPS_SSH_KEY`  | A private SSH key whose public half is in `~/.ssh/authorized_keys` on the VPS — paste the full PEM content (`-----BEGIN OPENSSH PRIVATE KEY-----` ... `-----END OPENSSH PRIVATE KEY-----`). NOT the deploy key from step 2 — a separate key dedicated to GitHub Actions.|
 
@@ -200,7 +201,7 @@ ssh-keygen -t ed25519 -f ./gh-actions-callora -N "" -C "github-actions-callora"
 
 # Print the public key and append it to the VPS's authorized_keys
 cat gh-actions-callora.pub
-ssh ubuntu@54.254.167.197 'cat >> ~/.ssh/authorized_keys' < gh-actions-callora.pub
+ssh <VPS_USER>@<VPS_HOST> 'cat >> ~/.ssh/authorized_keys' < gh-actions-callora.pub
 
 # Print the PRIVATE key — copy the whole thing including BEGIN/END lines
 cat gh-actions-callora
@@ -217,7 +218,7 @@ Point the domain at the VPS. On Cloudflare or whatever DNS host:
 
 | Type | Name        | Value             | Proxy |
 |------|-------------|-------------------|-------|
-| `A`  | `coldcalling` (under `redotglobal.agency`) | `54.254.167.197` | DNS only (grey cloud) — Caddy needs port 80/443 reachable for ACME |
+| `A`  | `coldcalling` (under `redotglobal.agency`) | `<VPS_HOST>` | DNS only (grey cloud) — Caddy needs port 80/443 reachable for ACME |
 
 If DNS is already pointing here (it was when we tested), skip this step.
 
@@ -263,7 +264,7 @@ Just push to `main`. Or manually: Actions tab → Deploy → Run workflow.
 ### Check status on VPS
 
 ```bash
-ssh ubuntu@54.254.167.197
+ssh <VPS_USER>@<VPS_HOST>
 cd /srv/callora/repo
 docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml ps
 docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml logs --tail=80 -f

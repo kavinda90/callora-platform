@@ -25,6 +25,7 @@ import {
   guardApp,
   reportError,
   requireSigningSecrets,
+  warnWeakPepper,
 } from "@callora/shared";
 
 import {
@@ -85,7 +86,8 @@ finishGuard();
 // imports, so that coldEmailBilling.ts, which reads it on load, keeps its old address.
 process.env.BILLING_SERVICE_URL ||= "http://localhost:" + PORT;
 
-requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]);
+requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "INTERNAL_SERVICE_TOKEN", "VAPI_WEBHOOK_SECRET"]);
+warnWeakPepper();
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);

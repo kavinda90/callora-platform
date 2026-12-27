@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requireSigningSecrets, signingSecretProblems, weakSecret } from "../shared/src/signingSecrets";
+import { requireSigningSecrets, signingSecretProblems, warnWeakPepper, weakSecret } from "../shared/src/signingSecrets";
 
 const good = () => randomBytes(48).toString("hex");
 const problems = (env: Record<string, string>, optional: string[] = ["C"]) => signingSecretProblems(["A", "B"], optional, env as never);
@@ -70,6 +70,18 @@ it("requireSigningSecrets ends the process and never logs the value", () => {
   expect(exit).not.toHaveBeenCalled();
 });
 
+it("a weak pepper is reported in production, and never stops the app", () => {
+  const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
+  const log = vi.spyOn(console, "error").mockReturnValue();
+  for (const env of [{}, production, { DNC_HASH_PEPPER: "pepper-1" }, { ...production, DNC_HASH_PEPPER: good() }]) warnWeakPepper(env as never);
+  expect(log).not.toHaveBeenCalled();
+  warnWeakPepper({ ...production, DNC_HASH_PEPPER: "pepper-1" } as never);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls[0][0]).toContain("DNC_HASH_PEPPER is shorter");
+  expect(log.mock.calls[0][0]).not.toContain("pepper-1");
+  expect(exit).not.toHaveBeenCalled();
+});
+
 it("every bundle and service checks its secrets before it listens", () => {
   const root = resolve(__dirname, "..");
   const files = ["bundles", "services"].flatMap((dir) => readdirSync(resolve(root, dir)).map((name) => `${dir}/${name}/src/index.ts`));
@@ -85,10 +97,14 @@ it("every bundle and service checks its secrets before it listens", () => {
     expect(before, file).not.toMatch(/^\s*(?:void |await )?(?:boot|start)(?!Otel)\w*\(/m);
   }
   const secrets = (path: string) => /^requireSigningSecrets\((.*)\);/m.exec(readFileSync(resolve(root, path, "src/index.ts"), "utf8"))?.[1];
-  expect(secrets("bundles/edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]');
-  expect(secrets("bundles/core")).toBe('["NEXTAUTH_SECRET"]');
-  for (const path of ["bundles/io", "services/notification-service"]) {
-    expect(secrets(path)).toBe('["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]');
+  expect(secrets("bundles/edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], ["INTERNAL_SERVICE_TOKEN"]');
+  expect(secrets("bundles/core")).toBe('["NEXTAUTH_SECRET"], ["INTERNAL_SERVICE_TOKEN"]');
+  expect(secrets("bundles/io")).toBe(
+    '["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "INTERNAL_SERVICE_TOKEN", "VAPI_WEBHOOK_SECRET"]',
+  );
+  expect(secrets("services/notification-service")).toBe('["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]');
+  for (const bundle of ["edge", "core", "io"]) {
+    expect(readFileSync(resolve(root, `bundles/${bundle}/src/index.ts`), "utf8")).toMatch(/^warnWeakPepper\(\);/m);
   }
   expect(secrets("services/platform-service")).toBe('["PLATFORM_JWT_SECRET"]');
 });

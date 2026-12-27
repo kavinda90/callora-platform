@@ -23,6 +23,7 @@ import {
   guardApp,
   reportError,
   requireSigningSecrets,
+  warnWeakPepper,
 } from "@callora/shared";
 
 import { createApp as createCampaignApp } from "@callora/campaign-service/dist/app.js";
@@ -71,7 +72,8 @@ app.use(createAnalyticsApp());
 
 finishGuard();
 
-requireSigningSecrets(["NEXTAUTH_SECRET"]);
+requireSigningSecrets(["NEXTAUTH_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
+warnWeakPepper();
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);

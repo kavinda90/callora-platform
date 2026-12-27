@@ -48,3 +48,14 @@ export function requireSigningSecrets(required: readonly string[], optional?: re
   for (const p of problems) console.error(`[Callora] FATAL: ${p}. Refusing to start.`);
   process.exit(1);
 }
+
+/**
+ * Logs an error in production when DNC_HASH_PEPPER could be guessed, and goes on: saved
+ * opt-outs match only with the pepper they were made with, so refusing to start would
+ * push someone into changing it.
+ */
+export function warnWeakPepper(env: NodeJS.ProcessEnv = process.env): void {
+  const value = env.DNC_HASH_PEPPER;
+  const weak = value && env.NODE_ENV === "production" ? weakSecret(value) : null;
+  if (weak) console.error(`[Callora] DNC_HASH_PEPPER ${weak}. Don't change it once numbers are saved: see docs/ops/DEPLOY_PROD.md.`);
+}
