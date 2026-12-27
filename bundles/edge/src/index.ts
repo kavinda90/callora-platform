@@ -265,6 +265,24 @@ app.post(
   createProxyMiddleware(rawWebhookProxy) as unknown as RequestHandler
 );
 
+// ---- Tenant proxy targets (core / io) -----------------------------------
+// Two things have to happen on every proxied request:
+//   1. fixRequestBody — re-emit the JSON body that express.json() already
+//      consumed (without this, PATCH/POST hangs 120s waiting for body bytes).
+//   2. Restore req.originalUrl — Express strips the app.use mount path before
+//      calling the proxy, so /api/settings becomes /, and core 404s with
+//      "Cannot PATCH /". With pathRewrite, because it runs for every request.
+const tenantProxy = (target: string): RequestHandler =>
+  createProxyMiddleware({
+    target,
+    changeOrigin: true,
+    pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
+    on: {
+      proxyReq: (proxyReq, req) => fixRequestBody(proxyReq, req),
+      proxyRes: closeWithUpstream,
+    },
+  }) as unknown as RequestHandler;
+
 // ---- In-process apps (auth + platform) -----------------------------------
 // Both sub-apps install their own express.json(); mounting them BEFORE we
 // add a global json() prevents double-parsing on tenant routes.
@@ -284,6 +302,10 @@ accountLimits.post("/resend-verification", accountEmailLimiter);
 app.use("/api/auth", accountLimits);
 // The auth app answers these too, before the mounts further down.
 app.use(["/api/developer", "/api/me", "/api/audit-log"], apiLimiter);
+// Email marketing goes on as it came, before any parser (the auth and platform apps
+// have one for every path): an email may be larger than their 100 KB.
+// notification-service has its own limit, and checks the JWT too.
+app.use("/api/email-marketing", apiLimiter, tenantAuth, tenantProxy(IO_URL));
 app.use(createAuthApp());
 app.use("/api/platform", platformLimiter);
 app.use(createPlatformApp());
@@ -316,29 +338,6 @@ app.use(
 
 // JSON parser for everything else (proxied tenant routes).
 app.use(express.json());
-
-// ---- Tenant proxy targets (core / io) -----------------------------------
-// Two things have to happen on every proxied request:
-//   1. fixRequestBody — re-emit the JSON body that express.json() already
-//      consumed (without this, PATCH/POST hangs 120s waiting for body bytes).
-//   2. Restore req.originalUrl — Express strips the app.use mount path before
-//      calling the proxy, so /api/settings becomes /, and core 404s with
-//      "Cannot PATCH /". Setting proxyReq.path back to originalUrl preserves
-//      the full path for the upstream router to match on.
-const tenantProxy = (target: string): RequestHandler =>
-  createProxyMiddleware({
-    target,
-    changeOrigin: true,
-    on: {
-      proxyReq: (proxyReq, req) => {
-        const originalUrl = (req as unknown as { originalUrl?: string })
-          .originalUrl;
-        if (originalUrl) proxyReq.path = originalUrl;
-        fixRequestBody(proxyReq, req);
-      },
-      proxyRes: closeWithUpstream,
-    },
-  }) as unknown as RequestHandler;
 
 // core bundle: campaigns, leads, crm, analytics, settings, blacklist, privacy
 app.use("/api/campaigns", apiLimiter, tenantAuth, tenantProxy(CORE_URL));
@@ -378,11 +377,8 @@ app.use("/api/calendar-oauth", apiLimiter, tenantProxy(IO_URL));
 // `cal_*` bearer token isn't rejected by the JWT middleware.
 app.use("/api/v1", apiLimiter, tenantProxy(CORE_URL));
 
-// Email compliance + email marketing live in notification-service (io bundle).
-// The unsubscribe endpoints under /api/email carry their own JWT (no bearer
-// auth), so we proxy without tenantAuth. The /api/email-marketing/* tree is
-// JWT-bearer authenticated INSIDE notification-service.
-app.use("/api/email-marketing", apiLimiter, tenantAuth, tenantProxy(IO_URL));
+// Email compliance lives in notification-service (io bundle). The unsubscribe
+// endpoints carry their own JWT (no bearer auth), so we proxy without tenantAuth.
 app.use("/api/email", apiLimiter, tenantProxy(IO_URL));
 
 // Cold email (Wave A-E) — notification-service in io bundle.

@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function AutomationsPage() {
  let items: any[] = [];
  let available = false;
+ let failed = false;
  try {
  const res = await listAutomations();
  items = res.items ?? [];
@@ -15,6 +16,7 @@ export default async function AutomationsPage() {
  } catch (err) {
   unstable_rethrow(err);
  console.error("Automations:", err);
+ failed = true;
  }
 
  return (
@@ -34,7 +36,13 @@ export default async function AutomationsPage() {
  </Link>
  </div>
 
+ {failed ? (
+ <p className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700">
+ We couldn&apos;t load your automations. Reload the page to try again.
+ </p>
+ ) : (
  <AutomationsList initial={items} available={available} />
+ )}
  </div>
  );
 }

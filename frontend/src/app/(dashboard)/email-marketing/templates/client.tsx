@@ -6,19 +6,23 @@ import { format } from "date-fns";
 import { useToast } from "@/components/ui/toast";
 import {
  createTemplate,
+ getTemplate,
  updateTemplate,
  deleteTemplate,
 } from "@/app/actions/email-marketing";
 import { Button } from "@/components/ui/button";
 
-interface Template {
+interface TemplateInList {
  id: string;
  name: string;
  subject: string;
- htmlBody: string;
- textBody?: string | null;
  category?: string | null;
  createdAt: string;
+}
+
+interface Template extends TemplateInList {
+ htmlBody: string;
+ textBody?: string | null;
 }
 
 /** The server takes no more than this in each body. */
@@ -27,10 +31,22 @@ const MAX_BODY = 500_000;
 const inputClass =
  "block w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm";
 
-export function TemplatesClient({ initial }: { initial: Template[] }) {
+export function TemplatesClient({ initial }: { initial: TemplateInList[] }) {
  const [editing, setEditing] = useState<Template | "new" | null>(null);
+ const [opening, setOpening] = useState(false);
  const router = useRouter();
  const { showToast } = useToast();
+
+ async function onEdit(id: string) {
+ setOpening(true);
+ try {
+ setEditing(await getTemplate(id));
+ } catch {
+ showToast("error", "We couldn't open this template. Reload the page and try again.");
+ } finally {
+ setOpening(false);
+ }
+ }
 
  async function onDelete(id: string) {
  if (!confirm("Delete this template?")) return;
@@ -89,7 +105,8 @@ export function TemplatesClient({ initial }: { initial: Template[] }) {
  </span>
  <div className="flex items-center gap-3">
  <Button
- onClick={() => setEditing(t)}
+ onClick={() => onEdit(t.id)}
+ disabled={opening}
  variant="link"
  size="sm"
  className="h-auto p-0"

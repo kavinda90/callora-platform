@@ -80,7 +80,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function fetchWithAuth(path: string, options: RequestInit = {}) {
+export async function fetchWithAuth(path: string, options: RequestInit & { timeoutMs?: number } = {}) {
   const session = await getServerSession(authOptions);
   const token = session?.user?.accessToken;
 
@@ -94,7 +94,7 @@ export async function fetchWithAuth(path: string, options: RequestInit = {}) {
     method: (options.method as string) || "GET",
     headers,
     body: options.body as string | undefined,
-  });
+  }, options.timeoutMs);
 
   let data: any;
   try {

@@ -208,6 +208,24 @@ app.post(
   createProxyMiddleware(ghlWebhookProxy) as unknown as RequestHandler
 );
 
+const tenantProxy = (target: string): RequestHandler =>
+  createProxyMiddleware({
+    target,
+    changeOrigin: true,
+    // Express takes the mount path off, and the services expect the whole path.
+    pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
+    on: { proxyRes: closeWithUpstream },
+  }) as unknown as RequestHandler;
+
+// Email marketing goes on as it came, before the parser: an email may be larger than
+// the parser's 100 KB. notification-service has its own limit, and checks the JWT too.
+app.use(
+  "/api/email-marketing",
+  apiLimiter,
+  tenantAuth,
+  tenantProxy(NOTIFICATION_SERVICE_URL)
+);
+
 // JSON parsing for everything else
 app.use(express.json());
 
@@ -230,13 +248,6 @@ app.use(
 // bearer token and forwards x-user-id / x-organization-id / x-user-role
 // headers downstream so each microservice trusts the gateway's decision.
 // ---------------------------------------------------------------------------
-const tenantProxy = (target: string): RequestHandler =>
-  createProxyMiddleware({
-    target,
-    changeOrigin: true,
-    on: { proxyRes: closeWithUpstream },
-  }) as unknown as RequestHandler;
-
 // Per-IP rate limits on signup + password-reset BEFORE the generic /api/auth proxy.
 // These only run for the specific paths/methods.
 // A router, so that `//register` is matched too, as auth-service does (CAL-145).
@@ -352,21 +363,10 @@ app.use("/api/analytics", apiLimiter, tenantAuth, tenantProxy(ANALYTICS_SERVICE_
 app.use("/api/settings", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
 app.use("/api/blacklist", apiLimiter, tenantAuth, tenantProxy(LEAD_SERVICE_URL));
 
-// Email compliance + email marketing live on notification-service.
-// `/api/email/webhook/resend` is already proxied above (raw body) — these
-// JSON-bodied routes are mounted after express.json().
-//   - /api/email/unsubscribe (GET/POST)
-//   - /api/email-marketing/{campaigns,lists,templates,automations,...}
+// Email compliance lives on notification-service: /api/email/unsubscribe (GET/POST).
+// `/api/email/webhook/resend` is already proxied above (raw body).
 // The unsubscribe endpoints carry their own JWT (no bearer auth), so we
-// proxy without tenantAuth. The /api/email-marketing/* tree is JWT-bearer
-// authenticated INSIDE notification-service, so we still attach tenantAuth
-// at the gateway for consistency + rate limiting.
-app.use(
-  "/api/email-marketing",
-  apiLimiter,
-  tenantAuth,
-  tenantProxy(NOTIFICATION_SERVICE_URL)
-);
+// proxy without tenantAuth.
 app.use("/api/email", apiLimiter, tenantProxy(NOTIFICATION_SERVICE_URL));
 
 // Cold email — Wave A.

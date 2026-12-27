@@ -251,6 +251,11 @@ export async function listTemplates() {
   return await fetchWithAuth(`${BASE}/templates`);
 }
 
+/** With its texts, which the list leaves out. */
+export async function getTemplate(id: string) {
+  return await fetchWithAuth(`${BASE}/templates/${encodeURIComponent(id)}`);
+}
+
 export async function createTemplate(input: {
   name: string;
   subject: string;
@@ -338,6 +343,8 @@ export async function activateAutomation(id: string, active: boolean) {
   const result = await explained(fetchWithAuth(`${BASE}/automations/${id}/activate`, {
     method: "PATCH",
     body: JSON.stringify({ active }),
+    // Turning off stops everyone partway through, which may take the server 30 seconds.
+    timeoutMs: 35_000,
   }));
   if (result.explanation) return result;
   revalidatePath("/email-marketing/automations");
