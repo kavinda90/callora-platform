@@ -62,3 +62,28 @@ refusal when someone presses Start in production. Add it now or correct the back
 ## After the review (main session)
 1. Fixed: campaign-service reserves $1 from the cap before a run starts and answers 429 or 503 with a reason, in both setups. The gateway of the development stack no longer checks `/api/campaigns`, so `FREE_CAMPAIGN_PATHS` is gone.
 2. Fixed: at the cap an outreach sequence is paused (`WORK_PAUSED_SPEND_CAP`); a failed check is tried again in 30 minutes.
+
+## Re-review
+Commit 318cb17, same reviewer, 2026-12-26. **Verdict:** PASS WITH NOTES. Both findings are fixed and nothing blocks merging.
+
+- **`/api/campaigns` without the gateway's check.** *Read:* every route there that can cost money has its own check, in both setups: start (`campaigns.ts:412`),
+  a search (lead-service `routes/internal.ts:213`, before Google is asked), and each follow-up call (calling-service `services/vapi.ts:240`). The rest costs nothing.
+- **Start.** *Run* (the branch's tests): at the cap, on a 500 and with billing away it answers 429 or 503 with a reason, the campaign keeps its status and no
+  job is queued. Two clicks still give one run, because the status is changed in one step after the check. *Read:* the campaign's owner and
+  "already running" are checked before anything is reserved.
+- **Pausing outreach.** *Run:* the cap is asked once, nothing is sent, one audit row. *Read:* only that running sequence of that organisation is paused. People
+  keep their place, and replies and opt-outs still work. Its call steps wait too, but a cap with no room for an email has none for a call.
+- **Texts.** Fixed sentences, no amounts, addresses or internal errors. The page shows them.
+
+Notes, both Low, neither blocks:
+1. *Read.* **A start now takes $1 from the cap in production**, on top of 50 cents per call, and it is never given back. Two clicks at once, or a queue that is
+   away, take it for nothing. Main did this only in the development stack and for postponed calls. *Fix, if unwanted:* a smaller `SPEND_CAP_CAMPAIGN_RUN_CENTS`;
+   1 cent is enough to learn whether the cap is reached.
+2. *Read.* **Outreach call steps at the cap have the problem of finding 2**, as on main: a 429 `spend_cap_exceeded` is retried every 5 minutes for good
+   (`outreachOrchestratorWorker.ts:134-136`). Sequences with only calls run while cold email is off, so this one can happen today. *Fix:* pause with
+   `WORK_PAUSED_SPEND_CAP`, as the trial call cap does one line above.
+
+*Run:* api-gateway (9), campaign-service (438), notification-service (2,226) and the root (1,514) pass, and the three services typecheck.
+
+## After the re-review (main session)
+Note 2 is fixed as suggested: a call step refused at the cap pauses its outreach sequence. Note 1 stays: postponed runs already reserve the same amount.
