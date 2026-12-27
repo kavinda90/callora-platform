@@ -60,19 +60,19 @@ export function weeklyCoachingEmail(input: WeeklyCoachingInput): { subject: stri
         <table cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
           <tr>
             <td style="padding:0 8px 0 0;text-align:center;background:#fafafa;border-radius:6px;padding:16px 8px;">
-              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${input.stats.callsTotal}</div>
+              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${Number(input.stats.callsTotal) || 0}</div>
               <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:0.5px;margin-top:4px;">Calls</div>
             </td>
             <td style="padding:0 4px;text-align:center;background:#fafafa;border-radius:6px;padding:16px 8px;">
-              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${input.stats.callsConnected}</div>
+              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${Number(input.stats.callsConnected) || 0}</div>
               <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:0.5px;margin-top:4px;">Connected</div>
             </td>
             <td style="padding:0 4px;text-align:center;background:#fafafa;border-radius:6px;padding:16px 8px;">
-              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${input.stats.callsQualified}</div>
+              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${Number(input.stats.callsQualified) || 0}</div>
               <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:0.5px;margin-top:4px;">Qualified</div>
             </td>
             <td style="padding:0 0 0 4px;text-align:center;background:#fafafa;border-radius:6px;padding:16px 8px;">
-              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${input.stats.callsBooked}</div>
+              <div style="font-size:24px;font-weight:700;color:#0D0D0D;">${Number(input.stats.callsBooked) || 0}</div>
               <div style="font-size:11px;color:#666;text-transform:uppercase;letter-spacing:0.5px;margin-top:4px;">Booked</div>
             </td>
           </tr>

@@ -290,12 +290,19 @@ describe("an action outside the database", () => {
         { billingUrl: "https://app.test@other.test/" }, { billingUrl: "http://app.test/" }, { billingUrl: "//other.test" },
         { billingUrl: "/billing" }, { billingUrl: "javascript:alert(1)" }, { billingUrl: 5 }, { billingUrl: ["https://other.test/"] },
         { name: "Kim, see https://other.test" }, { name: "www.other.test" }, { insights: [{ title: "x", body: "http://other.test" }] },
+        { billingUrl: 'https://app.test/"x' }, { billingUrl: "https://app.test/a b" }, { billingUrl: "https://app.test\\@other.test/" },
+        { billingUrl: "https://app.test/api/x" }, { billingUrl: "https://app.test/%61pi/x" }, { billingUrl: "https://app.test//api/x" },
+        { name: "other.test/pay" }, { name: "//other.test" }, { name: "https:/other.test" }, { name: "mailto:x@other.test" },
       ]) {
         const res = await email(data);
         expect([data, res.status]).toEqual([data, 400]);
       }
       expect(done()).toHaveLength(1);
       expect(db.rows("auditLog")).toHaveLength(1);
+      // Names and texts as people write them.
+      for (const name of ["Dr. J. Smith", "acme.io", "9 a.m./5 p.m.", "Smith/Jones Inc."]) {
+        expect((await email({ name, billingUrl: "https://app.test/" })).status).toBe(200);
+      }
     } finally {
       vi.unstubAllEnvs();
     }

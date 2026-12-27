@@ -6,6 +6,7 @@
 3. The payment-failed email goes out only after its Stripe event is saved as handled, by the delivery that saved it.
 
 ## Plan
-- platform-service: `lib/emailLinks.ts` walks the data of the email. Fields named as links must be links to the app; other text may not contain one.
+- platform-service: `lib/emailLinks.ts` walks the data of the email. Fields named as links must be links to a plain page of the app, not to its API; other text may not hold a link. A bare name such as `acme.io` is allowed, because companies are called that.
+- notification-service: the button of every email escapes its link itself, and the coaching email prints numbers only.
 - billing-service: `handlePaymentFailed` returns the sending of the email; the webhook runs it after `completeClaim`, which now says whether the claim was still ours.
-- A process that stops between saving and sending loses this one email. The payment reminders still follow, and the app shows the unpaid invoice.
+- The email goes out at most once. A process that stops between saving and sending loses it, and so does a save whose answer is lost. The payment reminders still follow, and the app shows the unpaid invoice.

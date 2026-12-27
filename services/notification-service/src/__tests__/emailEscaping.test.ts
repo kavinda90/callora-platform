@@ -1,0 +1,40 @@
+/** CAL-166: no value given to our own emails can add a link or other HTML to them. */
+import { expect, it } from "vitest";
+import { dunningEmail } from "../emails/dunning.js";
+import { passwordResetEmail } from "../emails/passwordReset.js";
+import { paymentFailedEmail } from "../emails/paymentFailed.js";
+import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
+import { trialExpiryEmail } from "../emails/trialExpiry.js";
+import { verifyEmail } from "../emails/verifyEmail.js";
+import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
+import { welcomeEmail } from "../emails/welcome.js";
+
+const X = `https://app.test/"><b id='x'>`;
+const n = X as never;
+
+it.each([
+  ["welcome", () => welcomeEmail(X, X, null)],
+  ["qualifiedLead", () => qualifiedLeadEmail(X, { businessName: X, phone: X, interestScore: 8 }, X, X)],
+  ["trialExpiry", () => trialExpiryEmail(X, 3, X)],
+  ["passwordReset", () => passwordResetEmail(X, X)],
+  ["verifyEmail", () => verifyEmail({ verifyUrl: X })],
+  ["paymentFailed", () => paymentFailedEmail(X, X)],
+  ["dunning", () => dunningEmail("DUNNING_DAY_0_FAILED", { name: X, billingUrl: X, amountFormatted: X })],
+  ["weeklyCoaching", () =>
+    weeklyCoachingEmail({
+      recipientName: X, weekStart: X, headline: X, summary: X,
+      stats: { callsTotal: n, callsConnected: n, callsQualified: n, callsBooked: n, avgDurationSec: n },
+      benchmarks: { orgRate: n, topQuartileRate: n },
+      insights: [{ kind: "STRENGTH", title: X, body: X }],
+    })],
+])("%s", (_name, render) => {
+  const { html } = render();
+  expect(html).not.toContain("<b id");
+  expect(html).not.toContain('app.test/"');
+});
+
+it("a link with a query is escaped once", () => {
+  for (const { html } of [paymentFailedEmail("Kim", "https://app.test/b?x=1&y=2"), passwordResetEmail("Kim", "https://app.test/b?x=1&y=2")]) {
+    expect(html).toContain('href="https://app.test/b?x=1&amp;y=2"');
+  }
+});
