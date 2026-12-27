@@ -151,13 +151,30 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     where: { id: reply.recipientId },
     select: { id: true, email: true, contactId: true, leadId: true, organizationId: true },
   });
-  if (!recipient) return;
-
   const send = reply.sendId
-    ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true } })
+    ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true, email: true } })
     : null;
+  const subject = ownSubject(reply.subject ?? "", send?.subject);
+  if (!recipient) {
+    // Only their address is left to block. Not left unhandled: it would be queued
+    // again every day (CAL-216).
+    const { classification } = await classifyReply(reply.bodyText, reply.organizationId, subject, true);
+    if (send && classification === "UNSUBSCRIBE") {
+      await upsertSuppression({
+        email: send.email,
+        organizationId: reply.organizationId,
+        reason: "UNSUBSCRIBED",
+        source: "COLD_REPLY",
+      });
+    }
+    await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
+    return;
+  }
+
+  // Up to this reply, which may be read weeks later (CAL-216).
+  const until = new Date(reply.receivedAt);
   const recent = await prisma.coldReply.findMany({
-    where: { recipientId: recipient.id, receivedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+    where: { recipientId: recipient.id, receivedAt: { gte: new Date(until.getTime() - 24 * 60 * 60 * 1000), lte: until } },
     select: { id: true },
     take: MAX_REPLIES_A_DAY + 1,
   });
@@ -169,7 +186,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     const judged = await classifyReply(
       reply.bodyText,
       reply.organizationId,
-      ownSubject(reply.subject ?? "", send?.subject),
+      subject,
       flood,
     );
     classification = judged.classification;
@@ -248,6 +265,12 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
 
     // Together with "handled", so that a second try doesn't make them twice.
     await prisma.$transaction(async (tx: Tx) => {
+      // Another job may have the same reply (CAL-216): the first one wins.
+      const { count } = await tx.coldReply.updateMany({
+        where: { id: reply.id, handled: false },
+        data: { handled: true },
+      });
+      if (!count) return;
       const task = await tx.task.create({
         data: {
           organizationId: reply.organizationId,
@@ -270,7 +293,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
         }));
       await tx.coldReply.update({
         where: { id: reply.id },
-        data: { taskId: task.id, dealId: deal ? deal.id : null, handled: true },
+        data: { taskId: task.id, dealId: deal ? deal.id : null },
       });
     });
     return;
