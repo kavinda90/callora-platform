@@ -155,8 +155,6 @@ export interface CallLog {
   transcript: string | null;
   summary: string | null;
   vapiCallId: string | null;
-  cost: number | null;
-  costBreakdown: unknown | null;
   createdAt: Date;
 }
 

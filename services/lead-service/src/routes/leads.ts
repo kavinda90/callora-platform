@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma, serverError } from "@callora/shared";
+import { CUSTOMER_CALL_FIELDS, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -21,7 +21,7 @@ router.get("/", async (req: Request, res: Response) => {
     const leads = await prisma.lead.findMany({
       where,
       orderBy: { createdAt: "desc" },
-      include: { campaign: true, calls: true },
+      include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
     res.json(leads);
   } catch (error) {
@@ -77,7 +77,7 @@ router.get("/:id", async (req: Request, res: Response) => {
   try {
     const lead = await prisma.lead.findUnique({
       where: { id: req.params.id, organizationId },
-      include: { campaign: true, calls: true },
+      include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
     if (!lead) return res.status(404).json({ error: "Lead not found" });
     res.json(lead);

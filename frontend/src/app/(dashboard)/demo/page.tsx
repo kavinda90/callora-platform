@@ -533,7 +533,7 @@ export default function DemoPage() {
  )}
  </div>
 
- <div className={`grid gap-3 items-center ${analyzing ? "grid-cols-2" : "grid-cols-3"}`}>
+ <div className={`grid gap-3 items-center ${analyzing ? "grid-cols-1" : "grid-cols-2"}`}>
  <div className="bg-ink-50 rounded-xl p-3 text-center">
  <p className="text-ink-500 text-xs mb-1">Duration</p>
  <p className="text-ink-900 font-semibold text-sm">{formatDuration(result.durationSeconds)}</p>
@@ -544,12 +544,6 @@ export default function DemoPage() {
  <ScoreRing score={result.analysis.interestScore} />
  </div>
  )}
- <div className="bg-ink-50 rounded-xl p-3 text-center">
- <p className="text-ink-500 text-xs mb-1">Cost</p>
- <p className="text-ink-900 font-semibold text-sm">
- {result.cost != null ? `$${result.cost.toFixed(4)}` : "—"}
- </p>
- </div>
  </div>
 
  {analyzing && (

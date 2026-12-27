@@ -15,6 +15,7 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
 import {
+  CUSTOMER_CALL_FIELDS,
   prisma,
   isOrgClosed,
   parsePhone,
@@ -89,7 +90,7 @@ router.get("/history", async (req: Request, res: Response) => {
     // By name: two first demos at once can each have made a __DEMO__ campaign.
     const logs = await prisma.callLog.findMany({
       where: { lead: { organizationId, campaign: { name: DEMO } } },
-      include: { lead: { select: { businessName: true, phone: true } } },
+      select: { ...CUSTOMER_CALL_FIELDS, lead: { select: { businessName: true, phone: true } } },
       orderBy: { createdAt: "desc" },
       take: 10,
     });
@@ -325,6 +326,7 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
     prisma.callLog.findFirst({
       where: { leadId: lead.id, lead: { organizationId } },
       orderBy: { createdAt: "desc" },
+      select: CUSTOMER_CALL_FIELDS,
     });
   let log = await newestLog();
   // The call's own claim: the qualification's is on the same lead, as EMAIL.
@@ -407,7 +409,6 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
       status: log.status,
       durationSeconds: log.duration,
       transcript: log.transcript ?? undefined,
-      cost: log.cost ?? undefined,
       analysis,
     },
     analyzing,

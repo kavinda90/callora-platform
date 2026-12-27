@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import {
+  CUSTOMER_CALL_FIELDS,
   prisma,
   assertWithinQuota,
   recordUsage,
@@ -140,7 +141,7 @@ router.get("/:id", async (req: Request, res: Response) => {
       include: {
         leads: {
           orderBy: { interestScore: "desc" },
-          include: { calls: true },
+          include: { calls: { select: CUSTOMER_CALL_FIELDS } },
         },
       },
     });
