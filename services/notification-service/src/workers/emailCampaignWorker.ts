@@ -92,10 +92,14 @@ async function stoppedForSender(campaign: Campaign): Promise<boolean> {
   const theirs = await ownsSenderAddress(organizationId, fromEmail, { verified: false });
   logger.warn({ campaignId: id, theirs }, "[email-campaign] sender domain can't be used");
   // Only a running campaign: a late job must not change a finished one.
-  await prisma.emailCampaign.updateMany({
-    where: { id, organizationId, status: "SENDING" },
-    data: { status: theirs ? "PAUSED" : "FAILED" },
-  });
+  if (theirs) {
+    await pauseEmailCampaign(organizationId, id, ["SENDING"], "WORK_PAUSED_SENDER_DOMAIN");
+  } else {
+    await prisma.emailCampaign.updateMany({
+      where: { id, organizationId, status: "SENDING" },
+      data: { status: "FAILED" },
+    });
+  }
   return true;
 }
 

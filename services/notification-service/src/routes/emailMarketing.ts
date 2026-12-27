@@ -30,6 +30,7 @@ import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 import { dispatchJobId, type DispatchJobData } from "../lib/campaignJob.js";
 import { within } from "../lib/within.js";
+import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { pauseReason } from "../lib/pauseReason.js";
 import { plainAddress, publicContext } from "../lib/automationContext.js";
 import { describeVendorError } from "../lib/vendorError.js";
@@ -346,10 +347,7 @@ async function queueDispatch(data: DispatchJobData, status: "SENDING" | "SCHEDUL
     return true;
   } catch (err) {
     console.error("[email-marketing] campaign not queued:", describeVendorError(err));
-    await prisma.emailCampaign.updateMany({
-      where: { id: data.campaignId, organizationId: data.organizationId, status },
-      data: { status: "PAUSED" },
-    });
+    await pauseEmailCampaign(data.organizationId, data.campaignId, [status], "WORK_PAUSED_EMAIL_JOB_LOST");
     return false;
   }
 }

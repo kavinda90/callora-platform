@@ -68,6 +68,13 @@ const ACTIONS: PauseAction[] = [
   "WORK_PAUSED_EMAIL_SEND_FAILED", "WORK_PAUSED_SPAM_CHECK", "WORK_PAUSED_SENDER_DOMAIN", "WORK_PAUSED_POOL_CLOSED",
 ];
 
+const ENTITY: Record<string, string> = { coldSequence: "ColdSequence", outreachSequence: "OutreachSequence", emailCampaign: "EmailCampaign" };
+const OWN: Record<string, string[]> = {
+  coldSequence: ["COLD_SEQUENCE_LAUNCH", "COLD_SEQUENCE_PAUSE", "COLD_SEQUENCE_RESUME"],
+  outreachSequence: ["OUTREACH_SEQUENCE_LAUNCH", "OUTREACH_SEQUENCE_PAUSE", "OUTREACH_SEQUENCE_RESUME"],
+  emailCampaign: ["EMAIL_CAMPAIGN_SEND", "EMAIL_CAMPAIGN_SCHEDULE", "EMAIL_CAMPAIGN_PAUSE", "EMAIL_CAMPAIGN_RESUME"],
+};
+
 let clock = 0;
 beforeEach(() => {
   db.reset();
@@ -90,6 +97,29 @@ describe.each(KINDS)("%s", (_name, model, path, running, pause) => {
     expect(await reason()).toMatch(/^Callora paused this because /);
   });
 
+  it("the spending limit: advice that the customer can follow", async () => {
+    seed();
+    await pause("a", "x", "WORK_PAUSED_SPEND_CAP");
+    expect(await reason()).toBe(
+      "Callora paused this because your spending limit was reached. Wait until it starts again, then press Resume, or contact us to raise it.",
+    );
+  });
+
+  it("running again: the old reason isn't shown", async () => {
+    seed();
+    await pause("a", "x", "WORK_PAUSED_SPEND_CAP");
+    await (prisma as any)[model].updateMany({ where: { id: "x" }, data: { status: running } });
+    expect(await reason()).toBeNull();
+  });
+
+  it.each(OWN[model])("paused without a row after %s: no old reason", async (action) => {
+    seed();
+    await pause("a", "x", "WORK_PAUSED_SPEND_CAP");
+    later();
+    db.seed("auditLog", { id: "own", action, entity: ENTITY[model], entityId: "x", organizationId: "a", createdAt: new Date() });
+    expect(await reason()).toBeNull();
+  });
+
   it("paused by the customer afterwards: no old reason", async () => {
     seed();
     await pause("a", "x", "WORK_PAUSED_SPEND_CAP");
@@ -104,7 +134,8 @@ describe.each(KINDS)("%s", (_name, model, path, running, pause) => {
   it("a row of another organisation or of another thing doesn't count", async () => {
     seed("PAUSED");
     const row = { action: "WORK_PAUSED_SPEND_CAP", createdAt: new Date() };
-    const entity = { coldSequence: "ColdSequence", outreachSequence: "OutreachSequence", emailCampaign: "EmailCampaign" }[model];
+    const entity = ENTITY[model];
+    db.seed("auditLog", { id: "3", ...row, entity: "Campaign", entityId: "x", organizationId: "a" });
     db.seed("auditLog", { id: "1", ...row, entity, entityId: "x", organizationId: "b" });
     db.seed("auditLog", { id: "2", ...row, entity, entityId: "y", organizationId: "a" });
     expect(await reason()).toBeNull();

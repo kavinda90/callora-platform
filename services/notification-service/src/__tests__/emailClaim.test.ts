@@ -242,6 +242,14 @@ describe("cold email", () => {
     expect(recipient().currentStep).toBe(1);
   });
 
+  it("the spend cap is reached: paused, with the reason (CAL-227)", async () => {
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(db.rows("coldSequence").map((r) => r.status)).toEqual(["PAUSED"]);
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPEND_CAP" })]);
+  });
+
   it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
     h.cap.mockRejectedValueOnce(new Error("billing is down"));
     await job();

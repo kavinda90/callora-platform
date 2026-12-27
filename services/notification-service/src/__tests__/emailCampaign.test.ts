@@ -918,6 +918,7 @@ describe("the dispatch job", () => {
     });
     await dispatch();
     expect([mailed().length, attempts().length, units(), campaign().status]).toEqual([100, 100, 100, status]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual(status === "PAUSED" ? ["WORK_PAUSED_SENDER_DOMAIN"] : []);
   });
 
   it("refused by another copy of this run between the look and the claim: not asked again", async () => {
@@ -1045,6 +1046,7 @@ describe("send, schedule, pause and resume", () => {
     const res = await api("POST", `/campaigns/c/${action}`, body);
     expect(res).toMatchObject({ status: 503, body: { error: "queue_unavailable" } });
     expect(campaign().status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toMatchObject([{ action: "WORK_PAUSED_EMAIL_JOB_LOST", entityId: "c", organizationId: "a" }]);
   });
 
   it.each([

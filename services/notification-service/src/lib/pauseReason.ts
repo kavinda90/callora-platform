@@ -12,11 +12,11 @@ const REASONS: Record<PauseAction, string> = {
   WORK_PAUSED_TRIAL_CALL_CAP: "Callora paused this because your trial's calls are used up. Choose a plan, then press Resume.",
   WORK_PAUSED_EMAIL_JOB_LOST: "Callora paused this because sending stopped unexpectedly. Press Resume to go on. Nobody gets the same email twice.",
   WORK_PAUSED_EMAIL_QUOTA: "Callora paused this because your plan's emails for this month are used up. Upgrade, or press Resume next month.",
-  WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Raise the limit or wait until it starts again, then press Resume.",
+  WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Wait until it starts again, then press Resume, or contact us to raise it.",
   WORK_PAUSED_EMAIL_TOO_LARGE: "Callora paused this because the finished email is too large. Shorten it, then press Resume.",
   WORK_PAUSED_EMAIL_SEND_FAILED: "Callora paused this because the emails couldn't be sent. Press Resume later. If it happens again, contact us.",
-  WORK_PAUSED_SPAM_CHECK: "Callora paused this because the text looks like spam. Change the subject or the text, then press Resume.",
-  WORK_PAUSED_SENDER_DOMAIN: "Callora paused this because your sender domain was refused. Check the domain's settings, then press Resume.",
+  WORK_PAUSED_SPAM_CHECK: "Callora paused this because an email looked like spam. The cause can be the subject, the text or what your list says about a person. Change it, then press Resume.",
+  WORK_PAUSED_SENDER_DOMAIN: "Callora paused this because your sender domain can't be used. Check the domain's settings, then press Resume.",
   WORK_PAUSED_POOL_CLOSED: "Callora paused this because no shared sender can be used for your account at the moment. Add your own sender domain, or contact us.",
 };
 
