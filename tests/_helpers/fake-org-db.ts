@@ -115,11 +115,12 @@ export function createFakeDb() {
     });
   }
 
-  function ordered(rows: Row[], orderBy?: Row): Row[] {
-    const [entry] = Object.entries(orderBy ?? {});
-    if (!entry) return rows;
-    const [field, dir] = entry;
-    return [...rows].sort((a, b) => (a[field] > b[field] ? 1 : a[field] < b[field] ? -1 : 0) * (dir === "desc" ? -1 : 1));
+  function ordered(rows: Row[], orderBy: Row | Row[] = []): Row[] {
+    const keys = ([] as Row[]).concat(orderBy).flatMap((o) => Object.entries(o));
+    const compare = (a: any, b: any) => (a > b ? 1 : a < b ? -1 : 0);
+    return [...rows].sort((a, b) =>
+      keys.reduce((found, [field, dir]) => found || compare(a[field], b[field]) * (dir === "desc" ? -1 : 1), 0),
+    );
   }
 
   /** Apply include / select, returning only what Prisma would return. */
