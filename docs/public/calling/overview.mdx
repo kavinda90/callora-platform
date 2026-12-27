@@ -22,7 +22,7 @@ description: "How the AI dial loop works."
 7. **Live signals (F6)** — Vapi streams transcript turns; we pattern-
    match for hard-stop / objection / sentiment / competitor mentions
    and end the call + add to DNC if a hard-stop fires.
-8. **End-of-call** — transcript + cost stamped on `CallLog`,
+8. **End-of-call** — transcript stamped on `CallLog`,
    prompt outcome attributed to the
    variant, GHL note pushed if connected.
 9. **Post-call worker** — Gemini qualification → `Lead.status` flip →

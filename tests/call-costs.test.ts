@@ -15,26 +15,65 @@ const list = (...globs: string[]) =>
     .split("\n")
     .filter((f) => f && !f.includes("__tests__"));
 
+const SOURCES = list("services/*/src/*.ts").filter((f) => !f.includes("platform-service"));
 /** Answers for customers. Platform-service is for operators; internal routes are for services. */
 const CUSTOMER_FILES = [
-  ...list("services/*/src/routes/*.ts").filter((f) => !f.includes("platform-service") && !f.endsWith("/internal.ts")),
+  ...SOURCES.filter((f) => f.includes("/src/routes/") && !f.endsWith("/internal.ts")),
   "services/crm-service/src/services/orgExport.ts",
 ];
 
-/** Reads of call rows that don't name their columns. */
-function wholeCalls(source: string): string[] {
+/** Everywhere else, whole call rows are read only here, and none of these goes to a customer. */
+const INTERNAL_READS: Record<string, number> = {
+  "services/calling-service/src/routes/internal.ts": 1,
+  "services/calling-service/src/services/callClaim.ts": 2,
+  "services/calling-service/src/services/callResult.ts": 3,
+  "services/calling-service/src/services/callTools.ts": 1,
+  "services/calling-service/src/services/transcriptRag.ts": 2,
+  "services/calling-service/src/services/vapi.ts": 2,
+  "services/campaign-service/src/workers/callCompletedWorker.ts": 2,
+  "services/campaign-service/src/workers/campaignWorker.ts": 1,
+  "services/campaign-service/src/workers/costRollupWorker.ts": 1,
+  "services/campaign-service/src/workers/tenantMarginWorker.ts": 1,
+  "services/crm-service/src/services/ghlSync.ts": 1,
+  "services/lead-service/src/routes/internal.ts": 1,
+};
+
+/** The source of the bracket that opens at `start`. */
+function bracket(source: string, start: number): string {
+  let depth = 0;
+  for (let i = start; i < source.length; i++) {
+    if ("({[".includes(source[i])) depth++;
+    if (")}]".includes(source[i]) && --depth === 0) return source.slice(start, i + 1);
+  }
+  return source.slice(start);
+}
+
+/** The keys of an object's own level: `{ a: { b } }` has only `a`. */
+function ownKeys(object: string): string[] {
+  let depth = 0;
+  let own = "";
+  for (const c of object) {
+    if (")}]".includes(c)) depth--;
+    if (depth === 1) own += c;
+    if ("({[".includes(c)) depth++;
+  }
+  return [...own.matchAll(/(\w+)\s*(?=[:,}]|$)/g)].map((m) => m[1]);
+}
+
+/** Reads and writes that answer with whole rows of calls, or of other tables that hold costs. */
+function wholeRows(source: string): string[] {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, " ");
   const found: string[] = [];
-  for (const m of source.matchAll(/callLog\.find\w+\(|\bcalls: *(?=[{t])/g)) {
-    let end = m.index + m[0].length;
-    let depth = m[0].endsWith("(") ? 1 : 0;
-    do {
-      if ("({[".includes(source[end])) depth++;
-      if (")}]".includes(source[end])) depth--;
-      end++;
-    } while (depth > 0 && end < source.length);
-    const body = source.slice(m.index, m[0].endsWith("(") ? end : Math.max(end, m.index + 12));
+  const query = /\b(callLog|usageRecord|campaignCostRollup|tenantMarginSnapshot)\.(find\w+|update|create|upsert|delete)\(\s*/g;
+  for (const m of code.matchAll(query)) {
+    const args = code[m.index + m[0].length] === "{" ? bracket(code, m.index + m[0].length) : "{}";
+    if (!ownKeys(args).includes("select")) found.push(m[0].trim());
+  }
+  for (const m of code.matchAll(/\bcalls: *(?=[{t])/g)) {
+    const start = m.index + m[0].length;
+    const keys = code[start] === "{" ? ownKeys(bracket(code, start)) : [];
     // `calls: { some: ... }` is a filter.
-    if (!/\bselect:/.test(body) && !/^calls: *\{ *(some|none|every)\b/.test(body)) found.push(body.slice(0, 60));
+    if (!keys.some((k) => ["select", "some", "none", "every"].includes(k))) found.push("calls:");
   }
   return found;
 }
@@ -47,21 +86,42 @@ describe("what a call costs Callora", () => {
     expect([...Object.keys(CUSTOMER_CALL_FIELDS), ...CALL_COST_FIELDS].sort()).toEqual(columns.sort());
   });
 
-  it("the check finds reads that don't name their columns", () => {
-    expect(wholeCalls('include: { calls: true }')).toHaveLength(1);
-    expect(wholeCalls('calls: { orderBy: { createdAt: "desc" } }')).toHaveLength(1);
-    expect(wholeCalls("await prisma.callLog.findMany({ where: { id }, take: 5 })")).toHaveLength(1);
-    expect(wholeCalls("calls: { select: X }; prisma.callLog.findFirst({ where: f(id), select: X }); calls: { some: { id } }")).toEqual([]);
+  it.each([
+    "include: { calls: true }",
+    'calls: { orderBy: { createdAt: "desc" } }',
+    "prisma.callLog.findMany({ where: { id }, take: 5 })",
+    "prisma.callLog.findMany({ include: { lead: { select: { name: true } } } })",
+    "prisma.callLog.update({ where: { id }, data })",
+    "prisma.usageRecord.findMany({ where: { organizationId } })",
+    "prisma.callLog.findFirst(args)",
+  ])("the check finds %s", (source) => {
+    expect(wholeRows(source)).toHaveLength(1);
   });
 
-  it("no customer answer reads whole call rows or a cost column", () => {
+  it("the check accepts named columns and filters", () => {
+    expect(
+      wholeRows("calls: { select: X }; prisma.callLog.findFirst({ where: f(id), select: { id: true } }); calls: { some: { id } }"),
+    ).toEqual([]);
+  });
+
+  it("no customer answer reads whole rows or a cost column", () => {
     expect(CUSTOMER_FILES.length).toBeGreaterThan(30);
-    const cost = new RegExp(`\\b(${CALL_COST_FIELDS.join("|")}): *true|\\.(${CALL_COST_FIELDS.join("|")})\\b|"(${CALL_COST_FIELDS.join("|")})"`);
+    const names = [...CALL_COST_FIELDS, "vapiSpendCents", "aiTokens", "numberRentalCents", "grossMarginCents"].join("|");
+    const cost = new RegExp(`\\b(${names}): *true|\\.(${names})\\b|"(${names})"|"CallLog"[^;]*\\*|SELECT \\*`);
     const found = CUSTOMER_FILES.flatMap((f) => {
       const source = read(f);
-      return [...wholeCalls(source), ...(cost.exec(source)?.slice(0, 1) ?? [])].map((what) => `${f}: ${what}`);
+      return [...wholeRows(source), ...(cost.exec(source)?.slice(0, 1) ?? [])].map((what) => `${f}: ${what}`);
     });
     expect(found).toEqual([]);
+  });
+
+  it("whole rows are read elsewhere only where we know of it", () => {
+    const found: Record<string, number> = {};
+    for (const f of SOURCES) {
+      const n = CUSTOMER_FILES.includes(f) ? 0 : wholeRows(read(f)).length;
+      if (n) found[f] = n;
+    }
+    expect(found).toEqual(INTERNAL_READS);
   });
 
   it("no customer page shows one", () => {

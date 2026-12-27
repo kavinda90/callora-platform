@@ -73,7 +73,14 @@ router.get(
       const [organization, subscription, usage] = await Promise.all([
         prisma.organization.findUnique({ where: { id: organizationId } }),
         prisma.subscription.findUnique({ where: { organizationId } }),
-        prisma.usageRecord.findMany({ where: { organizationId } }),
+        // Not `aiTokens` and `vapiSpendCents`: what Callora pays for (CAL-232).
+        prisma.usageRecord.findMany({
+          where: { organizationId },
+          select: {
+            id: true, organizationId: true, periodStart: true, periodEnd: true, callsMade: true, leadsScraped: true,
+            placesScraped: true, emailsSent: true, apiCallsThisMonth: true, createdAt: true, updatedAt: true,
+          },
+        }),
       ]);
 
       // Best-effort Stripe invoice fetch. Failures shouldn't kill the export.

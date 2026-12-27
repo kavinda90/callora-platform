@@ -12,7 +12,7 @@ When `sandboxMode = true` on your organization:
 | Vapi outbound dial | Real call placed | **Simulated** — no upstream call |
 | Spend cap reservation | Charged per-call | **Skipped** |
 | Stripe metered usage | Reported on `vapi_minutes` meter | **Skipped** |
-| CallLog row | Created with real Vapi cost + transcript | Created with synthetic 60–150s transcript + cost=0 |
+| CallLog row | Created with the real transcript | Created with synthetic 60–150s transcript |
 | Lead status flip | Driven by real Gemini qualification | Driven by random sample (~33% qualify) |
 | End-of-call webhook | Vapi POSTs the report | Internally simulated ~30s later |
 | F8 scorecard | Real Gemini score | Real Gemini score on synthetic transcript |
@@ -41,8 +41,7 @@ Settings → Account → Sandbox toggle as well.
 
 Sandbox calls show up the same way real calls do — `/campaigns/:id`
 detail, `/leads`, `/analytics-pro`, `/coaching` digests. The only
-difference is `CallLog.cost = 0` and `vapiCallId` starts with
-`sandbox_`.
+difference is that `vapiCallId` starts with `sandbox_`.
 
 ## When to go live
 

@@ -393,6 +393,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
           where: {
             organizationId_periodStart: { organizationId, periodStart: start },
           },
+          select: { callsMade: true },
         });
         const current = usage?.callsMade ?? 0;
         if (current + leads.length > limit) {

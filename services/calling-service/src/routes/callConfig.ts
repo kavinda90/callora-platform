@@ -533,7 +533,6 @@ const localPresenceSchema = z.object({
   areaCode: z.string().regex(/^\d{3}$/),
   state: z.string().length(2).nullish(),
   status: z.enum(["ACTIVE", "PAUSED", "RELEASED"]).optional(),
-  monthlyCostCents: z.number().int().min(0).max(100_000).optional(),
 });
 
 /**
@@ -553,13 +552,16 @@ async function isAnotherOrgsNumber(vapiPhoneNumberId: string, organizationId: st
   return found.some(Boolean);
 }
 
+/** What a number costs Callora is not for customers (CAL-232). */
+const withoutCost = <T extends { monthlyCostCents?: unknown }>({ monthlyCostCents: _cost, ...number }: T) => number;
+
 router.get("/local-presence", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const items = await prisma.localPresenceNumber.findMany({
     where: { organizationId },
     orderBy: [{ areaCode: "asc" }, { e164: "asc" }],
   });
-  res.json({ items });
+  res.json({ items: items.map(withoutCost) });
 });
 
 router.post(
@@ -575,7 +577,7 @@ router.post(
       const created = await prisma.localPresenceNumber.create({
         data: { organizationId, ...body },
       });
-      res.status(201).json(created);
+      res.status(201).json(withoutCost(created));
     } catch (err) {
       if ((err as { code?: string }).code === "P2002") {
         return res.status(409).json({ error: "vapi_phone_number_id_already_attached" });
@@ -670,7 +672,7 @@ router.get("/local-presence/:id/reputation", async (req: Request, res: Response)
     orderBy: { checkedAt: "desc" },
     take: 30,
   });
-  res.json({ number: num, checks });
+  res.json({ number: withoutCost(num), checks });
 });
 
 router.post("/local-presence/:id/quarantine", async (req: Request, res: Response) => {
