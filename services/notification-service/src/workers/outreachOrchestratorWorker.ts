@@ -8,7 +8,7 @@
  *
  * Per tick:
  *   1. Scan OutreachRecipient WHERE status=ACTIVE AND nextActionAt<=now()
- *   2. For each, look up steps[currentStep]. No step → COMPLETED.
+ *   2. For each, look up steps[currentStep]. Deleted → the next one. None left → COMPLETED.
  *   3. Dispatch by kind:
  *      - EMAIL : create a one-shot ColdSequence/ColdSend pair (or call
  *                cold-send dispatcher directly) using the step's templates.
@@ -39,12 +39,13 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger, stopping, giveUp, internalHeaders } from "@callora/shared";
+import { prisma, logger, stopping, giveUp, internalHeaders, parsePhone } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence, type PauseAction } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
-import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS } from "../lib/emailClaim.js";
+import { afterDeletedStep } from "../lib/deletedStep.js";
+import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS, outreachStepKey, outreachStepPrefix } from "../lib/emailClaim.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -208,13 +209,38 @@ export async function outreachTick(_job: Job): Promise<void> {
       select: { id: true },
     });
     if (!there) continue;
-    const step = await prisma.outreachStep.findUnique({
-      where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
+    const step = await prisma.outreachStep.findFirst({
+      where: { sequenceId: seq.id, order: { gte: r.currentStep } },
+      orderBy: { order: "asc" },
     });
 
     if (!step) {
       await updateRecipient(r, { status: "COMPLETED", nextActionAt: null });
       completed++;
+      continue;
+    }
+
+    // Their step was deleted (CAL-147). It may have been a call or an email.
+    if (step.order !== r.currentStep) {
+      const phone = parsePhone(r.phone ?? "");
+      const then = await afterDeletedStep(
+        r.organizationId,
+        [
+          ...("e164" in phone ? [`${outreachStepPrefix(seq.id)}${r.currentStep}:${phone.e164}`] : []),
+          ...(r.email ? [outreachStepKey(seq.id, r.currentStep, r.email)] : []),
+        ],
+        r.nextActionAt ?? now,
+        step.waitDays,
+      );
+      await prisma.outreachRecipient.updateMany({
+        // The date too: an out-of-office reply may have moved it.
+        where: { id: r.id, organizationId: r.organizationId, status: "ACTIVE", currentStep: r.currentStep, nextActionAt: r.nextActionAt },
+        data:
+          then.next === "hold"
+            ? { status: "UNKNOWN", nextActionAt: null }
+            : { nextActionAt: then.at, ...(then.next === "go on" && { currentStep: step.order }) },
+      });
+      deferred++;
       continue;
     }
 
