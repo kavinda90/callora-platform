@@ -104,7 +104,7 @@ export default async function AdminLoginPage({
             {sp.error && (
               <p className="rounded-lg border border-danger/30 bg-red-50 px-3 py-2 text-sm text-brand-700">
                 {sp.error === "limited"
-                  ? "Too many attempts. Try again in 15 minutes."
+                  ? "Too many attempts. Try again in an hour."
                   : "Invalid credentials. Try again."}
               </p>
             )}

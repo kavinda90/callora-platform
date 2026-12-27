@@ -18,6 +18,7 @@ import {
 } from "../middleware/requireAuth.js";
 import { findAccount, normalizeEmail } from "../lib/account.js";
 import { takeEmailBudget, takeResetBudget } from "../lib/emailBudget.js";
+import { loginGuard } from "../lib/loginGuard.js";
 
 const router = express.Router();
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
@@ -175,11 +176,16 @@ router.post("/login", async (req: Request, res: Response) => {
   if (typeof password !== "string") return res.status(401).json({ error: "Invalid credentials" });
 
   try {
+    const account = normalizeEmail(email);
+    if (!loginGuard.take(account, req.ip)) {
+      return res.status(429).json({ error: "Too many attempts to sign in. Try again in an hour, or reset your password." });
+    }
     const user = await findAccount(email);
     if (!user) return res.status(401).json({ error: "Invalid credentials" });
 
     const isValid = await bcrypt.compare(password, user.password);
     if (!isValid) return res.status(401).json({ error: "Invalid credentials" });
+    loginGuard.succeeded(account, req.ip);
 
     if (!user.emailVerified) {
       return res.status(403).json({
@@ -390,7 +396,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
     const hashed = await bcrypt.hash(newPassword, 10);
 
-    await prisma.$transaction([
+    const [user] = await prisma.$transaction([
       prisma.user.update({
         where: { id: record.userId },
         data: { password: hashed, tokenVersion: { increment: 1 } as any },
@@ -400,6 +406,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
         data: { used: true },
       }),
     ]);
+    loginGuard.remember(user.email, req.ip);
 
     res.json({ success: true });
   } catch (error: any) {

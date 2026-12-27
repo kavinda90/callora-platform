@@ -72,7 +72,8 @@ const IO_URL = process.env.IO_BUNDLE_URL || "http://io:4004";
 // it to the visitor's address, and the frontend passes that on when it signs
 // people in or up (`frontend/src/lib/clientIp.ts`, CAL-145). A private address is
 // a request that the frontend made for itself: it is not limited, or all
-// customers would share one allowance. There is no lockout per account (CAL-154).
+// customers would share one allowance. The logins also count wrong passwords per
+// account, from any address (CAL-154, `shared/src/auth/loginGuard.ts`).
 const isPrivateIp = (ip: string | undefined): boolean => {
   if (!ip) return false;
   const v = ip.replace(/^::ffff:/, "");
