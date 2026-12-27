@@ -249,7 +249,7 @@ const dispatchJob = (org: string) =>
   emailCampaignDispatch({ data: { campaignId: `ec-${org}`, organizationId: org, run: Date.now() } } as never);
 
 function seedAutomation(org: string, sequence: Row[] = [{ kind: "SEND_EMAIL", templateId: `tpl-${org}` }]) {
-  db.seed("emailAutomation", { id: `au-${org}`, organizationId: org, sequence });
+  db.seed("emailAutomation", { id: `au-${org}`, organizationId: org, sequence, active: true });
   db.seed("emailAutomationRun", { id: `run-${org}`, automationId: `au-${org}`, organizationId: org, status: "RUNNING", currentStep: 0, context: { email: prospect("auto", org), _next: { at: 0, tries: 0 } } });
   db.seed("emailTemplate", { id: `tpl-${org}`, organizationId: org, deletedAt: null, subject: "Hello", htmlBody: "<p>Hello</p>" });
 }
@@ -267,7 +267,11 @@ const queued = (name: string) => h.queueAdd.mock.calls.filter((c) => c[0] === na
 const mailedTo = () => [
   ...h.resend.mock.calls.map((c) => c[0].to),
   ...h.batch.mock.calls.flatMap((c) => c[0].map((m) => m.to)),
-  ...h.smtp.mock.calls.map((c) => (c[0] as { to: string }).to),
+  // Automations give nodemailer an object, our own emails a string.
+  ...h.smtp.mock.calls.map((c) => {
+    const { to } = c[0] as { to: string | { address: string } };
+    return typeof to === "string" ? to : to.address;
+  }),
 ];
 const nothingSent = () => {
   expect(mailedTo()).toEqual([]);

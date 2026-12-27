@@ -29,7 +29,11 @@ vi.mock("@callora/shared", async () => {
   const db = helper.createTenantDb();
   h.db = db;
   return {
-    prisma: db.prisma,
+    // Switching an automation is one transaction; the shared fake has none.
+    prisma: new Proxy(db.prisma as Record<string, unknown>, {
+      get: (target, model: string) =>
+        model === "$transaction" ? (work: (tx: unknown) => unknown) => work(target) : target[model],
+    }),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     isOrgClosed: async () => false,
     isOrgBlocked: async () => false,

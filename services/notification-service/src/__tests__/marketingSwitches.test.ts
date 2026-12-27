@@ -37,7 +37,11 @@ vi.mock("@callora/shared", async () => {
   h.db = db;
   return {
     ...(await vi.importActual<object>("@callora/shared")),
-    prisma: db.prisma,
+    // Switching an automation is one transaction; the shared fake has none.
+    prisma: new Proxy(db.prisma as Record<string, unknown>, {
+      get: (target, model: string) =>
+        model === "$transaction" ? (work: (tx: unknown) => unknown) => work(target) : target[model],
+    }),
     meterAndCharge: h.metered,
   };
 });

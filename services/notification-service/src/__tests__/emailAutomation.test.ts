@@ -83,7 +83,7 @@ function seedOrg(org: string, maxEmails: number | null = null) {
 }
 function seed(sequence: Row[] = [SEND], { context = {}, maxEmails = null as number | null } = {}) {
   seedOrg("a", maxEmails);
-  db.seed("emailAutomation", { id: "au", organizationId: "a", sequence });
+  db.seed("emailAutomation", { id: "au", organizationId: "a", sequence, active: true });
   db.seed("emailAutomationRun", {
     id: "run", automationId: "au", organizationId: "a", contactId: null, status: "RUNNING", currentStep: 0,
     context: { email: TO, _next: { at: Date.now() - 1, tries: 0 }, ...context },
@@ -543,13 +543,20 @@ describe("waits and branches", () => {
 });
 
 describe("another organisation", () => {
-  it("its template, contact and opt-out have no effect", async () => {
+  it("its contact stops the run", async () => {
+    seed();
+    db.seed("contact", { id: "c-b", organizationId: "b", businessName: "Secret Co" });
+    await prisma.emailAutomationRun.updateMany({ where: { id: "run" }, data: { contactId: "c-b" } });
+    await tick();
+    expect(state()).toEqual(["CANCELED", 0]);
+    expect(requests()).toBe(0);
+  });
+
+  it("its template and opt-out have no effect", async () => {
     seed(TWO, {});
     seedOrg("b");
     db.seed("emailTemplate", { id: "tpl-b", organizationId: "b", deletedAt: null, subject: "B", htmlBody: "B" });
-    db.seed("contact", { id: "c-b", organizationId: "b", businessName: "Secret Co" });
     db.seed("emailSuppression", { id: "s", email: TO.toLowerCase(), organizationId: "b", reason: "UNSUBSCRIBED" });
-    await prisma.emailAutomationRun.updateMany({ where: { id: "run" }, data: { contactId: "c-b" } });
     await prisma.emailTemplate.updateMany({ where: { id: "tpl" }, data: { htmlBody: "[{{company}}]" } });
 
     await tick();
@@ -567,6 +574,8 @@ describe("a trigger", () => {
       db.seed("emailAutomation", { id: `au-${org}`, organizationId: org, trigger: "DEAL_WON", active: true, deletedAt: null });
     }
     const before = Date.now();
+    const lock = vi.fn((_sql: string, values: unknown[]) => [{ id: values[0] }]);
+    db.onRaw(lock);
     await enqueueAutomationRun("a", "DEAL_WON", {
       email: TO,
       data: { _next: { at: 0, tries: -99 }, _x: 1, city: "Kandy" },
@@ -579,25 +588,21 @@ describe("a trigger", () => {
     expect(created.context._next.tries).toBe(0);
     expect(created.context._next.at).toBeGreaterThanOrEqual(before);
     expect(h.queueAdd).not.toHaveBeenCalled();
+    expect(lock.mock.calls[0][0]).toContain("FOR SHARE");
+    expect(lock.mock.calls[0][1]).toEqual(["au-a", "a"]);
   });
 });
 
 describe("the timer", () => {
-  it("queues each due run under an id BullMQ takes, and no other", async () => {
-    const at = (ms: number) => ({ _next: { at: ms, tries: 0 } });
-    const past = Date.now() - 1;
-    for (const [id, status, context] of [
-      ["due", "RUNNING", at(past)],
-      ["later", "RUNNING", at(Date.now() + DAY)],
-      ["old", "RUNNING", {}],
-      ["paused", "PAUSED", at(past)],
-      ["unknown", "UNKNOWN", at(past)],
-    ] as const) {
-      db.seed("emailAutomationRun", { id, organizationId: "a", status, currentStep: 2, context });
-    }
+  // Which runs are due, and in what order, is the database's: see tests/integration.
+  it("queues what the query returns, under an id BullMQ takes, with the turn as priority", async () => {
+    const asked = vi.fn((sql: string, _values: unknown[]) =>
+      sql.includes("row_number()") ? [{ id: "due", currentStep: 2, turn: 3 }] : [],
+    );
+    db.onRaw(asked);
     await emailSweep();
 
-    const options = { jobId: "tick-due-2", attempts: 1, removeOnComplete: true, removeOnFail: true };
+    const options = { jobId: "tick-due-2", priority: 3, attempts: 1, removeOnComplete: true, removeOnFail: true };
     expect(h.queueAdd.mock.calls).toEqual([["tick", { runId: "due" }, options]]);
     const { acceptedByBullMQ } = await vi.importActual<{ acceptedByBullMQ(o: object): boolean }>(
       "../../../../tests/_helpers/bullmq-accepts",
@@ -635,9 +640,11 @@ describe("GET /automations", () => {
 
     const counts = Object.fromEntries(items.map((i) => [i.id, [i.unknownCount, i.unknownPeople, i.failedCount]]));
     expect(counts).toEqual({ au: [25, ["new@x.test", "old@x.test"], 3], quiet: [0, [], 0] });
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveBeenCalledTimes(2);
     expect(asked.mock.calls[0][0]).toContain('WHERE "organizationId" = ?');
     expect(asked.mock.calls[0][1]).toEqual(["a", 20]);
+    expect(asked.mock.calls[1][0]).toContain('WHERE "organizationId" = ?');
+    expect(asked.mock.calls[1][1]).toEqual(["a"]);
   });
 });
 

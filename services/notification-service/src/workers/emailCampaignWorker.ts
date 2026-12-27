@@ -26,7 +26,7 @@ import {
   reportError,
   stopping,
 } from "@callora/shared";
-import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError } from "../lib/mergeTags.js";
+import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError, MAX_EMAIL } from "../lib/mergeTags.js";
 import { sendResendBatch, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 import { isReservedReplyAddress } from "../lib/replyToken.js";
@@ -45,9 +45,7 @@ import {
 } from "../lib/emailClaim.js";
 
 const CHUNK_SIZE = 100;
-// Characters. `io` also runs calls and billing, in a small heap, and four
-// campaigns can be sent at once.
-const MAX_EMAIL = 1_000_000;
+// Characters.
 const MAX_BATCH = 4_000_000;
 /** Whole batches in a row with no email sent, before the rest is kept back. */
 const MAX_FAILED = 2;

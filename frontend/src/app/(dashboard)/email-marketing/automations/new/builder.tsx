@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { createAutomation } from "@/app/actions/email-marketing";
 import { Button } from "@/components/ui/button";
-import { TRIGGER_LABELS, type Trigger } from "../triggers";
+import { TRIGGER_LABELS, UNAVAILABLE_NOTICE, type Trigger } from "../triggers";
 
 type Condition = { field: string; op: "="; value: string };
 
@@ -84,7 +84,13 @@ function toSequence(steps: DraftStep[]): Step[] {
  });
 }
 
-export function AutomationBuilder({ templates }: { templates: Template[] }) {
+export function AutomationBuilder({
+ templates,
+ available,
+}: {
+ templates: Template[];
+ available: boolean;
+}) {
  const router = useRouter();
  const { showToast } = useToast();
  const [name, setName] = useState("");
@@ -134,7 +140,7 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  const result = await createAutomation({
  name: name.trim(),
  trigger,
- active,
+ active: available && active,
  sequence: toSequence(steps),
  });
  if (result.explanation) {
@@ -159,6 +165,12 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  </p>
  </div>
 
+ {!available && (
+ <p className="rounded-xl border border-ink-200 bg-white px-4 py-3 text-sm text-ink-700">
+ {UNAVAILABLE_NOTICE}
+ </p>
+ )}
+
  <div className="bg-white border border-ink-200 rounded-xl p-5 space-y-4">
  <div>
  <label className="block text-xs font-semibold text-ink-700 mb-1.5 uppercase tracking-wide">
@@ -182,6 +194,7 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  ))}
  </select>
  </div>
+ {available && (
  <label className="flex items-center gap-2">
  <input
  type="checkbox"
@@ -190,6 +203,7 @@ export function AutomationBuilder({ templates }: { templates: Template[] }) {
  />
  <span className="text-sm text-ink-700 ">Activate immediately</span>
  </label>
+ )}
  </div>
 
  <div className="space-y-3">

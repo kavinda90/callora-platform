@@ -21,6 +21,9 @@ interface Template {
  createdAt: string;
 }
 
+/** The server takes no more than this in each body. */
+const MAX_BODY = 500_000;
+
 const inputClass =
  "block w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm";
 
@@ -141,6 +144,14 @@ function TemplateModal({
  async function onSave() {
  if (!name || !subject || !htmlBody) {
  showToast("error", "Name, subject, and HTML are required");
+ return;
+ }
+ const tooLong = htmlBody.length > MAX_BODY ? "HTML body" : textBody.length > MAX_BODY ? "plain text" : null;
+ if (tooLong) {
+ showToast(
+ "error",
+ `The ${tooLong} is too long. Use ${MAX_BODY.toLocaleString("en-US")} characters or fewer.`
+ );
  return;
  }
  setSaving(true);

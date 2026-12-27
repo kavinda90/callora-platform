@@ -7,9 +7,11 @@ export const dynamic = "force-dynamic";
 
 export default async function AutomationsPage() {
  let items: any[] = [];
+ let available = false;
  try {
  const res = await listAutomations();
  items = res.items ?? [];
+ available = res.available === true;
  } catch (err) {
   unstable_rethrow(err);
  console.error("Automations:", err);
@@ -21,7 +23,7 @@ export default async function AutomationsPage() {
  <div>
  <h1 className="text-2xl font-semibold text-ink-900 ">Automations</h1>
  <p className="mt-1 text-sm text-ink-500 ">
- Drip sequences triggered by CRM events.
+ A series of emails that starts when something happens, such as a won deal.
  </p>
  </div>
  <Link
@@ -32,7 +34,7 @@ export default async function AutomationsPage() {
  </Link>
  </div>
 
- <AutomationsList initial={items} />
+ <AutomationsList initial={items} available={available} />
  </div>
  );
 }

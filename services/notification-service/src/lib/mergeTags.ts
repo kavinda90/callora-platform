@@ -27,8 +27,26 @@ function lookupPath(ctx: any, path: string): unknown {
   return cur;
 }
 
-/** A contact's fields have no limit of their own. */
+/**
+ * Characters of one built email, and of a subject's stored text. `io` also runs
+ * calls and billing, in a small heap, and several emails are built at once.
+ */
+export const MAX_EMAIL = 1_000_000;
+export const MAX_SUBJECT = 998;
+
+/** A contact's fields and a trigger's data have no limit of their own. */
 const MAX_FIELD = 500;
+
+/**
+ * At most `max` characters, and only what the database stores: a null character or
+ * half an emoji, as a cut can leave, makes every save of the text fail.
+ */
+export function cutText(text: string, max = MAX_FIELD): string {
+  return text
+    .slice(0, max)
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
 
 /** The text would be longer than `max`: many tags, each with a long value. */
 export class TooLargeError extends Error {
@@ -61,9 +79,9 @@ export function renderMergeTags(
 }
 
 /** Plain text on one line: a contact's name may hold line breaks or `&`. */
-export function renderSubject(template: string, ctx: Record<string, unknown> = {}): string {
+export function renderSubject(template: string, ctx: Record<string, unknown> = {}, max?: number): string {
   // eslint-disable-next-line no-control-regex
-  return renderMergeTags(template, ctx, { html: false }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
+  return renderMergeTags(template, ctx, { html: false, max }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
 }
 
 export function buildMergeContext(opts: {
@@ -76,7 +94,7 @@ export function buildMergeContext(opts: {
   } | null;
   extra?: Record<string, unknown>;
 }): Record<string, unknown> {
-  const cut = (v: string | null | undefined) => v?.slice(0, MAX_FIELD) ?? null;
+  const cut = (v: string | null | undefined) => (v ? cutText(v) : null);
   const c = opts.contact
     ? {
         ...opts.contact,

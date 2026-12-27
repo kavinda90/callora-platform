@@ -5,6 +5,7 @@
 "use strict";
 
 const net = require("node:net");
+const path = require("node:path");
 const Module = require("node:module");
 
 const VENDOR_PORT = Number(process.env.REPEAT_VENDOR_PORT);
@@ -27,6 +28,21 @@ function hold(point) {
   tell({ held: point });
   return released;
 }
+
+// ---- The automation trigger (CAL-201) -------------------------------------
+// No caller passes an address yet, so the check calls it in this process.
+process.on("message", async (m) => {
+  if (!m?.trigger) return;
+  const routes = require(
+    path.join(path.dirname(process.argv[1]), "../../../services/notification-service/dist/routes/emailMarketing.js"),
+  );
+  try {
+    await routes.enqueueAutomationRun(...m.trigger);
+    tell({ triggered: m.id });
+  } catch (err) {
+    tell({ triggered: m.id, error: `${err.name} ${err.code ?? ""}`.trim() });
+  }
+});
 
 // ---- Network ------------------------------------------------------------
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
