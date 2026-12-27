@@ -13,7 +13,7 @@ const h = vi.hoisted(() => {
   return {
     logLines: [] as string[],
     findCall: vi.fn(),
-    upsertCall: vi.fn(),
+    updateCall: vi.fn(),
     queueAdd: vi.fn(),
     upsertCalendar: vi.fn(),
     exchange: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock("../../../../shared/src/observability/logger", async () => {
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
-    callLog: { findUnique: h.findCall, upsert: h.upsertCall },
+    callLog: { findUnique: h.findCall, updateMany: h.updateCall },
     calendarConnection: { upsert: h.upsertCalendar },
   },
 }));
@@ -66,7 +66,7 @@ beforeAll(async () => {
 afterAll(() => close());
 beforeEach(() => {
   h.logLines.length = 0;
-  for (const spy of [h.findCall, h.upsertCall, h.queueAdd, h.upsertCalendar, h.exchange]) spy.mockReset();
+  for (const spy of [h.findCall, h.updateCall, h.queueAdd, h.upsertCalendar, h.exchange]) spy.mockReset();
 });
 
 async function send(path: string, init: RequestInit = {}) {
@@ -79,7 +79,7 @@ async function expectStillServing(): Promise<void> {
 }
 
 function expectNothingRecorded(): void {
-  expect(h.upsertCall).not.toHaveBeenCalled();
+  expect(h.updateCall).not.toHaveBeenCalled();
   expect(h.queueAdd).not.toHaveBeenCalled();
 }
 
@@ -121,7 +121,7 @@ describe("calling-service createApp", () => {
   it("answers 5xx when processing a signed event throws", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     h.findCall.mockRejectedValue(new Error("MARKER-db"));
-    h.upsertCall.mockRejectedValue(new Error("MARKER-db"));
+    h.updateCall.mockRejectedValue(new Error("MARKER-db"));
     const body = JSON.stringify({
       message: { type: "end-of-call-report", call: { id: "call-1" }, endedReason: "voicemail" },
     });

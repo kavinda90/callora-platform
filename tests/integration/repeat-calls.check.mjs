@@ -114,7 +114,7 @@ function listen(port, handler) {
 }
 
 async function fakeVendor(port) {
-  const vendor = { requests: [], held: [], holdIf: () => false, status: () => 201 };
+  const vendor = { requests: [], reads: [], held: [], holdIf: () => false, status: () => 201 };
   const answer = (entry) => {
     const code = vendor.status(entry);
     entry.res.writeHead(code, { "content-type": "application/json" });
@@ -126,6 +126,7 @@ async function fakeVendor(port) {
     req.on("end", () => {
       res.setHeader("connection", "close");
       if (req.method === "GET") {
+        vendor.reads.push(req.url);
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({ status: "ended", endedReason: "customer-did-not-answer" }));
       }
@@ -195,6 +196,8 @@ async function makeContext(slot, index, admin) {
 
   /** Starts a built bundle. `env` is how a case asks for a hold, a window or lost locks. */
   ctx.start = async (bundle, env = {}) => {
+    // A second process of a bundle says its own port.
+    const port = Number(env.PORT ?? ports[bundle]);
     const io = `http://127.0.0.1:${ports.io}`;
     const nowhere = "http://127.0.0.1:1";
     const child = spawn(process.execPath, ["--require", PRELOAD, join(BUILD, `bundles/${bundle}/dist/index.js`)], {
@@ -239,7 +242,7 @@ async function makeContext(slot, index, admin) {
     };
     await waitFor(`${bundle} to listen`, async () => {
       alive();
-      return fetch(`http://127.0.0.1:${ports[bundle]}/health`).then((r) => r.ok, () => false);
+      return fetch(`http://127.0.0.1:${port}/health`).then((r) => r.ok, () => false);
     });
     // Its workers start after the server; wait for the last of them.
     const ready = bundle === "core" ? "crm-service tenant-webhook worker booted" : "automation workers booted";
@@ -1524,6 +1527,73 @@ test("demo: io killed during the call, the report sent twice: saved and qualifie
     leadService.closeAllConnections();
     await new Promise((r) => leadService.close(r));
   }
+});
+
+// =====================================================================
+// 9. A call whose report never arrives (CAL-210). The fake Vapi says of every
+// call it is asked about that nobody answered.
+// =====================================================================
+
+/** Two io processes, each reading lost calls, over one campaign call nobody reported. */
+async function lostCall(ctx, age) {
+  const t = await ctx.seed({ leads: 1 });
+  const fast = { REPEAT_LOST_TIMER: "1" };
+  await ctx.both();
+  await ctx.startCampaign(t);
+  await ctx.hasStatus(t, "COMPLETED");
+  const leadId = t.leads[0].id;
+  const log = () => ctx.db.callLog.findFirst({ where: { leadId } });
+  assert.equal((await log()).status, "IN_PROGRESS");
+  assert.deepEqual(ctx.vendor.reads, [], "a call was read before it was 15 minutes old");
+
+  await ctx.db.$executeRawUnsafe(`UPDATE "CallLog" SET "createdAt" = "createdAt" - interval '${age}' WHERE "leadId" = $1`, leadId);
+  await Promise.all([ctx.start("io", { ...fast, PORT: String(ctx.ports.io + 4) }), ctx.start("io", { ...fast, PORT: String(ctx.ports.io + 5) })]);
+  await waitFor("the result to be read", async () => (await log()).status !== "IN_PROGRESS");
+  await sleep(1_500); // more rounds, and a job would have run by now
+
+  const logs = await ctx.db.callLog.findMany({ where: { leadId } });
+  assert.deepEqual(logs.map((l) => l.status), ["NO_ANSWER"]);
+  assert.ok(ctx.vendor.reads.length >= 1 && ctx.vendor.reads.length <= 2, `reads: ${ctx.vendor.reads.length}`);
+  // Only saved: no retry is due, and nobody is dialled.
+  await ctx.check(t, { requests: [1], statuses: ["CALLED"] });
+  assert.equal((await ctx.leads(t))[0].nextCallAt, null);
+  assert.equal(ctx.vendor.requests.length, 1, "a second request to /call");
+
+  /** Vapi's report, late after all. */
+  const reportLate = async () => {
+    const raw = JSON.stringify({
+      message: { type: "end-of-call-report", call: { id: logs[0].vapiCallId }, endedReason: "customer-did-not-answer" },
+    });
+    const res = await fetch(`http://127.0.0.1:${ctx.ports.io}/api/vapi/webhook`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-vapi-signature": createHmac("sha256", SECRETS.VAPI_WEBHOOK_SECRET).update(raw).digest("hex"),
+      },
+      body: raw,
+    });
+    assert.equal(res.status, 200, "late report");
+  };
+  return { t, reportLate };
+}
+
+test("a lost report, 15 minutes old, two io processes: one result, no retry; the report then makes one due", async (ctx) => {
+  const { t, reportLate } = await lostCall(ctx, "15 minutes");
+  await reportLate();
+  await reportLate();
+  await waitFor("the retry to be due", async () => (await ctx.statuses(t))[0] === "PENDING_RETRY");
+  const [lead] = await ctx.leads(t);
+  assert.ok(lead.nextCallAt > new Date(), "the retry is due in the future");
+  await sleep(1_000);
+  await ctx.check(t, { requests: [1], statuses: ["PENDING_RETRY"] });
+});
+
+test("a lost report, 2 days old: the result is saved, the lead stays CALLED, also after the report", async (ctx) => {
+  const { t, reportLate } = await lostCall(ctx, "2 days");
+  await reportLate();
+  await sleep(2_000);
+  await ctx.check(t, { requests: [1], statuses: ["CALLED"] });
+  assert.equal((await ctx.leads(t))[0].nextCallAt, null);
 });
 
 // =====================================================================

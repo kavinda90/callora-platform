@@ -26,3 +26,59 @@ export function controlUrl(call: any): string | null {
     return null;
   }
 }
+
+/** The customer's number on an event or a call, if it is a usable one. */
+export function customerNumber(source: any): string | undefined {
+  const number: unknown = source?.customer?.number ?? source?.call?.customer?.number;
+  return typeof number === "string" && /^\+\d{8,15}$/.test(number) ? number : undefined;
+}
+
+/** How a call ended, as read from an end-of-call report or from the call itself. */
+export interface VapiResult {
+  status: "COMPLETED" | "NO_ANSWER" | "VOICEMAIL";
+  transcript: string | null;
+  summary: string | null;
+  durationSeconds: number | null;
+  cost: number | undefined;
+  costBreakdown: object | undefined;
+  vapiCostCents: number | null;
+  geminiTokensIn: number | null;
+  geminiTokensOut: number | null;
+  customerNumber: string | undefined;
+  /** When the call ended, in ms, if Vapi says. */
+  endedAt: number | null;
+}
+
+/** The one reader of a result (CAL-210). */
+export function readResult(source: any): VapiResult {
+  const transcriptRaw = source?.transcript || source?.artifact?.transcript;
+  const transcript: string | null = transcriptRaw
+    ? typeof transcriptRaw === "string"
+      ? transcriptRaw
+      : JSON.stringify(transcriptRaw)
+    : null;
+
+  const reason = source?.endedReason || source?.call?.endedReason;
+  let status: VapiResult["status"] = "COMPLETED";
+  if (reason === "customer-did-not-answer" || reason === "ring-timeout") {
+    status = "NO_ANSWER";
+  } else if (reason === "voicemail") {
+    status = "VOICEMAIL";
+  }
+
+  const endedAt = Date.parse(source?.endedAt ?? source?.call?.endedAt);
+  return {
+    status,
+    transcript,
+    summary: source?.analysis?.summary || source?.summary || null,
+    durationSeconds: callSeconds(source),
+    // Vapi reports the total cost in $; cents are for the rollup (Wave F7).
+    cost: source?.cost ?? undefined,
+    costBreakdown: source?.costBreakdown ?? undefined,
+    vapiCostCents: typeof source?.cost === "number" ? Math.round(source.cost * 100) : null,
+    geminiTokensIn: source?.costBreakdown?.llmPromptTokens ?? source?.usage?.promptTokens ?? null,
+    geminiTokensOut: source?.costBreakdown?.llmCompletionTokens ?? source?.usage?.completionTokens ?? null,
+    customerNumber: customerNumber(source),
+    endedAt: Number.isNaN(endedAt) ? null : endedAt,
+  };
+}

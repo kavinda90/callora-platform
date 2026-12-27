@@ -19,14 +19,17 @@ const SECRET = vi.hoisted(() => {
 });
 
 const m = vi.hoisted(() => ({
-  callLog: { findUnique: vi.fn(), upsert: vi.fn(async () => ({})) },
+  callLog: { findUnique: vi.fn(), updateMany: vi.fn(async (_args: any) => ({ count: 1 })), update: vi.fn(async (_args: any) => ({})) },
   lead: { findUnique: vi.fn(async () => ({ organizationId: "org-1" })) },
   queueAdd: vi.fn(async () => ({})),
   findBooking: vi.fn(async (): Promise<{ id: string } | null> => null),
   attribute: vi.fn(async (_outcome: Record<string, unknown>) => undefined),
 }));
 
-vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/realPhone")).realPhone()), prisma: { callLog: m.callLog, lead: m.lead, calendarBooking: { findFirst: m.findBooking } }, isOrgClosed: async () => false }));
+vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/realPhone")).realPhone()), prisma: {
+  callLog: m.callLog, lead: m.lead, calendarBooking: { findFirst: m.findBooking },
+  $transaction: (fn: (tx: unknown) => unknown) => fn({ callLog: m.callLog, organization: { findUnique: async () => ({ gdprDeletedAt: null }) } }),
+}, isOrgClosed: async () => false }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: m.queueAdd } }));
 vi.mock("../services/callTools.js", () => ({
   handleCheckAvailability: vi.fn(),
@@ -37,6 +40,8 @@ vi.mock("../services/callTools.js", () => ({
   handleLogFact: vi.fn(),
   handleFindSimilarCalls: vi.fn(),
 }));
+// The real one builds circuit breakers, which this mock of shared has no metric for.
+vi.mock("../services/vapi.js", () => ({ VapiService: class {} }));
 vi.mock("../services/promptResolver.js", () => ({ attributePromptOutcome: m.attribute }));
 vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(async () => undefined) }));
 vi.mock("../services/callSignals.js", () => ({
@@ -100,7 +105,7 @@ const endOfCall = (callId: string, extra: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.callLog.findUnique.mockResolvedValue({ id: "cl-1", leadId: "lead-1", summary: null, duration: 0 });
+  m.callLog.findUnique.mockResolvedValue({ id: "cl-1", leadId: "lead-1", summary: null, duration: 0, createdAt: new Date() });
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
 });
 
@@ -127,7 +132,7 @@ describe("POST /api/vapi/webhook — signature", () => {
 
     expect(res.status).toBe(401);
     expect(m.callLog.findUnique).not.toHaveBeenCalled();
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
     expect(m.queueAdd).not.toHaveBeenCalled();
   });
 
@@ -135,7 +140,7 @@ describe("POST /api/vapi/webhook — signature", () => {
     const original = endOfCall("call-1");
     const tampered = original.replace('"call-1"', '"call-of-another-tenant"');
     expect((await deliver(tampered, hmac(original))).status).toBe(401);
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
   });
 
   it("also guards mid-call tool calls (no signature → no tool runs)", async () => {
@@ -157,14 +162,14 @@ it("a request without a body or content type: 401", async () => {
 });
 
 describe("POST /api/vapi/webhook — end-of-call processing and idempotency", () => {
-  it("upserts the call log by vapiCallId and enqueues follow-up with a per-call job id", async () => {
+  it("claims the open call log and enqueues follow-up with a per-call job id", async () => {
     const body = endOfCall("call-7");
     await deliver(body, hmac(body));
 
-    expect(m.callLog.upsert).toHaveBeenCalledWith(
+    expect(m.callLog.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { vapiCallId: "call-7" },
-        update: expect.objectContaining({ status: "VOICEMAIL", duration: 42, vapiCostCents: 12 }),
+        where: { id: "cl-1", status: { in: ["IN_PROGRESS", "UNKNOWN"] } },
+        data: expect.objectContaining({ status: "VOICEMAIL", duration: 42, vapiCostCents: 12 }),
       })
     );
     expect(m.queueAdd).toHaveBeenCalledWith(
@@ -177,10 +182,10 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
   it("a redelivered event updates the same row and reuses the same job id (BullMQ dedupes it)", async () => {
     const body = endOfCall("call-8");
     await deliver(body, hmac(body));
+    m.callLog.updateMany.mockResolvedValueOnce({ count: 0 });
     await deliver(body, hmac(body));
 
-    const wheres = m.callLog.upsert.mock.calls.map((c: any[]) => c[0].where);
-    expect(wheres).toEqual([{ vapiCallId: "call-8" }, { vapiCallId: "call-8" }]);
+    expect(m.callLog.update.mock.calls.map((c) => c[0].where)).toEqual([{ vapiCallId: "call-8" }]);
     const jobIds = m.queueAdd.mock.calls.map((c: any[]) => c[2].jobId);
     expect(new Set(jobIds)).toEqual(new Set(["callCompleted-call-8"]));
   });
@@ -189,11 +194,11 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     const ended = JSON.stringify({ message: { type: "status-update", call: { id: "call-9", status: "ended" } } });
     const report = endOfCall("call-9");
     expect((await deliver(ended, hmac(ended))).body).toEqual({ ok: true, ignored: true });
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
     expect(m.attribute).not.toHaveBeenCalled();
     await deliver(report, hmac(report));
     await deliver(ended, hmac(ended));
-    expect(m.callLog.upsert).toHaveBeenCalledTimes(1);
+    expect(m.callLog.updateMany).toHaveBeenCalledTimes(1);
     const options = m.queueAdd.mock.calls.map((c: any[]) => c[2]);
     expect(options.map((o) => o.jobId)).toEqual(["callCompleted-call-9"]);
     const { acceptedByBullMQ } = await vi.importActual<any>("../../../../tests/_helpers/bullmq-accepts");
@@ -210,7 +215,7 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     m.findBooking.mockRejectedValueOnce(new Error("down"));
     const body = endOfCall("call-7");
     expect((await deliver(body, hmac(body))).status).toBe(500);
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
     expect(m.queueAdd).not.toHaveBeenCalled();
   });
 
@@ -233,7 +238,7 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     const res = await deliver(body, hmac(body));
 
     expect(res.status).toBe(200);
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
     expect(m.queueAdd).not.toHaveBeenCalled();
   });
 
@@ -241,6 +246,6 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     const body = JSON.stringify({ message: { type: "status-update", call: { id: "call-9", status: "in-progress" } } });
     const res = await deliver(body, hmac(body));
     expect(res.status).toBe(200);
-    expect(m.callLog.upsert).not.toHaveBeenCalled();
+    expect(m.callLog.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -86,6 +86,10 @@ globalThis.setInterval = function (fn, ms, ...args) {
       tell({ sweep: ++n });
     }, 300);
   }
+  // The timer for lost reports (CAL-210) runs every 5 minutes; only where a case asks.
+  if (process.env.REPEAT_LOST_TIMER === "1" && ms === 300_000 && from("calling-service/dist/workers/lostReports.js")) {
+    return realSetInterval(fn, 300, ...args);
+  }
   return realSetInterval(fn, ms, ...args);
 };
 

@@ -9,6 +9,7 @@ import {
   scheduleWeeklyPoolRotation,
   scheduleDailyReputationScan,
 } from "./workers/numbersWorker.js";
+import { startLostReports } from "./workers/lostReports.js";
 
 const app = createApp();
 const PORT = Number(process.env.PORT) || 4004;
@@ -18,6 +19,7 @@ if (process.env.NODE_ENV !== "test") {
   startNumbersWorker();
   scheduleWeeklyPoolRotation().catch((err) => reportError("startup", SERVICE, err));
   scheduleDailyReputationScan().catch((err) => reportError("startup", SERVICE, err));
+  startLostReports();
 }
 
 // CAL-019: refuse to start without the JWT signing secrets. There is no fallback,

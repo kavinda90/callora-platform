@@ -8,8 +8,9 @@
  *
  * The call is claimed like every other one, so a second press doesn't dial again
  * (CAL-208). The page may choose the id, and the same id sent again starts
- * nothing. The result is saved by the Vapi webhook and qualified by
- * campaign-service's `callCompleted` job.
+ * nothing. The result is saved by the Vapi webhook, or read from Vapi if that
+ * is late (services/callResult.ts), and qualified by campaign-service's
+ * `callCompleted` job.
  */
 import express, { Request, Response } from "express";
 import { z } from "zod";
@@ -26,9 +27,8 @@ import {
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
 import { VapiCallError, VapiError } from "../services/vapiClient.js";
-import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo, type OpenCall } from "../services/callClaim.js";
-import { queueCallCompleted } from "../services/callCompleted.js";
-import { saveFinalOptOut } from "../services/callSignals.js";
+import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo } from "../services/callClaim.js";
+import { fetchLostResult } from "../services/callResult.js";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 import { TimedOutError, within } from "../lib/within.js";
 
@@ -123,6 +123,8 @@ const demoLead = (organizationId: string, id: string) =>
 const UNCERTAIN =
   "We never learned what happened to the last demo call to this number, so we won't call it again. Nobody was called now.";
 
+const NO_END = "We couldn't find out how this call ended.";
+
 /** Answers a refusal: nobody was called. False if the error is something else. */
 function sendRefusal(res: Response, err: unknown): boolean {
   const { name, message, source } = (err ?? {}) as { name?: string; message?: string; source?: unknown };
@@ -201,7 +203,7 @@ router.post("/call", async (req: Request, res: Response) => {
     if (latest.lost && !isSandbox(latest.lost.vapiCallId)) {
       // The person may have opted out in it: read it first. The dial's own check then refuses.
       try {
-        if ((await within(fetchLostResult(organizationId, latest.lost), READ_WAIT_MS)) === "running") {
+        if ((await within(fetchLostResult(latest.lost), READ_WAIT_MS)) === "running") {
           // No call lasts a day: Vapi will never say how this one ended.
           if (Date.now() - latest.lost.createdAt.getTime() > STOP_ASKING_MS) {
             return refuse(res, 409, "call_result_unknown", UNCERTAIN);
@@ -302,59 +304,6 @@ router.post("/call", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * Reads how an open call ended from Vapi, for a webhook that never came. "saved":
- * the call log may have changed. "empty": it ended, with nothing to save as its result.
- */
-async function fetchLostResult(organizationId: string, log: Omit<OpenCall, "createdAt">): Promise<"running" | "empty" | "saved"> {
-  const result = await new VapiService().fetchCallStatus(log.vapiCallId);
-  if (result.status === "IN_PROGRESS") return "running";
-
-  // As in the webhook: before anything else, also for a closed organisation (CAL-096).
-  await saveFinalOptOut({
-    vapiCallId: log.vapiCallId,
-    transcript: result.transcript ?? null,
-    summary: result.summary ?? null,
-    voicemail: result.status === "VOICEMAIL",
-  });
-
-  // Without a transcript the job would run on nothing, and its id would block
-  // the webhook's later one.
-  if (result.status === "COMPLETED" && !result.transcript) return "empty";
-
-  const closed = await isOrgClosed(organizationId);
-  const { count } = await prisma.callLog.updateMany({
-    // Only while it is still open: the webhook may have saved more already.
-    where: { id: log.id, status: "IN_PROGRESS" },
-    data: {
-      status: result.status,
-      duration: result.durationSeconds || undefined,
-      cost: result.cost,
-      costBreakdown: (result.costBreakdown as object | undefined) ?? undefined,
-      vapiCostCents: typeof result.cost === "number" ? Math.round(result.cost * 100) : undefined,
-      ...(!closed && { transcript: result.transcript, summary: result.summary }),
-    },
-  });
-  if (count === 0 || closed) return "saved";
-
-  // Deleted since the check above: the erase may already have passed this row (CAL-106).
-  // If that can't be read, the job goes out all the same: it checks the mark itself,
-  // and nothing would queue it later.
-  const closedNow = await isOrgClosed(organizationId).catch((err: unknown) => {
-    logFailure("[demo] checking the organisation failed:", err);
-    return false;
-  });
-  if (closedNow) {
-    await prisma.callLog.update({
-      where: { id: log.id },
-      data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
-    });
-    return "saved";
-  }
-  await queueCallCompleted(log.vapiCallId, log.id, log.leadId);
-  return "saved";
-}
-
 const isSandbox = (vapiCallId: string) => vapiCallId.startsWith("sandbox_");
 
 /** True at most once per `ASK_VAPI_MS` for a call; the time counts from the question. */
@@ -393,7 +342,7 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
     mayAskVapi(log.id)
   ) {
     try {
-      const read = await fetchLostResult(organizationId, { id: log.id, vapiCallId: log.vapiCallId, leadId: lead.id });
+      const read = await fetchLostResult({ vapiCallId: log.vapiCallId, createdAt: log.createdAt });
       if (read === "saved") {
         log = await newestLog();
       }
@@ -401,6 +350,9 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
       logFailure("[demo] reading a lost call failed:", err);
     }
   }
+
+  // The timer gave the call up: Vapi doesn't have it any more (CAL-210).
+  if (log?.status === "UNKNOWN") return { state: "UNKNOWN", explanation: NO_END };
 
   if (!log || log.status === "IN_PROGRESS") {
     if (!log && (!attempt || attempt.state === "RELEASED")) {
@@ -411,7 +363,7 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
     }
     const since = attempt?.claimedAt ?? log?.createdAt ?? lead.createdAt;
     if (age(since) >= DEMO_RUNNING_MS) {
-      return { state: "UNKNOWN", explanation: "We couldn't find out how this call ended." };
+      return { state: "UNKNOWN", explanation: NO_END };
     }
     return attempt?.state === "UNKNOWN"
       ? { state: "IN_PROGRESS", explanation: "We haven't heard back yet whether the call started." }

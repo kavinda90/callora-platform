@@ -288,9 +288,16 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
   return { id };
 }
 
+/** Vapi's answers to a read that are about this call, not about Vapi. */
+const ABOUT_THIS_CALL = [400, 404, 410, 422];
+const httpStatusOf = (err: unknown): number | undefined => (err instanceof VapiError ? err.httpStatus : undefined);
+export const isAboutThisCall = (err: unknown): boolean => ABOUT_THIS_CALL.includes(httpStatusOf(err) ?? 0);
+/** Vapi doesn't have the call. A 400 or 422 doesn't say that. */
+export const isNoSuchCall = (err: unknown): boolean => [404, 410].includes(httpStatusOf(err) ?? 0);
+
 export async function getCall(callId: string, { poll = false } = {}): Promise<any> {
   const key = await getKey();
-  return (poll ? pollBreaker : readBreaker).exec(() => timeVendorCall("vapi", "getCall", async () => {
+  const answer = await (poll ? pollBreaker : readBreaker).exec(() => timeVendorCall("vapi", "getCall", async () => {
     try {
       const res = await axios.get(`${BASE_URL}/call/${callId}`, {
         headers: authHeaders(key),
@@ -299,7 +306,12 @@ export async function getCall(callId: string, { poll = false } = {}): Promise<an
       return res.data;
     } catch (err: any) {
       logger.error({ err: redactErr(err) }, "[vapi.getCall] failed");
-      throw new VapiError(err);
+      const failure = new VapiError(err);
+      // Vapi works, so a call it doesn't have must not open the breaker.
+      if (isAboutThisCall(failure)) return failure;
+      throw failure;
     }
   }));
+  if (answer instanceof VapiError) throw answer;
+  return answer;
 }
