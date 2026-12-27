@@ -133,13 +133,16 @@ describe.each(cases)("%s proxy: %s %s", (name, method, path) => {
 
 // Last: it takes the upstream away for good.
 describe("with the upstream down", () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   beforeAll(() => {
     upstream.closeAllConnections();
     upstream.close();
   });
 
-  it.each(cases)("%s answers 504 on %s %s, and stays up", async (name, method, path) => {
-    expect((await send(name, method, path)).status).toBe(504);
+  it.each(cases)("%s answers a plain 504 on %s %s, and stays up", async (name, method, path) => {
+    // Nothing about our own addresses or the path, which can hold a token (CAL-215).
+    expect(await send(name, method, path)).toMatchObject({ status: 504, body: '{"error":"Service unavailable"}' });
+    expect(logged.mock.lastCall).toEqual(["[proxy] upstream failed: ECONNREFUSED"]);
     expect((await request(servers[name].port, "/health")).status).toBe(200);
   });
 });

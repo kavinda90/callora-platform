@@ -84,6 +84,7 @@ export {
   reportError,
   watchWorker,
   closeWithUpstream,
+  plainProxyError,
   wireObservabilityFront,
 } from "../../shared/src/observability/wire";
 export { describeError } from "../../shared/src/observability/crashGuard";

@@ -100,6 +100,6 @@ export function dunningEmail(
 
   return {
     subject,
-    html: wrapEmail({ hero, body, includeUnsubscribe: true }),
+    html: wrapEmail({ hero, body, transactionalNote: "You get this email because you manage your organisation's Callora account." }),
   };
 }

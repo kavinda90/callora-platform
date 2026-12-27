@@ -29,6 +29,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   closeWithUpstream,
+  plainProxyError,
 } from "@callora/shared";
 
 // In-process service apps (no HTTP hop).
@@ -285,7 +286,7 @@ app.get("/api/status", async (_req, res) => {
 const rawWebhookProxy: Options = {
   target: IO_URL,
   changeOrigin: true,
-  on: { proxyRes: closeWithUpstream },
+  on: { proxyRes: closeWithUpstream, error: plainProxyError },
 };
 app.post(
   "/api/billing/webhook",
@@ -314,6 +315,7 @@ const tenantProxy = (target: string): RequestHandler =>
     on: {
       proxyReq: (proxyReq, req) => fixRequestBody(proxyReq, req),
       proxyRes: closeWithUpstream,
+      error: plainProxyError,
     },
   }) as unknown as RequestHandler;
 

@@ -41,6 +41,7 @@ export {
   reportError,
   watchWorker,
   closeWithUpstream,
+  plainProxyError,
   type WorkerLike,
 } from "./wire";
 export { describeError, type ErrorKind, type ErrorReport } from "./crashGuard";

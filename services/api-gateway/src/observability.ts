@@ -157,7 +157,6 @@ export function makeHealthHandler(opts: HealthOpts) {
 
 interface StatusEntry {
   service: string;
-  url: string;
   status: "ok" | "degraded" | "down";
   latencyMs: number | null;
   error?: string;
@@ -183,20 +182,19 @@ export async function buildStatusReport(targets: Array<{ service: string; url: s
       clearTimeout(timer);
       const latencyMs = Date.now() - t0;
       if (!r.ok) {
-        return { service: t.service, url: t.url, status: "down", latencyMs, error: `http_${r.status}` };
+        return { service: t.service, status: "down", latencyMs, error: `http_${r.status}` };
       }
       const body = (await r.json()) as { status: string; db?: string; queue?: string; version?: string; uptime?: number };
       const status: "ok" | "degraded" | "down" =
         body.status === "ok" ? "ok" : body.status === "degraded" ? "degraded" : "down";
       return {
         service: t.service,
-        url: t.url,
         status,
         latencyMs,
         detail: { db: body.db, queue: body.queue, version: body.version, uptime: body.uptime },
       };
     } catch (err) {
-      return { service: t.service, url: t.url, status: "down", latencyMs: null, error: (err as Error).message };
+      return { service: t.service, status: "down", latencyMs: null, error: (err as Error).message };
     }
   }));
   const overall: "ok" | "degraded" | "down" =

@@ -187,7 +187,7 @@ function checkWorkers(source: Source): string[] {
   return workers > watched ? [`${workers} new Worker( but ${watched} watchWorker(`] : [];
 }
 
-/** Rule: every proxy closes the client connection when its upstream dies. */
+/** Rule: every proxy closes the client connection when its upstream dies, and answers an outage itself (CAL-215). */
 function checkProxies(source: Source): string[] {
   const tree = parse(source);
   const declarations = new Map<string, string>();
@@ -200,6 +200,7 @@ function checkProxies(source: Source): string[] {
     const arg = node.arguments[0];
     const options = arg && ts.isIdentifier(arg) ? (declarations.get(arg.text) ?? "") : (arg?.getText() ?? "");
     if (!/proxyRes\s*:\s*closeWithUpstream\b/.test(options)) problems.push("createProxyMiddleware( without closeWithUpstream");
+    if (!/\berror\s*:/.test(options)) problems.push("createProxyMiddleware( without an error listener");
   });
   return problems;
 }
@@ -345,6 +346,7 @@ describe("guard: each source rule rejects a bad sample", () => {
   it.each([
     ["inline options", `createProxyMiddleware({ target });`],
     ["options in a variable", `const o = { target }; createProxyMiddleware(o);`],
+    ["no answer of its own", `createProxyMiddleware({ on: { proxyRes: closeWithUpstream } });`],
     ["only imported", `import { closeWithUpstream } from "x"; createProxyMiddleware({ target });`],
   ])("proxy: %s", (_label, text) => {
     expect(checkProxies(sample(text))).not.toEqual([]);
