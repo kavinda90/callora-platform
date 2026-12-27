@@ -82,7 +82,7 @@ vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
 vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(async () => undefined) }));
 
 import { prisma } from "@callora/shared";
-import demoRouter from "../routes/demo.js";
+import demoRouter, { askedVapi } from "../routes/demo.js";
 import webhookRouter from "../routes/webhook.js";
 import { busy } from "../services/vapiClient.js";
 
@@ -230,6 +230,7 @@ beforeEach(() => {
   h.post.mockReset().mockImplementation(async () => ({ data: { id: `vapi-call-${++n}` } }));
   h.get.mockReset().mockImplementation(async () => ({ data: { status: "in-progress" } }));
   Object.assign(busy, { until: 0, refusals: 0 });
+  askedVapi.clear();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   for (const level of ["log", "warn", "error", "info", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void h.logs.push(args));
@@ -381,6 +382,7 @@ describe("the claim: one call", () => {
     await age(15 * MIN - 5_000);
     expect((await press()).body).toEqual({ id: first.id, alreadyRunning: true });
     await age(15 * MIN);
+    vapiSays({ status: "ended" });
     const second = await press();
     expect(second.body.id).not.toBe(first.id);
     expect(dials()).toBe(2);
@@ -693,6 +695,15 @@ describe("a closed organisation", () => {
     expect(res.text).not.toContain(WORDS);
   });
 
+  it("marked while the history is read: 402 without words", async () => {
+    await press();
+    await report();
+    db.after("callLog", "findMany", mark);
+    const res = await history();
+    expect(res.status).toBe(402);
+    expect(res.text).not.toContain(WORDS);
+  });
+
   it("marked while Vapi is read: no words are written, no job", async () => {
     const { id } = (await press()).body;
     await age(MIN);
@@ -762,6 +773,80 @@ describe("a lost webhook", () => {
     expect(await result(id)).toMatchObject({ status: 200, body: { state: "IN_PROGRESS" } });
   });
 
+  it("Vapi is asked once in 15 seconds, however many pages wait, and not about an old call", async () => {
+    await Promise.all(Array.from({ length: 10 }, () => result(id)));
+    expect(h.get).toHaveBeenCalledOnce();
+    askedVapi.clear();
+    await result(id);
+    expect(h.get).toHaveBeenCalledTimes(2);
+    askedVapi.clear();
+    await age(24 * 60 * MIN);
+    await result(id);
+    expect(h.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("failing reads don't stop anyone's calls", async () => {
+    h.get.mockRejectedValue(axiosError(500));
+    for (let i = 0; i < 8; i++) {
+      askedVapi.clear();
+      await result(id);
+    }
+    expect(h.get).toHaveBeenCalledTimes(5); // then the reads' own breaker is open
+    expect((await press("b")).status).toBe(202);
+    expect(dials()).toBe(2);
+  });
+
+  it("the organisation can't be checked after the save: the job is queued all the same", async () => {
+    vapiEnded();
+    db.after("callLog", "updateMany", () => db.failOnce("organization", "findUnique"));
+    await result(id);
+    expect(logsOfCalls()[0]).toMatchObject({ status: "COMPLETED" });
+    expect(queuedJobs()).toEqual(["callCompleted-vapi-call-1"]);
+  });
+
+  it("an opt-out only in the summary is saved, though there is no transcript", async () => {
+    vapiSays({ status: "ended", analysis: { summary: "The user asked to be removed from the list and not to be called again." } });
+    expect((await result(id)).body).toEqual({ state: "IN_PROGRESS" });
+    expect(db.row("lead", id)).toMatchObject({ doNotCall: true });
+  });
+
+  describe("15 minutes later the number is called again", () => {
+    beforeEach(() => age(15 * MIN));
+
+    it("an opt-out in the lost call is read first: nobody is called", async () => {
+      db.onRaw((sql) => (sql.includes('"doNotCall"') ? db.rows("lead").filter((l) => l.doNotCall) : []));
+      vapiSays({ status: "ended", durationSeconds: 9, transcript: "User: Stop calling me." });
+      expect(await press()).toMatchObject({ status: 409, body: { explanation: expect.stringContaining("opted out") } });
+      expect(dials()).toBe(1);
+      expect(used()).toBe(1);
+    });
+
+    it("nothing said against it: called, and the lost result is saved", async () => {
+      vapiEnded();
+      expect((await press()).status).toBe(202);
+      expect(dials()).toBe(2);
+      expect(logsOfCalls()[0]).toMatchObject({ status: "COMPLETED" });
+    });
+
+    it.each([
+      ["can't be read", 503, () => h.get.mockRejectedValue(axiosError(500))],
+      ["is still running", 409, () => vapiSays({ status: "in-progress" })],
+    ])("the lost call %s: refused, no lead, no charge", async (_what, status, vapi) => {
+      vapi();
+      const before = db.snapshot();
+      const res = await press();
+      expect(res).toMatchObject({ status, body: { explanation: expect.stringContaining("Nobody was called") } });
+      expect(db.snapshot()).toEqual(before);
+      expect(dials()).toBe(1);
+    });
+
+    it("Vapi no longer has the call: called", async () => {
+      h.get.mockRejectedValue(axiosError(404));
+      expect((await press()).status).toBe(202);
+      expect(dials()).toBe(2);
+    });
+  });
+
   it("isn't asked about a call under 30 seconds old", async () => {
     await age(25_000);
     await result(id);
@@ -789,7 +874,10 @@ describe("a lost webhook", () => {
   it("two polls at once save and queue once", async () => {
     vapiEnded();
     const [a, b] = await Promise.all([result(id), result(id)]);
-    expect([a.body.state, b.body.state]).toEqual(["DONE", "DONE"]);
+    // The one that didn't ask Vapi may answer first; it learns of the end next time.
+    expect([a.body.state, b.body.state]).toContain("DONE");
+    expect((await result(id)).body.state).toBe("DONE");
+    expect(logsOfCalls()).toHaveLength(1);
     expect(queuedJobs()).toEqual(["callCompleted-vapi-call-1"]);
   });
 
@@ -812,6 +900,7 @@ describe("a lost webhook", () => {
     db.failOnce("lead", "updateMany");
     expect((await result(id)).body.state).toBe("IN_PROGRESS");
     expect(logsOfCalls()[0].status).toBe("IN_PROGRESS");
+    askedVapi.clear();
     expect((await result(id)).body.state).toBe("DONE");
     expect(db.row("lead", id)).toMatchObject({ doNotCall: true });
   });
@@ -946,7 +1035,9 @@ describe("logs hold no claim key, phone number or transcript", () => {
     await result(id);
     vapiEnded();
     db.failOnce("callLog", "updateMany", quoting());
+    askedVapi.clear();
     await result(id);
+    askedVapi.clear();
     h.queue.mockRejectedValueOnce(new Error("redis away"));
     expect((await result(id)).body.state).toBe("DONE");
     clean();

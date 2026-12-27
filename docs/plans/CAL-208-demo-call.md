@@ -199,3 +199,4 @@ No new legal question. That a demo assumes consent is unchanged and belongs to C
   no `explanation`, so the page called them lost answers; `analyzing` could stay true until the page's limit, now 10 minutes after
   the call's end at most. Accepted: if the answer to an "already running" press is lost, the page says it found no call for that
   press, and a further press after the first call has ended is a new call. Filed: a lost webhook with nobody watching.
+- 2026-12-26 security review: PASS WITH NOTES. Findings 1 to 5 fixed, 6 noted in CAL-188; see `docs/reviews/CAL-208-security.md`.

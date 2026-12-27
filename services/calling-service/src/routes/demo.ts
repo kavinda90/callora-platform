@@ -25,8 +25,8 @@ import {
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { VapiService } from "../services/vapi.js";
-import { VapiCallError } from "../services/vapiClient.js";
-import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo } from "../services/callClaim.js";
+import { VapiCallError, VapiError } from "../services/vapiClient.js";
+import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo, type OpenCall } from "../services/callClaim.js";
 import { queueCallCompleted } from "../services/callCompleted.js";
 import { saveFinalOptOut } from "../services/callSignals.js";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
@@ -48,6 +48,11 @@ const DEMO = "__DEMO__";
 const DIAL_WAIT_MS = 8_000;
 /** After this long since the call's end, no analysis is expected any more. */
 const ANALYSIS_WAIT_MS = 10 * 60_000;
+/** Vapi is asked about one open call this often at most, however many pages wait for it. */
+const ASK_VAPI_MS = 15_000;
+const STOP_ASKING_MS = 24 * 60 * 60_000;
+/** When Vapi was last asked, by call log. Exported for the tests. */
+export const askedVapi = new Map<string, number>();
 
 interface DemoCallBody {
   phone?: string;
@@ -85,6 +90,8 @@ router.get("/history", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
       take: 10,
     });
+    // Last: no words once the organisation is marked for deletion (CAL-070).
+    if (await isOrgClosed(organizationId)) return refuse(res, 402, "Organization access blocked", BLOCKED);
     res.json(logs);
   } catch (error: unknown) {
     logFailure("Demo history error:", error);
@@ -189,6 +196,25 @@ router.post("/call", async (req: Request, res: Response) => {
         .json({ id: latest.running, ...(latest.running !== id && { alreadyRunning: true }) });
     }
     if (latest.uncertain) return refuse(res, 409, "call_result_unknown", UNCERTAIN);
+    if (latest.lost && !isSandbox(latest.lost.vapiCallId)) {
+      // The person may have opted out in it: read it first. The dial's own check then refuses.
+      try {
+        if ((await fetchLostResult(organizationId, latest.lost)) === "running") {
+          return refuse(res, 409, "call_running", "Nobody was called: the last demo call to this number is still running.");
+        }
+      } catch (err: unknown) {
+        // Vapi doesn't have it any more, so there is nothing left to learn.
+        if (!(err instanceof VapiError && err.httpStatus === 404)) {
+          logFailure("[demo] reading the last call failed:", err);
+          return refuse(
+            res,
+            503,
+            "last_call_unreadable",
+            "Nobody was called: we couldn't check how the last demo call to this number ended. Try again in a few minutes.",
+          );
+        }
+      }
+    }
 
     // Load org for AI caller config — Vapi keys come from the platform, so
     // we no longer require BYOK keys to be present.
@@ -269,17 +295,12 @@ router.post("/call", async (req: Request, res: Response) => {
 });
 
 /**
- * Reads how an open call ended from Vapi, for a webhook that never came. True if
- * the call log may have changed.
+ * Reads how an open call ended from Vapi, for a webhook that never came. "saved":
+ * the call log may have changed. "empty": it ended, with nothing to save as its result.
  */
-async function fetchLostResult(
-  organizationId: string,
-  log: { id: string; vapiCallId: string; leadId: string },
-): Promise<boolean> {
+async function fetchLostResult(organizationId: string, log: OpenCall): Promise<"running" | "empty" | "saved"> {
   const result = await new VapiService().fetchCallStatus(log.vapiCallId);
-  // Without a transcript the job would run on nothing, and its id would block
-  // the webhook's later one.
-  if (result.status === "IN_PROGRESS" || (result.status === "COMPLETED" && !result.transcript)) return false;
+  if (result.status === "IN_PROGRESS") return "running";
 
   // As in the webhook: before anything else, also for a closed organisation (CAL-096).
   await saveFinalOptOut({
@@ -288,6 +309,10 @@ async function fetchLostResult(
     summary: result.summary ?? null,
     voicemail: result.status === "VOICEMAIL",
   });
+
+  // Without a transcript the job would run on nothing, and its id would block
+  // the webhook's later one.
+  if (result.status === "COMPLETED" && !result.transcript) return "empty";
 
   const closed = await isOrgClosed(organizationId);
   const { count } = await prisma.callLog.updateMany({
@@ -302,17 +327,36 @@ async function fetchLostResult(
       ...(!closed && { transcript: result.transcript, summary: result.summary }),
     },
   });
-  if (count === 0 || closed) return true;
+  if (count === 0 || closed) return "saved";
 
   // Deleted since the check above: the erase may already have passed this row (CAL-106).
-  if (await isOrgClosed(organizationId)) {
+  // If that can't be read, the job goes out all the same: it checks the mark itself,
+  // and nothing would queue it later.
+  const closedNow = await isOrgClosed(organizationId).catch((err: unknown) => {
+    logFailure("[demo] checking the organisation failed:", err);
+    return false;
+  });
+  if (closedNow) {
     await prisma.callLog.update({
       where: { id: log.id },
       data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
     });
-    return true;
+    return "saved";
   }
   await queueCallCompleted(log.vapiCallId, log.id, log.leadId);
+  return "saved";
+}
+
+const isSandbox = (vapiCallId: string) => vapiCallId.startsWith("sandbox_");
+
+/** True at most once per `ASK_VAPI_MS` for a call; the time counts from the question. */
+function mayAskVapi(logId: string): boolean {
+  const now = Date.now();
+  if (now - (askedVapi.get(logId) ?? 0) < ASK_VAPI_MS) return false;
+  if (askedVapi.size >= 1_000) {
+    for (const [id, at] of askedVapi) if (now - at >= ASK_VAPI_MS) askedVapi.delete(id);
+  }
+  askedVapi.set(logId, now);
   return true;
 }
 
@@ -335,11 +379,14 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
   if (
     log?.status === "IN_PROGRESS" &&
     log.vapiCallId &&
-    !log.vapiCallId.startsWith("sandbox_") &&
-    age(log.createdAt) > 30_000
+    !isSandbox(log.vapiCallId) &&
+    age(log.createdAt) > 30_000 &&
+    age(log.createdAt) < STOP_ASKING_MS &&
+    mayAskVapi(log.id)
   ) {
     try {
-      if (await fetchLostResult(organizationId, { id: log.id, vapiCallId: log.vapiCallId, leadId: lead.id })) {
+      const read = await fetchLostResult(organizationId, { id: log.id, vapiCallId: log.vapiCallId, leadId: lead.id });
+      if (read === "saved") {
         log = await newestLog();
       }
     } catch (err: unknown) {
@@ -372,7 +419,7 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
   };
   let analyzing = false;
   // A sandbox call is made-up text: it is never sent to be qualified.
-  if (log.status === "COMPLETED" && log.transcript && !log.vapiCallId?.startsWith("sandbox_")) {
+  if (log.status === "COMPLETED" && log.transcript && !(log.vapiCallId && isSandbox(log.vapiCallId))) {
     const claim = await prisma.contactAttempt.findFirst({
       where: { stepKey: `after-call:${log.id}`, organizationId },
       select: { state: true },

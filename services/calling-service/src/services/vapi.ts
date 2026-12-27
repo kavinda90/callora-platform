@@ -374,7 +374,7 @@ export class VapiService {
         cost: 0,
       };
     }
-    const call = await getCall(callId);
+    const call = await getCall(callId, { poll: true });
 
     if (call.status !== "ended") {
       return {

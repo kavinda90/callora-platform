@@ -246,6 +246,12 @@ const demoKeys = (organizationId: string) => `demo:${organizationId}:`;
 const claimDemo = (tx: Tx, input: ClaimInput, target: Extract<CallTarget, { kind: "demo" }>) =>
   claimSingle(tx, input, `${demoKeys(input.organizationId)}${input.destination}:${target.attempt}`);
 
+export interface OpenCall {
+  id: string;
+  leadId: string;
+  vapiCallId: string;
+}
+
 /** Longer than a call can last: Vapi ends one after 600 seconds. */
 export const DEMO_RUNNING_MS = 15 * 60_000;
 
@@ -253,11 +259,12 @@ export const DEMO_RUNNING_MS = 15 * 60_000;
  * The organisation's demo calls to this number. `attempt` numbers the next claim.
  * `running` is the lead of a call that may still be going on. `uncertain`: we never
  * learned whether Vapi took the last one, so the number isn't called again (D-012).
+ * `lost`: Vapi took the last one long ago, and its end was never reported.
  */
 export async function latestDemo(
   organizationId: string,
   destination: string,
-): Promise<{ attempt: number; running: string | null; uncertain: boolean }> {
+): Promise<{ attempt: number; running: string | null; uncertain: boolean; lost: OpenCall | null }> {
   try {
     const attempts = await prisma.contactAttempt.findMany({
       where: {
@@ -272,18 +279,23 @@ export async function latestDemo(
       select: { state: true, claimedAt: true, leadId: true, vendorId: true },
     });
     const newest = attempts[0];
-    const none = { attempt: attempts.length, running: null, uncertain: false };
+    const none = { attempt: attempts.length, running: null, uncertain: false, lost: null };
     if (!newest) return none;
-    const unsettled = newest.state === "CLAIMED" || newest.state === "UNKNOWN";
-    if (Date.now() - newest.claimedAt.getTime() >= DEMO_RUNNING_MS) return { ...none, uncertain: unsettled };
-    if (!unsettled) {
+    const over = Date.now() - newest.claimedAt.getTime() >= DEMO_RUNNING_MS;
+    if (newest.state === "CLAIMED" || newest.state === "UNKNOWN") {
+      if (over) return { ...none, uncertain: true };
+    } else {
       const log = newest.vendorId
         ? await prisma.callLog.findFirst({
             where: { vapiCallId: newest.vendorId, lead: { organizationId } },
-            select: { status: true },
+            select: { id: true, leadId: true, status: true },
           })
         : null;
       if (log && log.status !== "IN_PROGRESS") return none;
+      if (over) {
+        const lost = log && newest.vendorId ? { id: log.id, leadId: log.leadId, vapiCallId: newest.vendorId } : null;
+        return { ...none, lost };
+      }
     }
     return { ...none, running: newest.leadId };
   } catch (err) {
