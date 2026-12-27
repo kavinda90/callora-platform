@@ -224,7 +224,7 @@ router.post(
 router.get("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const rows = await prisma.tenantWebhook.findMany({
-    where: { organizationId },
+    where: { organizationId, deletedAt: null },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
@@ -241,7 +241,7 @@ router.get("/", async (req: Request, res: Response) => {
 router.get("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const row = await prisma.tenantWebhook.findFirst({
-    where: { id: req.params.id, organizationId },
+    where: { id: req.params.id, organizationId, deletedAt: null },
     select: {
       id: true,
       url: true,
@@ -293,7 +293,7 @@ router.post(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const wh = await prisma.tenantWebhook.findFirst({
-      where: { id: req.params.id, organizationId },
+      where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!wh) return res.status(404).json({ error: "not_found" });
     const secret = generateSecret();
@@ -324,7 +324,7 @@ router.delete(
 router.get("/:id/deliveries", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const wh = await prisma.tenantWebhook.findFirst({
-    where: { id: req.params.id, organizationId },
+    where: { id: req.params.id, organizationId, deletedAt: null },
     select: { id: true },
   });
   if (!wh) return res.status(404).json({ error: "not_found" });

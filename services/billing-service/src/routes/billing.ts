@@ -6,6 +6,7 @@ import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
   createCheckoutSession,
+  createCustomer,
   createPortalSession,
   verifyWebhook,
   ensureMeteredItems,
@@ -15,14 +16,33 @@ import {
   clearMeterItemCacheForOrg,
   cancelSubscription,
   retrieveInvoice,
+  retrieveSubscription,
   listUnpaidInvoices,
 } from "../services/stripe.js";
+import {
+  PAID_TIERS,
+  PlanChangeRefused,
+  changePlan,
+  getPlanStatus,
+  keepPlan,
+  previewPlanChange,
+  withdrawUnpaidChange,
+} from "../services/planChange.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
-import { syncSubscription } from "../lib/subscriptionSync.js";
+import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
 
 const router = express.Router();
 
-const checkoutSchema = z.object({ planTier: z.enum(["STARTER", "PRO", "ENTERPRISE"]) });
+const checkoutSchema = z.object({ planTier: z.enum(PAID_TIERS) });
+const planChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("downgrade"), planTier: z.enum(PAID_TIERS) }),
+  z.object({
+    kind: z.literal("upgrade"),
+    planTier: z.enum(PAID_TIERS),
+    prorationDate: z.number().int().positive(),
+    amountDue: z.number().int().min(0),
+  }),
+]);
 
 // JSON parser for non-webhook endpoints; webhook uses raw body (mounted in index.ts).
 const jsonParser = express.json();
@@ -81,6 +101,7 @@ router.post(
   jsonParser,
   authenticate,
   requireRole("ADMIN"),
+  orgRateLimit({ name: "billing-checkout", points: 10, duration: 60 }),
   async (req: Request, res: Response) => {
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid plan" });
@@ -91,21 +112,21 @@ router.post(
     });
     if (!plan) return res.status(404).json({ error: "Plan not found" });
 
-    const existing = await prisma.subscription.findUnique({
-      where: { organizationId },
-    });
-
+    const stripeCustomerId = await findOrCreateStripeCustomer(organizationId, email, "subscription");
     const frontend = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     const session = await createCheckoutSession({
       stripePriceId: plan.stripePriceId,
       organizationId,
-      customerEmail: email,
-      existingCustomerId: existing?.stripeCustomerId ?? null,
+      stripeCustomerId,
       successUrl: `${frontend}/billing?success=1`,
       cancelUrl: `${frontend}/billing?canceled=1`,
     });
 
-    res.json({ url: session.url });
+    if (session) return res.json({ url: session.url });
+
+    // A subscriber changes the plan or card there; a checkout would add a second one.
+    const portal = await createPortalSession(stripeCustomerId, `${frontend}/billing`);
+    res.json({ url: portal.url });
   }
 );
 
@@ -136,6 +157,94 @@ router.post(
     );
     res.json({ url: session.url });
   }
+);
+
+// ===========================================================================
+// A subscriber changes plan (CAL-205, D-019).
+// ===========================================================================
+
+/** Runs `work` for the caller's organisation; a refusal carries its own text. */
+const planRoute =
+  (work: (req: Request, user: NonNullable<AuthRequest["user"]>) => Promise<object>) =>
+  async (req: Request, res: Response) => {
+    const user = (req as AuthRequest).user!;
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await work(req, user));
+    } catch (err) {
+      if (err instanceof PlanChangeRefused) {
+        return res.status(err.status).json({ error: err.code, message: err.message });
+      }
+      console.error("[billing] plan change failed:", { organizationId: user.organizationId, ...stripeErrorForLog(err) });
+      res.status(502).json({
+        error: "BILLING_PROVIDER_UNAVAILABLE",
+        message: "We couldn't reach our payment provider. Please check your plan before you try again.",
+      });
+    }
+  };
+const planAdmin = [jsonParser, authenticate, requireRole("ADMIN")];
+/** Only the customer may agree to a charge, not an operator signed in as them. */
+const refuseImpersonation = (user: object) => {
+  if ("impersonatedBy" in user) {
+    throw new PlanChangeRefused(403, "IMPERSONATION_NOT_ALLOWED", "The plan can't be changed while signed in as this customer.");
+  }
+};
+/** Writes the request before the work, and how it failed after it. */
+async function audited<T>(user: NonNullable<AuthRequest["user"]>, action: string, metadata: Record<string, unknown>, work: () => Promise<T>) {
+  const row = { actorType: "TENANT" as const, actorId: user.userId, organizationId: user.organizationId };
+  await writeAudit({ ...row, action, metadata });
+  try {
+    return await work();
+  } catch (err) {
+    const reason = err instanceof PlanChangeRefused ? err.code : "unknown";
+    await writeAudit({ ...row, action: "billing.plan.change_failed", metadata: { ...metadata, reason } });
+    throw err;
+  }
+}
+const invalidPlan = () => new PlanChangeRefused(400, "invalid_request", "Please choose a plan.");
+
+router.get(
+  "/plan",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan", points: 60, duration: 60 }),
+  planRoute((_req, user) => getPlanStatus(user.organizationId))
+);
+
+router.post(
+  "/plan/preview",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-preview", points: 20, duration: 60 }),
+  planRoute(async (req, user) => {
+    const parsed = checkoutSchema.safeParse(req.body);
+    if (!parsed.success) throw invalidPlan();
+    return previewPlanChange(user.organizationId, parsed.data.planTier);
+  })
+);
+
+router.post(
+  "/plan/change",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
+  planRoute(async (req, user) => {
+    refuseImpersonation(user);
+    const parsed = planChangeSchema.safeParse(req.body);
+    if (!parsed.success) throw invalidPlan();
+    const { planTier, ...confirmed } = parsed.data;
+    return audited(user, "billing.plan.change_requested", { planTier, ...confirmed }, () =>
+      changePlan(user.organizationId, planTier, confirmed)
+    );
+  })
+);
+
+router.post(
+  "/plan/keep",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
+  planRoute(async (_req, user) => {
+    refuseImpersonation(user);
+    await audited(user, "billing.plan.change_undone", {}, () => keepPlan(user.organizationId));
+    return { ok: true };
+  })
 );
 
 // ===========================================================================
@@ -238,31 +347,34 @@ router.post(
 //                                       balance on success
 // ===========================================================================
 
+/**
+ * One Stripe customer per organisation, for checkout and top-ups (CAL-108). An
+ * older organisation can have two: the checkout then needs the `subscription`'s,
+ * and a top-up the one its `card` is saved with.
+ */
 async function findOrCreateStripeCustomer(
   organizationId: string,
-  email: string
+  email: string,
+  of: "subscription" | "card"
 ): Promise<string> {
-  const provisioning = await prisma.tenantProvisioning.findUnique({
-    where: { organizationId },
-  });
-  if (provisioning?.stripeCustomerId) return provisioning.stripeCustomerId;
+  const topUpCustomer = async () =>
+    (
+      await prisma.tenantProvisioning.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } })
+    )?.stripeCustomerId;
+  const [sub, forCard] = await Promise.all([
+    prisma.subscription.findUnique({ where: { organizationId }, select: { stripeCustomerId: true } }),
+    topUpCustomer(),
+  ]);
+  if (forCard) return (of === "subscription" && sub?.stripeCustomerId) || forCard;
 
-  const stripe = await ensureStripe();
-  const customer = await stripe.customers.create({
-    email,
-    metadata: { organizationId },
+  const stripeCustomerId = sub?.stripeCustomerId || (await createCustomer(organizationId, email));
+  // The first of two requests wins, and both use its customer.
+  await prisma.tenantProvisioning.upsert({ where: { organizationId }, create: { organizationId }, update: {} });
+  await prisma.tenantProvisioning.updateMany({
+    where: { organizationId, stripeCustomerId: null },
+    data: { stripeCustomerId },
   });
-
-  await prisma.tenantProvisioning.upsert({
-    where: { organizationId },
-    create: {
-      organizationId,
-      stripeCustomerId: customer.id,
-    },
-    update: { stripeCustomerId: customer.id },
-  });
-
-  return customer.id;
+  return (await topUpCustomer()) ?? stripeCustomerId;
 }
 
 router.get(
@@ -294,7 +406,7 @@ router.post(
 
     try {
       const stripe = await ensureStripe();
-      const customerId = await findOrCreateStripeCustomer(organizationId, email);
+      const customerId = await findOrCreateStripeCustomer(organizationId, email, "card");
       const setupIntent = await stripe.setupIntents.create({
         customer: customerId,
         payment_method_types: ["card"],
@@ -573,10 +685,13 @@ async function handleStripeEvent(event: Stripe.Event) {
         break;
       }
       const saysActive = sub.status === "active";
-      const { kept, stripeStatus } = await syncSubscription(
+      const before = event.data.previous_attributes as Partial<Stripe.Subscription> | undefined;
+      const { kept, stripeStatus, subscriptionId } = await syncSubscription(
         organizationId,
         sub.id,
-        saysActive ? "active" : "none"
+        saysActive ? "active" : "none",
+        undefined,
+        before?.status === "incomplete" ? [] : before?.items && priceIds({ items: before.items })
       );
       // As for a checkout: marked for deletion while we waited for Stripe.
       if (await isOrgClosed(organizationId)) {
@@ -584,13 +699,14 @@ async function handleStripeEvent(event: Stripe.Event) {
         break;
       }
       if (!kept) break;
+      if (sub.pending_update) await withdrawUnpaidChange(sub.id);
 
       // Make sure all 3 metered items are attached, and refresh the in-memory
       // meter→subscriptionItem cache for this org.
       clearMeterItemCacheForOrg(organizationId);
       if (stripeStatus !== "canceled" && stripeStatus !== "incomplete_expired") {
         try {
-          await ensureMeteredItems(sub.id, organizationId);
+          await ensureMeteredItems(subscriptionId, organizationId);
         } catch (err) {
           console.error(
             `[billing] ensureMeteredItems failed for org ${organizationId}:`,
@@ -669,6 +785,13 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
       await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
     }
     return;
+  }
+
+  // An upgrade that wasn't paid (CAL-205): the plan paid for goes on, nothing is overdue.
+  if (ofStored && invoice.billing_reason === "subscription_update" && sub.stripeSubscriptionId) {
+    const { status, pending_update } = await retrieveSubscription(sub.stripeSubscriptionId);
+    if (pending_update) await withdrawUnpaidChange(sub.stripeSubscriptionId);
+    if (status === "active") return;
   }
 
   if (ofStored) {

@@ -92,12 +92,12 @@ describe("GET /api/platform/secrets", () => {
   });
 });
 
-async function change(method: "PUT" | "DELETE") {
+async function change(method: "PUT" | "DELETE", key = "STRIPE_SECRET_KEY", value = KEY) {
   const token = jwt.sign({ id: "p1", email: "p@example.com" }, process.env.PLATFORM_JWT_SECRET!);
-  const res = await fetch(`${base}/STRIPE_SECRET_KEY`, {
+  const res = await fetch(`${base}/${key}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: method === "PUT" ? JSON.stringify({ value: KEY }) : undefined,
+    body: method === "PUT" ? JSON.stringify({ value }) : undefined,
   });
   return { status: res.status, text: await res.text() };
 }
@@ -116,6 +116,31 @@ describe.each(["PUT", "DELETE"] as const)("%s /api/platform/secrets/:key", (meth
     expect(h.audits).toHaveLength(1);
     const visible = text + JSON.stringify(h.audits);
     for (let i = 0; i + 4 <= KEY.length; i++) expect(visible).not.toContain(KEY.slice(i, i + 4));
+  });
+});
+
+describe("a badly pasted value (CAL-115)", () => {
+  it.each([
+    ["a line break in a key", "STRIPE_SECRET_KEY", "sk_live\nabc"],
+    ["a space in a key", "GEMINI_API_KEY", "abc def"],
+    ["a letter that no key has", "VAPI_PRIVATE_KEY", "abc\u200bdef"],
+    ["a line break in a password", "SMTP_PASS", "abc\r\ndef"],
+    ["a line break in a setting", "SMTP_FROM", "Callora\n<a@b.test>"],
+    ["only spaces", "STRIPE_SECRET_KEY", "  "],
+  ])("%s: refused, not stored, not repeated in the answer", async (_what, key, value) => {
+    const { status, text } = await change("PUT", key, value);
+    expect(status).toBe(400);
+    expect(h.writes).toEqual([]);
+    expect(text).not.toContain("abc");
+  });
+
+  it.each([
+    ["STRIPE_SECRET_KEY", " sk_live_abc\n", "sk_live_abc"],
+    ["SMTP_PASS", "abcd efgh ijkl", "abcd efgh ijkl"],
+    ["SMTP_FROM", "Callora <a@b.test>", "Callora <a@b.test>"],
+  ])("%s is stored without the space around it", async (key, value, stored) => {
+    expect((await change("PUT", key, value)).status).toBe(200);
+    expect(h.writes[0]).toMatchObject({ create: { valueEncrypted: `enc:${stored}` } });
   });
 });
 

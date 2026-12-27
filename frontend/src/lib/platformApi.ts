@@ -6,6 +6,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ApiError } from "@/lib/api";
+import { apiUrl } from "@/lib/apiUrl";
 
 export const PLATFORM_COOKIE = "callora_platform_token";
 
@@ -38,7 +39,7 @@ export async function platformFetch<T = any>(
   init: RequestInit = {}
 ): Promise<T> {
   const token = await requirePlatformToken();
-  const res = await fetch(`${platformBase()}${path}`, {
+  const res = await fetch(apiUrl(platformBase(), path), {
     ...init,
     headers: {
       "Content-Type": "application/json",

@@ -3,7 +3,7 @@ import { resolve } from "path";
 
 export default defineConfig({
   test: {
-    setupFiles: [resolve(__dirname, "../../tests/_setup/no-outside-network.ts")],
+    setupFiles: [resolve(__dirname, "../../tests/_setup/no-outside-network.ts"), resolve(__dirname, "src/__tests__/helpers/openHours.ts")],
     globals: true,
     environment: "node",
     include: ["src/**/__tests__/**/*.test.ts"],

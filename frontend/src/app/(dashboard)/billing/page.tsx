@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { getCredits, getTransactions } from "@/app/actions/billing";
 import { getBillingStatus } from "@/app/actions/billing-status";
+import { getPlanStatus } from "@/app/actions/plan";
 import PaygBillingControls from "@/components/payg-billing-controls";
+import PlanControls from "@/components/plan-controls";
 
 /**
  * Phase 5 Agent M7 — PAYG-first billing dashboard.
@@ -49,10 +51,11 @@ export default async function BillingPage({
   searchParams: Promise<{ portal?: string }>;
 }) {
   const { portal } = await searchParams;
-  const [credits, transactions, status] = await Promise.all([
+  const [credits, transactions, status, plan] = await Promise.all([
     getCredits(),
     getTransactions(undefined, 50),
     getBillingStatus(),
+    getPlanStatus(),
   ]);
 
   if (!credits) {
@@ -90,6 +93,8 @@ export default async function BillingPage({
           payment has been set up. Please try again later or email hello@callora.ai.
         </p>
       )}
+
+      {plan && <PlanControls plan={plan} />}
 
       {/* Balance card */}
       <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6">

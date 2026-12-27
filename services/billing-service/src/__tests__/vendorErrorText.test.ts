@@ -49,6 +49,7 @@ vi.mock("@callora/shared", async () => {
         findUnique: async () => ({ stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1" }),
         update: write,
       },
+      tenantProvisioning: { findUnique: async () => ({ stripeCustomerId: "cus_1" }) },
       auditLog: { create: write },
     },
   };
@@ -56,7 +57,8 @@ vi.mock("@callora/shared", async () => {
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "key-1" }));
 vi.mock("stripe", () => ({
   default: class {
-    checkout = { sessions: { create: h.fail } };
+    checkout = { sessions: { create: h.fail, list: h.fail } };
+    customers = { create: h.fail };
     billingPortal = { sessions: { create: h.fail } };
     subscriptions = { retrieve: h.fail };
     subscriptionItems = { createUsageRecord: h.fail };
@@ -66,6 +68,7 @@ vi.mock("stripe", () => ({
 import { createApp } from "../app.js";
 import {
   createCheckoutSession,
+  createCustomer,
   createPortalSession,
   reportUsage,
   setMeterItemCache,
@@ -89,7 +92,7 @@ const text = (value: unknown) => inspect(value, { depth: 12, showHidden: true })
 const checkoutArgs = {
   stripePriceId: "price_1",
   organizationId: "org-a",
-  customerEmail: "a@acme.test",
+  stripeCustomerId: "cus_1",
   successUrl: "https://x/s",
   cancelUrl: "https://x/c",
 };
@@ -136,6 +139,7 @@ function expectSafe(err: unknown, reason: string) {
 describe("a failed Stripe request", () => {
   it.each([
     ["checkout", () => createCheckoutSession(checkoutArgs), "Stripe checkout failed"],
+    ["customer", () => createCustomer("org-a", "a@acme.test"), "Stripe customer failed"],
     ["portal", () => createPortalSession("cus_1", "https://x"), "Stripe portal failed"],
     ["metered item lookup", () => reportUsage("org-a", "call_minutes", 1, "h1"), "Stripe metered item lookup failed"],
   ])("throws no Stripe text: %s", async (_name, run, reason) => {

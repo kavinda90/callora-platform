@@ -8,10 +8,19 @@ import express from "express";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
+const hours = vi.hoisted(() => ({ now: new Date("2027-01-15T20:00:00Z") }));
 vi.mock("@callora/shared", async () => (await import("./helpers/closedOrg")).sharedMock());
 vi.mock("../../../../shared/src/prisma/index.ts", async () => {
   const { db } = await import("./helpers/closedOrg");
   return { default: db.prisma, prisma: db.prisma };
+});
+// The real calling hours, at the time a case sets (CAL-090).
+vi.mock("../compliance/callingHours.js", async () => {
+  const real = await vi.importActual<typeof import("../compliance/callingHours")>("../compliance/callingHours");
+  return {
+    ...real,
+    assertCallingHours: (phone: string, state: string | null) => real.assertCallingHours(phone, state, hours.now),
+  };
 });
 vi.mock("axios", async () => ({ default: (await import("./helpers/closedOrg")).axiosMock }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
@@ -257,6 +266,34 @@ describe("POST /api/demo/call", () => {
     expect(vendor.filter((v) => v.includes("/internal/qualify"))).toEqual([]);
     expect(JSON.stringify(db.writes)).not.toContain("WORDS");
     expect(logText()).not.toContain("WORDS");
+  });
+
+  it.each([
+    ["the webhook saved the result", "COMPLETED", "User: WORDS-real", 41],
+    ["no result came either", "FAILED", "Timeout waiting for call to end.", 0],
+  ])("Vapi never says how the call ended, %s (CAL-100)", async (_what, status, transcript, duration) => {
+    axiosMock.get.mockImplementation(async () => {
+      if (status === "COMPLETED") Object.assign(db.table("callLog")[0], { status, transcript, duration, summary: "A chat" });
+      return { data: { status: "in-progress" } };
+    });
+    const res = await app.post("/api/demo/call", body, auth());
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status, transcript });
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status, transcript, duration })]);
+  });
+
+  it("outside calling hours: 409 that says when, and no call", async () => {
+    hours.now = new Date("2027-01-15T15:00:00Z"); // 7:00 in California
+    try {
+      const res = await app.post("/api/demo/call", body, auth());
+      expect(res.status).toBe(409);
+      expect(res.body.explanation.replace(/\s/g, " ")).toBe(
+        "It's outside calling hours for this number. You can call it from Friday, 8:00 AM PST.",
+      );
+      expect(vendor).toEqual([]);
+    } finally {
+      hours.now = new Date("2027-01-15T20:00:00Z");
+    }
   });
 
   it("control: not marked, the result is stored and qualified", async () => {
