@@ -32,7 +32,7 @@
  *   the report for details.
  */
 
-import { callCountry, isOrgBlocked, prisma } from "@callora/shared";
+import { callCountry, isOrgBlocked, logger, prisma } from "@callora/shared";
 import { UnrecoverableError } from "bullmq";
 import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
 import { assertVapiReady, findNumber, importNumber, releaseNumber as vapiReleaseNumber, type VapiNumber } from "./vapiClient.js";
@@ -251,8 +251,9 @@ export async function provisionDedicated(
 export async function releaseForOrg(orgId: string): Promise<{ released: boolean }> {
   return oneAtATime(orgId, async () => {
     const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
-    const twilio = await twilioKeys();
     const live = row && row.status !== "RELEASED";
+    // An old number of Vapi's own never was at Twilio.
+    const twilio = live && row.provider !== "twilio" ? null : await twilioKeys();
     if (live && row.provider === "twilio" && !twilio) throw new Error("No Twilio account is set");
 
     if (live) await vapiReleaseNumber(row.vapiPhoneNumberId);
@@ -298,7 +299,11 @@ export async function rotatePoolNumber(poolRowId: string): Promise<void> {
     await vapiReleaseNumber(row.vapiPhoneNumberId);
     const twilio = row.provider === "twilio" ? await twilioKeys() : null;
     if (twilio) {
-      for (const old of await findNumbers(twilio, { e164: row.e164 })) await giveNumberBack(twilio, old.sid);
+      for (const old of await findNumbers(twilio, { e164: row.e164 })) {
+        // Given back by an earlier try and sold again, now to a customer of ours.
+        if (!old.name.startsWith(numberName("pool:"))) logger.error({ sid: old.sid }, "[numbers] replaced number not given back: not a pool number");
+        else await giveNumberBack(twilio, old.sid);
+      }
     }
 
     await prisma.orgVapiNumber.update({

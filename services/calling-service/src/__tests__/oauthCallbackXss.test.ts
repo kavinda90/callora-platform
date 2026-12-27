@@ -32,7 +32,8 @@ vi.mock("@callora/shared", async () => ({
 }));
 
 // Importing the app must not open Redis connections.
-vi.mock("bullmq", () => ({
+vi.mock("bullmq", async () => ({
+  ...(await vi.importActual<object>("bullmq")),
   Queue: class {
     on() {}
   },

@@ -58,7 +58,8 @@ vi.mock("@google/generative-ai", () => ({
     }
   },
 }));
-vi.mock("../lib/numberPurchases.js", () => ({ NUMBER_PURCHASES_ENABLED: true }));
+const buying = vi.hoisted(() => ({ NUMBER_PURCHASES_ENABLED: true }));
+vi.mock("../lib/numberPurchases.js", () => buying);
 vi.mock("../config.js", async () => {
   const { TWILIO } = await import("./helpers/numberVendors");
   return { getServiceSecret: async (name: string) => TWILIO[name] ?? "test-key" };
@@ -96,7 +97,8 @@ import { handleBookMeeting } from "../services/callTools.js";
 import { provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services/numberProvisioner.js";
 import { runReputationCheck } from "../services/numberReputation.js";
 import { runShadow } from "../services/promptShadow.js";
-import { startNumbersWorker } from "../workers/numbersWorker.js";
+import { numbersQueue } from "../lib/numberQueue.js";
+import { scheduleWeeklyPoolRotation, startNumbersWorker } from "../workers/numbersWorker.js";
 
 // CAL-174's limits are tested in geminiLimits.test.ts; this budget allows every request.
 const anyBudget = { next: async () => {}, record: async () => {} } as unknown as Parameters<typeof runShadow>[1];
@@ -338,6 +340,23 @@ describe("number purchase", () => {
     expect(h.vendor).toEqual(BUYING);
   });
 
+  it("while buying is off: the job is skipped, the pool answers 409, and no rotation is planned", async () => {
+    buying.NUMBER_PURCHASES_ENABLED = false;
+    process.env.NUMBER_PROVISIONING_MODE = "pool";
+    vi.mocked(numbersQueue.add).mockClear();
+    try {
+      await expect(worker()).resolves.toEqual({ skipped: "number_purchases_off" });
+      expect((await app.post("/internal/numbers/pool", {})).status).toBe(409);
+      await scheduleWeeklyPoolRotation();
+      expect(numbersQueue.add).not.toHaveBeenCalled();
+      expect(h.vendor).toEqual([]);
+    } finally {
+      buying.NUMBER_PURCHASES_ENABLED = true;
+    }
+    await scheduleWeeklyPoolRotation();
+    expect(numbersQueue.add).toHaveBeenCalledTimes(1);
+  });
+
   it("a failed status lookup buys nothing and stays retryable", async () => {
     db.failOnce("organization", "findMany");
     const error = await worker().catch((e: unknown) => e);
@@ -350,7 +369,7 @@ describe("number purchase", () => {
     setStatus(status);
     db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
     await expect(releaseForOrg(ORG)).resolves.toEqual({ released: true });
-    expect(h.vendor).toEqual(["vapi release", "twilio list"]);
+    expect(h.vendor).toEqual(["vapi release"]);
   });
 
   it("a shared pool number, held by a SUSPENDED placeholder, still rotates", async () => {

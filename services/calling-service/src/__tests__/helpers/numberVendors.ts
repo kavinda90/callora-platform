@@ -23,6 +23,7 @@ export function numberVendors(record: (request: string) => void = () => {}) {
   /** The request that fails next, and whether the vendor did it all the same. */
   let failing: { request: string; done: boolean; status?: number } | undefined;
   let next = 1;
+  let noList = false;
 
   async function answer<T>(name: string, run: () => T): Promise<{ data: T }> {
     requests.push(name);
@@ -53,11 +54,8 @@ export function numberVendors(record: (request: string) => void = () => {}) {
     }
     if (c.method === "GET") {
       return answer("twilio list", () => ({
-        incoming_phone_numbers: twilio.filter(
-          (n) =>
-            (!c.params?.FriendlyName || n.friendly_name === c.params.FriendlyName) &&
-            (!c.params?.PhoneNumber || n.phone_number === c.params.PhoneNumber),
-        ),
+        // All of them, whatever was asked for: the client has to compare them itself.
+        incoming_phone_numbers: noList ? undefined : twilio.slice(),
       }));
     }
     if (c.method === "POST") {
@@ -76,7 +74,7 @@ export function numberVendors(record: (request: string) => void = () => {}) {
   });
   const get = vi.fn(async (url: string) => {
     if (url !== VAPI) throw new Error(`unexpected request to ${url}`);
-    return answer("vapi list", () => vapi.slice());
+    return answer("vapi list", () => (noList ? {} : vapi.slice()));
   });
   const post = vi.fn(async (url: string, body: { number: string }) => {
     if (url !== VAPI) throw new Error(`unexpected request to ${url}`);
@@ -97,6 +95,7 @@ export function numberVendors(record: (request: string) => void = () => {}) {
   );
   return {
     twilio, vapi, requests, bodies, searches, soldOut, axios: { request, get, post, delete: remove },
+    withoutLists: (yes: boolean) => void (noList = yes),
     fail: (name: string, done = false, status?: number) => void (failing = { request: name, done, status }),
   };
 }

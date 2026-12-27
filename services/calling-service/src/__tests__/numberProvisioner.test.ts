@@ -156,6 +156,18 @@ describe("buying", () => {
     expect(v.requests).toEqual([]);
   });
 
+  it("an answer without a list isn't taken for none", async () => {
+    v.withoutLists(true);
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("without a list");
+    expect(v.twilio).toEqual([]);
+    v.withoutLists(false);
+    v.fail("vapi import");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    v.withoutLists(true);
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow("without a list");
+    expect(v.vapi).toEqual([]);
+  });
+
   it("no Vapi key: nothing is bought", async () => {
     h.secrets = TWILIO;
     await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
@@ -234,8 +246,8 @@ describe("releasing", () => {
     expect(own().status).toBe("ACTIVE");
   });
 
-  it("an old number of Vapi's needs no Twilio account", async () => {
-    h.secrets = { VAPI_PRIVATE_KEY: "fake-vapi-key" };
+  it.each<Record<string, string>>([{}, { TWILIO_API_KEY: "half" }])("an old number of Vapi's needs no Twilio account: %o", async (twilio) => {
+    h.secrets = { VAPI_PRIVATE_KEY: "fake-vapi-key", ...twilio };
     db.seed("orgVapiNumber", { id: "n1", organizationId: "org_1", status: "ACTIVE", provider: "vapi", vapiPhoneNumberId: "ph_x", e164: "+14155550100" });
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: true });
     expect(v.requests).toEqual(["vapi release"]);
@@ -254,6 +266,13 @@ describe("the pool", () => {
     expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
     expect(own().e164).not.toBe(e164);
     expect(own()).toMatchObject({ status: "POOL", e164: v.twilio[0].phone_number, vapiPhoneNumberId: v.vapi[0].id });
+  });
+
+  it("a replaced number that a customer has got since stays", async () => {
+    await addPoolNumber("415");
+    v.twilio[0].friendly_name = "callora:org_2";
+    await rotatePoolNumber(own().id);
+    expect(v.twilio.map((n) => n.friendly_name)).toContain("callora:org_2");
   });
 
   it("prefers the area code, then any", async () => {
