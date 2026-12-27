@@ -65,7 +65,7 @@ These must be done before the next live customer attempt to sign up.
   Create project at sentry.io → copy DSN → add `SENTRY_DSN` to `/srv/callora/.env` → restart all containers.
 
 - [ ] **Resend (cold email)**
-  Sign up at resend.com → API key.
+  Sign up at resend.com → API key with **full access**: a key for sending only can't read replies or add sender domains.
   Set in `/srv/callora/.env`:
   ```
   RESEND_API_KEY=re_...

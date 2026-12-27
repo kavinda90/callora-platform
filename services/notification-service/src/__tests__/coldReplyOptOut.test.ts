@@ -142,7 +142,7 @@ describe("an opt-out", () => {
 
   it("after many replies in a day: no Gemini, and only the address we wrote to is blocked", async () => {
     seed({ bodyText: "This is spam, stop", receivedAt: new Date() });
-    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: new Date() });
+    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: new Date(Date.now() - 60_000) });
     await run(true);
     expect(gemini.asked).toEqual([]);
     expect(suppressed()).toEqual([BOTH[0]]);

@@ -123,6 +123,11 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  </div>
  <div className="text-xs text-zinc-500 mt-1">{rep.subject}</div>
  {rep.summary && <div className="text-xs mt-2 italic">{rep.summary}</div>}
+ {!rep.bodyText && (
+ <div className="text-xs mt-2 text-amber-700">
+ This reply has no text that Callora could read. It may still be a request to stop.
+ </div>
+ )}
  </li>
  ))}
  </ul>
