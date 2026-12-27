@@ -4,7 +4,7 @@ End-to-end runbook for the AWS EC2 + GitHub Actions + GHCR + Caddy + Docker
 Compose deploy. Topology:
 
 ```
-GitHub push to main ─▶ Actions builds 4 images (edge/core/io/frontend)
+Run workflow (Deploy) ─▶ Actions builds 4 images (edge/core/io/frontend)
                        ─▶ pushes to GHCR (private, repo-scoped)
                        ─▶ SSHes to VPS
                        ─▶ pulls images, retags, runs prisma migrate deploy
@@ -129,8 +129,8 @@ openssl rand -base64 24   # for POSTGRES_PASSWORD
 The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `VAPI_WEBHOOK_SECRET` or a
 filled-in `COLD_EMAIL_TRACK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
 (CAL-058, CAL-242); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
-holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
-`io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
+holds the template's text. The deploy waits up to three minutes until `edge`, `core` and `io` are
+healthy, and fails if one isn't; read the logs on the server then, because GitHub's output is public. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
 already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
 email goes out.
 
@@ -235,7 +235,7 @@ If DNS is already pointing here (it was when we tested), skip this step.
 ### 6. First deploy
 
 Trigger the workflow manually from the GitHub Actions tab (Deploy → Run
-workflow → branch: main). Or push a commit to `main` — same trigger.
+workflow → branch: main). A push to `main` deploys nothing (D-001).
 
 Watch the **build-and-push** job (4 parallel matrix entries: edge / core /
 io / frontend) and then the **deploy** job. The deploy job will:
@@ -245,7 +245,7 @@ io / frontend) and then the **deploy** job. The deploy job will:
 3. Retag locally to `callora/<svc>:latest`
 4. Run `prisma migrate deploy` against the live DB
 5. `docker compose up -d --remove-orphans` with the compact + prod compose files
-6. Health-check `http://127.0.0.1:4000/health`
+6. Wait until `edge`, `core` and `io` are healthy, twice in a row
 7. Prune dangling images
 
 First deploy is slower (~6–8 min: cold caches, full build). Subsequent
@@ -269,7 +269,7 @@ Let's Encrypt. Subsequent requests are instant.
 
 ### Re-deploy
 
-Just push to `main`. Or manually: Actions tab → Deploy → Run workflow.
+Actions tab → Deploy → Run workflow. A push to `main` deploys nothing (D-001).
 
 ### Check status on VPS
 

@@ -15,9 +15,6 @@
 - [Before_After_Fiti_Handoff.md](handoff/Before_After_Fiti_Handoff.md)
 - [Fiti_Dev_Contribution_Report.md](handoff/Fiti_Dev_Contribution_Report.md)
 
-## Reports
-- [leads-report.md](reports/leads-report.md)
-
 ---
 
 Root-level docs that stay at the project root:
