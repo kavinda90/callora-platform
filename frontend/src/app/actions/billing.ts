@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { endSessionIfDead } from "@/lib/deadSession";
+import { UNKNOWN_OUTCOME, type TopupRequest, type TopupResult } from "@/lib/topupKey";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -80,16 +81,28 @@ export async function getTransactions(
 }
 
 /**
- * Triggers a server-side $25 top-up. The backend rejects any other amount
- * at launch so we always pass 2500. Returns the Stripe PaymentIntent
- * status so the UI can branch on `requires_action` vs `succeeded`.
+ * Names who the browser's stored top-up key belongs to, so that it never carries
+ * over to another organisation or user. Null when signed out.
  */
-export async function addCredits(
-  amountCents: number = 2500
-): Promise<{ ok: boolean; paymentIntentId?: string; status?: string; error?: string }> {
-  const t = await token();
-  if (!t) return { ok: false, error: "Not authenticated" };
+export async function getTopupScope(): Promise<string | null> {
+  const session = await getServerSession(authOptions);
+  const user = session?.user;
+  return user?.organizationId ? `${user.organizationId}:${user.id}` : null;
+}
+
+/**
+ * Charges the saved card. `key` identifies the attempt: the server charges it at
+ * most once, so send the same key until the outcome is known (CAL-091). Returns
+ * a result for every expected answer; only a dead session redirects.
+ */
+export async function addCredits({
+  key,
+  amountCents,
+  firstTopUp,
+}: TopupRequest): Promise<TopupResult> {
   try {
+    const t = await token();
+    if (!t) return { status: "refused", error: "Please sign in again." };
     const res = await fetch(`${API_URL}/billing/credits/topup`, {
       method: "POST",
       headers: {
@@ -97,22 +110,62 @@ export async function addCredits(
         "Content-Type": "application/json",
       },
       cache: "no-store",
-      body: JSON.stringify({ amountCents }),
+      signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ amountCents, key, firstTopUp }),
     });
     await endSessionIfDead(res);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
-    }
-    return {
-      ok: true,
-      paymentIntentId: data?.paymentIntentId,
-      status: data?.status,
-    };
-  } catch (err: any) {
+    const data: unknown = await res.json().catch(() => null);
+    return topupResult(res.status, data);
+  } catch (err) {
     unstable_rethrow(err);
-    return { ok: false, error: err?.message ?? "Top-up failed" };
+    return { status: "unknown", error: UNKNOWN_OUTCOME };
   }
+}
+
+function topupResult(httpStatus: number, body: unknown): TopupResult {
+  const data = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const error = text(data.error);
+  const explanation = text(data.explanation);
+
+  if (httpStatus === 200 && data.status === "succeeded") {
+    return { status: "succeeded", alreadyApplied: data.alreadyApplied === true };
+  }
+  if (httpStatus === 422 && (data.status === "declined" || data.status === "expired")) {
+    return { status: data.status, error: error ?? "The payment didn't go through. You weren't charged." };
+  }
+  if (httpStatus === 409 && error === "topup_amount_mismatch") {
+    return { status: "amount_mismatch", error: explanation ?? "The amount changed. Please try again." };
+  }
+  if (httpStatus === 409 && error === "topup_unfinished") {
+    const { key, amountCents } = data;
+    if (typeof key === "string" && typeof amountCents === "number") {
+      return {
+        status: "unfinished",
+        key,
+        amountCents,
+        error: explanation ?? "An earlier payment isn't confirmed yet.",
+      };
+    }
+  }
+  if (httpStatus === 202) return { status: "pending", error: error ?? UNKNOWN_OUTCOME };
+  if (httpStatus === 402) {
+    return {
+      status: "refused",
+      error: explanation ?? "Your account can't make payments right now. Please contact support.",
+    };
+  }
+  if (httpStatus === 403) return { status: "refused", error: "Only an admin can add credit." };
+  if (httpStatus >= 400 && httpStatus < 500 && httpStatus !== 409) {
+    const noCard = error?.startsWith("No payment method");
+    return {
+      status: "refused",
+      error:
+        explanation ??
+        (noCard ? "No card is saved yet. Add a card first." : (error ?? "The payment couldn't be started.")),
+    };
+  }
+  return { status: "unknown", error: UNKNOWN_OUTCOME };
 }
 
 export async function updateAutoRecharge(args: {

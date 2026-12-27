@@ -297,3 +297,8 @@ In a scratch copy with Postgres 17, the real Prisma client and Stripe library, a
   and `tests/integration/stripe-events.check.mjs` on Postgres 17 (locking, takeover, a process killed at each step); it needs a CI step (task 6). No new defect that blocks PR 1.
   Known gaps pinned with `it.fails` in `stripeEvents.test.ts`: the two-live audit row can be written twice; cancelling the kept one of two live subscriptions cuts off a customer who
   still pays for the other; a failed invoice moves a suspended or cancelled organisation to PAST_DUE (the last two as before CAL-026).
+- 2026-12-27 frontend-dev: task 4 (section 5) built: `lib/topupKey.ts` (key and amount per organisation and user, and `payTopup`), `addCredits` replaces `chargeFirstTopUp`. Differences: the button shows the stored amount and another amount is never sent; a stale "Check" button sends nothing; a declined onboarding card gets a new card form. tsc clean, no new eslint errors; `payTopup` run with stubs, pages not run in a browser.
+- 2026-12-27 backend-dev: task 3 built in `lib/credits.ts`, `services/topup.ts`, `scripts/topupReport.ts` and `routes/billing.ts`. K1 not approved: no `applyRefund`; a refund, failed refund or dispute writes one audit row.
+  Differences from sections 1, 2 and 6: `alreadyApplied` isn't set when the webhook credits a payment that the same request made; any unexpected error answers 202;
+  a customer that Stripe doesn't have counts as no payments, so its attempt can expire; the report marks `NOT CREDITED` when the paid total is higher than the balance's total.
+  12 cases run on Postgres 17 with a fake Stripe: passed. 7 old tests fail on the new contract, for qa.
