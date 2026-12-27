@@ -625,10 +625,18 @@ describe("waits and branches", () => {
 
   it("the validator takes only later steps", () => {
     const check = (...steps: unknown[]) => validateAutomationSequence(steps);
-    expect(check(branch(1, 2), SEND, SEND)).toBeNull();
-    expect(check(SEND, branch(0, 2), SEND)).toMatch(/^Step 2: choose a later step/);
-    expect(check(branch(1, 0), SEND)).toMatch(/^Step 1: choose a later step/);
-    expect(check(SEND, branch(2, 1), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 2, "tag"), SEND, SEND)).toBeNull();
+    expect(check(SEND, branch(0, 2, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 0, "tag"), SEND)).toMatch(/^Step 1: choose a later step/);
+    expect(check(SEND, branch(2, 1, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
+  });
+
+  it.each([["pro", 2], ["PRO ", 2], ["free", 1]])("the contact's tag %j goes to step %i (CAL-200)", async (tag, step) => {
+    seed([branch(2, 1, "tag"), SEND, SEND]);
+    const contactId = db.row("emailAutomationRun", "run")!.contactId;
+    await prisma.contact.update({ where: { id: contactId }, data: { tags: [tag] } });
+    await tick();
+    expect(state()).toEqual(["RUNNING", step]);
   });
 });
 

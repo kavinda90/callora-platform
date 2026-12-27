@@ -553,10 +553,10 @@ describe("size limits of what is saved", () => {
   });
 
   const override = (n: number) => [{ ...SEND, subjectOverride: "s".repeat(n) }];
-  /** A sequence whose JSON has exactly `size` characters, in a branch's text. */
+  /** A sequence whose JSON has exactly `size` characters. */
   const sized = (size: number) => {
     const steps = (value: string) => [
-      { kind: "BRANCH", condition: { field: "plan", op: "=", value }, ifTrue: 1, ifFalse: 1 },
+      { kind: "WAIT", days: 1, unknown: value },
       SEND,
     ];
     return steps("v".repeat(size - JSON.stringify(steps("")).length));
