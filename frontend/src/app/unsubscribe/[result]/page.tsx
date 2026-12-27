@@ -9,9 +9,13 @@ const TEXTS: Record<string, { title: string; text: string }> = {
     title: "You're unsubscribed.",
     text: "This sender won't email you again. An email already on its way may still arrive.",
   },
+  callora: {
+    title: "You're unsubscribed.",
+    text: "Callora won't send you tips, trial reminders, new-lead alerts or weekly summaries any more. You'll still get emails about your account, such as password resets and payment problems.",
+  },
   error: {
     title: "We couldn't unsubscribe you.",
-    text: "Open the unsubscribe link in the email again. If that doesn't work, reply to the email and change its subject to “unsubscribe”.",
+    text: "Open the unsubscribe link in the email again in a few minutes. If that doesn't work, reply to the email and change its subject to “unsubscribe”.",
   },
 };
 

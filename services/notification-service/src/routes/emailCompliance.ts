@@ -10,6 +10,7 @@
 import express, { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { prisma, reportError } from "@callora/shared";
+import { turnOffOptionalEmails } from "../lib/ownEmails.js";
 import { upsertSuppression } from "../lib/suppression.js";
 
 const router = express.Router();
@@ -24,11 +25,17 @@ interface UnsubPayload {
   sendId?: string;
 }
 
-function verifyToken(token: string): UnsubPayload | null {
+/** From one of Callora's own emails (lib/ownEmails.ts). */
+interface OwnPayload {
+  calloraUser: string;
+}
+
+function verifyToken(token: string): UnsubPayload | OwnPayload | null {
   try {
     const secret = process.env.NEXTAUTH_SECRET;
     if (!secret) return null;
-    const decoded = jwt.verify(token, secret) as UnsubPayload;
+    const decoded = jwt.verify(token, secret) as UnsubPayload | OwnPayload;
+    if ("calloraUser" in decoded) return typeof decoded.calloraUser === "string" ? decoded : null;
     if (!decoded.recipient) return null;
     return decoded;
   } catch {
@@ -36,7 +43,8 @@ function verifyToken(token: string): UnsubPayload | null {
   }
 }
 
-async function applyUnsubscribe(payload: UnsubPayload): Promise<void> {
+async function applyUnsubscribe(payload: UnsubPayload | OwnPayload): Promise<void> {
+  if ("calloraUser" in payload) return turnOffOptionalEmails(payload.calloraUser);
   // Also when the organisation has been deleted, and never over a complaint.
   await upsertSuppression({
     email: payload.recipient,
@@ -86,7 +94,8 @@ router.get("/unsubscribe", async (req: Request, res: Response) => {
   }
   try {
     await applyUnsubscribe(payload);
-    return res.redirect(`${TENANT_ORIGIN}/unsubscribe/success`);
+    const page = "calloraUser" in payload ? "/unsubscribe/callora" : "/unsubscribe/success";
+    return res.redirect(TENANT_ORIGIN + page);
   } catch (err) {
     reportError("request", "notification-service", err);
     return res.redirect(`${TENANT_ORIGIN}/unsubscribe/error`);
