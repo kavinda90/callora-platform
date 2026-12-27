@@ -127,3 +127,77 @@ wipe metered usage with a declining card, and check in Stripe's test mode that a
 - 5: fixed. The request is written first, a failure in a second row.
 - 6: refused, as for deletion.
 - 7, 8, 9: fixed.
+
+## Re-review
+
+Commit 3ff7176 against 4b64461, 2026-12-26, security-reviewer. *Run* and *memory* as above.
+
+**Verdict:** PASS WITH NOTES. Nothing blocks merging. R1 to R3 before go-live.
+
+Findings 1, 4 to 9 are fixed and 3 is filed as CAL-209. Finding 2 is fixed apart from R1.
+
+### Before go-live
+
+**R1. Medium: the clean-up can void the wrong invoice.** `services/billing-service/src/services/planChange.ts:234-237`, used by
+`withdrawUnpaidChange` and by the clean-up before a change. It voids whatever `latest_invoice` is, without looking at it. In the
+route that is the upgrade's own invoice; in the clean-up, minutes or hours may have passed.
+*Failure, run:* an upgrade is left unpaid, and a renewal invoice is made before the event is handled. The renewal is voided, so that
+month is never paid, and the upgrade's invoice stays open. It needs a new invoice within the hours that a pending update lives.
+Stripe may end a pending update at the period's end, which would make this rare (*memory*).
+*Fix:* read the invoice first, and void it only if it is `open` and its `billing_reason` is `subscription_update`. Otherwise look for that one
+among the subscription's open invoices, or throw.
+
+**R2. Medium: a few changes at once can block the whole process's database access.** `src/lib/planLock.ts:13-17`. Each change holds one
+connection for the lock and needs a second one for its own reads. No `connection_limit` is set (CAL-047), and the io bundle shares
+one pool between calling, billing and notification. The default is two per CPU core plus one, so 5 on a machine with 2 cores (*memory*).
+*Failure, run* on a real Postgres with 5 connections: 4 changes at once are fine. With 5, all five and an unrelated query fail
+with P2024 after 10 seconds. In production the unrelated query could be a Vapi or Stripe webhook. When Stripe is slow, changes hold
+their connections longer, so 5 at once becomes likelier.
+*Fix:* allow at most 2 held locks per process and answer `in_progress` to the rest, and set `connection_limit` (CAL-047).
+
+**R3. Low: the time limits add up to more than 90 and 120 seconds.** `planChange.ts:24` says they fit. By adding them up, with each retry
+and without its pauses: load 20, amount 10, old schedule 10, charge 50, void and look 20 make 110 seconds; a left-over adds up to 30 more.
+After a payment, the sync adds at least two reads of up to 20 each.
+*Failure, run* with a shorter limit: when the transaction ends first, the lock is free while the work goes on, and a second change gets it. Prisma
+doesn't stop the work.
+*Failure, run:* if the commit fails after the payment, the customer has paid and has the plan, but gets a 502 saying that we couldn't reach the
+payment provider, and the audit log says `change_failed`. There is no double charge: the text says to check the plan first, and a retry finds the new plan.
+*Fix:* just before the charge, refuse if more than 30 seconds have passed since the lock was taken. Do the sync after the lock is
+released. If `work` succeeded and only the end of the transaction failed, return its result and log the error.
+
+### Later
+
+**R4. Low:** no test notices when the clean-up in `customer.subscription.updated` (`routes/billing.ts:702`) is removed.
+**R5. Low:** the page gives up on "Keep" after 15 seconds, while the service may take 30 (`frontend/src/app/actions/plan.ts:49`).
+
+### Answers
+
+1. **Lock.** It works across processes (*run*, real Postgres), and is freed on success, failure and when the process dies. For the rest see R2 and R3.
+2. **Clean-up.** It can't take back an upgrade that gets paid: a paid one has no pending update, and Stripe refuses to void a paid invoice
+   (*memory*). If event and route both void the same one, the loser looks again and gives the right answer. The wrong invoice: R1. If it throws, the event
+   answers 500 (*run*) and Stripe delivers it again. The status and plan are already stored by then; only the metered items and the phone number wait.
+   For `invoice.payment_failed`, marking an overdue customer waits too, but the subscription event does that as well. It ends when the
+   pending update expires.
+3. **Order.** Right: request logged, lock, fresh load, clean-up and a fresh load, amount compared, old schedule released, charge. If the
+   clean-up fails, nothing is charged. If the charge fails, the released schedule had already done its work.
+4. **Proxies.** The gateway sets no limit and Caddy allows 120 seconds for the answer, so the page's 90 come first. Closing the
+   page doesn't stop the change.
+
+### What I ran
+
+In a copy, with my own Postgres on port 55471, both removed afterwards: billing-service tests 689 of 689, typecheck of billing-service
+and frontend clean, `stripe-events.check.mjs` 26 of 26 (tables made from the schema, not the migrations), the lock with 4 and 5 changes
+at once and with a short limit, 3 probes, and 14 undone parts against the plan and overdue tests: 12 noticed. The two not noticed are R4 and the time limit of the
+charge. Not run: Stripe, a browser, Caddy.
+
+### Summary
+
+The gap that could charge more than was shown is closed: only one plan change runs at a time, and it starts from what Stripe has
+then. Left-over unpaid upgrades are now taken back. Three things remain before real customers pay: the clean-up must check that it
+voids the upgrade's invoice and not a newer one, a handful of changes at once must not use up the database connections that calls and
+webhooks share, and a very slow Stripe must not outlast the lock or turn a paid upgrade into an error message.
+
+## After the re-review (main session)
+R1 to R5 are fixed, each but R5 with a test: only an open invoice of an upgrade is voided; one process holds at most two
+locks; no charge starts more than 30 seconds after its request, the plan is stored after the lock is released, and a failed
+release after a payment is a success. `connection_limit` stays with CAL-047.

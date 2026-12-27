@@ -56,7 +56,7 @@ vi.mock("stripe", () => {
           called("update", p);
           const known = h.keyed.get(o.idempotencyKey);
           if (known) return known;
-          const invoice = { id: `in_${h.invoices.length + 1}`, status: "paid", amount: h.due };
+          const invoice = { id: `in_${h.invoices.length + 1}`, status: "paid", amount: h.due, billing_reason: "subscription_update" };
           h.invoices.push(invoice);
           h.sub.latest_invoice = invoice.id;
           if (h.card === "ok") item(p.items[0].id).price = h.prices[p.items[0].price];
@@ -77,6 +77,7 @@ vi.mock("stripe", () => {
           called("preview", p);
           return { amount_due: h.due, currency: "usd" };
         },
+        list: async ({ status }: Row) => ({ data: h.invoices.filter((i) => i.status === status) }),
         voidInvoice: async (id: string) => {
           called("void", id);
           const invoice = h.invoices.find((i) => i.id === id)!;
@@ -309,6 +310,29 @@ describe("a higher plan", () => {
     expect(h.invoices.map((i) => i.status)).toEqual(["void", "paid"]);
   });
 
+  it("a renewal made since is not voided with it", async () => {
+    h.card = "declined";
+    h.fail.void = new Error("down");
+    await upgrade();
+    h.fail = {};
+    h.card = "ok";
+    h.due = 4999;
+    h.invoices.push({ id: "in_renewal", status: "open", billing_reason: "subscription_cycle" });
+    h.sub.latest_invoice = "in_renewal";
+    expect((await upgrade()).status).toBe(200);
+    expect(h.invoices.map((i) => i.status)).toEqual(["void", "open", "paid"]);
+  });
+
+  it("Stripe is slow: nothing is charged late", async () => {
+    const { body } = await preview("ENTERPRISE");
+    const real = Date.now;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + (names().filter((x) => x === "preview").length > 1 ? 31_000 : 0));
+    const res = await api("POST", "/plan/change", { planTier: "ENTERPRISE", kind: "upgrade", prorationDate: body.prorationDate, amountDue: 5000 });
+    spy.mockRestore();
+    expect(res).toMatchObject({ status: 503, body: { error: "too_slow" } });
+    expect(h.invoices).toEqual([]);
+  });
+
   it("one left unpaid that can't be withdrawn: nothing more is charged", async () => {
     h.card = "declined";
     h.fail.void = new Error("down");
@@ -416,12 +440,24 @@ describe("Stripe's event of an upgrade that wasn't paid", () => {
     expect(await event("subscription_update", "active")).toBe("ACTIVE");
     expect(db.rows("subscription")[0].status).toBe("ACTIVE");
   });
+  it("customer.subscription.updated withdraws it as well", async () => {
+    h.card = "declined";
+    h.fail.void = new Error("down");
+    await upgrade();
+    h.fail = {};
+    const object = structuredClone({ ...h.sub, metadata: { organizationId: org } });
+    h.event = { id: `evt_u_${n}`, type: "customer.subscription.updated", data: { object, previous_attributes: {} } };
+    const res = await fetch(`${base}/api/billing/webhook`, { method: "POST", headers: { "stripe-signature": "x", "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(200);
+    expect(h.invoices[0].status).toBe("void");
+    expect(planId()).toBe("p-PRO");
+  });
   it("withdraws it if the request that made it is gone, and not a paid one", async () => {
     h.card = "declined";
     h.fail.void = new Error("down");
     await upgrade();
     h.fail = {};
-    Object.assign(h.invoices[0], { customer: "cus_1", subscription: "sub_1", billing_reason: "subscription_update" });
+    Object.assign(h.invoices[0], { customer: "cus_1", subscription: "sub_1" });
     expect(await event("subscription_update", "active")).toBe("ACTIVE");
     expect(h.invoices[0].status).toBe("void");
     expect(h.sub.pending_update).toBeNull();

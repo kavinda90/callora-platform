@@ -46,7 +46,7 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
       body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
       cache: "no-store",
       // A payment can take a while, and giving up would hide its result.
-      signal: AbortSignal.timeout(path === "/plan/change" ? 90_000 : 15_000),
+      signal: AbortSignal.timeout(path === "/plan/change" ? 90_000 : path === "/plan/keep" ? 45_000 : 15_000),
     });
     await endSessionIfDead(res);
     const data = await res.json().catch(() => null);

@@ -23,6 +23,8 @@ export class PlanChangeRefused extends Error {
 const READ = { timeout: 5_000, maxNetworkRetries: 1 };
 /** With the reads before it, within the page's 90 seconds and the lock's 120. */
 const CHARGE = { timeout: 25_000, maxNetworkRetries: 1 };
+/** A charge doesn't start later than this after its request, or it could outlast the lock. */
+const CHARGE_WITHIN_MS = 30_000;
 const WRITE = { timeout: 10_000, maxNetworkRetries: 0 };
 /** How long a customer may look at a price before it has to be shown anew. */
 const QUOTE_SECONDS = 15 * 60;
@@ -164,18 +166,29 @@ export type Confirmed =
   | { kind: "upgrade"; prorationDate: number; amountDue: number };
 
 /** `confirmed` is what the customer was shown: never more is charged, nor anything else done. */
-export const changePlan = (organizationId: string, tier: PaidTier, confirmed: Confirmed) =>
-  locked(organizationId, () => makeChange(organizationId, tier, confirmed));
+export async function changePlan(organizationId: string, tier: PaidTier, confirmed: Confirmed) {
+  const { change, answer } = await locked(organizationId, () => makeChange(organizationId, tier, confirmed));
+  if (change.kind === "upgrade") {
+    try {
+      await syncSubscription(organizationId, change.sub.id, "none", undefined, [change.item.price.id]);
+    } catch (err) {
+      // Paid. Stripe's event stores the plan as well.
+      logger.error({ organizationId, err: stripeErrorForLog(err) }, "[billing] plan change paid but not stored yet");
+    }
+  }
+  return answer;
+}
 
 async function locked<T>(organizationId: string, work: () => Promise<T>): Promise<T> {
   const result = await withPlanLock(organizationId, work);
   if (result === null) {
-    throw new PlanChangeRefused(409, "in_progress", "Another plan change is being made right now. Please check your plan in a minute.");
+    throw new PlanChangeRefused(409, "in_progress", "A plan change is being made right now. Please check your plan in a minute.");
   }
   return result;
 }
 
 async function makeChange(organizationId: string, tier: PaidTier, confirmed: Confirmed) {
+  const startedAt = Date.now();
   let change = await loadChange(organizationId, tier);
   if (change.sub.pending_update) {
     // Left by a request that was cut off: paid later, the customer would pay twice.
@@ -194,13 +207,19 @@ async function makeChange(organizationId: string, tier: PaidTier, confirmed: Con
   if (change.schedule) await change.s.subscriptionSchedules.release(change.schedule.id, {}, WRITE);
 
   if (confirmed.kind === "downgrade") await scheduleChange(change);
-  else await upgrade(organizationId, change, confirmed);
-  return { kind: change.kind, name: change.target.name, periodEnd: isoTime(change.sub.current_period_end) };
+  else {
+    if (Date.now() - startedAt > CHARGE_WITHIN_MS) {
+      throw new PlanChangeRefused(503, "too_slow", "Our payment provider is slow right now. Nothing was charged. Please try again later.");
+    }
+    await upgrade(change, confirmed);
+  }
+  const answer = { kind: change.kind, name: change.target.name, periodEnd: isoTime(change.sub.current_period_end) };
+  return { change, answer };
 }
 
 type Change = Awaited<ReturnType<typeof loadChange>>;
 
-async function upgrade(organizationId: string, { s, sub, item, price }: Change, quote: { prorationDate: number; amountDue: number }) {
+async function upgrade({ s, sub, item, price }: Change, quote: { prorationDate: number; amountDue: number }) {
   const updated = await timeVendorCall("stripe", "subscriptions.update", () =>
     s.subscriptions.update(
       sub.id,
@@ -222,26 +241,26 @@ async function upgrade(organizationId: string, { s, sub, item, price }: Change, 
       "The payment didn't go through, so your plan hasn't changed. Your bank may have declined it or want to confirm it. Try another card in the customer portal."
     );
   }
-  try {
-    await syncSubscription(organizationId, sub.id, "none", undefined, [item.price.id]);
-  } catch (err) {
-    // Paid. Stripe's event stores the plan as well.
-    logger.error({ organizationId, err: stripeErrorForLog(err) }, "[billing] plan change paid but not stored yet");
-  }
 }
 
 /** Takes back an upgrade that wasn't paid, or it could be charged hours later. True if it was paid after all. */
 async function withdraw(s: Stripe, updated: Stripe.Subscription, oldPriceId: string): Promise<boolean> {
+  let failure: unknown;
   try {
-    if (updated.latest_invoice) await s.invoices.voidInvoice(idOf(updated.latest_invoice), {}, WRITE);
-    return false;
+    // Not simply `latest_invoice`: that can be a renewal, which the customer owes.
+    const { data } = await s.invoices.list({ subscription: updated.id, status: "open", limit: 100 }, READ);
+    const unpaid = data.filter((i) => i.billing_reason === "subscription_update");
+    for (const invoice of unpaid) await s.invoices.voidInvoice(invoice.id, {}, WRITE);
+    if (unpaid.length > 0) return false;
   } catch (err) {
-    const sub = await s.subscriptions.retrieve(updated.id, {}, READ);
-    if (!sub.items.data.some((i) => i.price.id === oldPriceId)) return true;
-    if (!sub.pending_update) return false;
-    logger.error({ subscriptionId: sub.id, err: stripeErrorForLog(err) }, "[billing] unpaid plan change not withdrawn");
-    throw new PlanChangeRefused(502, "payment_pending", "Your payment is still being processed. Please check your plan again in a few minutes before you retry.");
+    failure = err;
   }
+  // Paid, or withdrawn by another request, since we looked.
+  const sub = await s.subscriptions.retrieve(updated.id, {}, READ);
+  if (!sub.items.data.some((i) => i.price.id === oldPriceId)) return true;
+  if (!sub.pending_update) return false;
+  logger.error({ subscriptionId: sub.id, err: stripeErrorForLog(failure) }, "[billing] unpaid plan change not withdrawn");
+  throw new PlanChangeRefused(502, "payment_pending", "Your payment is still being processed. Please check your plan again in a few minutes before you retry.");
 }
 
 /**
