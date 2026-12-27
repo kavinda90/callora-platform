@@ -1,10 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import toast from "react-hot-toast";
 
-export function CampaignRefresher({ status, prevStatus }: { status: string; prevStatus?: string }) {
+export function CampaignRefresher({ status }: { status: string }) {
   const router = useRouter();
 
   useEffect(() => {
@@ -31,18 +31,18 @@ export function CampaignRefresher({ status, prevStatus }: { status: string; prev
     };
   }, [status, router]);
 
-  // Show a toast when campaign completes (status transitions from running to done)
+  // Only when it ends while the page is open, not on a visit to a finished campaign.
+  const previous = useRef(status);
   useEffect(() => {
-    if (status === "COMPLETED") {
-      toast.success("Campaign complete!");
-    }
+    if (status === "COMPLETED" && previous.current !== "COMPLETED") toast.success("Campaign complete!");
+    previous.current = status;
   }, [status]);
 
   if (status === "RUNNING" || status === "SCRAPING" || status === "CALLING") {
     return (
       <div className="flex items-center gap-2 text-red-400 text-xs">
         <span className="w-1.5 h-1.5 rounded-full bg-red-300 animate-pulse" />
-        Live — refreshing every 8s
+        Live — refreshing every 15s
       </div>
     );
   }

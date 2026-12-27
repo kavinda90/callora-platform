@@ -13,7 +13,7 @@ export function CampaignProgress({ completed, total }: CampaignProgressProps) {
  Calling leads…
  </p>
  <p className="text-sm text-ink-500 ">
- {completed} / {total} calls completed
+ {completed} / {total} leads handled
  </p>
  </div>
  <div className="w-full h-2 rounded-full bg-ink-100 overflow-hidden">
