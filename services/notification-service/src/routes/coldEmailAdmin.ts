@@ -26,6 +26,7 @@ import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
 import { deleteUnusedSender, SENDER_HAS_SENT } from "../lib/senderPool.js";
+import { patchSenderAsOperator } from "../lib/senderHold.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -331,15 +332,9 @@ router.patch(
   validateBody(senderPatchSchema),
   async (req: Request, res: Response) => {
     const body = req.body as z.infer<typeof senderPatchSchema>;
-    try {
-      const updated = await prisma.coldEmailSender.update({
-        where: { id: req.params.id },
-        data: body,
-      });
-      res.json(updated);
-    } catch {
-      res.status(404).json({ error: "not_found" });
-    }
+    const updated = await patchSenderAsOperator(req.params.id, body);
+    if (!updated) return res.status(404).json({ error: "not_found" });
+    res.json(updated);
   },
 );
 

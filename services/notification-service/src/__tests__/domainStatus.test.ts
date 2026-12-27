@@ -1598,3 +1598,54 @@ describe("deleting a mailbox", () => {
     expect((await request("DELETE", path, undefined, headers)).status).toBe(404);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CAL-151: a mailbox paused by an operator
+// ---------------------------------------------------------------------------
+describe("pausing a mailbox", () => {
+  const own = (body: Row) => request("PATCH", "/senders/box", body, as("a"));
+  const admin = (body: Row) => request("PATCH", "/admin/senders/box", body, operator);
+  const status = () => db.row("coldEmailSender", "box")!.status;
+  beforeEach(() => {
+    seedDomain("d");
+    seedSender("box", "d");
+  });
+
+  it.each([["active", "ACTIVE"], ["already paused by the customer", "PAUSED"]])("by an operator (%s): the customer can't switch it on or delete it", async (_what, before) => {
+    await own({ status: before });
+    expect((await admin({ status: "PAUSED" })).status).toBe(200);
+    for (const res of [await own({ status: "ACTIVE", dailyCap: 7 }), await request("DELETE", "/senders/box", undefined, as("a"))])
+      expect([res.status, res.body.error]).toEqual([409, "sender_paused_by_callora"]);
+    expect(db.row("coldEmailSender", "box")).toMatchObject({ status: "PAUSED", dailyCap: 100 });
+
+    // Other changes, and pausing it themselves, are fine and don't lift it.
+    expect((await own({ fromName: "New" })).status).toBe(200);
+    expect((await own({ status: "PAUSED" })).status).toBe(200);
+    expect((await own({ status: "ACTIVE" })).status).toBe(409);
+  });
+
+  it("after the operator switches it on, the customer decides again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await admin({ status: "PAUSED" });
+      vi.setSystemTime(Date.now() + 1000);
+      await admin({ status: "ACTIVE" });
+    } finally {
+      vi.useRealTimers();
+    }
+    for (const to of ["PAUSED", "ACTIVE"]) {
+      expect((await own({ status: to })).status).toBe(200);
+      expect(status()).toBe(to);
+    }
+  });
+
+  it("the operator's change is audited for the customer; one of another field isn't a pause", async () => {
+    await admin({ dailyCap: 5 });
+    expect(db.rows("auditLog")).toEqual([]);
+    await admin({ status: "PAUSED" });
+    expect(db.rows("auditLog")).toMatchObject([
+      { actorType: "PLATFORM_USER", organizationId: "a", entityId: "box", action: "COLD_SENDER_PAUSED_BY_OPERATOR", metadata: { from: "ACTIVE", to: "PAUSED" } },
+    ]);
+    expect((await request("PATCH", "/admin/senders/none", { status: "PAUSED" }, operator)).status).toBe(404);
+  });
+});
