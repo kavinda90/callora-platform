@@ -105,6 +105,7 @@ export function rateLimitOrg(opts: OrgRateLimitOptions): RequestHandler {
       res.setHeader("Retry-After", String(retryAfter));
       res.status(429).json({
         error: "rate_limit_exceeded",
+        explanation: "Nothing was started: too many requests. Try again in a little while.",
         scope: `org:${bucket}`,
         limit: result.limit,
         windowSeconds: result.windowSeconds,

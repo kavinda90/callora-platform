@@ -46,6 +46,8 @@ router.use(authenticate);
 const DEMO = "__DEMO__";
 /** The page gives up after 15 seconds. */
 const DIAL_WAIT_MS = 8_000;
+/** After this long since the call's end, no analysis is expected any more. */
+const ANALYSIS_WAIT_MS = 10 * 60_000;
 
 interface DemoCallBody {
   phone?: string;
@@ -364,7 +366,7 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
   const analysis = {
     sentiment: "NEUTRAL",
     interestScore: 0,
-    summary: log.summary ?? "Call did not complete.",
+    summary: log.summary ?? (log.status === "COMPLETED" ? "There is no summary of this call." : "Call did not complete."),
     nextSteps: "Try calling again.",
     isQualified: false,
   };
@@ -375,7 +377,10 @@ async function demoState(organizationId: string, lead: { id: string; createdAt: 
       where: { stepKey: `after-call:${log.id}`, organizationId },
       select: { state: true },
     });
-    analyzing = !claim || claim.state === "CLAIMED" || claim.state === "RELEASED";
+    // The job isn't tried again after some refusals, or may never have been queued.
+    analyzing =
+      (!claim || claim.state === "CLAIMED" || claim.state === "RELEASED") &&
+      age(log.createdAt) - log.duration * 1000 < ANALYSIS_WAIT_MS;
     if (claim?.state === "ACCEPTED") {
       // Read after the claim: the score is written before the claim is settled.
       const scored = await prisma.lead.findFirst({

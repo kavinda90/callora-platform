@@ -1385,6 +1385,148 @@ test("an unreadable lead is not called and the campaign completes", async (ctx) 
 });
 
 // =====================================================================
+// 8. Demo calls (CAL-208). The demo route is on `io`; `ctx.api` asks `core`.
+// =====================================================================
+
+const DEMO_PHONE = "+12025550177";
+
+/** One press of the demo button, or with an id the question about its call. */
+async function demo(ctx, t, { id, ask } = {}) {
+  const res = await fetch(`http://127.0.0.1:${ctx.ports.io}/api/demo/call${ask ? `/${ask}` : ""}`, {
+    method: ask ? "GET" : "POST",
+    headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" },
+    ...(!ask && { body: JSON.stringify({ phone: DEMO_PHONE, name: "Demo Co", id }) }),
+    signal: AbortSignal.timeout(WAIT_MS),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+/** The signed end-of-call report of a call Vapi accepted. */
+async function reportEnd(ctx, vapiCallId) {
+  const raw = JSON.stringify({
+    message: {
+      type: "end-of-call-report",
+      call: { id: vapiCallId },
+      durationSeconds: 41,
+      transcript: "AI: Hello.\nUser: Yes, tell me more.",
+    },
+  });
+  const res = await fetch(`http://127.0.0.1:${ctx.ports.io}/api/vapi/webhook`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vapi-signature": createHmac("sha256", SECRETS.VAPI_WEBHOOK_SECRET).update(raw).digest("hex"),
+    },
+    body: raw,
+  });
+  assert.equal(res.status, 200, "end-of-call report");
+}
+
+for (const [how, id] of [
+  ["as ten tabs", undefined],
+  ["with one id", randomUUID()],
+]) {
+  test(`demo: ten presses at once ${how} give one request`, async (ctx) => {
+    const t = await ctx.seed({ leads: 0 });
+    await ctx.both();
+    const answers = await Promise.all(Array.from({ length: 10 }, () => demo(ctx, t, { id })));
+    assert.deepEqual(answers.map((a) => a.status), Array(10).fill(202), JSON.stringify(answers));
+    assert.equal(new Set(answers.map((a) => a.body.id)).size, 1, "one id");
+    assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "vendor requests");
+    assert.equal(await ctx.used(t), 1);
+    const attempts = await ctx.attempts(t);
+    assert.deepEqual(attempts.map((a) => [a.state, a.units, a.leadId, a.campaignId]), [["ACCEPTED", 1, answers[0].body.id, null]]);
+  });
+}
+
+test("demo: io killed with the request held by Vapi, then a press: no second request", async (ctx) => {
+  const t = await ctx.seed({ leads: 0 });
+  ctx.vendor.holdIf = () => true;
+  const { io } = await ctx.both();
+  const id = randomUUID();
+  const lost = demo(ctx, t, { id }).then((r) => r.status, () => "lost");
+  await waitFor("the held request", () => ctx.vendor.held.length === 1);
+  await io.kill();
+  assert.equal(await lost, "lost");
+  ctx.vendor.release();
+  await ctx.start("io");
+
+  const press = async () => {
+    const res = await demo(ctx, t);
+    assert.deepEqual([res.status, res.body], [202, { id, alreadyRunning: true }]);
+    assert.deepEqual((await demo(ctx, t, { id })).body, { id }, "the same id again");
+    assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "vendor requests");
+  };
+  await press(); // still CLAIMED
+  const [open] = await ctx.attempts(t);
+  assert.equal(open.state, "CLAIMED");
+  await ctx.ageClaim(open.id);
+  await waitFor("the claim to be unknown", async () => (await ctx.attempts(t))[0].state === "UNKNOWN");
+  await press();
+  assert.equal((await demo(ctx, t, { ask: id })).body.state, "IN_PROGRESS");
+
+  await ctx.db.$executeRaw`UPDATE "ContactAttempt" SET "claimedAt" = "claimedAt" - interval '15 minutes'
+                           WHERE "id" = ${open.id}`;
+  assert.equal((await demo(ctx, t, { ask: id })).body.state, "UNKNOWN");
+  const late = await demo(ctx, t);
+  assert.deepEqual([late.status, late.body.error], [409, "call_result_unknown"]);
+  assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "vendor requests");
+  assert.equal(await ctx.used(t), 1, "the uncertain call counts as usage");
+});
+
+test("demo: io killed during the call, the report sent twice: saved and qualified once", async (ctx) => {
+  const t = await ctx.seed({ leads: 0 });
+  let asked = 0;
+  const leadService = await listen(ctx.ports.billing + 1, (req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", async () => {
+      asked++;
+      // As lead-service does: the score is kept on the lead.
+      await ctx.db.lead.update({ where: { id: JSON.parse(body).leadId }, data: { interestScore: 8 } });
+      res.writeHead(200, { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify({ interestScore: 8, summary: "Wants to hear more.", status: "CALLED" }));
+    });
+  });
+  try {
+    const { io } = await ctx.both({ LEAD_SERVICE_URL: `http://127.0.0.1:${ctx.ports.billing + 1}` });
+    const id = randomUUID();
+    assert.equal((await demo(ctx, t, { id })).status, 202);
+    const [{ vendorId }] = await ctx.attempts(t);
+    await io.kill();
+    await ctx.start("io");
+    await reportEnd(ctx, vendorId);
+    await reportEnd(ctx, vendorId);
+    await waitFor("the lead to be CALLED", async () => (await ctx.db.lead.findUnique({ where: { id } })).status === "CALLED");
+
+    const logs = await ctx.db.callLog.findMany({ where: { leadId: id } });
+    assert.deepEqual(logs.map((l) => [l.vapiCallId, l.status, l.duration, l.summary]), [[vendorId, "COMPLETED", 41, "Wants to hear more."]]);
+    const claims = (await ctx.attempts(t)).filter((a) => a.stepKey.startsWith("after-call:"));
+    assert.deepEqual(claims.map((a) => [a.stepKey, a.state]), [[`after-call:${logs[0].id}`, "ACCEPTED"]]);
+    const view = await demo(ctx, t, { ask: id });
+    assert.equal(view.body.state, "DONE");
+    assert.equal(view.body.analyzing, false);
+    assert.equal(view.body.result.analysis.isQualified, true);
+    await sleep(500); // a second job would have asked by now
+    assert.equal(asked, 1, "qualification requests");
+
+    // The answer to the press was lost, say, and the call has ended meanwhile.
+    const again = await demo(ctx, t, { id });
+    assert.deepEqual([again.status, again.body], [202, { id }]);
+    assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "a second call");
+    assert.equal(await ctx.used(t), 1);
+    // A new press is a new call.
+    const next = await demo(ctx, t);
+    assert.equal(next.status, 202);
+    assert.notEqual(next.body.id, id);
+    assert.equal(ctx.vendor.count(DEMO_PHONE), 2);
+  } finally {
+    leadService.closeAllConnections();
+    await new Promise((r) => leadService.close(r));
+  }
+});
+
+// =====================================================================
 
 async function main() {
   const admin = new PrismaClient({ datasources: { db: { url: urlFor(databaseUrl, "/postgres") } } });

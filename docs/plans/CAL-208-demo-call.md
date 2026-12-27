@@ -194,3 +194,8 @@ No new legal question. That a demo assumes consent is unchanged and belongs to C
   same id sent again starts nothing. So a lost answer is checked through the GET, and no button after it can start a second
   call, also if the first has ended meanwhile. This replaces "Check This Call" and the "`startDemoCall` throws" line above. The
   GET's 404 and 402 and the POST's 400 carry an `explanation`.
+- 2026-12-26 qa: 102 new unit tests, 4 new crash cases on a real database (52 pass), 39 deliberate mistakes in the code all caught.
+  No way found to a second call without a new, deliberate press. Found and fixed: the gateway's own refusals (spending cap, call rate) had
+  no `explanation`, so the page called them lost answers; `analyzing` could stay true until the page's limit, now 10 minutes after
+  the call's end at most. Accepted: if the answer to an "already running" press is lost, the page says it found no call for that
+  press, and a further press after the first call has ended is a new call. Filed: a lost webhook with nobody watching.

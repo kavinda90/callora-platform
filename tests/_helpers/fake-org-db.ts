@@ -45,6 +45,8 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
 
 const UNIQUE: Record<string, string[]> = {
   contactAttempt: ["stepKey"],
+  // The demo page chooses its lead's id (CAL-208).
+  lead: ["id"],
   usageRecord: ["organizationId", "periodStart"],
   dncEntry: ["phoneE164"],
 };
@@ -154,6 +156,8 @@ export function createFakeDb() {
 
   function insert(model: string, data: Row = {}): Row {
     const row: Row = { createdAt: new Date(), ...data, id: data.id ?? `${model}-new-${++seq}` };
+    // As the schema defaults it: opt-outs are saved only where it is false.
+    if (model === "lead") row.doNotCall ??= false;
     if (model === "usageRecord") {
       for (const f of ["callsMade", "placesScraped", "aiTokens", "emailsSent", "leadsScraped"]) row[f] ??= 0;
     }
