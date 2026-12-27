@@ -117,8 +117,11 @@ export async function saveCallResult(
   if (saved === "closed" || saved === "not_first") return "done";
   const first = saved === "first";
 
-  // However it was found (D-021). Nothing dials by itself because of it.
-  const followUps = Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
+  // However it was found (D-021). Nothing dials by itself because of it. A talk
+  // that the timer finds without its words is left to a fuller report: the job
+  // runs once per call.
+  const wordless = timer && status === "COMPLETED" && !transcript;
+  const followUps = !wordless && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
 
   // A demo gets the follow-up job only, which qualifies it once: no push,
   // embedding, prompt result or outreach (CAL-093, CAL-208).

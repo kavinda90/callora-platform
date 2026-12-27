@@ -367,6 +367,18 @@ describe("once, however often and however close together", () => {
     expect(notes()).toEqual([{ organizationId: "a", callLogId: "cl-a" }]);
   });
 
+  it("a talk the timer finds without its words: the job waits for the report that has them", async () => {
+    seedAll();
+    vapi["call-a"] = ended({ transcript: undefined });
+    await readLostCalls();
+    await settle();
+    expect(call().status).toBe("COMPLETED");
+    expect([jobs(), notes()]).toEqual([[], []]);
+    expect(await report()).toBe(200);
+    expect(call().transcript).toBe(TALKED);
+    expect(jobs()).toEqual(["callCompleted-call-a"]);
+  });
+
   it("the prompt counts don't move when the count itself can't be written", async () => {
     seedAll(MIN);
     db.failOnce("promptVariant", "update");
