@@ -140,8 +140,9 @@ export function callStates(phone: string, leadState: string | null | undefined):
   if (ofNumber === "SG") return ["SG"];
   const stored = leadState?.trim().toUpperCase();
   const known = stored && (stored in STATE_TZ || (stored in REGIONS && stored !== "SG"));
-  const states = [ofNumber, known ? stored : null].filter((s) => s !== null);
-  return states.length ? [...new Set(states)] : [null];
+  // A number whose state we don't know keeps the strict hours, whatever is stored:
+  // these are not always the same person's (CAL-173).
+  return [...new Set([ofNumber, ...(known ? [stored] : [])])];
 }
 
 /** Is `at` within the calling hours of these states, in every time zone they have? */
@@ -172,11 +173,11 @@ export function nextAllowedWindow(states: States, at: Date = new Date()): Date {
   // Calling hours start on a quarter of an hour in every zone.
   const STEP_MS = 15 * 60_000;
   let cursor = Math.floor(at.getTime() / STEP_MS) * STEP_MS;
-  for (let i = 0; i < 4 * 48; i++) {
+  for (let i = 0; i < 4 * 96; i++) {
     cursor += STEP_MS;
     if (isWithinAllowedWindow(states, new Date(cursor))) return new Date(cursor);
   }
-  // Not reached within 48 hours: only for two states whose hours never meet.
+  // Not reached within four days: only for two states whose hours never meet.
   return new Date(at.getTime() + 8 * 3600_000);
 }
 

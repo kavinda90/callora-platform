@@ -37,6 +37,8 @@ const EXTENSION = /[\s,;]*(?:ext(?:ension|n)?\.?|x|#)\s*[=:.]?\s*\d+$/i;
 const ALLOWED = /^\(?\+?[\d\s()./\u2010-\u2015\u2212-]*$/;
 /** Area code and exchange start with 2 to 9. */
 const NORTH_AMERICAN = /^[2-9]\d{2}[2-9]\d{6}$/;
+/** A Singapore number typed without its "+" looks like one in Alabama or Florida. */
+const SINGAPORE_WITHOUT_PLUS = /^65[3689]\d{7}$/;
 const TWO_DIGIT_CODES = new Set(
   "20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98".split(" ")
 );
@@ -81,7 +83,9 @@ export function parsePhone(raw: unknown): ParsedPhone {
   let countryCode: string;
   let national: string;
   let zeroDropped = false;
+  let ambiguous = false;
   if (!/^\(?\+/.test(text) && !prefix) {
+    ambiguous = SINGAPORE_WITHOUT_PLUS.test(digits);
     national = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
     if (!NORTH_AMERICAN.test(national)) return { problem: "no_country_code" };
     countryCode = "1";
@@ -102,7 +106,7 @@ export function parsePhone(raw: unknown): ParsedPhone {
   }
 
   const e164 = `+${countryCode}${national}`;
-  const callable = !extension && !prefix && !zeroDropped && formerlyDialled(raw) === e164;
+  const callable = !extension && !prefix && !zeroDropped && !ambiguous && formerlyDialled(raw) === e164;
   return { e164, national, callable };
 }
 
@@ -121,6 +125,8 @@ export function phonesToBlock(raw: unknown): { phones: ReadPhone[] } | { problem
   };
   add(parsed);
   add(digitsOf(raw));
+  const bare = raw.replace(/\D/g, "");
+  if (!raw.includes("+") && SINGAPORE_WITHOUT_PLUS.test(bare)) add(parsePhone(`+${bare}`));
   // Full-width digits. The cut is for normalize(), which is slow on some long text.
   if (!phones.length) add(digitsOf(raw.slice(0, 256).normalize("NFKC")));
   return phones.length ? { phones } : (parsed as { problem: PhoneProblem });

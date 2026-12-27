@@ -18,7 +18,7 @@ describe("assertCallingHours", () => {
     ["California at 8:00", "+14155552671", null, "2027-01-15T16:00:00Z"],
     ["California at 20:59", "+14155552671", null, "2027-01-16T04:59:00Z"],
     ["both the area code's and the lead's state", "+14155552671", "NY", "2027-01-15T16:00:00Z"],
-    ["the lead's state for an unknown area code", "+14635550100", " ny ", "2027-01-15T13:00:00Z"],
+    ["an unknown area code and the lead's state", "+14635550100", " ny ", "2027-01-15T16:00:00Z"],
     ["an unknown area code at 11:00 in New York", "+14635550100", null, "2027-01-15T16:00:00Z"],
   ])("allowed: %s", (_what, phone, state, at) => expect(refusal(phone, state, at)).toBeNull());
 
@@ -30,6 +30,10 @@ describe("assertCallingHours", () => {
     ["an empty state", "+18085550100", "", "2027-01-15T17:59:00Z", "2027-01-15T18:00:00.000Z"],
     ["California at 21:00", "+14155552671", null, "2027-01-16T05:00:00Z", "2027-01-16T16:00:00.000Z"],
     ["Florida stops at 20:00", "+13055550100", null, "2027-01-16T01:00:00Z", "2027-01-16T14:00:00.000Z"],
+    ["an unknown area code, although it is 8:00 in the lead's state", "+14635550100", "NY", "2027-01-15T13:00:00Z", "2027-01-15T16:00:00.000Z"],
+    ["6:30 in California, with a province stored", "+13505550100", "ON", "2027-01-15T14:30:00Z", "2027-01-15T16:00:00.000Z"],
+    ["5:30 in California, with a province stored", "+13505550100", "NL", "2027-01-15T13:30:00Z", "2027-01-15T16:00:00.000Z"],
+    ["21:45 in Florida, with a province stored", "+16565550100", "AB", "2027-07-15T01:45:00Z", "2027-07-15T15:30:00.000Z"],
     ["an unknown area code at 10:59 in New York", "+14635550100", null, "2027-01-15T15:59:00Z", "2027-01-15T16:00:00.000Z"],
   ])("refused with the next time: %s", (_what, phone, state, at, next) => {
     const err = refusal(phone, state, at);

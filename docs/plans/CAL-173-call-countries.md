@@ -8,6 +8,10 @@ Decision D-022. Rule: `shared/src/callCountries.ts`; hours of the US stay in `ca
 | Singapore | 9:00-20:00 | 10:00-18:00 | 10:00-18:00 | Singapore |
 
 - A province or state stored for the lead counts too, as for the US: a call must be allowed in both.
+- The time zone is the one of the number. In Ontario only area code 807 counts as the north-west, so somebody there with
+  another Ontario number can be called from 8:30 their time in summer.
+- A US number whose area code we don't know keeps the strict hours, also if a state or province is stored for the lead.
+- A Singapore number needs its "+65". Typed as "65 9876 5432" it is refused, since it could be a number in Alabama.
 - Other countries, also those that share +1, are refused before anything is claimed or charged.
 - **Canada:** sources agree on 9:00-21:30 and 10:00-18:00 at weekends for telemarketing, but not on Sundays and holidays. An
   older CRTC sheet gives 9:30-20:00 for calls. The CRTC's site couldn't be read by a program, so the strictest hours were taken.

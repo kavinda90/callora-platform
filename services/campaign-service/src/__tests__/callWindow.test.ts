@@ -109,6 +109,12 @@ describe("Canada and Singapore (CAL-173)", () => {
     expect(next("ON", "2027-01-17T22:00:00Z")).toBe("2027-01-18T14:30:00.000Z");
   });
 
+  it("next: also when two places are seldom open together", () => {
+    const states = callStates("+16715550100", "ON"); // Guam
+    const at = nextAllowedWindow(states, new Date("2027-01-16T00:00:00Z"));
+    expect(isWithinAllowedWindow(states, at)).toBe(true);
+  });
+
   it("a stored state or province counts with the number's, but not for Singapore", () => {
     expect(callStates("+14165550100", "bc")).toEqual(["ON", "BC"]);
     expect(callStates("+12125550100", "ON")).toEqual(["NY", "ON"]);
