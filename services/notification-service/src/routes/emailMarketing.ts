@@ -1351,7 +1351,8 @@ export async function enqueueAutomationRun(
           },
         },
       });
-    });
+      // Longer than a switch-off may take, which this waits for.
+    }, { timeout: 35_000 });
   }
 }
 

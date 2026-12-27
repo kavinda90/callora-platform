@@ -18,7 +18,10 @@ export const publicContext = (context: unknown): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(context ?? {}).flatMap(([key, value]): Array<[string, unknown]> => {
       if (key.startsWith("_")) return [];
-      if (typeof value === "string") return [[key, value.slice(0, MAX_VALUE)]];
+      if (typeof value === "string") {
+        // The database refuses half an emoji.
+        return [[key, value.slice(0, MAX_VALUE).replace(/[\uD800-\uDBFF]$/, "")]];
+      }
       return typeof value === "number" || typeof value === "boolean" ? [[key, value]] : [];
     }),
   );

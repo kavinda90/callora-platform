@@ -203,3 +203,5 @@ Neither holds up this item.
 ## Log
 - 2026-12-26 architect: technical plan, by reading the code; nothing was run.
 - 2026-12-26 backend-dev: task A built (notification-service); typecheck, service tests and root tests run, nothing against a database or Redis.
+- 2026-12-26 qa: task C. New unit tests (`__tests__/automationSafety.test.ts`) and real Postgres/Redis cases in `repeat-emails.check.mjs` (229 pass, 2 of them known failures); 2 Low bugs pinned: a trigger value cut inside an emoji (`lib/automationContext.ts`), and a switch-off of over 5 s makes a waiting trigger throw, so other automations get no run (`enqueueAutomationRun`). The page is untested.
+- 2026-12-26 main session: both of qa's bugs fixed: a cut text never ends in half an emoji, and a trigger waits up to 35 seconds for a switch-off.
