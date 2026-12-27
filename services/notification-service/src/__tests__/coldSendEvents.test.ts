@@ -13,6 +13,7 @@ import { planColdSendEvent, applyColdSendPlan, type ColdSendPlan, type ColdSendR
 const NOW = new Date("2026-11-28T12:00:00Z");
 const row = (o: Partial<ColdSendRow> = {}): ColdSendRow => ({
   id: "cs-1",
+  organizationId: "a",
   sequenceId: "seq-1",
   recipientId: "rcpt-1",
   senderId: "snd-1",

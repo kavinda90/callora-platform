@@ -39,7 +39,8 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   emailCampaignList: { list: one("emailRecipientList", "listId") },
   emailRecipientListMember: { list: one("emailRecipientList", "listId") },
   webhookDelivery: { webhook: one("tenantWebhook", "webhookId") },
-  coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
+  coldEmailSender: { domain: one("coldEmailDomain", "domainId"), sends: back("coldSend", "senderId") },
+  coldSend: { sender: one("coldEmailSender", "senderId") },
   coachingDigest: { insights: back("coachingInsight", "digestId") },
 };
 

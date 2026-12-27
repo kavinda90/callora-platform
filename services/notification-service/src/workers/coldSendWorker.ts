@@ -43,6 +43,7 @@ import {
   reportColdEmailSend,
   type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { onlySpamStops } from "../lib/spamStops.js";
 import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
@@ -332,6 +333,11 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
   // Sender allocation (sticky; prefer tenant-owned domains).
   const allocated = await allocateSender(recipient.assignedSenderId, organizationId);
   if (!allocated) {
+    // For up to 30 days, so not again and again: they would hold up other customers' people.
+    if (await nothingLeftToSendFrom(organizationId)) {
+      await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_POOL_CLOSED");
+      return;
+    }
     // No sender capacity right now — defer 30 minutes.
     await deferRecipient(
       recipient,

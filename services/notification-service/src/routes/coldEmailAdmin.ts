@@ -25,6 +25,7 @@ import { validateBody } from "../lib/validate.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
+import { deleteUnusedSender, SENDER_HAS_SENT } from "../lib/senderPool.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -343,12 +344,10 @@ router.patch(
 );
 
 router.delete("/senders/:id", async (req: Request, res: Response) => {
-  try {
-    await prisma.coldEmailSender.delete({ where: { id: req.params.id } });
-    res.status(204).end();
-  } catch {
-    res.status(404).json({ error: "not_found" });
-  }
+  const sender = await prisma.coldEmailSender.findUnique({ where: { id: req.params.id }, select: { id: true } });
+  if (!sender) return res.status(404).json({ error: "not_found" });
+  if (!(await deleteUnusedSender(sender.id))) return res.status(409).json(SENDER_HAS_SENT);
+  res.status(204).end();
 });
 
 export default router;

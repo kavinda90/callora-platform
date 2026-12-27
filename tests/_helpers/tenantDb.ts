@@ -27,7 +27,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   coldSequenceStep: { sequence: one("coldSequence", "sequenceId") },
   outreachSequence: { steps: many("outreachStep", "sequenceId") },
   outreachStep: { sequence: one("outreachSequence", "sequenceId") },
-  coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
+  coldEmailSender: { domain: one("coldEmailDomain", "domainId"), sends: many("coldSend", "senderId") },
   emailCampaign: { recipientLists: many("emailCampaignList", "campaignId") },
   emailCampaignList: { list: one("emailRecipientList", "listId") },
   emailRecipientListMember: { list: one("emailRecipientList", "listId") },
@@ -68,7 +68,9 @@ export function createTenantDb() {
       if (field === "OR") return (condition as Row[]).some((w) => matches(model, row, w));
       const relation = RELATIONS[model]?.[field];
       if (relation) {
-        return related(relation, row).some((r) => matches(relation.model, r, condition as Row));
+        const none = isObject(condition) && "none" in condition;
+        const wanted = (none ? condition.none : condition) as Row;
+        return related(relation, row).some((r) => matches(relation.model, r, wanted)) !== none;
       }
       if (isObject(condition)) {
         if (Array.isArray(condition.in)) return condition.in.includes(row[field]);
