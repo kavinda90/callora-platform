@@ -53,7 +53,7 @@ export async function updateSpendCapAction(formData: FormData) {
 
 export async function updateConcurrencyAction(
   orgId: string,
-  change: { callConcurrency?: number; emailConcurrency?: number; clearThrottle?: boolean }
+  change: { callConcurrency?: number; clearThrottle?: boolean }
 ): Promise<{ ok: boolean }> {
   let ok = true;
   try {
