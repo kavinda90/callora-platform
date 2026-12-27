@@ -102,7 +102,8 @@ const load = Module._load;
 Module._load = function (request, parent, isMain) {
   const exports = load.call(this, request, parent, isMain);
   if (request === "bullmq") return (bullmq ??= shortLocks(exports));
-  if (request.endsWith("lib/callWindow.js") && !exports.__repeatPatched) {
+  // The rules themselves, in shared; campaign-service only passes them on.
+  if (request === "./callWindow.js" && /shared.dist.index\.js$/.test(parent?.filename ?? "") && !exports.__repeatPatched) {
     // Open or shut as the case says, whatever the time of day.
     const open = process.env.REPEAT_WINDOW !== "closed";
     exports.isWithinAllowedWindow = () => open;

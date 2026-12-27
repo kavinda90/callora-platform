@@ -14,7 +14,9 @@ const h = vi.hoisted(() => {
   process.env.VAPI_WEBHOOK_SECRET = "closed-org-webhook-secret";
   return {
     post: vi.fn(),
+    reserve: vi.fn(async () => undefined),
     keyFails: false,
+    now: new Date("2027-01-15T20:00:00Z"),
     breakers: [] as object[],
     giveUp: { controller: new AbortController() },
   };
@@ -34,7 +36,7 @@ vi.mock("@callora/shared", async () => {
     ...quota,
     ...claims,
     ...errors,
-    reserveSpend: async () => undefined,
+    reserveSpend: h.reserve,
     prisma: fakeOrgDb(),
     logger,
     get giveUp() {
@@ -59,6 +61,14 @@ vi.mock("../lib/circuitBreaker.js", async () => {
     },
   };
 });
+// The real calling hours, at the time a case sets (CAL-090).
+vi.mock("../compliance/callingHours.js", async () => {
+  const real = await vi.importActual<typeof import("../compliance/callingHours")>("../compliance/callingHours");
+  return {
+    ...real,
+    assertCallingHours: (phone: string, state: string | null) => real.assertCallingHours(phone, state, h.now),
+  };
+});
 vi.mock("axios", () => ({ default: { post: h.post, get: vi.fn(), delete: vi.fn() } }));
 vi.mock("../config.js", () => ({
   getServiceSecret: async () => {
@@ -79,6 +89,7 @@ import { prisma } from "@callora/shared";
 import { serve } from "./helpers/closedOrg";
 import internalRouter from "../routes/internal.js";
 import webhookRouter from "../routes/webhook.js";
+import { busy, createCall } from "../services/vapiClient.js";
 import { claimCall, settleAccepted, settleReleased } from "../services/callClaim.js";
 
 type Row = Record<string, any>;
@@ -138,6 +149,9 @@ beforeEach(() => {
   delete process.env.INTERNAL_SERVICE_TOKEN;
   process.env.DNC_HASH_PEPPER = "test-pepper";
   h.keyFails = false;
+  h.reserve.mockClear();
+  Object.assign(busy, { until: 0, refusals: 0 });
+  h.now = new Date("2027-01-15T20:00:00Z"); // noon in California
   h.giveUp.controller = new AbortController();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   h.post.mockReset().mockImplementation(async () => ({ data: { id: "vapi-call-1" } }));
@@ -236,7 +250,7 @@ describe("POST /internal/call", () => {
   it("dials a postponed lead whose time has come, and puts it back if nothing was sent", async () => {
     const nextCallAt = new Date(Date.now() - 1000);
     await setLead({ status: "PENDING_CALL_WINDOW", nextCallAt });
-    h.post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 429 } }));
+    h.post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 402 } }));
 
     expect((await app.post("/internal/call", DIAL)).status).toBe(503);
     expect(lead()).toMatchObject({ status: "PENDING_CALL_WINDOW", callAttempts: 0, nextCallAt });
@@ -361,7 +375,7 @@ describe("POST /internal/call", () => {
     });
 
     it("a call that never reached Vapi doesn't count", async () => {
-      h.post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 429 } }));
+      h.post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 402 } }));
       await app.post("/internal/call", DIAL);
       expect((await app.post("/internal/call", second)).status).toBe(200);
     });
@@ -403,7 +417,28 @@ describe("POST /internal/call", () => {
     expect(used()).toBe(0);
   });
 
-  it("sandbox: claimed like any call, with no unit and no request", async () => {
+  it("outside calling hours: 409 with the next time, nothing claimed, charged or asked", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z"); // 7:00 in California
+    const res = await app.post("/internal/call", DIAL);
+    expect(res).toMatchObject({ status: 409, body: { error: "outside_calling_hours", nextAt: "2027-01-15T16:00:00.000Z" } });
+    expect(attempts()).toEqual([]);
+    expect(used()).toBe(0);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
+
+    await setLead({ state: "NY" }); // 10:00 there, but the number is Californian
+    expect((await app.post("/internal/call", DIAL)).status).toBe(409);
+  });
+
+  it("an opt-out is the answer, whatever the time", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z");
+    await setLead({ doNotCall: true });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(451);
+  });
+
+  it("sandbox: claimed like any call, with no unit and no request, at any time", async () => {
+    h.now = new Date("2027-01-15T15:00:00Z");
     await db.organization.update({ where: { id: ORG }, data: { sandboxMode: true } });
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
@@ -447,7 +482,6 @@ describe("what Vapi answers", () => {
     ["401", http4(401)],
     ["402", http4(402)],
     ["403", http4(403)],
-    ["429", http4(429)],
   ])("%s: released, 503, the lead waits", async (_what, failure) => {
     await released(failure, 503, "NEW");
   });
@@ -456,8 +490,54 @@ describe("what Vapi answers", () => {
     await released(http4(status), 422, "FAILED");
   });
 
+  const tooMany = Object.assign(new Error("vendor"), { response: { status: 400, data: { message: "Over Concurrency Limit." } } });
+  it.each([["400 that names it", tooMany], ["429", http4(429)]])("too many calls at once (%s): the lead waits", async (_what, failure) => {
+    await released(failure, 503, "NEW");
+  });
+
+  it("too many calls at once: nobody is asked, charged or reserved for a while, and the breaker stays closed", async () => {
+    h.post.mockRejectedValue(tooMany);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      let now = Date.now();
+      clock.mockImplementation(() => now);
+      for (const [refusals, wait] of [[1, 30], [2, 60], [3, 120], [4, 240], [5, 300], [6, 300]]) {
+        expect((await app.post("/internal/call", DIAL)).body).toEqual({ error: "vendor_busy" });
+        expect(h.post).toHaveBeenCalledTimes(refusals);
+        now += wait * 1000 - 1;
+        expect((await app.post("/internal/call", DIAL)).body).toEqual({ error: "vendor_busy" });
+        expect(h.post).toHaveBeenCalledTimes(refusals);
+        expect(h.reserve).toHaveBeenCalledTimes(refusals);
+        now += 1;
+        expect(h.breakers.map((b) => (b as { failures: number }).failures)).toEqual(h.breakers.map(() => 0));
+      }
+      h.post.mockResolvedValue({ data: { id: "vapi-call-2" } });
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("answers that arrive together count as one refusal, and a late success ends nothing", async () => {
+    let refuse!: () => void;
+    let accept!: () => void;
+    const refused = new Promise<never>((_ok, fail) => (refuse = () => fail(tooMany)));
+    const accepted = new Promise((ok) => (accept = () => ok({ data: { id: "vapi-call-3" } })));
+    h.post.mockReturnValueOnce(refused).mockReturnValueOnce(refused).mockReturnValueOnce(accepted);
+    const input = { phoneNumberId: "pn", toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
+    const results = Promise.allSettled([createCall(input), createCall(input), createCall(input)]);
+    await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(3));
+    refuse();
+    await vi.waitFor(() => expect(busy.until).toBeGreaterThan(0));
+    const { until } = busy;
+    accept();
+    expect((await results).map((r) => r.status)).toEqual(["rejected", "rejected", "fulfilled"]);
+    expect(busy).toEqual({ until, refusals: 1 });
+    expect(until - Date.now()).toBeLessThanOrEqual(30_000);
+  });
+
   it("a released step is claimed again for one more request", async () => {
-    await released(http4(429), 503, "NEW");
+    await released(http4(402), 503, "NEW");
     h.post.mockResolvedValue({ data: { id: "vapi-call-2" } });
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     expect(attempts()).toEqual([expect.objectContaining({ state: "ACCEPTED", units: 1 })]);
@@ -580,6 +660,14 @@ describe("POST /internal/outreach-call", () => {
     ]);
     expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
     expect(db.rows("callLog")[0].summary).toContain("__outreach_recipient__:r1");
+  });
+
+  it("outside calling hours: 409 with the next time, nothing claimed", async () => {
+    h.now = new Date("2027-01-16T05:00:00Z"); // 21:00 in California
+    const res = await app.post("/internal/outreach-call", body("r1"));
+    expect(res).toMatchObject({ status: 409, body: { error: "outside_calling_hours", nextAt: "2027-01-16T16:00:00.000Z" } });
+    expect(attempts()).toEqual([]);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("calls one number once per step, whichever recipient asks", async () => {
