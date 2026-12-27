@@ -453,17 +453,21 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
   }
 }
 
+/** Stripe has had another request with this key. */
+export const ALREADY_REPORTED = "already reported";
+
 /**
- * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{hourBucket}.
+ * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{bucket}.
  *
- * @param hourBucket  caller-supplied bucket id (e.g. "2026-04-30T14"); identical
- *                    buckets dedupe via the Stripe idempotencyKey.
+ * @param bucket  caller-supplied id of what is reported (e.g. the hour,
+ *                "2026-04-30T14"); identical buckets dedupe via the Stripe
+ *                idempotencyKey.
  */
 export async function reportUsage(
   orgId: string,
   meter: MeterName,
   quantity: number,
-  hourBucket: string
+  bucket: string
 ): Promise<{ ok: true; usageRecordId: string } | { ok: false; reason: string }> {
   if (quantity <= 0) return { ok: false, reason: "non-positive quantity" };
   // No usage, including number rental, is billed to a deleted organisation (CAL-070).
@@ -478,7 +482,12 @@ export async function reportUsage(
     return { ok: false, reason: "no stripe subscription" };
   }
 
-  const itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
+  let itemId: string | null;
+  try {
+    itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
+  } catch {
+    return { ok: false, reason: "stripe lookup failed" }; // logged there
+  }
   if (!itemId) return { ok: false, reason: `no item id for meter ${meter}` };
 
   const s = await ensureStripe();
@@ -491,13 +500,14 @@ export async function reportUsage(
           action: "increment",
           timestamp: Math.floor(Date.now() / 1000),
         },
-        { idempotencyKey: `usage:${orgId}:${meter}:${hourBucket}` }
+        { idempotencyKey: `usage:${orgId}:${meter}:${bucket}` }
       )
     );
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
+    if (err?.type === "StripeIdempotencyError") return { ok: false, reason: ALREADY_REPORTED };
     logger.error(
-      { orgId, meter, hourBucket, err: stripeErrorForLog(err) },
+      { orgId, meter, bucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"
     );
     return { ok: false, reason: "stripe error" };

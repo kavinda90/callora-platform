@@ -141,7 +141,6 @@ describe("a failed Stripe request", () => {
     ["checkout", () => createCheckoutSession(checkoutArgs), "Stripe checkout failed"],
     ["customer", () => createCustomer("org-a", "a@acme.test"), "Stripe customer failed"],
     ["portal", () => createPortalSession("cus_1", "https://x"), "Stripe portal failed"],
-    ["metered item lookup", () => reportUsage("org-a", "call_minutes", 1, "h1"), "Stripe metered item lookup failed"],
   ])("throws no Stripe text: %s", async (_name, run, reason) => {
     const err = await (run as () => Promise<unknown>)().then(
       () => null,
@@ -149,6 +148,14 @@ describe("a failed Stripe request", () => {
     );
     expect(h.fail).toHaveBeenCalled();
     expectSafe(err, reason);
+  });
+
+  it("a failed metered item lookup is answered, with a fixed reason (CAL-116)", async () => {
+    const result = await reportUsage("org-a", "call_minutes", 1, "h1");
+    expect(h.fail).toHaveBeenCalled();
+    expect(result).toEqual({ ok: false, reason: "stripe lookup failed" });
+    expect(text(h.lines)).toContain("statusCode: 401");
+    expect(text([h.lines, result])).not.toContain(MARKER);
   });
 
   it("a failed usage record is still answered, with a fixed reason", async () => {
@@ -161,7 +168,6 @@ describe("a failed Stripe request", () => {
   it.each([
     ["/api/billing/checkout", { planTier: "STARTER" }],
     ["/api/billing/portal", {}],
-    ["/internal/usage/report", { orgId: "org-a", meter: "call_minutes", quantity: 1, hourBucket: "h1" }],
   ])("%s answers 500 and gives Sentry no Stripe text", async (path, body) => {
     const token = jwt.sign(
       { userId: "user-a", organizationId: "org-a", email: "a@acme.test", role: "ADMIN", tokenVersion: 0 },

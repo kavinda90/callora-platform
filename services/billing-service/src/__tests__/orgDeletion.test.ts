@@ -676,6 +676,7 @@ describe("reportUsage", () => {
       db.after("usageRecord", "findMany", () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: MARKED } }));
     }
 
+    h.redis.set("billing:usage:started", "1"); // not the first round, which sends nothing
     await usageReporterWorker({} as never);
 
     expect(usageCalls().sort()).toEqual(expected);
