@@ -250,6 +250,7 @@ export interface OpenCall {
   id: string;
   leadId: string;
   vapiCallId: string;
+  createdAt: Date;
 }
 
 /** Longer than a call can last: Vapi ends one after 600 seconds. */
@@ -288,13 +289,14 @@ export async function latestDemo(
       const log = newest.vendorId
         ? await prisma.callLog.findFirst({
             where: { vapiCallId: newest.vendorId, lead: { organizationId } },
-            select: { id: true, leadId: true, status: true },
+            select: { id: true, leadId: true, status: true, createdAt: true },
           })
         : null;
       if (log && log.status !== "IN_PROGRESS") return none;
       if (over) {
-        const lost = log && newest.vendorId ? { id: log.id, leadId: log.leadId, vapiCallId: newest.vendorId } : null;
-        return { ...none, lost };
+        if (!log || !newest.vendorId) return none;
+        const { id, leadId, createdAt } = log;
+        return { ...none, lost: { id, leadId, createdAt, vapiCallId: newest.vendorId } };
       }
     }
     return { ...none, running: newest.leadId };

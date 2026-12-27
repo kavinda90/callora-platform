@@ -840,8 +840,34 @@ describe("a lost webhook", () => {
       expect(dials()).toBe(1);
     });
 
-    it("Vapi no longer has the call: called", async () => {
-      h.get.mockRejectedValue(axiosError(404));
+    it("still running after a day: refused as unknown", async () => {
+      await age(25 * 60 * MIN);
+      vapiSays({ status: "in-progress" });
+      expect(await press()).toMatchObject({ status: 409, body: { error: "call_result_unknown" } });
+      expect(dials()).toBe(1);
+    });
+
+    it("a slow read: refused after 5 seconds, no lead", async () => {
+      h.get.mockImplementation(() => new Promise(() => undefined));
+      const real = globalThis.setTimeout;
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+        real(fn, ms === 5_000 ? 30 : ms)) as typeof setTimeout);
+      expect((await press()).status).toBe(503);
+      expect(leads()).toHaveLength(1);
+    });
+
+    it("marked for deletion while Vapi is read: 402, no lead, no call", async () => {
+      h.get.mockImplementation(async () => {
+        void db.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+        return { data: { status: "ended" } };
+      });
+      expect((await press()).status).toBe(402);
+      expect(leads()).toHaveLength(1);
+      expect(dials()).toBe(1);
+    });
+
+    it.each([404, 410])("Vapi no longer has the call (%i): called", async (status) => {
+      h.get.mockRejectedValue(axiosError(status));
       expect((await press()).status).toBe(202);
       expect(dials()).toBe(2);
     });

@@ -46,6 +46,8 @@ router.use(authenticate);
 const DEMO = "__DEMO__";
 /** The page gives up after 15 seconds. */
 const DIAL_WAIT_MS = 8_000;
+/** For reading a lost call before the dial; both waits must fit into the page's. */
+const READ_WAIT_MS = 5_000;
 /** After this long since the call's end, no analysis is expected any more. */
 const ANALYSIS_WAIT_MS = 10 * 60_000;
 /** Vapi is asked about one open call this often at most, however many pages wait for it. */
@@ -119,7 +121,7 @@ const demoLead = (organizationId: string, id: string) =>
   });
 
 const UNCERTAIN =
-  "We never learned whether the last demo call to this number went out, so we won't call it again. Nobody was called now.";
+  "We never learned what happened to the last demo call to this number, so we won't call it again. Nobody was called now.";
 
 /** Answers a refusal: nobody was called. False if the error is something else. */
 function sendRefusal(res: Response, err: unknown): boolean {
@@ -199,12 +201,16 @@ router.post("/call", async (req: Request, res: Response) => {
     if (latest.lost && !isSandbox(latest.lost.vapiCallId)) {
       // The person may have opted out in it: read it first. The dial's own check then refuses.
       try {
-        if ((await fetchLostResult(organizationId, latest.lost)) === "running") {
+        if ((await within(fetchLostResult(organizationId, latest.lost), READ_WAIT_MS)) === "running") {
+          // No call lasts a day: Vapi will never say how this one ended.
+          if (Date.now() - latest.lost.createdAt.getTime() > STOP_ASKING_MS) {
+            return refuse(res, 409, "call_result_unknown", UNCERTAIN);
+          }
           return refuse(res, 409, "call_running", "Nobody was called: the last demo call to this number is still running.");
         }
       } catch (err: unknown) {
         // Vapi doesn't have it any more, so there is nothing left to learn.
-        if (!(err instanceof VapiError && err.httpStatus === 404)) {
+        if (!(err instanceof VapiError && (err.httpStatus === 404 || err.httpStatus === 410))) {
           logFailure("[demo] reading the last call failed:", err);
           return refuse(
             res,
@@ -222,6 +228,8 @@ router.post("/call", async (req: Request, res: Response) => {
       where: { id: organizationId },
     });
     if (!org) return refuse(res, 404, "Organization not found", "Nobody was called: your organisation wasn't found.");
+    // Marked for deletion since the request came in: nothing more is written (CAL-070).
+    if (org.gdprDeletedAt) return refuse(res, 402, "Organization access blocked", BLOCKED);
 
     // Auto-create a DEMO campaign per org (idempotent)
     let demoCampaign = await prisma.campaign.findFirst({
@@ -298,7 +306,7 @@ router.post("/call", async (req: Request, res: Response) => {
  * Reads how an open call ended from Vapi, for a webhook that never came. "saved":
  * the call log may have changed. "empty": it ended, with nothing to save as its result.
  */
-async function fetchLostResult(organizationId: string, log: OpenCall): Promise<"running" | "empty" | "saved"> {
+async function fetchLostResult(organizationId: string, log: Omit<OpenCall, "createdAt">): Promise<"running" | "empty" | "saved"> {
   const result = await new VapiService().fetchCallStatus(log.vapiCallId);
   if (result.status === "IN_PROGRESS") return "running";
 
