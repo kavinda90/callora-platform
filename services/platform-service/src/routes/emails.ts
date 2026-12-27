@@ -113,7 +113,8 @@ router.post("/send", async (req: Request, res: Response) => {
         required: true,
       }),
     });
-    await ended({ ok: r.ok, upstreamStatus: r.status });
+    // 502: it may have been sent, so the row names no outcome (CAL-163).
+    await ended({ ...(r.status !== 502 && { ok: r.ok }), upstreamStatus: r.status });
     res.status(r.ok ? 200 : r.status).json(await r.json().catch(() => ({})));
   } catch (err) {
     // It may have been sent: the row stays without an outcome.

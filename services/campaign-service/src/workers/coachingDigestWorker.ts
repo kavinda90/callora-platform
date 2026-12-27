@@ -119,8 +119,9 @@ async function emailDigest(digestId: string): Promise<void> {
     });
   } catch (err) {
     reportError("job", "campaign-service", err);
-    // No answer: it may have been sent.
-    await notSent(digestId, "email_failed", true);
+    // No answer: it may have been sent, unless there was no connection at all.
+    const code = (err as { cause?: { code?: string } })?.cause?.code;
+    await notSent(digestId, "email_failed", code !== "ECONNREFUSED" && code !== "ENOTFOUND");
   }
 }
 

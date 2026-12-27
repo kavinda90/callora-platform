@@ -289,6 +289,7 @@ describe("weekly coaching digest", () => {
   it.each<[string, () => Response, string, boolean]>([
     ["certainly wasn't sent", () => new Response("{}", { status: 503 }), "email_503", false],
     ["may have been sent", () => new Response("{}", { status: 502 }), "email_502", true],
+    ["had no connection", () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }, "email_failed", false],
     ["got no answer", () => { throw new Error("down"); }, "email_failed", true],
   ])("stays open to read when its email %s, and isn't emailed twice (CAL-163)", async (_why, mail, errorMessage, maybeSent) => {
     seedCoaching("a");
