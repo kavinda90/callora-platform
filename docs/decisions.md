@@ -2,6 +2,13 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-022 — 2026-12-27 — Where Callora calls at launch, invitations, the qualified-lead email
+1. At launch Callora calls numbers in the US, Canada and Singapore, on every plan, and no others, always within calling
+   hours in the time zone of the person called (CAL-173). The lawyer confirms the hours and the rules on consent.
+2. Nobody is emailed a calendar invitation for a meeting booked during a call (CAL-202 stays off).
+3. The customer's own admin gets an email when the AI marks a lead as qualified after a call, at most once per call
+   (CAL-177). — Kavinda
+
 ## D-021 — 2026-12-27 — Calls after a deleted step, reply texts, late results, demo calls
 1. People waiting at a deleted sequence step go on to the next step, so they get the later calls and emails (CAL-147).
 2. The text of replies is fetched from Resend before cold email is switched on, so that "remove me" is noticed. This uses
