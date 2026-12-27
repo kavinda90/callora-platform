@@ -16,6 +16,7 @@
  */
 
 import { logger } from "@callora/shared";
+import { readPageMeta } from "../lib/pageMeta.js";
 import { readPublicPage } from "../lib/publicPage.js";
 
 export interface Enrichment {
@@ -32,41 +33,10 @@ export interface Enrichment {
   enrichedAt: string;
 }
 
-function extractMeta(html: string): {
-  title?: string;
-  description?: string;
-  ogImage?: string;
-  keywords?: string[];
-} {
-  const title = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim();
-  const description =
-    html
-      .match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1]
-      ?.trim() ??
-    html
-      .match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1]
-      ?.trim();
-  const ogImage = html
-    .match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1]
-    ?.trim();
-  const keywordsRaw = html
-    .match(/<meta[^>]+name=["']keywords["'][^>]+content=["']([^"']+)["']/i)?.[1]
-    ?.trim();
-  const keywords = keywordsRaw
-    ? keywordsRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 10)
-    : undefined;
-  return {
-    title: title?.slice(0, 200),
-    description: description?.slice(0, 500),
-    ogImage: ogImage?.slice(0, 500),
-    keywords,
-  };
-}
-
 async function fetchWebsiteMeta(url: string, organizationId: string): Promise<Enrichment["website"] | undefined> {
   try {
     const html = await readPublicPage(url);
-    return html === null ? undefined : { url, ...extractMeta(html) };
+    return html === null ? undefined : { url, ...readPageMeta(html) };
   } catch (err) {
     // Neither the address nor the error's text: they tell about the lead (CAL-194).
     logger.info({ organizationId, code: (err as { code?: string })?.code }, "[enrichment] website not read (non-fatal)");

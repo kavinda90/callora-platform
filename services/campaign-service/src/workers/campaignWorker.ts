@@ -15,6 +15,7 @@ import {
   nextAllowedWindow,
   callStates,
 } from "../lib/callWindow.js";
+import { prospectContext } from "../lib/prospectContext.js";
 
 /**
  * Fire-and-forget campaign worker.
@@ -236,28 +237,7 @@ export async function placeCall(
 ): Promise<Outcome> {
   const { organizationId } = lead;
 
-  // Wave F1 — pull a compact context blurb from enrichment to seed
-  // Vapi's system prompt with lead-specific facts (industry, review
-  // count, recent news). Prepended to whatever org-level prompt is
-  // already configured.
-  let dynamicPromptPrefix = "";
-  const enr = (lead.enrichmentJson ?? null) as
-    | {
-        website?: { title?: string; description?: string };
-        industry?: string;
-        reviewSummary?: { rating?: number; count?: number };
-      }
-    | null;
-  if (enr) {
-    const bits: string[] = [];
-    if (enr.industry) bits.push(`industry: ${enr.industry}`);
-    if (enr.reviewSummary?.rating)
-      bits.push(`reviews: ${enr.reviewSummary.rating}★ (${enr.reviewSummary.count ?? "?"})`);
-    if (enr.website?.title) bits.push(`tagline: ${enr.website.title}`);
-    if (bits.length) {
-      dynamicPromptPrefix = `Context for this prospect — ${bits.join(" · ")}.\n\n`;
-    }
-  }
+  const dynamicPromptPrefix = prospectContext(lead.enrichmentJson);
 
   let resp: Response;
   try {
@@ -280,7 +260,7 @@ export async function placeCall(
           // org's static prompt is the fallback when no variant matches.
           // promptPrefix is prepended after resolution so the lead-
           // specific enrichment context still leads the system message.
-          industry: lead.industry ?? enr?.industry ?? null,
+          industry: lead.industry ?? (lead.enrichmentJson as { industry?: string } | null)?.industry ?? null,
           persona: null,
           promptPrefix: dynamicPromptPrefix,
           aiSystemPrompt: org.aiSystemPrompt ?? "",

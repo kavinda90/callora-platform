@@ -73,6 +73,12 @@ describe("redirects", () => {
   });
 });
 
+it("keeps no connection for the next page", async () => {
+  const seen: unknown[] = [];
+  await read(await serve((req, res) => (seen.push(req.headers.connection), page("x")(req, res))));
+  expect(seen).toEqual(["close"]);
+});
+
 it("reads the start of a page only", async () => {
   expect(await read(await serve(page("x".repeat(5_000))), { maxBytes: 1_000 })).toHaveLength(1_000);
 });

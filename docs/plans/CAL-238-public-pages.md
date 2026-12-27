@@ -5,6 +5,9 @@
 2. The connection goes to the address that was checked. At most three redirects, one time limit, 250 KB, and only HTML.
 3. The log holds the organisation and a code, never the website (CAL-194).
 
+4. Reading the title and meta tags takes a time that grows with the page's length only.
+5. One organisation has at most three lookups by hand under way; a fourth answers 429.
+
 ## Plan
 - The checks of the customers' webhooks (CAL-037) move unchanged from crm-service to `shared/src/publicDestination.ts`. **Shared
   change:** a copy in lead-service could fall behind the original, and services don't import each other. crm-service keeps its sender.
