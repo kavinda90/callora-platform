@@ -1,7 +1,7 @@
 /**
  * Wave O3 — Operator-only unit-economics + concurrency admin.
  *
- * Behind the platform JWT (super-admin only). Two surfaces:
+ * Behind the platform login; any platform user, as for spend caps. Two surfaces:
  *
  *   GET  /api/platform/unit-economics            recent margin per org
  *   GET  /api/platform/unit-economics/totals     org-totals + worst-loss
@@ -12,7 +12,8 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
-import { authenticatePlatform } from "../middleware/platformAuth.js";
+import { authenticatePlatform, type PlatformAuthRequest } from "../middleware/platformAuth.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -97,6 +98,8 @@ const patchSchema = z.object({
   callConcurrency: z.number().int().min(1).max(50).optional(),
   emailConcurrency: z.number().int().min(1).max(200).optional(),
   clearThrottle: z.boolean().optional(),
+}).refine((d) => d.callConcurrency !== undefined || d.emailConcurrency !== undefined || d.clearThrottle, {
+  message: "Nothing to change",
 });
 
 router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
@@ -109,14 +112,30 @@ router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
     data.throttledUntil = null;
     data.throttledReason = null;
   }
-  const r = await prisma.tenantConcurrency.upsert({
-    where: { organizationId: req.params.orgId },
-    create: {
-      organizationId: req.params.orgId,
-      callConcurrency: parsed.data.callConcurrency ?? 2,
-      emailConcurrency: parsed.data.emailConcurrency ?? 5,
-    },
-    update: data,
+  const organizationId = req.params.orgId;
+  const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { id: true } });
+  if (!org) return res.status(404).json({ error: "Organization not found" });
+
+  const actorId = (req as PlatformAuthRequest).platformUser!.id;
+  const r = await prisma.$transaction(async (tx: Pick<typeof prisma, "tenantConcurrency" | "auditLog">) => {
+    const row = await tx.tenantConcurrency.upsert({
+      where: { organizationId },
+      create: {
+        organizationId,
+        callConcurrency: parsed.data.callConcurrency ?? 2,
+        emailConcurrency: parsed.data.emailConcurrency ?? 5,
+      },
+      update: data,
+    });
+    await writeAuditOrThrow(tx, {
+      actorType: "PLATFORM",
+      actorId,
+      organizationId,
+      action: "concurrency_updated",
+      target: organizationId,
+      metadata: parsed.data,
+    });
+    return row;
   });
   res.json({ ok: true, row: r });
 });

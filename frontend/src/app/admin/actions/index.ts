@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 import { explained } from "@/lib/explained";
 import { platformFetch } from "@/lib/platformApi";
 
@@ -44,6 +45,28 @@ export async function updateSpendCapAction(formData: FormData) {
     body: JSON.stringify(body),
   });
   revalidatePath(`/spend-caps`);
+}
+
+/* ------------------------------------------------------------------ */
+/* Concurrency                                                        */
+/* ------------------------------------------------------------------ */
+
+export async function updateConcurrencyAction(
+  orgId: string,
+  change: { callConcurrency?: number; emailConcurrency?: number; clearThrottle?: boolean }
+): Promise<{ ok: boolean }> {
+  let ok = true;
+  try {
+    await platformFetch(`/concurrency/${encodeURIComponent(orgId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    });
+  } catch (err) {
+    unstable_rethrow(err);
+    ok = false;
+  }
+  revalidatePath("/admin/concurrency");
+  return { ok };
 }
 
 /* ------------------------------------------------------------------ */
