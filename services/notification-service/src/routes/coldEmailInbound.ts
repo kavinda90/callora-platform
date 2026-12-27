@@ -20,11 +20,14 @@
  *
  * Idempotency: keyed on the svix-id header ("inbound:<svix-id>") via
  * ResendWebhookEvent. The ColdReply id is derived from the same value, so a
- * retry after a partial failure never creates or counts a reply twice.
+ * retry after a partial failure never creates or counts a reply twice. Resend can
+ * also send several events for one email (one per address it was sent to): the
+ * email itself is claimed together with its reply, so only one is kept (CAL-041).
  *
  * Mounted on raw body (signature), same pattern as the outbound webhook.
  */
 
+import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
@@ -50,6 +53,19 @@ function collectAddresses(data: Record<string, unknown>): string[] {
   }
   return out;
 }
+
+/**
+ * The same for every event of one email, or null when it has no Message-ID. The
+ * sender writes that id, so it only counts within one send, and together with the
+ * rest: a mail program that repeats it must not hide a second, different reply.
+ */
+function mailClaimId(sendId: string, messageId: unknown, fromEmail: string, subject: string): string | null {
+  if (typeof messageId !== "string" || !messageId.trim()) return null;
+  const parts = JSON.stringify([sendId, messageId.trim(), fromEmail, subject]);
+  return `inbound-mail:${crypto.createHash("sha256").update(parts).digest("hex")}`;
+}
+
+type Tx = Pick<typeof prisma, "resendWebhookEvent" | "coldReply" | "coldRecipient" | "coldSequence">;
 
 type UnmatchedReason =
   | "no_token"
@@ -206,17 +222,25 @@ router.post(
         return await unmatched(res, eventId, verification.id, "recipient_mismatch");
       }
 
-      const paused = seq.stopOnReply && !late;
-
       // Only for an attributed reply: anyone can send mail to the reply domain.
       const bodyText =
         (data.text as string | undefined) ||
         (data.body_text as string | undefined) ||
         (bodyHtml ? htmlToText(bodyHtml) : "");
 
+      const claimId = mailClaimId(coldSend.id, data.message_id, fromEmail, subject);
+
       // All-or-nothing, so the stored reply proves the counters were applied.
-      await prisma.$transaction([
-        prisma.coldReply.create({
+      const stored = await prisma.$transaction(async (tx: Tx) => {
+        if (claimId) {
+          // Waits for another event of the same email that is being stored now.
+          const { count } = await tx.resendWebhookEvent.createMany({
+            data: [{ id: claimId, type: "inbound.mail", processedAt: new Date() }],
+            skipDuplicates: true,
+          });
+          if (!count) return null;
+        }
+        await tx.coldReply.create({
           data: {
             id: replyId,
             sequenceId: recipient.sequenceId,
@@ -229,22 +253,27 @@ router.post(
             bodyText: cutText(bodyText, Infinity),
             bodyHtml: bodyHtml ? cutText(bodyHtml, Infinity) : null,
           },
-        }),
-        ...(paused
-          ? [
-              prisma.coldRecipient.update({
-                where: { id: recipient.id },
-                data: { status: "REPLIED", nextSendAt: null },
-              }),
-              prisma.coldSequence.update({
-                where: { id: recipient.sequenceId },
-                data: { totalReplied: { increment: 1 } },
-              }),
-            ]
-          : []),
-      ]);
+        });
+        if (!seq.stopOnReply || late) return { late, paused: false };
+        // Another reply may have paused them since we looked: count once.
+        const { count } = await tx.coldRecipient.updateMany({
+          where: { id: recipient.id, status: { in: ["ACTIVE", "PENDING"] } },
+          data: { status: "REPLIED", nextSendAt: null },
+        });
+        if (!count) return { late: true, paused: false };
+        await tx.coldSequence.update({
+          where: { id: recipient.sequenceId },
+          data: { totalReplied: { increment: 1 } },
+        });
+        return { late: false, paused: true };
+      });
+      if (!stored) {
+        // The event that stored it also queues it.
+        await markProcessed(eventId);
+        return res.status(200).json({ received: true, matched: true, duplicate: true });
+      }
 
-      await enqueueAndFinish(eventId, replyId, { late, paused });
+      await enqueueAndFinish(eventId, replyId, stored);
       return res.status(200).json({ received: true, matched: true, replyId });
     } catch (err: unknown) {
       console.error("[cold-email-inbound] handler error:", describeVendorError(err));
