@@ -126,9 +126,12 @@ openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
 
 The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET` or a filled-in `COLD_EMAIL_TRACK_SECRET` is
-shorter than 32 characters or still a placeholder, or when the first two are the same (CAL-058); the container's log names
-the setting. Check them before the deploy. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
-already sent, so change it before the first email goes out.
+shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
+(CAL-058); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
+holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
+`io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
+already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
+email goes out.
 
 Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never change `DNC_HASH_PEPPER`**: saved do-not-call
 numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin

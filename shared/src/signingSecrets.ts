@@ -4,7 +4,7 @@
  * shows at deploy time. The value itself is never logged.
  */
 const MIN_LENGTH = 32;
-const PLACEHOLDER = /change.?me|change.?this|replace|placeholder|example|generate|your[-_ ]|secret.?here|(dev|test|local)[-_ ]?secret|^<.*>$/i;
+const PLACEHOLDER = /change.?me|change.?this|replace|placeholder|example|generate|your[-_ ]|secret|password|^<.*>$/i;
 
 /** Why the value is unfit to sign with, or null. */
 export function weakSecret(value: string): string | null {
