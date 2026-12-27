@@ -1012,6 +1012,7 @@ describe("the first email a person gets (CAL-219)", () => {
     ["the earlier step was skipped", { status: "SKIPPED" }],
     ["the earlier one was refused", { status: "FAILED" }],
     ["another person got one", { recipientId: "other" }],
+    ["another organisation holds the row", { organizationId: "b" }],
   ])("cold email: a later step is first when %s", async (_what, send) => {
     seedCold();
     await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
@@ -1019,6 +1020,39 @@ describe("the first email a person gets (CAL-219)", () => {
     await job({ stepId: "s1" });
     expect(first()).toEqual([true]);
     expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it.each(["QUEUED", "UNKNOWN", "SENT", "BOUNCED", "COMPLAINED"])("cold email: not first after one that is %s", async (status) => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
+    seedSend({ status });
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([false]);
+  });
+
+  it("cold email: not first when the step that was sent has been deleted with its row", async () => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1, threadId: "re-0" } });
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([false]);
+  });
+
+  it("cold email: threads with the email that was sent, not with a skipped row", async () => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
+    seedSend({ id: "skipped", status: "SKIPPED", providerMessageId: null });
+    seedSend({ id: "sent", providerMessageId: "re-0", createdAt: new Date(1) });
+    await job({ stepId: "s1" });
+    expect(h.resend.mock.calls[0][0].in_reply_to).toBe("<re-0@resend.dev>");
+  });
+
+  it("outreach: a second email isn't first", async () => {
+    seedOutreach();
+    await tick();
+    await prisma.outreachStep.update({ where: { id: "os1" }, data: { kind: "EMAIL", subjectTemplate: "Again", bodyTemplate: "<p>Again</p>" } });
+    await prisma.outreachRecipient.update({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
+    await tick();
+    expect(first()).toEqual([true, false]);
   });
 
   it("outreach: the first email is first, also at a later step", async () => {
