@@ -129,8 +129,8 @@ openssl rand -base64 24   # for POSTGRES_PASSWORD
 The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `VAPI_WEBHOOK_SECRET` or a
 filled-in `COLD_EMAIL_TRACK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
 (CAL-058, CAL-242); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
-holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
-`io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
+holds the template's text. The deploy waits up to three minutes until `edge`, `core` and `io` are
+healthy, and fails if one isn't; read the logs on the server then, because GitHub's output is public. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
 already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
 email goes out.
 

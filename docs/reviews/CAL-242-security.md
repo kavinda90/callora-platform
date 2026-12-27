@@ -57,3 +57,5 @@ The change does what it should: a guessable internal token or webhook secret now
 3. The guide no longer names the login. `Jenkinsfile` and the comment in `deploy.yml` wait for a human's yes.
 4. The guide has the query that shows whether the pepper may still be replaced.
 5. The gap is named in the test.
+
+**2026-12-27, after D-023:** findings 2 and 3 are closed: the report and `Jenkinsfile` are deleted, `deploy.yml` names no server and checks all three containers. Git's history is unchanged.
