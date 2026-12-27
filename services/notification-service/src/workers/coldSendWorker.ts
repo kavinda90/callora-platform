@@ -43,7 +43,8 @@ import {
   reportColdEmailSend,
   type CapResult,
 } from "../lib/coldEmailBilling.js";
-import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
+import { onlySpamStops } from "../lib/spamStops.js";
+import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
@@ -495,6 +496,9 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
         where: stillThere(at),
         data: { status: "SKIPPED", nextSendAt: null },
       });
+      if (await onlySpamStops(organizationId, seq.id)) {
+        await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPAM_CHECK");
+      }
       return;
     }
     // Hard stop — pause sequence so the tenant sees + edits before more sends.
@@ -569,6 +573,9 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
     logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
     if (outcome.kind === "refused") {
       reached.unspent = cap;
+      if (ownDomainRefused(failure, allocated.domain, organizationId)) {
+        await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SENDER_DOMAIN");
+      }
       return;
     }
   }

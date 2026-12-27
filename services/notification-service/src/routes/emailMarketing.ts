@@ -21,7 +21,8 @@ import { emailCampaignQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, renderSubject, buildMergeContext, MAX_SUBJECT } from "../lib/mergeTags.js";
 import { sendEmail, isSuppressed } from "../lib/email.js";
-import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
+import { outcomeOf } from "../lib/emailClaim.js";
+import { assertColdEmailSpendCap, releaseColdEmailSpend } from "../lib/coldEmailBilling.js";
 import type { Tx } from "../lib/emailClaim.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
@@ -565,16 +566,19 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
     try {
       await meterAndCharge(organizationId, "EMAIL", 1);
     } catch (err) {
+      await releaseColdEmailSpend(organizationId, cap);
       if (!(err instanceof QuotaExceededError)) throw err;
       return refuseTestSend(res, err.blocked ? "account_blocked" : "email_quota_exceeded");
     }
 
     // As for campaign and automation sends, the unit stays used if the send fails.
+    let configured = true;
     try {
-      if (!(await sendEmail({ to: recipient, subject, html }))) {
-        throw new Error("SMTP is not configured");
-      }
+      configured = await sendEmail({ to: recipient, subject, html });
+      if (!configured) throw new Error("SMTP is not configured");
     } catch (err) {
+      // The reservation doesn't, if the email certainly didn't go out (CAL-222).
+      if (!configured || outcomeOf(err).kind === "refused") await releaseColdEmailSpend(organizationId, cap);
       await logTestSend({ ...log, status: "FAILED", error: (err as Error)?.message });
       throw err;
     }

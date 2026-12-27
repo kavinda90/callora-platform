@@ -27,6 +27,7 @@ const h = vi.hoisted(() => {
     senderUse: vi.fn(async () => undefined),
     opener: vi.fn(),
     lint: vi.fn(),
+    domainOf: null as string | null,
     reportError: vi.fn(),
   };
 });
@@ -48,7 +49,7 @@ vi.mock("../lib/resendClient.js", () => ({
   },
 }));
 vi.mock("../lib/senderPool.js", () => ({
-  allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: {} }),
+  allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: { organizationId: h.domainOf } }),
   recordSenderUse: h.senderUse,
 }));
 vi.mock("../lib/coldEmailBilling.js", () => ({
@@ -156,6 +157,7 @@ beforeEach(() => {
   h.cap.mockResolvedValue({ ok: true });
   h.opener.mockResolvedValue("Nice shop.");
   h.lint.mockReturnValue({ shouldBlock: false, score: 0, issues: [] });
+  h.domainOf = null;
   db.onRaw(markUnknown);
   seedOrg("a");
 });
@@ -1062,5 +1064,70 @@ describe("the first email a person gets (CAL-219)", () => {
     await tick();
     expect(first()).toEqual([true]);
     expect(h.resend).toHaveBeenCalledOnce();
+  });
+});
+
+describe("what stops a whole sequence (CAL-222)", () => {
+  const refused = (status: number, name?: string) => Object.assign(resendError(status), { body: { name } });
+  const seedKind = { cold: seedCold, outreach: () => seedOutreach() };
+  const runKind = { cold: () => job(), outreach: () => tick() };
+  const paused = { cold: () => db.row("coldSequence", "seq")!.status, outreach: () => db.row("outreachSequence", "out")!.status };
+  const audits = () => db.rows("auditLog").map((r) => r.action);
+
+  describe.each(["cold", "outreach"] as const)("%s", (kind) => {
+    it("Resend refuses the customer's own domain: paused with a reason, given back, sent after a resume", async () => {
+      seedKind[kind]();
+      h.domainOf = "a";
+      h.resend.mockRejectedValueOnce(refused(403, "validation_error"));
+      await runKind[kind]();
+      expect([paused[kind](), audits()]).toEqual(["PAUSED", ["WORK_PAUSED_SENDER_DOMAIN"]]);
+      expect([sends().filter((s) => s.status !== "SKIPPED").length, units(), h.release.mock.calls.length]).toEqual([0, 0, 1]);
+
+      await prisma.coldSequence.updateMany({ where: { id: "seq" }, data: { status: "RUNNING" } });
+      await prisma.outreachSequence.updateMany({ where: { id: "out" }, data: { status: "RUNNING" } });
+      await prisma.outreachRecipient.updateMany({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
+      await runKind[kind]();
+      expect(sends().map((s) => s.status)).toEqual(["SENT"]);
+    });
+
+    it.each([
+      ["a pool domain", null, 403, "validation_error"],
+      ["a limit", "a", 429, "rate_limit_exceeded"],
+      ["another refusal", "a", 403, undefined],
+    ])("%s: not paused, tried again", async (_what, domainOf, status, name) => {
+      seedKind[kind]();
+      h.domainOf = domainOf;
+      h.resend.mockRejectedValueOnce(refused(status as number, name as string | undefined));
+      await runKind[kind]();
+      expect([paused[kind](), audits()]).toEqual(["RUNNING", []]);
+    });
+
+    const block = () => h.lint.mockReturnValueOnce({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
+    const before = (statuses: string[], over: Row = {}) => {
+      const sequenceId = kind === "cold" ? "seq" : "osh_out";
+      statuses.forEach((status, i) =>
+        db.seed("coldSend", {
+          id: `b${i}`, organizationId: "a", sequenceId, recipientId: `p${i}`, email: `p${i}@x.test`, status,
+          skipReason: status === "SKIPPED" ? "spam_lint:90:x" : null, createdAt: new Date(1_000 + i), ...over,
+        }),
+      );
+    };
+    const S = "SKIPPED";
+    it.each([
+      ["four before it", [S, S, S, S], {}, "PAUSED"],
+      ["only three", [S, S, S], {}, "RUNNING"],
+      ["one was sent in between", [S, S, S, "SENT", S], {}, "RUNNING"],
+      ["skipped for another reason", [S, S, S, S], { skipReason: "suppressed:X" }, "RUNNING"],
+      ["another sequence's", [S, S, S, S], { sequenceId: "other" }, "RUNNING"],
+    ])("spam words in one person's data, %s", async (_what, statuses, over, expected) => {
+      seedKind[kind]();
+      before(statuses as string[], over);
+      block();
+      await runKind[kind]();
+      expect(paused[kind]()).toBe(expected);
+      expect(audits()).toEqual(expected === "PAUSED" ? ["WORK_PAUSED_SPAM_CHECK"] : []);
+      // This person is stopped either way.
+      expect(kind === "cold" ? recipient().status : out().status).toBe(kind === "cold" ? "SKIPPED" : "STOPPED");
+    });
   });
 });

@@ -21,7 +21,8 @@ export type PauseAction =
   | "WORK_PAUSED_SPEND_CAP"
   | "WORK_PAUSED_EMAIL_TOO_LARGE"
   | "WORK_PAUSED_EMAIL_SEND_FAILED"
-  | "WORK_PAUSED_SPAM_CHECK";
+  | "WORK_PAUSED_SPAM_CHECK"
+  | "WORK_PAUSED_SENDER_DOMAIN";
 
 async function audit(
   organizationId: string,
