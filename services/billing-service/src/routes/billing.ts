@@ -509,7 +509,7 @@ export const webhookHandler = async (req: Request, res: Response) => {
   try {
     event = await verifyWebhook(req.body as Buffer, sig);
   } catch (err: any) {
-    console.error("stripe webhook verify failed:", err.message);
+    console.error("stripe webhook verify failed:", stripeErrorForLog(err));
     return res.status(400).send("Webhook Error");
   }
 

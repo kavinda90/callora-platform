@@ -15,7 +15,7 @@
  */
 
 import crypto from "node:crypto";
-import { logger } from "@callora/shared";
+import { logger, describeVendorError } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const POSTMASTER_BASE = "https://gmailpostmastertools.googleapis.com/v1";
@@ -42,7 +42,7 @@ async function loadServiceAccount(): Promise<ServiceAccount | null> {
     return JSON.parse(raw) as ServiceAccount;
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message },
+      { err: describeVendorError(err) },
       "[postmaster] service account JSON parse failed",
     );
     return null;

@@ -10,7 +10,7 @@
 
 import { Job } from "bullmq";
 import crypto from "crypto";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 interface FunnelRow {
   industry: string | null;
@@ -100,7 +100,7 @@ export async function cohortFunnelWorker(_job: Job): Promise<{ orgs: number; cel
         cells++;
       }
     } catch (err) {
-      logger.warn({ err: (err as Error).message, orgId: org.id }, "[cohortFunnel] org rollup failed");
+      logger.warn({ err: describeVendorError(err), orgId: org.id }, "[cohortFunnel] org rollup failed");
     }
   }
   return { orgs: orgs.length, cells };

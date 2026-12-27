@@ -29,7 +29,7 @@ router.get("/", async (req: Request, res: Response) => {
 
   res.json(await readPage(prisma.auditLog, {
     // An operator sees every organisation's rows.
-    scope: {},
+    scope: "everyone",
     filter: {
       ...(organizationId ? { organizationId } : {}),
       // Some rows say PLATFORM_USER or TENANT_USER instead of PLATFORM or TENANT.

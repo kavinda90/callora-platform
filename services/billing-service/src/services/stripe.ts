@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { getServiceSecret } from "../config.js";
-import { timeVendorCall, logger, isOrgClosed } from "@callora/shared";
+import { timeVendorCall, logger, isOrgClosed, describeVendorError } from "@callora/shared";
 
 let current: { key: string; client: Stripe } | null = null;
 
@@ -15,7 +15,7 @@ export async function getStripe(): Promise<Stripe> {
   try {
     key = await getServiceSecret("STRIPE_SECRET_KEY");
   } catch (err) {
-    logger.error({ err }, "[billing] failed to load STRIPE_SECRET_KEY");
+    logger.error({ err: describeVendorError(err) }, "[billing] failed to load STRIPE_SECRET_KEY");
   }
   if (!key) throw new Error("Stripe not configured: STRIPE_SECRET_KEY unavailable");
   if (current?.key !== key) {

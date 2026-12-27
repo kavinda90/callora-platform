@@ -1,5 +1,6 @@
 import { callQueue } from "../lib/queue.js";
 import { within } from "../lib/within.js";
+import { describeVendorError } from "@callora/shared";
 
 /**
  * Enqueues the follow-up work of an ended call (Gemini qualification, lead status
@@ -20,6 +21,6 @@ export async function queueCallCompleted(vapiCallId: string, callLogId: string, 
     ),
     3_000,
   ).catch((err: unknown) => {
-    console.error(`[calling-service] callCompleted not queued for ${vapiCallId}:`, (err as Error)?.message);
+    console.error(`[calling-service] callCompleted not queued for ${vapiCallId}:`, describeVendorError(err));
   });
 }

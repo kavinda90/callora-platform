@@ -23,7 +23,8 @@ vi.mock("@callora/shared", async () => {
   h.db = db;
   return { ...(await (await import("./helpers/realPhone")).realPhone()), prisma: db.prisma, logger: { warn: () => {}, error: () => {} }, isOrgClosed: async () => false, isOrgBlocked: async () => false };
 });
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: { user?: unknown }, _res: unknown, next: () => void) => {
     req.user = { userId: "user-a", organizationId: "org-a", email: "a@a.test", role: "ADMIN" };
     next();

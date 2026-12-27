@@ -35,7 +35,7 @@ const aiCallerSchema = z.object({
 });
 
 // PATCH /api/settings/ai-caller
-router.patch("/ai-caller", async (req: Request, res: Response) => {
+router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
 
   const parsed = aiCallerSchema.safeParse(req.body);
