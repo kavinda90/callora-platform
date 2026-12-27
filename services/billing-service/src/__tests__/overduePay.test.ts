@@ -143,6 +143,12 @@ function answerFor(r: Recorded): [number, unknown] {
   if (r.path === "/v1/billing_portal/sessions") {
     return [200, { id: "bps_1", object: "billing_portal.session", url: "https://portal.stripe.test/session" }];
   }
+  if (r.method === "GET" && ["/v1/subscriptions", "/v1/checkout/sessions"].includes(r.path)) {
+    // The page made by an earlier request is open.
+    const made = r.path !== "/v1/subscriptions" && stripe.requests.some((q) => q.method === "POST" && q.path === r.path);
+    const data = made ? [{ id: "cs_1", created: 1, mode: "subscription", url: "https://checkout.stripe.test/s" }] : [];
+    return [200, { object: "list", data, has_more: false }];
+  }
   if (r.path === "/v1/checkout/sessions") return [200, { id: "cs_1", url: "https://checkout.stripe.test/s" }];
   if (r.path === "/v1/setup_intents") return [200, { id: "seti_1", client_secret: "seti_secret" }];
   if (r.path === "/v1/payment_intents") return [200, { id: "pi_1", status: "processing" }];
@@ -864,7 +870,9 @@ describe.each(SYNC)("sync when Stripe says %s", (stripeStatus, expected) => {
           ]
     );
     // It reads Stripe and nothing else: no metered item, no number, no claim.
-    expect(stripe.requests.every((r) => r.method === "GET" && r.path === `/v1/subscriptions/${o.sub}`)).toBe(true);
+    // A subscription that is over: also whether the customer has another (CAL-108).
+    const reads = ["/v1/subscriptions", `/v1/subscriptions/${o.sub}`];
+    expect(stripe.requests.every((r) => r.method === "GET" && reads.includes(r.path))).toBe(true);
     expect(stripe.requests.length).toBeGreaterThan(0);
     expect(outbound).toEqual([]);
     expect(db.rows("stripeWebhookEvent")).toEqual([]);
@@ -1223,10 +1231,17 @@ const CLOSED: [string, unknown][] = [
   ["POST /credits/payment-method", { paymentMethodId: "pm_2" }],
   ["POST /credits/topup", { amountCents: 500 }],
 ];
+// Work for an ACTIVE admin in planChange.test.ts (CAL-205).
+const PLAN: [string, unknown][] = [
+  ["GET /plan", undefined],
+  ["POST /plan/preview", { planTier: "PRO" }],
+  ["POST /plan/change", { planTier: "PRO", kind: "downgrade" }],
+  ["POST /plan/keep", {}],
+];
 
 describe("the other billing routes", () => {
   it("are the ones listed here: a new route needs a decision", () => {
-    expect(routerRoutes.sort()).toEqual([...PAYING, ...CLOSED.map(([r]) => r)].sort());
+    expect(routerRoutes.sort()).toEqual([...PAYING, ...[...CLOSED, ...PLAN].map(([r]) => r)].sort());
   });
 
   const request = (route: string, body: unknown, o: Org) => {
@@ -1234,7 +1249,7 @@ describe("the other billing routes", () => {
     return send(method, `/api/billing${path}`, o.token, { body });
   };
 
-  it.each(CLOSED)("%s answers a PAST_DUE admin 402 without a Stripe request", async (route, body) => {
+  it.each([...CLOSED, ...PLAN])("%s answers a PAST_DUE admin 402 without a Stripe request", async (route, body) => {
     db.seed("plan", { id: "plan_pro", tier: "PRO", stripePriceId: "price_pro" });
     const o = org();
     const before = db.snapshot();

@@ -54,6 +54,12 @@ async function until<T>(what: string, probe: () => T | undefined | Promise<T | u
   }
 }
 
+/** The child's counts, or none while it is still starting: it answers with a page then. */
+async function ping(port: number): Promise<Record<string, number>> {
+  const { body } = await request(port, "/ping");
+  return body.startsWith("{") ? JSON.parse(body) : {};
+}
+
 async function listen(handler: http.RequestListener): Promise<number> {
   const server = http.createServer(handler);
   servers.push(server);
@@ -90,7 +96,7 @@ describe.each([
     // Sentry loads after start and adds its own listener for each event.
     const expected = withSentry ? 2 : 1;
     await until("listeners", async () => {
-      const counts = JSON.parse((await request(port, "/ping")).body);
+      const counts = (await ping(port));
       return counts.exception === expected && counts.rejection === expected;
     }, child);
 
@@ -131,7 +137,7 @@ describe.each([
     const child = start([variant], sink ? { SENTRY_DSN: sink.dsn } : {});
     const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
     if (sink) {
-      await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
+      await until("Sentry to load", async () => (await ping(port)).exception === 2, child);
     }
 
     const res = await request(port, "/failing-request");
@@ -171,7 +177,7 @@ describe.each(["shared", "gateway"])("Sentry gets nothing private (CAL-114): %s"
     const sink = await sentrySink();
     const child = start([variant], { SENTRY_DSN: sink.dsn, SENTRY_TRACES_SAMPLE_RATE: "1" });
     const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
-    await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
+    await until("Sentry to load", async () => (await ping(port)).exception === 2, child);
 
     await request(port, `/private-request/+14155550123?token=PRIVATE-query${query}`, {
       method: "POST",
@@ -196,7 +202,7 @@ describe.each(["shared", "gateway"])("Sentry gets nothing private (CAL-114): %s"
     const sink = await sentrySink();
     const child = start([variant], { SENTRY_DSN: sink.dsn, SENTRY_TRACES_SAMPLE_RATE: "0" });
     const port = Number(await until("listening", () => /PORT (\d+)/.exec(child.output())?.[1], child));
-    await until("Sentry to load", async () => JSON.parse((await request(port, "/ping")).body).exception === 2, child);
+    await until("Sentry to load", async () => (await ping(port)).exception === 2, child);
 
     const forced = { "sentry-trace": `${"a".repeat(32)}-${"b".repeat(16)}-1` };
     await request(port, "/private-request/7", { method: "POST", headers: forced });

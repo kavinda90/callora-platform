@@ -628,6 +628,43 @@ async function child() {
     });
   }
 
+  check("plan changes: one at a time per organisation, and free again after success and failure", async () => {
+    const { withPlanLock } = require("../../services/billing-service/dist/lib/planLock.js");
+    const [a, b] = [randomBytes(6).toString("hex"), randomBytes(6).toString("hex")];
+    let finish;
+    const held = new Promise((resolve) => (finish = resolve));
+    let started;
+    const running = new Promise((resolve) => (started = resolve));
+    const first = withPlanLock(a, async () => {
+      started();
+      await held;
+      return "first";
+    });
+    try {
+      await running;
+      assert.equal(await withPlanLock(a, async () => "second"), null);
+      assert.equal(await withPlanLock(b, async () => "other"), "other");
+      // At most two connections are held by one process.
+      const third = await withPlanLock(b, () => withPlanLock("c", async () => "third"));
+      assert.equal(third, null);
+    } finally {
+      finish();
+    }
+    assert.equal(await first, "first");
+    await assert.rejects(withPlanLock(a, async () => Promise.reject(new Error("declined"))), /declined/);
+    assert.equal(await withPlanLock(a, async () => "again"), "again");
+    // The connection dies after the payment: still a success, and the lock is free.
+    const paid = await withPlanLock(a, async () => {
+      const [{ ended }] = await prisma.$queryRaw`
+        SELECT count(pg_terminate_backend(pid))::int AS ended FROM pg_locks
+        WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+      assert.equal(ended, 1);
+      return "paid";
+    });
+    assert.equal(paid, "paid");
+    assert.equal(await withPlanLock(a, async () => "after"), "after");
+  });
+
   let failed = 0;
   try {
     for (const [name, fn] of cases) {
