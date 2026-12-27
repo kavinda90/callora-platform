@@ -507,7 +507,7 @@ describe("a closed organisation", () => {
     noWords();
   });
 
-  it("the second check fails on the report: the save is undone, and the report sent again does everything once", async () => {
+  it("the second check fails on the report: nothing is saved, and the report sent again does everything once", async () => {
     seedAll(MIN);
     const before = db.row("callLog", call()!.id as string);
     db.after("callLog", "updateMany", () => db.failOnce("organization", "findUnique"));
@@ -522,13 +522,13 @@ describe("a closed organisation", () => {
     expect(outreach()).toHaveLength(1);
   });
 
-  it("the second check and the undoing fail: the job is queued all the same", async () => {
-    seedCall("a", MIN);
-    db.after("callLog", "updateMany", () => {
-      db.failOnce("organization", "findUnique");
-      db.failOnce("callLog", "updateMany");
-    });
-    expect(await report()).toBe(500);
+  it("a report whose second check fails takes nothing back from another one saved meanwhile", async () => {
+    seedAll(MIN);
+    expect(await report("call-a", { transcript: "User: from the first" })).toBe(200);
+    db.after("callLog", "update", () => db.failOnce("organization", "findUnique"));
+    expect(await report("call-a", { transcript: "User: from the second" })).toBe(500);
+    await settle();
+    expect(call()).toMatchObject({ status: "COMPLETED", transcript: "User: from the first" });
     expect(jobs()).toEqual(["callCompleted-call-a"]);
   });
 
@@ -654,7 +654,7 @@ describe("what the timer asks", () => {
     expect(askAfter.size).toBe(1);
   });
 
-  it.each([400, 404, 410, 422])("Vapi says %i: a young call stays open, a day-old one is given up and reported", async (status) => {
+  it.each([404, 410])("Vapi says %i: a young call stays open, a day-old one is given up and reported", async (status) => {
     seedCall("a", 23 * HOUR);
     h.get.mockRejectedValue(refusal(status));
     await readLostCalls();
@@ -666,6 +666,18 @@ describe("what the timer asks", () => {
     expect([jobs(), sent]).toEqual([[], []]);
     expect(lead()).toMatchObject({ status: "CALLED", doNotCall: false });
     expect(inspect(h.logs)).toContain("givenUp: 1");
+  });
+
+  it.each([400, 422])("Vapi says %i: that doesn't mean it has no such call, so it stays open and is asked for daily", async (status) => {
+    seedCall("a", 2 * DAY);
+    h.get.mockRejectedValue(refusal(status));
+    await readLostCalls();
+    await later(DAY);
+    expect(asked()).toHaveLength(2);
+    expect(call().status).toBe("IN_PROGRESS");
+    h.get.mockResolvedValue({ data: ended({ transcript: STOP }) });
+    await later(DAY);
+    expect(lead().doNotCall).toBe(true);
   });
 
   it("a report that comes while Vapi says 404 is not overwritten with UNKNOWN", async () => {
@@ -748,7 +760,8 @@ describe("what the timer asks", () => {
       if (address.endsWith("call-a")) throw refusal(404);
       return { data: ended() };
     });
-    db.failOnce("callLog", "updateMany");
+    // The first write is call b's result.
+    db.after("callLog", "updateMany", () => db.failOnce("callLog", "updateMany"));
     await readLostCalls();
     expect([call("a").status, call("b").status]).toEqual(["IN_PROGRESS", "COMPLETED"]);
     expect(h.reported).toHaveLength(1);
@@ -765,16 +778,32 @@ describe("what the timer asks", () => {
     expect(notes()).toHaveLength(1);
   });
 
-  it("calls Vapi no longer has don't open the breaker: a whole batch is given up in one round", async () => {
+  const manyGone = (n: number) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     seedCall("a", 3 * DAY);
-    for (let i = 0; i < 20; i++) {
+    for (let i = 1; i < n; i++) {
       db.seed("callLog", { id: `x${i}`, vapiCallId: `x${i}`, leadId: "lead-a", status: "IN_PROGRESS", createdAt: new Date(Date.now() - 3 * DAY) });
     }
-    h.get.mockRejectedValue(refusal(404));
-    const givenUp = () => db.rows("callLog").filter((c) => c.status === "UNKNOWN").length;
+    return () => db.rows("callLog").filter((c) => c.status === "UNKNOWN").length;
+  };
+
+  it("calls Vapi no longer has don't open the breaker: they are given up in one round", async () => {
+    const givenUp = manyGone(21);
+    seedCall("b", 20 * MIN);
+    h.get.mockImplementation(async (address: string) => {
+      if (address.endsWith("call-b")) return { data: ended() };
+      throw refusal(404);
+    });
     await readLostCalls();
     expect(givenUp()).toBe(21);
+  });
+
+  it.each([[9, 9], [10, 0]])("Vapi knows none of %i calls: %i given up", async (n, expected) => {
+    const givenUp = manyGone(n);
+    h.get.mockRejectedValue(refusal(404));
+    await readLostCalls();
+    expect(givenUp()).toBe(expected);
+    expect(h.reported.map((r) => (r[2] as Error).name)).toEqual([expected ? "LostCallsGivenUpError" : "NoCallKnownError"]);
   });
 
   it("ten failed reads stop neither a call going out nor the reads that act on an opt-out", async () => {

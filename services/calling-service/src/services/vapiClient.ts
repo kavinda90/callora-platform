@@ -289,9 +289,11 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
 }
 
 /** Vapi's answers to a read that are about this call, not about Vapi. */
-const NO_SUCH_CALL = [400, 404, 410, 422];
-export const isNoSuchCall = (err: unknown): boolean =>
-  err instanceof VapiError && err.httpStatus !== undefined && NO_SUCH_CALL.includes(err.httpStatus);
+const ABOUT_THIS_CALL = [400, 404, 410, 422];
+const httpStatusOf = (err: unknown): number | undefined => (err instanceof VapiError ? err.httpStatus : undefined);
+export const isAboutThisCall = (err: unknown): boolean => ABOUT_THIS_CALL.includes(httpStatusOf(err) ?? 0);
+/** Vapi doesn't have the call. A 400 or 422 doesn't say that. */
+export const isNoSuchCall = (err: unknown): boolean => [404, 410].includes(httpStatusOf(err) ?? 0);
 
 export async function getCall(callId: string, { poll = false } = {}): Promise<any> {
   const key = await getKey();
@@ -306,7 +308,7 @@ export async function getCall(callId: string, { poll = false } = {}): Promise<an
       logger.error({ err: redactErr(err) }, "[vapi.getCall] failed");
       const failure = new VapiError(err);
       // Vapi works, so a call it doesn't have must not open the breaker.
-      if (isNoSuchCall(failure)) return failure;
+      if (isAboutThisCall(failure)) return failure;
       throw failure;
     }
   }));

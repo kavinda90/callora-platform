@@ -8,11 +8,13 @@
 import { logger, prisma, reportError, stopping, trackWorker } from "@callora/shared";
 import { CircuitOpenError } from "../lib/circuitBreaker.js";
 import { VapiService } from "../services/vapi.js";
-import { isNoSuchCall } from "../services/vapiClient.js";
+import { isAboutThisCall, isNoSuchCall } from "../services/vapiClient.js";
 import { LOST_AFTER_MS, saveLostResult } from "../services/callResult.js";
 
 const INTERVAL_MS = 5 * 60_000;
 const BATCH = 100;
+/** From this many on, "no such call" for all of them is more likely our key than the calls. */
+const SUSPICIOUS = 10;
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -49,7 +51,7 @@ export async function readLostCalls(): Promise<void> {
   const vapi = new VapiService();
   let read = 0;
   let saved = 0;
-  let givenUp = 0;
+  const gone: string[] = [];
   // One after the other: no burst of requests.
   for (const { id, vapiCallId, createdAt } of logs) {
     if (stopping.aborted) break;
@@ -63,18 +65,8 @@ export async function readLostCalls(): Promise<void> {
       result = await vapi.fetchCallStatus(vapiCallId);
       read++;
     } catch (err: unknown) {
-      if (isNoSuchCall(err)) {
-        if (!old) continue;
-        try {
-          const { count } = await prisma.callLog.updateMany({
-            where: { id, status: "IN_PROGRESS" },
-            data: { status: "UNKNOWN" },
-          });
-          givenUp += count;
-        } catch (failure: unknown) {
-          warn("giving up failed", id, failure);
-          report(failure);
-        }
+      if (isAboutThisCall(err)) {
+        if (old && isNoSuchCall(err)) gone.push(id);
         continue;
       }
       // An outage, our key or our limit: nothing is given up.
@@ -96,7 +88,21 @@ export async function readLostCalls(): Promise<void> {
     }
   }
 
-  if (givenUp) report(Object.assign(new Error("calls given up"), { name: "LostCallsGivenUpError" }));
+  let givenUp = 0;
+  if (gone.length && !read && gone.length >= SUSPICIOUS) {
+    // Vapi knows none of our calls: a key of another account, say. They stay open.
+    report(Object.assign(new Error("Vapi knows none of the calls"), { name: "NoCallKnownError" }));
+  } else if (gone.length) {
+    try {
+      ({ count: givenUp } = await prisma.callLog.updateMany({
+        where: { id: { in: gone }, status: "IN_PROGRESS" },
+        data: { status: "UNKNOWN" },
+      }));
+    } catch (err: unknown) {
+      report(err);
+    }
+    if (givenUp) report(Object.assign(new Error("calls given up"), { name: "LostCallsGivenUpError" }));
+  }
   logger.info({ read, saved, givenUp }, "[lostReports] round done");
 }
 

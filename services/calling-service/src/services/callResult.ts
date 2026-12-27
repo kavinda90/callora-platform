@@ -3,7 +3,7 @@
  * the demo page's read, or the timer for lost reports. The same result may
  * arrive more than once, also at the same moment.
  */
-import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, type claimStep } from "@callora/shared";
 import { callOutcome } from "../lib/callOutcome.js";
 import type { VapiResult } from "../lib/vapiEvent.js";
 import { VapiService } from "./vapi.js";
@@ -11,6 +11,8 @@ import { queueCallCompleted } from "./callCompleted.js";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { indexCallTranscript } from "./transcriptRag.js";
 import { rollupTalkRatio, saveFinalOptOut } from "./callSignals.js";
+
+type Tx = Parameters<typeof claimStep>[0];
 
 /** A call open this long after its start has lost its report. */
 export const LOST_AFTER_MS = 15 * 60_000;
@@ -38,22 +40,6 @@ const optOutOf = (vapiCallId: string, result: VapiResult) => ({
   eventPhone: result.customerNumber,
   voicemail: result.status === "VOICEMAIL",
 });
-
-/** Puts a call log back as it was before the claim. False if that failed. */
-async function reopen(
-  before: { id: string; status: string; transcript: string | null; summary: string | null },
-  status: string,
-): Promise<boolean> {
-  try {
-    const { count } = await prisma.callLog.updateMany({
-      where: { id: before.id, status },
-      data: { status: before.status, transcript: before.transcript, summary: before.summary },
-    });
-    return count === 1;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Saves a result and does what follows from it. Throws where the report should be
@@ -102,43 +88,42 @@ export async function saveCallResult(
     ...(!closed && { transcript: transcript ?? undefined, summary: summary ?? undefined }),
   };
 
-  // The claim: of all who bring this result, one finds the call still open.
-  const { count } = await prisma.callLog.updateMany({
-    where: { id: existing.id, status: { in: ["IN_PROGRESS", "UNKNOWN"] } },
-    data,
+  // One step: if the last check fails, nothing is saved, and the call stays open
+  // for the report sent again or the timer.
+  const saved = await prisma.$transaction(async (tx: Tx) => {
+    // The claim: of all who bring this result, one finds the call still open.
+    const { count } = await tx.callLog.updateMany({
+      where: { id: existing.id, status: { in: ["IN_PROGRESS", "UNKNOWN"] } },
+      data,
+    });
+    if (count !== 1) {
+      if (!report) return "not_first";
+      // A report can be fuller than what was read before it.
+      await tx.callLog.update({ where: { vapiCallId }, data });
+    }
+    if (closed) return "closed";
+    // Deleted since the check above: the erase may already have passed this row
+    // (CAL-106). One that starts now waits for this row and then clears it.
+    if (owner) {
+      const org = await tx.organization.findUnique({
+        where: { id: owner.organizationId },
+        select: { gdprDeletedAt: true },
+      });
+      if (org?.gdprDeletedAt) {
+        await tx.callLog.update({
+          where: { vapiCallId },
+          data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
+        });
+        return "closed";
+      }
+    }
+    return count === 1 ? "first" : "repeat";
   });
-  const first = count === 1;
-  if (!first) {
-    if (!report) return "done";
-    // A report can be fuller than what was read before it.
-    await prisma.callLog.update({ where: { vapiCallId }, data });
-  }
-  if (closed) return "done";
+  if (saved === "closed" || saved === "not_first") return "done";
+  const first = saved === "first";
 
   const followUps =
     (!timer || TIMER_FOLLOWS_UP) && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
-
-  // Deleted since the check above: the erase may already have passed this row (CAL-106).
-  if (owner) {
-    let closedNow: boolean;
-    try {
-      closedNow = await isOrgClosed(owner.organizationId);
-    } catch (err) {
-      // Whether the words may stay isn't known, so the save is undone: the call is
-      // open again, for the report sent again or the timer.
-      if (first && (await reopen(existing, status))) throw err;
-      // The job checks the mark itself, and nothing would queue it later.
-      if (followUps) await queueCallCompleted(vapiCallId, existing.id, existing.leadId);
-      throw err;
-    }
-    if (closedNow) {
-      await prisma.callLog.update({
-        where: { vapiCallId },
-        data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
-      });
-      return "done";
-    }
-  }
 
   // A demo gets the follow-up job only, which qualifies it once: no push,
   // embedding, prompt result or outreach (CAL-093, CAL-208).

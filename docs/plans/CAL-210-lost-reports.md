@@ -186,3 +186,6 @@ A, then B, then the security review.
   now **undone** and the call stays open (instead of only queueing the job), so no words can stay, and the note and outreach result
   aren't lost; and a call that Vapi doesn't have no longer counts as a failure in the reads' breakers, so a whole batch is given
   up per round.
+- 2026-12-26 security review: PASS WITH NOTES; findings 1 and 2 fixed, see `docs/reviews/CAL-210-security.md`. This replaces the lines above on
+  what gives a call up (now 404 and 410 only, and never all of ten or more) and on undoing the save (now one transaction).
+  For question 1: the nightly scorecards already use one Gemini request for any call of the last 24 hours that has a transcript.
