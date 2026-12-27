@@ -75,7 +75,7 @@ async function resendFetch<T>(
 ): Promise<T> {
   let apiKey: string;
   try {
-    apiKey = await getServiceSecret("RESEND_API_KEY");
+    apiKey = (await getServiceSecret("RESEND_API_KEY")).trim();
   } catch {
     throw new ResendNotSentError();
   }

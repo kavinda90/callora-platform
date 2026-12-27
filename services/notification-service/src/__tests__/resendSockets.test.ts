@@ -155,6 +155,13 @@ describe("Resend over a real socket", () => {
   });
 });
 
+it("a key with a line break at its end works (CAL-115)", async () => {
+  h.key.mockImplementation(async () => "re_SECRET\n");
+  handler = (_req, res) => void res.end('{"id":"m1"}');
+  await sendResendEmail({ from: "a@b.test", to: "c@d.test", subject: "s", html: "h" }).catch(() => undefined);
+  expect(requests).toBe(1);
+});
+
 it.each(["re_SECRET\nx", "re_SECRET x", "re_SECRET\u200b", ""])(
   "a badly pasted key %j: nothing is sent, and the stored reason doesn't quote it (CAL-115)",
   async (key) => {
