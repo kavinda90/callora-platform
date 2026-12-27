@@ -172,31 +172,36 @@ jobs:
             npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma </dev/null
 
           # Roll the live stack with the freshly-tagged images.
-          $COMPOSE up -d --no-build --remove-orphans
+          $COMPOSE up -d --no-build --remove-orphans </dev/null
 
           # Each container says itself whether it is healthy (docker-compose.compact.yml).
           # One that can't start keeps restarting and never gets there (CAL-242).
           state() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "callora-$1" 2>/dev/null || echo missing; }
-          # Healthy twice, 20 seconds apart, so that one that stops right away is noticed.
-          healthy=0
-          for i in $(seq 1 30); do
+          restarts() { docker inspect -f '{{.RestartCount}}' callora-edge callora-core callora-io 2>/dev/null | tr '\n' ' ' || true; }
+          # Healthy twice, 20 seconds apart and without a restart in between.
+          healthy=0; tries=0; before=""
+          while [[ "$healthy" -lt 2 && "$tries" -lt 30 ]]; do
             waiting=""
             for svc in edge core io; do
               now=$(state "$svc")
               [[ "$now" == healthy ]] || waiting="$waiting $svc=$now"
             done
+            if [[ -z "$waiting" && "$healthy" == 1 && "$(restarts)" != "$before" ]]; then
+              waiting=" one of them restarted"
+            fi
             if [[ -n "$waiting" ]]; then
               healthy=0
-              echo "waiting:$waiting ($i/30)"
+              tries=$((tries + 1))
+              echo "waiting:$waiting ($tries/30)"
               sleep 6
-              continue
+            else
+              healthy=$((healthy + 1))
+              before=$(restarts)
+              [[ "$healthy" == 2 ]] || sleep 20
             fi
-            healthy=$((healthy + 1))
-            [[ "$healthy" == 2 ]] && break
-            sleep 20
           done
           if [[ "$healthy" != 2 ]]; then
-            echo "ERR: not healthy in time:${waiting:- one of them kept stopping}"
+            echo "ERR: not healthy in time:$waiting"
             $COMPOSE ps
             # This output is public: only our own start-up messages, which hold no values.
             # Read the rest on the server with `docker compose logs`.
