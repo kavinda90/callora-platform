@@ -18,8 +18,15 @@ import type { Job } from "bullmq";
 import { prisma, logger, isOrgBlocked, reportError, stopping } from "@callora/shared";
 import { sendTenantEmail, sendCheck, type RunChange } from "../lib/email.js";
 import { automationStepKey, findEmailAttempt, type Tx } from "../lib/emailClaim.js";
-import { nextStepOf, publicContext, type NextStep } from "../lib/automationContext.js";
-import { renderMergeTags, buildMergeContext } from "../lib/mergeTags.js";
+import { nextStepOf, plainAddress, publicContext, type NextStep } from "../lib/automationContext.js";
+import {
+  renderMergeTags,
+  renderSubject,
+  buildMergeContext,
+  TooLargeError,
+  MAX_EMAIL,
+  MAX_SUBJECT,
+} from "../lib/mergeTags.js";
 import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
@@ -46,7 +53,7 @@ interface Seen {
 }
 
 interface Change {
-  status?: "COMPLETED" | "FAILED" | "UNKNOWN";
+  status?: "COMPLETED" | "FAILED" | "UNKNOWN" | "CANCELED";
   step?: number;
   next?: NextStep;
 }
@@ -77,6 +84,12 @@ async function fail(seen: Seen, why: string): Promise<void> {
   reportError("job", "notification-service", new Error(`automation run ${seen.id} failed: ${why}`));
 }
 
+/** True if the step's email has gone out, or may have (D-012). */
+async function mayHaveSent(organizationId: string, runId: string, step: number): Promise<boolean> {
+  const state = (await findEmailAttempt(organizationId, automationStepKey(runId, step)))?.state;
+  return state === "CLAIMED" || state === "UNKNOWN" || state === "ACCEPTED";
+}
+
 export async function emailAutomationTick(job: Job<{ runId: string }>): Promise<void> {
   if (!EMAIL_AUTOMATIONS_ENABLED || stopping.aborted) return;
   // A failed lookup up to the take counts no try; the timer queues the run again.
@@ -95,10 +108,9 @@ export async function emailAutomationTick(job: Job<{ runId: string }>): Promise<
 
   const context = run.context as Record<string, unknown>;
   const seen: Seen = { id, organizationId, step, at: next.at, context };
-  if (next.tries >= MAX_TRIES) {
-    // An email that may have gone out is still shown as such.
-    const state = (await findEmailAttempt(organizationId, automationStepKey(id, step)))?.state;
-    if (state !== "UNKNOWN" && state !== "ACCEPTED") return fail(seen, `${MAX_TRIES} tries`);
+  // An email that may have gone out is never only FAILED: the run stays for its next look.
+  if (next.tries >= MAX_TRIES && !(await mayHaveSent(organizationId, id, step))) {
+    return fail(seen, `${MAX_TRIES} tries`);
   }
   const taken: NextStep = { at: Date.now() + backOffMs(next.tries), tries: next.tries + 1 };
   if (!(await changeRun(prisma, seen, { next: taken }))) return;
@@ -113,18 +125,35 @@ export async function emailAutomationTick(job: Job<{ runId: string }>): Promise<
       return;
     }
     logger.warn({ runId: id, err: describeVendorError(err) }, "[email-automation] try failed");
-    if (taken.tries >= MAX_TRIES) await fail(mine, `${MAX_TRIES} tries`);
+    if (taken.tries >= MAX_TRIES && !(await mayHaveSent(organizationId, id, step))) {
+      await fail(mine, `${MAX_TRIES} tries`);
+    }
   }
 }
 
 async function runStep(
   seen: Seen,
-  run: { automationId: string; contactId: string | null; automation: { sequence: unknown } },
+  run: {
+    automationId: string;
+    contactId: string | null;
+    automation: { sequence: unknown; active: boolean; deletedAt: Date | null };
+  },
 ): Promise<void> {
   const { id, organizationId, step } = seen;
   const sequence = (Array.isArray(run.automation.sequence) ? run.automation.sequence : []) as Step[];
   const context = publicContext(seen.context);
   const now = () => ({ at: Date.now(), tries: 0 });
+
+  // Switched off or deleted, or the contact is gone: no further email. A deleted
+  // contact leaves `contactId` null on the run, but not in its context.
+  const contactId = run.contactId ?? (typeof context.contactId === "string" ? context.contactId : null);
+  const contact = contactId
+    ? await prisma.contact.findFirst({ where: { id: contactId, organizationId } })
+    : null;
+  if (!run.automation.active || run.automation.deletedAt || (contactId && !contact)) {
+    await changeRun(prisma, seen, { status: "CANCELED" });
+    return;
+  }
 
   if (step >= sequence.length) {
     await changeRun(prisma, seen, { status: "COMPLETED" });
@@ -168,9 +197,9 @@ async function runStep(
     });
   };
 
-  const recipient = typeof context.email === "string" ? context.email : "";
+  const recipient = plainAddress(context.email);
   if (!recipient) {
-    logger.warn({ runId: id }, "[email-automation] no recipient email in context");
+    logger.warn({ runId: id }, "[email-automation] no usable recipient email in context");
     await prisma.$transaction((tx: Tx) => move(tx, "next"));
     return;
   }
@@ -183,14 +212,23 @@ async function runStep(
   if (!template) {
     logger.warn({ runId: id, templateId: s.templateId }, "[email-automation] missing template");
   } else {
-    const contact = run.contactId
-      ? await sendCheck(prisma.contact.findFirst({ where: { id: run.contactId, organizationId } }))
-      : null;
     const merge = buildMergeContext({ email: recipient, contact, extra: context });
-    content = {
-      subject: renderMergeTags(s.subjectOverride || template.subject, merge),
-      html: renderMergeTags(template.htmlBody, merge),
-    };
+    try {
+      content = {
+        // Cut: drafts from before the limit can be longer.
+        subject: renderSubject((s.subjectOverride || template.subject).slice(0, MAX_SUBJECT), merge, MAX_EMAIL),
+        html: renderMergeTags(template.htmlBody, merge, { max: MAX_EMAIL }),
+      };
+    } catch (err) {
+      if (!(err instanceof TooLargeError)) throw err;
+      logger.warn({ runId: id, templateId: s.templateId }, "[email-automation] email too large");
+      // No other try: it would be as large. No report: every run of it would send one.
+      // An email that may have gone out is settled below, as without content.
+      if (!(await mayHaveSent(organizationId, id, step))) {
+        await changeRun(prisma, seen, { status: "FAILED" });
+        return;
+      }
+    }
   }
   await sendTenantEmail({
     organizationId,
@@ -198,6 +236,7 @@ async function runStep(
     step,
     template: `automation:${run.automationId}`,
     to: recipient,
+    contactId: run.contactId,
     content,
     move,
   });

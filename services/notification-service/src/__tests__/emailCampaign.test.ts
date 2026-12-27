@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     stopping: { aborted: false },
     automations: false,
+    triggered: vi.fn(),
   };
 });
 
@@ -55,6 +56,12 @@ vi.mock("../lib/marketingSwitches.js", () => ({
     return h.automations;
   },
 }));
+// No run is made without an address, so the trigger itself is watched.
+vi.mock("../routes/emailMarketing.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../routes/emailMarketing.js")>();
+  h.triggered.mockImplementation(actual.enqueueAutomationRun);
+  return { ...actual, enqueueAutomationRun: h.triggered };
+});
 vi.mock("../lib/queue.js", () => ({
   emailCampaignQueue: { add: h.add, getJobs: h.getJobs },
   emailAutomationQueue: { add: vi.fn() },
@@ -167,6 +174,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   h.stopping.aborted = false;
   h.automations = false;
+  h.triggered.mockClear();
   h.batch.mockImplementation(async (mails: unknown[]) => mails.map(() => `re-${++ids}`));
   h.add.mockResolvedValue(undefined);
   h.getJobs.mockResolvedValue([]);
@@ -542,7 +550,7 @@ describe("the dispatch job", () => {
     await dispatch();
     expect(campaign()).toMatchObject(data);
     expect(campaign().status).not.toBe("SENT");
-    expect(db.rows("emailAutomationRun")).toEqual([]);
+    expect(h.triggered).not.toHaveBeenCalled();
   });
 
   it("two copies finish: the campaign-complete automation starts once", async () => {
@@ -551,7 +559,7 @@ describe("the dispatch job", () => {
     db.seed("emailAutomation", { id: "au", organizationId: "a", trigger: "CAMPAIGN_COMPLETE", active: true, deletedAt: null });
     await Promise.all([dispatchToTheEnd(), dispatchToTheEnd({ run: RUN() + 1 })]);
     expect(campaign().status).toBe("SENT");
-    expect(db.rows("emailAutomationRun")).toHaveLength(1);
+    expect(h.triggered.mock.calls).toEqual([["a", "CAMPAIGN_COMPLETE", { data: { campaignId: "c" } }]]);
   });
 
   it("an address stored only with capitals is mailed, once", async () => {

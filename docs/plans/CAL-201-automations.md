@@ -202,3 +202,4 @@ Neither holds up this item.
 
 ## Log
 - 2026-12-26 architect: technical plan, by reading the code; nothing was run.
+- 2026-12-26 backend-dev: task A built (notification-service); typecheck, service tests and root tests run, nothing against a database or Redis.

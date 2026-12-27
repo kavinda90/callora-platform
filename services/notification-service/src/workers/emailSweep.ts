@@ -44,6 +44,14 @@ async function markUnknownSends(): Promise<void> {
     WHERE a."channel" = 'EMAIL' AND a."state" = 'UNKNOWN'
       AND a."claimedAt" >= (now() AT TIME ZONE 'UTC') - interval '7 days'
       AND s."id" = a."recipientId" AND s."organizationId" = a."organizationId" AND s."status" = 'QUEUED'`;
+  // An automation run stopped while its email was with the mail server (D-012).
+  await prisma.$executeRaw`
+    UPDATE "EmailAutomationRun" r SET "status" = 'UNKNOWN'
+    FROM "ContactAttempt" a
+    WHERE a."channel" = 'EMAIL' AND a."state" = 'UNKNOWN'
+      AND a."claimedAt" >= (now() AT TIME ZONE 'UTC') - interval '7 days'
+      AND r."id" = a."recipientId" AND r."organizationId" = a."organizationId" AND r."status" IN ('CANCELED', 'PAUSED')
+      AND a."stepKey" = 'automation:' || r."id" || ':' || r."currentStep"`;
 }
 
 /** The job was lost or gave up. A person has to resume the campaign. */
@@ -75,15 +83,28 @@ async function pauseCampaignsWithoutJob(): Promise<void> {
 /**
  * The one place that queues automation steps. A run without `_next` (from before
  * CAL-169) is never found.
+ *
+ * In turns: every organisation's first due run comes before anybody's second. The
+ * turn is also the job's priority, or a job added last would wait behind all of
+ * another organisation's.
  */
 async function queueDueRuns(): Promise<void> {
   if (!EMAIL_AUTOMATIONS_ENABLED) return;
-  const runs = await prisma.emailAutomationRun.findMany({
-    where: { status: "RUNNING", context: { path: ["_next", "at"], lte: Date.now() } },
-    select: { id: true, currentStep: true },
-    orderBy: { triggeredAt: "asc" },
-    take: DUE_RUNS,
-  });
+  // The time may have decimals. CASE: one bad value must not stop everybody's runs.
+  const runs: Array<{ id: string; currentStep: number; turn: number }> = await prisma.$queryRaw`
+    SELECT "id", "currentStep", "turn" FROM (
+      SELECT "id", "currentStep", "due",
+        (row_number() OVER (PARTITION BY "organizationId" ORDER BY "due", "id"))::int AS "turn"
+      FROM (
+        SELECT "id", "organizationId", "currentStep",
+          CASE WHEN jsonb_typeof("context"->'_next'->'at') = 'number'
+            THEN ("context"->'_next'->>'at')::numeric END AS "due"
+        FROM "EmailAutomationRun" WHERE "status" = 'RUNNING'
+      ) r
+      WHERE "due" <= ${Date.now()}
+    ) d
+    ORDER BY "turn", "due"
+    LIMIT ${DUE_RUNS}`;
   for (const run of runs) {
     // Removed when done, so that the same step can be queued again. The run
     // itself counts the tries.
@@ -91,7 +112,13 @@ async function queueDueRuns(): Promise<void> {
       emailAutomationQueue.add(
         "tick",
         { runId: run.id },
-        { jobId: `tick-${run.id}-${run.currentStep}`, attempts: 1, removeOnComplete: true, removeOnFail: true },
+        {
+          jobId: `tick-${run.id}-${run.currentStep}`,
+          priority: run.turn,
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
       ),
       QUEUE_TIMEOUT_MS,
     );

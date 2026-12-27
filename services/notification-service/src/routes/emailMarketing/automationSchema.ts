@@ -3,6 +3,11 @@
  * backend/src/routes/emailMarketing/automationSchema.ts.
  */
 
+import { MAX_SUBJECT } from "../../lib/mergeTags.js";
+
+/** The whole sequence as JSON: it is read for every run. */
+const MAX_SEQUENCE = 200_000;
+
 export type AutomationStep =
   | { kind: "WAIT"; days: number }
   | { kind: "SEND_EMAIL"; templateId: string; subjectOverride?: string }
@@ -16,6 +21,7 @@ export type AutomationStep =
 export function validateAutomationSequence(seq: unknown): string | null {
   if (!Array.isArray(seq) || seq.length === 0) return "sequence must be a non-empty array";
   if (seq.length > 50) return "sequence too long (max 50 steps)";
+  if (JSON.stringify(seq).length > MAX_SEQUENCE) return `sequence too large (max ${MAX_SEQUENCE} characters)`;
 
   for (let i = 0; i < seq.length; i++) {
     const s = seq[i] as any;
@@ -30,6 +36,9 @@ export function validateAutomationSequence(seq: unknown): string | null {
       }
       if (s.subjectOverride !== undefined && typeof s.subjectOverride !== "string") {
         return `step ${i}: SEND_EMAIL.subjectOverride must be a string`;
+      }
+      if (s.subjectOverride && s.subjectOverride.length > MAX_SUBJECT) {
+        return `step ${i}: SEND_EMAIL.subjectOverride is too long (max ${MAX_SUBJECT} characters)`;
       }
     } else if (s.kind === "BRANCH") {
       if (!s.condition || typeof s.condition !== "object") return `step ${i}: BRANCH.condition required`;

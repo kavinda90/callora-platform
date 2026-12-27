@@ -430,7 +430,7 @@ describe("queued marketing campaign", () => {
 // Queued automation tick
 // ---------------------------------------------------------------------------
 function seedAutomation() {
-  db.seed("emailAutomation", { id: "au", organizationId: "a", sequence: [{ kind: "SEND_EMAIL", templateId: "tpl" }] });
+  db.seed("emailAutomation", { id: "au", organizationId: "a", active: true, sequence: [{ kind: "SEND_EMAIL", templateId: "tpl" }] });
   db.seed("emailAutomationRun", { id: "run", automationId: "au", organizationId: "a", status: "RUNNING", currentStep: 0, context: { email: PROSPECT, _next: { at: 0, tries: 0 } } });
   db.seed("emailTemplate", { id: "tpl", organizationId: "a", deletedAt: null, subject: "Hello", htmlBody: "<p>Hello</p>" });
 }
@@ -454,7 +454,7 @@ describe("queued automation tick", () => {
 
     await runTick();
 
-    expect(h.smtp).toHaveBeenCalledWith(expect.objectContaining({ to: PROSPECT }));
+    expect(h.smtp).toHaveBeenCalledWith(expect.objectContaining({ to: { name: "", address: PROSPECT } }));
   });
 
   it("sends nothing for a marked organisation when the meter's lookup fails", async () => {

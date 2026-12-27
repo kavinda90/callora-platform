@@ -114,6 +114,8 @@ export interface TenantEmail {
   /** For `EmailLog.template`. */
   template: string;
   to: string;
+  /** The run's, as read: it changes when the contact is deleted. */
+  contactId: string | null;
   /** Null when there is nothing to send any more. */
   content: { subject: string; html: string } | null;
   /** Changes the run, only if it is still RUNNING at this step. False if not. */
@@ -149,7 +151,7 @@ async function unlessGivenUp<T>(work: () => Promise<T>): Promise<T> {
  * Returns without a change when someone else has the step or during a shutdown.
  */
 export async function sendTenantEmail(email: TenantEmail): Promise<void> {
-  const { organizationId, runId, step, to, content, move } = email;
+  const { organizationId, runId, step, to, contactId, content, move } = email;
   const stepKey = automationStepKey(runId, step);
 
   const log = (tx: Tx, status: string, error: string | null, providerMessageId: string | null = null) =>
@@ -200,8 +202,16 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
   let claim: Awaited<ReturnType<typeof claimEmails>>;
   try {
     claim = await claimEmails(organizationId, [{ stepKey, to, recipientId: runId }], async (tx: Tx) => {
+      // Looked at once more: switched off or deleted since (D-020).
       const there = await tx.emailAutomationRun.findFirst({
-        where: { id: runId, organizationId, status: "RUNNING", currentStep: step },
+        where: {
+          id: runId,
+          organizationId,
+          status: "RUNNING",
+          currentStep: step,
+          contactId,
+          automation: { active: true, deletedAt: null },
+        },
         select: { id: true },
       });
       if (!there) throw new StepGoneError();
@@ -223,7 +233,10 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
   let outcome: Outcome;
   let failure: unknown;
   try {
-    const info = await unlessGivenUp(() => transporter.sendMail({ from: FROM, to, ...content }));
+    // As an object, nodemailer doesn't parse the address: one recipient.
+    const info = await unlessGivenUp(() =>
+      transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...content }),
+    );
     outcome = { kind: "sent", vendorId: info.messageId ?? "" };
   } catch (err) {
     failure = err;

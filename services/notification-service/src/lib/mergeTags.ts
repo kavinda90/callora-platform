@@ -27,6 +27,13 @@ function lookupPath(ctx: any, path: string): unknown {
   return cur;
 }
 
+/**
+ * Characters of one built email, and of a subject's stored text. `io` also runs
+ * calls and billing, in a small heap, and several emails are built at once.
+ */
+export const MAX_EMAIL = 1_000_000;
+export const MAX_SUBJECT = 998;
+
 /** A contact's fields have no limit of their own. */
 const MAX_FIELD = 500;
 
@@ -61,9 +68,9 @@ export function renderMergeTags(
 }
 
 /** Plain text on one line: a contact's name may hold line breaks or `&`. */
-export function renderSubject(template: string, ctx: Record<string, unknown> = {}): string {
+export function renderSubject(template: string, ctx: Record<string, unknown> = {}, max?: number): string {
   // eslint-disable-next-line no-control-regex
-  return renderMergeTags(template, ctx, { html: false }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
+  return renderMergeTags(template, ctx, { html: false, max }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
 }
 
 export function buildMergeContext(opts: {

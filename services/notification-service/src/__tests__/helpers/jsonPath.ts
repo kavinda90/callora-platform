@@ -1,14 +1,12 @@
 /**
  * The fake database of tests/_helpers/fake-org-db.ts, with the one JSON filter
- * the automation worker and timer use: `context: { path, equals | lte }`. The
+ * the automation worker uses: `context: { path, equals }`. The
  * rows are matched without an await, so that a compare-and-set stays one step.
  */
 type Args = { where?: Record<string, any> } | undefined;
 
-function holds(context: unknown, { path, equals, lte }: { path: string[]; equals?: unknown; lte?: number }): boolean {
-  const value = path.reduce<any>((at, key) => at?.[key], context);
-  if (equals !== undefined) return value === equals;
-  return typeof value === "number" && lte !== undefined && value <= lte;
+function holds(context: unknown, { path, equals }: { path: string[]; equals: unknown }): boolean {
+  return path.reduce<any>((at, key) => at?.[key], context) === equals;
 }
 
 export function withJsonPath(db: any): any {

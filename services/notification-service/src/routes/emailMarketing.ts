@@ -19,16 +19,17 @@ import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
-import { renderMergeTags, renderSubject, buildMergeContext } from "../lib/mergeTags.js";
+import { renderMergeTags, renderSubject, buildMergeContext, MAX_SUBJECT } from "../lib/mergeTags.js";
 import { sendEmail, isSuppressed } from "../lib/email.js";
 import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
+import type { Tx } from "../lib/emailClaim.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 import { dispatchJobId, type DispatchJobData } from "../lib/campaignJob.js";
 import { within } from "../lib/within.js";
-import { publicContext } from "../lib/automationContext.js";
+import { plainAddress, publicContext } from "../lib/automationContext.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
 // Per-org rate limit on the send-campaign endpoint.
@@ -1026,9 +1027,9 @@ router.post(
 
 const templateSchema = z.object({
   name: z.string().min(1).max(200),
-  subject: z.string().min(1).max(998),
-  htmlBody: z.string().min(1),
-  textBody: z.string().nullish(),
+  subject: z.string().min(1).max(MAX_SUBJECT),
+  htmlBody: z.string().min(1).max(MAX_BODY),
+  textBody: z.string().max(MAX_BODY).nullish(),
   category: z.string().max(80).nullish(),
   isDefault: z.boolean().optional(),
 });
@@ -1159,8 +1160,8 @@ router.post(
         trigger: a.trigger,
       });
       res.status(201).json(a);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      campaignFailed(res, "create automation", err);
     }
   }
 );
@@ -1188,7 +1189,15 @@ router.get("/automations", async (req: Request, res: Response) => {
       ) r
       WHERE "n" <= ${UNKNOWN_PEOPLE}
       ORDER BY "n"`;
+    // Different addresses still due an email. A deleted contact's run gets none.
+    const partway: Array<{ automationId: string; total: number }> = await prisma.$queryRaw`
+      SELECT "automationId", (count(DISTINCT lower("context"->>'email')))::int AS "total"
+      FROM "EmailAutomationRun"
+      WHERE "organizationId" = ${organizationId} AND "status" = 'RUNNING'
+        AND ("contactId" IS NOT NULL OR "context"->>'contactId' IS NULL)
+      GROUP BY "automationId"`;
     res.json({
+      available: EMAIL_AUTOMATIONS_ENABLED,
       items: items.map((a: { id: string }) => {
         const unknown = runs.filter((r) => r.automationId === a.id && r.status === "UNKNOWN");
         return {
@@ -1196,6 +1205,7 @@ router.get("/automations", async (req: Request, res: Response) => {
           unknownCount: unknown[0]?.total ?? 0,
           unknownPeople: [...new Set(unknown.flatMap((r) => (r.email ? [r.email] : [])))],
           failedCount: runs.find((r) => r.automationId === a.id && r.status === "FAILED")?.total ?? 0,
+          partwayCount: partway.find((r) => r.automationId === a.id)?.total ?? 0,
         };
       }),
     });
@@ -1203,6 +1213,46 @@ router.get("/automations", async (req: Request, res: Response) => {
     campaignFailed(res, "list automations", err);
   }
 });
+
+/** Steps can't change under people partway through: thrown to undo the whole change. */
+class AutomationInUseError extends Error {}
+
+/**
+ * Null if the organisation has no such automation. Switching off stops its unsent
+ * emails in the same transaction. The first write locks the automation's row, so
+ * that no run can be added meanwhile (`enqueueAutomationRun`).
+ */
+async function changeAutomation(
+  organizationId: string,
+  id: string,
+  data: Partial<z.infer<typeof automationSchema>>,
+): Promise<{ stoppedRuns?: number } | null> {
+  return prisma.$transaction(
+    async (tx: Tx) => {
+      const { count } = await tx.emailAutomation.updateMany({
+        where: { id, organizationId, deletedAt: null },
+        data,
+      });
+      if (!count) return null;
+      const runs = { automationId: id, organizationId };
+      // PAUSED too, so that resuming can't bring them back (D-020).
+      const stopped =
+        data.active === false
+          ? await tx.emailAutomationRun.updateMany({
+              where: { ...runs, status: { in: ["RUNNING", "PAUSED"] } },
+              data: { status: "CANCELED" },
+            })
+          : undefined;
+      // A run knows its steps by their place: moving them would repeat an email.
+      if (data.sequence !== undefined && (await tx.emailAutomationRun.count({ where: { ...runs, status: "RUNNING" } }))) {
+        throw new AutomationInUseError();
+      }
+      return { stoppedRuns: stopped?.count };
+    },
+    // Turning off a large automation changes all its runs at once.
+    { timeout: 30_000 },
+  );
+}
 
 router.patch(
   "/automations/:id",
@@ -1218,27 +1268,21 @@ router.patch(
       if (req.body.sequence !== undefined && !(await ownsTemplates(organizationId, req.body.sequence))) {
         return res.status(404).json({ error: "not_found" });
       }
-      // A run knows its steps by their place: moving them would repeat an email.
-      const running =
-        req.body.sequence !== undefined &&
-        (await prisma.emailAutomationRun.count({
-          where: { automationId: req.params.id, organizationId, status: "RUNNING" },
-        }));
-      if (running) {
+      const changed = await changeAutomation(organizationId, req.params.id, req.body);
+      if (!changed) return res.status(404).json({ error: "not_found" });
+      await writeAuditLog(req, "EMAIL_AUTOMATION_UPDATE", "EmailAutomation", req.params.id, {
+        ...req.body,
+        ...changed,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof AutomationInUseError) {
         return res.status(409).json({
           error: "automation_in_use",
           explanation: "People are partway through this automation, so its steps can't change. Create a new one instead.",
         });
       }
-      const result = await prisma.emailAutomation.updateMany({
-        where: { id: req.params.id, organizationId, deletedAt: null },
-        data: req.body,
-      });
-      if (!result.count) return res.status(404).json({ error: "not_found" });
-      await writeAuditLog(req, "EMAIL_AUTOMATION_UPDATE", "EmailAutomation", req.params.id, req.body);
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      campaignFailed(res, "update automation", err);
     }
   }
 );
@@ -1250,17 +1294,15 @@ router.patch(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     try {
-      const result = await prisma.emailAutomation.updateMany({
-        where: { id: req.params.id, organizationId, deletedAt: null },
-        data: { active: req.body.active },
-      });
-      if (!result.count) return res.status(404).json({ error: "not_found" });
+      const changed = await changeAutomation(organizationId, req.params.id, { active: req.body.active });
+      if (!changed) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_AUTOMATION_TOGGLE", "EmailAutomation", req.params.id, {
         active: req.body.active,
+        ...changed,
       });
       res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      campaignFailed(res, "toggle automation", err);
     }
   }
 );
@@ -1278,22 +1320,37 @@ export async function enqueueAutomationRun(
   const automations = await prisma.emailAutomation.findMany({
     where: { organizationId, trigger, active: true, deletedAt: null },
   });
+  if (!automations.length) return;
+  const email = plainAddress(ctx.email);
+  if (!email) {
+    console.warn(`[email-marketing] automation trigger ${trigger}: no usable address, no run`);
+    return;
+  }
   for (const a of automations) {
-    // Nothing is queued: the timer picks the run up (CAL-169).
-    await prisma.emailAutomationRun.create({
-      data: {
-        organizationId,
-        automationId: a.id,
-        contactId: ctx.contactId ?? null,
-        currentStep: 0,
-        status: "RUNNING",
-        context: {
-          email: ctx.email ?? null,
+    await prisma.$transaction(async (tx: Tx) => {
+      // Waits for a switch-off under way and then sees it, so that no run slips past.
+      const on = await tx.$queryRaw<unknown[]>`
+        SELECT "id" FROM "EmailAutomation"
+        WHERE "id" = ${a.id} AND "organizationId" = ${organizationId} AND "active" AND "deletedAt" IS NULL
+        FOR SHARE`;
+      if (!on.length) return;
+      // Nothing is queued: the timer picks the run up (CAL-169).
+      await tx.emailAutomationRun.create({
+        data: {
+          organizationId,
+          automationId: a.id,
           contactId: ctx.contactId ?? null,
-          ...publicContext(ctx.data),
-          _next: { at: Date.now(), tries: 0 },
+          currentStep: 0,
+          status: "RUNNING",
+          context: {
+            ...(publicContext(ctx.data) as Record<string, string | number | boolean>),
+            // After the trigger's data, which can't replace them.
+            email,
+            contactId: ctx.contactId ?? null,
+            _next: { at: Date.now(), tries: 0 },
+          },
         },
-      },
+      });
     });
   }
 }
