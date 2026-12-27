@@ -119,6 +119,8 @@ function fakeStripe() {
         res.end(JSON.stringify(json));
       };
       const error = (status, type, code) => [status, { error: { type, code, message: "check" } }];
+      const one = !post && state.intents.find((i) => url.pathname === `/v1/payment_intents/${i.id}`);
+      if (one) return send([200, one]);
       if (url.pathname !== "/v1/payment_intents") return send(error(404, "invalid_request_error"));
       if (!post) {
         const customer = url.searchParams.get("customer");
@@ -560,12 +562,11 @@ async function child() {
     assert.equal((await money(b)).balance, 5000);
   });
 
-  check("refund, failed refund and dispute: one audit row each, the balance unchanged", async () => {
+  check("failed refund and dispute: one audit row each, the balance unchanged", async () => {
     const o = await seed();
     assert.equal((await topup(o)).http, 200);
     const [intent] = made(o);
     const events = [
-      ["charge.refunded", "credits.topup.refunded", { id: "ch_1", payment_intent: intent.id, amount_refunded: 1000, metadata: intent.metadata }],
       ["refund.failed", "credits.topup.refund_failed", { id: "re_1", payment_intent: intent.id, amount: 1000 }],
       ["charge.dispute.created", "credits.topup.disputed", { id: "dp_1", payment_intent: intent.id, amount: 2500 }],
     ];
@@ -576,6 +577,47 @@ async function child() {
       assert.equal(await prisma.auditLog.count({ where: { organizationId: o.id, action } }), 1, action);
     }
     assert.deepEqual(await money(o), once);
+  });
+
+  const refund = (o, total, more) =>
+    deliver("charge.refunded", { id: "ch_1", payment_intent: made(o)[0].id, amount_refunded: total, metadata: made(o)[0].metadata }, more);
+  const refunded = (o) => prisma.creditTransaction.aggregate({ where: { organizationId: o.id, kind: "REFUND" }, _sum: { amountCents: true } });
+
+  check("refunds of 1000 and 2500 in total, four events each, all at once: exactly 2500 off", async () => {
+    const o = await seed();
+    assert.equal((await topup(o)).http, 200);
+    const release = await lockLedger(o);
+    const all = eight((i) => refund(o, i % 2 ? 1000 : 2500));
+    await waiting(2);
+    await release();
+    assert.deepEqual(await Promise.all(all), eight(() => 200));
+    assert.equal((await refunded(o))._sum.amountCents, -2500);
+    const after = await money(o);
+    assert.equal(after.balance, 0);
+    assert.equal(after.lifetime, 2500);
+  });
+
+  check("a refund and the late payment event at the same moment: credited once, refunded once", async () => {
+    const o = await seed();
+    stripe.mode = "500-after";
+    assert.equal((await topup(o)).http, 202);
+    const [intent] = made(o);
+    const all = eight((i) => (i % 2 ? refund(o, 1000) : deliver("payment_intent.succeeded", intent)));
+    assert.deepEqual(await Promise.all(all), eight(() => 200));
+    const after = await money(o);
+    assert.equal(after.balance, 1500);
+    assert.equal(after.lifetime, 2500);
+    assert.deepEqual(after.kinds.sort(), ["REFUND", "TOPUP"]);
+  });
+
+  check("a refund whose last write fails: nothing taken off, then once by the next delivery", async () => {
+    const o = await seed();
+    assert.equal((await topup(o)).http, 200);
+    const id = `evt_refund_${o.id}`;
+    await refusingAudit(o, "credits.topup.refunded", async () => assert.equal(await refund(o, 1000, { id }), 500));
+    assert.deepEqual(await money(o), once);
+    assert.equal(await refund(o, 1000, { id }), 200);
+    assert.equal((await money(o)).balance, 1500);
   });
 
   // ── The report ──

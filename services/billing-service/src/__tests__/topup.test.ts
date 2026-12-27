@@ -985,14 +985,14 @@ describe("payment_intent.payment_failed", () => {
   });
 });
 
-describe("money going back changes no balance and leaves one audit row", () => {
+describe("money going back leaves one audit row", () => {
   const EVENTS: [string, string, (pi: Row) => Row, object][] = [
-    ["charge.refunded", "credits.topup.refunded", (pi) => ({ id: "ch_1", payment_intent: pi.id, amount_refunded: 1000, metadata: pi.metadata }), { amountRefundedCents: 1000 }],
+    ["charge.refunded", "credits.topup.refunded", (pi) => ({ id: "ch_1", payment_intent: pi.id, amount_refunded: 1000, metadata: pi.metadata }), { amountRefundedCents: 1000, takenOffCents: 1000 }],
     ["refund.failed", "credits.topup.refund_failed", (pi) => ({ id: "re_1", payment_intent: pi.id, amount: 1000 }), { amountCents: 1000 }],
     ["charge.dispute.created", "credits.topup.disputed", (pi) => ({ id: "dp_1", payment_intent: pi.id, amount: 2500 }), { amountCents: 2500 }],
   ];
 
-  it.each(EVENTS)("%s, also when delivered twice", async (type, action, object, metadata) => {
+  it.each(EVENTS.slice(1))("%s, also when delivered twice, and the balance stays", async (type, action, object, metadata) => {
     const o = org();
     await topup(o);
     const rows = attempts(o);
@@ -1003,6 +1003,14 @@ describe("money going back changes no balance and leaves one audit row", () => {
     expect(audits(o, action)).toEqual([expect.objectContaining({ actorType: "SYSTEM", target: "pi_1", metadata })]);
     expect(balance(o)).toBe(2500);
     expect(attempts(o)).toEqual(rows);
+  });
+
+  it("charge.refunded: the audit row says what was taken off", async () => {
+    const [type, action, object, metadata] = EVENTS[0];
+    const o = org();
+    await topup(o);
+    await deliver(type, object(stripe.intents[0]));
+    expect(audits(o, action)).toEqual([expect.objectContaining({ actorType: "SYSTEM", target: "pi_1", metadata })]);
   });
 
   it.each(EVENTS)("%s: the row goes to the organisation that was credited, whatever the metadata says", async (type, action, object) => {
@@ -1036,6 +1044,85 @@ describe("money going back changes no balance and leaves one audit row", () => {
     await topup(o);
     await deliver(type, object(stripe.intents[0]));
     expect(audits(o, action)).toHaveLength(1);
+  });
+});
+
+describe("a refund made in Stripe takes its part of the credit off once (CAL-235)", () => {
+  const refund = (total: number, pi: Row = stripe.intents[0], id?: string) =>
+    deliver("charge.refunded", { id: "ch_1", payment_intent: pi.id, amount_refunded: total, metadata: pi.metadata }, id);
+  const refunds = (o: Org) => attempts(o).filter((r) => r.kind === "REFUND").map((r) => r.amountCents);
+
+  it("in parts, repeated and in the wrong order", async () => {
+    const o = org();
+    await topup(o);
+    const [credit] = attempts(o);
+    await refund(1000, undefined, "evt_a");
+    await refund(1000, undefined, "evt_a");
+    await refund(1000);
+    expect(balance(o)).toBe(1500);
+    await refund(2500);
+    await refund(1000);
+    expect(balance(o)).toBe(0);
+    expect(refunds(o)).toEqual([-1000, -1500]);
+    expect(attempts(o).at(-1)).toMatchObject({ ref: "pi_1", balanceAfterCents: 0 });
+    expect(audits(o, "credits.topup.refunded")).toHaveLength(2);
+    // The payment itself stays, and still counts as the first top-up.
+    expect(attempts(o)[0]).toEqual(credit);
+    expect(db.rows("creditLedger").find((l) => l.organizationId === o.id)?.lifetimeAddedCents).toBe(2500);
+  });
+
+  it("goes below zero, never takes more than was paid, and leaves other top-ups alone", async () => {
+    const o = org();
+    await topup(o);
+    await (prisma as any).creditLedger.updateMany({ where: { organizationId: o.id }, data: { balanceCents: 100 } });
+    await refund(9999);
+    expect(balance(o)).toBe(-2400);
+    await topup(o);
+    expect(balance(o)).toBe(100);
+  });
+
+  it("before the credit: credited first, so the late payment event adds nothing", async () => {
+    const o = org();
+    stripe.post = "500-after";
+    await topup(o);
+    expect(balance(o)).toBe(0);
+    expect(await refund(1000)).toBe(200);
+    expect(balance(o)).toBe(1500);
+    await deliver("payment_intent.succeeded", stripe.intents[0]);
+    expect(balance(o)).toBe(1500);
+    expect(kinds(o)).toEqual(["TOPUP", "REFUND"]);
+  });
+
+  it("of a top-up that can't be credited: only an audit row", async () => {
+    const o = org();
+    await topup(o);
+    stripe.intents.push({ ...stripe.intents[0], id: "pi_old", metadata: { organizationId: o.id, kind: "credits-topup" } });
+    await refund(1000, stripe.intents[1]);
+    expect(balance(o)).toBe(2500);
+    expect(audits(o, "credits.topup.refunded")).toEqual([expect.objectContaining({ metadata: { amountRefundedCents: 1000 } })]);
+  });
+
+  it.each(["creditLedger.update", "creditTransaction.create", "auditLog.create"])("%s fails: 500, and the next delivery takes it off", async (write) => {
+    const o = org();
+    await topup(o);
+    const [model, op] = write.split(".");
+    db.failOnce(model, op);
+    expect(await refund(1000, undefined, "evt_f")).toBe(500);
+    expect(await refund(1000, undefined, "evt_f")).toBe(200);
+    expect(balance(o)).toBe(1500);
+    expect(refunds(o)).toEqual([-1000]);
+  });
+
+  it("the report shows a refund that isn't taken off, and one that failed after it was", async () => {
+    const o = org();
+    await topup(o);
+    const [pi] = stripe.intents;
+    pi.latest_charge = { amount_refunded: 1000 };
+    expect((await buildTopupReport()).join("\n")).toContain("REFUNDED 1000, CREDIT NOT TAKEN OFF 1000 |");
+    await refund(1000);
+    expect((await buildTopupReport()).join("\n")).not.toContain("TAKEN OFF");
+    pi.latest_charge = { amount_refunded: 0 };
+    expect((await buildTopupReport()).join("\n")).toContain("TOO MUCH TAKEN OFF 1000 |");
   });
 });
 

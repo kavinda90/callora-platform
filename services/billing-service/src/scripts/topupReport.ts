@@ -10,7 +10,7 @@
 import type Stripe from "stripe";
 import { prisma } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
-import { TOPUP_KIND } from "../lib/credits.js";
+import { REFUND_KIND, TOPUP_KIND } from "../lib/credits.js";
 
 const PENDING_AFTER_MS = 24 * 60 * 60 * 1000;
 const DOUBLE_WITHIN_S = 60 * 60;
@@ -18,14 +18,16 @@ const DOUBLE_WITHIN_S = 60 * 60;
 interface Payment {
   intent: Stripe.PaymentIntent;
   marks: string[];
+  /** In total, says Stripe. */
+  refunded: number;
 }
 
 /** What we have recorded for one organisation's payments. */
 async function check(organizationId: string, payments: Payment[]): Promise<void> {
   const [rows, audits, ledger] = await Promise.all([
     prisma.creditTransaction.findMany({
-      where: { organizationId, kind: TOPUP_KIND.paid },
-      select: { ref: true },
+      where: { organizationId, kind: { in: [TOPUP_KIND.paid, REFUND_KIND] } },
+      select: { ref: true, kind: true, amountCents: true },
     }),
     prisma.auditLog.findMany({
       where: { organizationId, action: "credits.topup" },
@@ -33,7 +35,12 @@ async function check(organizationId: string, payments: Payment[]): Promise<void>
     }),
     prisma.creditLedger.findUnique({ where: { organizationId }, select: { lifetimeAddedCents: true } }),
   ]);
-  const credited = new Set(rows.map((r: { ref: string | null }) => r.ref));
+  const credited = new Set<string | null>();
+  const takenOff = new Map<string | null, number>();
+  for (const r of rows as { ref: string | null; kind: string; amountCents: number }[]) {
+    if (r.kind === TOPUP_KIND.paid) credited.add(r.ref);
+    else takenOff.set(r.ref, (takenOff.get(r.ref) ?? 0) - r.amountCents);
+  }
   const audited = new Set(
     audits.map((a: { metadata: unknown }) => (a.metadata as { paymentIntentId?: string } | null)?.paymentIntentId)
   );
@@ -42,6 +49,10 @@ async function check(organizationId: string, payments: Payment[]): Promise<void>
   const short = paid > (ledger?.lifetimeAddedCents ?? 0);
 
   for (const p of payments) {
+    // A refund whose event never arrived, or one that failed later (CAL-235).
+    const difference = credited.has(p.intent.id) ? p.refunded - (takenOff.get(p.intent.id) ?? 0) : 0;
+    if (difference > 0) p.marks.push(`CREDIT NOT TAKEN OFF ${difference}`);
+    if (difference < 0) p.marks.push(`TOO MUCH TAKEN OFF ${-difference}`);
     if (p.intent.metadata.topupId) {
       if (!credited.has(p.intent.id)) p.marks.push("NOT CREDITED");
     } else if (!audited.has(p.intent.id)) {
@@ -73,7 +84,7 @@ export async function buildTopupReport(now = Date.now()): Promise<string[]> {
     if (charge?.amount_refunded) marks.push(`REFUNDED ${charge.amount_refunded}`);
     if (charge?.disputed) marks.push("DISPUTED");
     const payments = byOrg.get(organizationId) ?? [];
-    byOrg.set(organizationId, payments.concat({ intent, marks }));
+    byOrg.set(organizationId, payments.concat({ intent, marks, refunded: charge?.amount_refunded ?? 0 }));
   }
 
   const lines: string[] = [];

@@ -2,6 +2,14 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-023 — 2026-12-27 — Phone numbers through Twilio, refunds, hidden call costs, the deploy check
+1. Callora holds one Twilio account, and numbers are bought there and imported into Vapi. No number is bought until Kavinda has seen the prices and said yes (CAL-228).
+2. Refunding a top-up in Stripe takes its credit off the customer's balance automatically (CAL-235).
+3. What calls cost Callora is hidden from every customer page and data export (CAL-232).
+4. `deploy.yml` checks `edge`, `core` and `io` before it reports success, and names no server (CAL-242).
+5. The old leads report, which held real businesses' contact details, and the old `Jenkinsfile` are deleted. Git's history still has both; cleaning that is a separate decision.
+6. The mail server's settings come from the admin page, so Callora's own emails can start after the next deploy (CAL-074). — Kavinda
+
 ## D-022 — 2026-12-27 — Where Callora calls at launch, invitations, the qualified-lead email
 1. At launch Callora calls numbers in the US, Canada and Singapore, on every plan, and no others, always within calling
    hours in the time zone of the person called (CAL-173). The lawyer confirms the hours and the rules on consent.

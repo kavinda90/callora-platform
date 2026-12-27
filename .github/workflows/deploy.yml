@@ -8,8 +8,8 @@ name: Deploy
 #   - (push to `main` auto-deploy DISABLED 2026-11-28 — see docs/decisions.md D-001)
 #
 # Required repo secrets (Settings → Secrets and variables → Actions):
-#   VPS_HOST            ssh hostname or IP (e.g. 54.254.167.197)
-#   VPS_USER            ssh user (e.g. ubuntu)
+#   VPS_HOST            ssh hostname or IP
+#   VPS_USER            ssh user
 #   VPS_SSH_KEY         private SSH key (PEM format), one of the keys in
 #                       ~/.ssh/authorized_keys on the VPS
 #   VPS_SSH_PORT        (optional) default 22
@@ -130,8 +130,9 @@ jobs:
           IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
           IMAGE_PREFIX_LOWER: ${{ steps.prefix.outputs.lower }}
         run: |
+          set -o pipefail
           ssh -p "$VPS_PORT" -i ~/.ssh/id_rsa "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" \
-            "IMAGE_TAG='$IMAGE_TAG' IMAGE_PREFIX_LOWER='$IMAGE_PREFIX_LOWER' GH_TOKEN_FOR_GHCR='${{ secrets.GITHUB_TOKEN }}' GH_USER_FOR_GHCR='${{ github.actor }}' bash -s" <<'REMOTE'
+            "IMAGE_TAG='$IMAGE_TAG' IMAGE_PREFIX_LOWER='$IMAGE_PREFIX_LOWER' GH_TOKEN_FOR_GHCR='${{ secrets.GITHUB_TOKEN }}' GH_USER_FOR_GHCR='${{ github.actor }}' bash -s" <<'REMOTE' | tee "$RUNNER_TEMP/deploy.log"
           set -euo pipefail
 
           REPO_DIR=/srv/callora/repo
@@ -166,26 +167,46 @@ jobs:
 
           # Apply migrations one-shot via the core image (has @callora/shared
           # baked in with the schema + migrations under shared/src/prisma).
+          # Without </dev/null it would read the rest of this script as its input.
           $COMPOSE run --rm core \
-            npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma
+            npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma </dev/null
 
           # Roll the live stack with the freshly-tagged images.
           $COMPOSE up -d --no-build --remove-orphans
 
-          # Health probe (10 attempts × 6s = up to 60s).
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            if curl -sf http://127.0.0.1:4000/health >/dev/null 2>&1; then
-              echo "edge healthy"
-              break
+          # Each container says itself whether it is healthy (docker-compose.compact.yml).
+          # One that can't start keeps restarting and never gets there (CAL-242).
+          state() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "callora-$1" 2>/dev/null || echo missing; }
+          # Healthy twice, 20 seconds apart, so that one that stops right away is noticed.
+          healthy=0
+          for i in $(seq 1 30); do
+            waiting=""
+            for svc in edge core io; do
+              now=$(state "$svc")
+              [[ "$now" == healthy ]] || waiting="$waiting $svc=$now"
+            done
+            if [[ -n "$waiting" ]]; then
+              healthy=0
+              echo "waiting:$waiting ($i/30)"
+              sleep 6
+              continue
             fi
-            echo "edge boot... retry $i/10"
-            sleep 6
+            healthy=$((healthy + 1))
+            [[ "$healthy" == 2 ]] && break
+            sleep 20
           done
-          curl -sf http://127.0.0.1:4000/health >/dev/null 2>&1 || {
-            echo "edge failed health probe"
-            $COMPOSE logs --tail=80
+          if [[ "$healthy" != 2 ]]; then
+            echo "ERR: not healthy in time:${waiting:- one of them kept stopping}"
+            $COMPOSE ps
+            # This output is public: only our own start-up messages, which hold no values.
+            # Read the rest on the server with `docker compose logs`.
+            for svc in edge core io; do
+              docker logs --tail=200 "callora-$svc" 2>&1 | grep -oE '\[Callora\] FATAL: [A-Z_]+ [a-zA-Z0-9 ]+' | sort -u || true
+            done
+            docker logout ghcr.io || true
             exit 1
-          }
+          fi
+          echo "edge, core and io are healthy"
 
           # Reclaim disk on the 19 GB box — drop dangling images from the
           # previous deploy. Keeps current :latest + :sha tags.
@@ -196,3 +217,5 @@ jobs:
 
           echo "Deploy complete (images @ ${IMAGE_TAG})."
           REMOTE
+          # The script ran to its end, and did not just stop.
+          grep -q "^Deploy complete" "$RUNNER_TEMP/deploy.log"

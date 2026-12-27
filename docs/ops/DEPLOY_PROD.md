@@ -129,8 +129,8 @@ openssl rand -base64 24   # for POSTGRES_PASSWORD
 The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `VAPI_WEBHOOK_SECRET` or a
 filled-in `COLD_EMAIL_TRACK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
 (CAL-058, CAL-242); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
-holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
-`io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
+holds the template's text. The deploy waits up to three minutes until `edge`, `core` and `io` are
+healthy, and fails if one isn't; read the logs on the server then, because GitHub's output is public. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
 already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
 email goes out.
 
@@ -158,8 +158,10 @@ signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH
 
 **Top-ups (CAL-091).** Deploy `io` before the frontend. Stripe's webhook must send the events listed in
 `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`; without `payment_intent.succeeded`, a payment whose answer was lost is credited only when the
-customer presses the button again. Refunds and disputes made in Stripe only leave an audit row: the balance doesn't change. To find paid
-top-ups without credit, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
+customer presses the button again. A refund made in Stripe takes its
+part of the credit off, below zero if it has to (CAL-235); Stripe must send `charge.refunded` for that. A dispute or a refund that fails
+later only leaves an audit row, and there is no tool yet to give the credit back. To find paid top-ups without credit, refunds that don't match the
+balance, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
 `node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. An unfinished attempt whose payment has another
 amount or currency than we asked for blocks that customer's next top-up and has no tool yet: a developer has to close it. In Stripe's **test mode** try: a double click, a
 reload while paying, a card that is declined, a card that asks for confirmation (must be declined), and sending an event again.
@@ -235,7 +237,7 @@ If DNS is already pointing here (it was when we tested), skip this step.
 ### 6. First deploy
 
 Trigger the workflow manually from the GitHub Actions tab (Deploy → Run
-workflow → branch: main). Or push a commit to `main` — same trigger.
+workflow → branch: main). A push to `main` deploys nothing (D-001).
 
 Watch the **build-and-push** job (4 parallel matrix entries: edge / core /
 io / frontend) and then the **deploy** job. The deploy job will:
@@ -245,7 +247,7 @@ io / frontend) and then the **deploy** job. The deploy job will:
 3. Retag locally to `callora/<svc>:latest`
 4. Run `prisma migrate deploy` against the live DB
 5. `docker compose up -d --remove-orphans` with the compact + prod compose files
-6. Health-check `http://127.0.0.1:4000/health`
+6. Wait until `edge`, `core` and `io` are healthy, twice in a row
 7. Prune dangling images
 
 First deploy is slower (~6–8 min: cold caches, full build). Subsequent
@@ -269,7 +271,7 @@ Let's Encrypt. Subsequent requests are instant.
 
 ### Re-deploy
 
-Just push to `main`. Or manually: Actions tab → Deploy → Run workflow.
+Actions tab → Deploy → Run workflow. A push to `main` deploys nothing (D-001).
 
 ### Check status on VPS
 

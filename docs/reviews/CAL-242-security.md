@@ -57,3 +57,64 @@ The change does what it should: a guessable internal token or webhook secret now
 3. The guide no longer names the login. `Jenkinsfile` and the comment in `deploy.yml` wait for a human's yes.
 4. The guide has the query that shows whether the pepper may still be replaced.
 5. The gap is named in the test.
+
+**2026-12-27, after D-023:** findings 2 and 3 are closed: the report and `Jenkinsfile` are deleted, `deploy.yml` names no server and checks all three containers. Git's history is unchanged.
+
+## Deploy check (2026-12-27)
+
+Commit 8bc4ec0, `git diff cal-074-vendor-keys...cal-242-deploy-check`. Reviewer: security-reviewer.
+
+**Verdict:** FAIL, because of finding 1: the health check itself is right, but the script may never reach it, and the deploy then still reports success. The fix is one line. The cause is older than this branch.
+
+*Run* means the script from `COMPOSE=` to its end, taken from `deploy.yml` and run through `bash -s` with stand-ins for `docker` and `sleep`. *Read* means by reading only.
+
+### Findings
+
+**1. High, older line, defeats this change: the migration step can swallow the rest of the script.** `.github/workflows/deploy.yml:169-170`
+`bash -s` reads the script from standard input, and `docker compose run` keeps that input open by default (`--interactive`, "default true" in the help of version 2.33.1). What it reads is then missing for bash. With a stand-in that reads its input, the script ended after the migration with exit code 0: `up` was never called, nor was any container inspected (*run*).
+*What happens:* the migration is applied, the old containers go on running against the changed database, and GitHub shows a green deploy. Not tried with the real `docker compose`.
+*Fix:* end the command at `:170` with `</dev/null`. With that, the same stand-in reaches `up`, and an unhealthy container fails the deploy (*run*). As a second guard, let the workflow step fail unless the output contains the last line, "Deploy complete".
+
+**2. Medium, older: a broken line in the server's settings file is printed in public.** `.github/workflows/deploy.yml:169`, `:173`, `:190`
+When `docker compose` can't parse a line of the settings file, its error can quote that whole line (*run* with an invented file, version 2.33.1). GitHub masks only its own secrets, not the server's. A long secret that was pasted over two lines would show its second half.
+*Fix:* before the first `$COMPOSE` command, run `$COMPOSE config --quiet >/dev/null 2>&1`, and on failure print only a fixed text that says to run it on the server.
+
+**3. Low, older: a failed migration can print a customer's data.** `.github/workflows/deploy.yml:169-170`
+Prisma prints the database's error, and for a violated unique rule PostgreSQL's detail can hold the value, such as an email address (*read*, from how the two work). No customers exist yet, so fix it before go-live.
+*Fix:* write the output to a file on the server that only its owner can read, and print only success or failure and Prisma's error code (`P` and four digits).
+
+**4. Low: healthy once is enough.** `.github/workflows/deploy.yml:178-187`
+The loop ends at the first round in which all three are healthy. The workers start after the server listens (`bundles/core/src/index.ts:82-112`, `bundles/io/src/index.ts:96-132`), so a container that answers once and then crashes passes.
+*Fix:* after the loop wait about 20 seconds, check all three again, and require a `RestartCount` of 0.
+
+**5. Low, older: the registry login stays when an earlier step fails.** `.github/workflows/deploy.yml:156-173`
+The new failure branch logs out, which is better than before. A failed pull, migration or `up` still ends the script without it. The token ends with the workflow run.
+*Fix:* `trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT` right after the login, in place of the two single logouts.
+
+**6. Low: the guide contradicts itself.** `docs/ops/DEPLOY_PROD.md`
+Step 6 of the list under "First deploy" still says that only `http://127.0.0.1:4000/health` is asked. "First deploy" and "Re-deploy" say that a push to `main` deploys, which D-001 switched off. `docs/plans/CAL-242-secret-strength.md:7` still calls the check open.
+*Fix:* correct the four places.
+
+### The five questions
+
+1. **Health block.** Once reached, it fails for missing, starting, unhealthy, restarting and a container without a health check, and passes when all are healthy, also when one gets there late (*run*). The quoting is right: nothing is expanded on GitHub's side, and `{{...}}` without `$` isn't a GitHub expression. For a missing container `docker inspect` may print an empty line first; the message then breaks over two lines, but the result is right. Three minutes are enough: the longest start period is 45 seconds, and five failed checks after it take at most about 100 more. An old container isn't mistaken for the new one when `up` has run: `up` replaces a container whose image changed, a failed `up` ends the script, and a new container begins as "starting" (*read*). With finding 1, though, nothing is looked at.
+2. **Public output.** The new output is safe. The filter matches the only `FATAL` message (`shared/src/signingSecrets.ts:48`), which holds a setting's name and a fixed reason; it stops at the full stop and dropped an invented address and value from the same log (*run*). `docker compose ps` shows names, images, commands, states and ports, none of them private here. The former `logs --tail=80` is gone, a clear gain. Older steps: findings 2 and 3.
+3. **Anything weaker.** No. Migration, permissions, trigger and registry login are unchanged, and the logout now also runs when the health check fails.
+4. **Deleted files.** Nothing uses them. `legacy_cli/src/index.ts:103` writes a file with the report's name into the folder it is started from; it doesn't read the deleted one. The other mentions are in the decision log and in reviews.
+5. **Documents.** The new paragraph in the guide and D-023 describe the intended behaviour. They are true once finding 1 is fixed; for the rest of the guide see finding 6.
+
+### Not checked
+
+- No workflow, image, real container or server. So whether `docker compose run` swallows the script on the server's version is not proven, only shown with a stand-in and by its documented default.
+- Whether earlier deploys got past the migration, and what the server's settings file holds.
+- Git's history, the approval settings of the `production` environment, and the branches below this one.
+
+### Summary
+
+The new check does what was asked and no longer publishes the containers' logs. But the migration command just before it can take the rest of the script with it, so that a deploy stops halfway and still shows green. Add `</dev/null` to that command before merging. Before the first deploy, also stop `docker compose` from printing a broken settings line in public.
+
+### After the review (main session)
+- 1. Fixed: the migration gets no input, and the step fails unless the script printed its last line. Tried with a stand-in that reads its input.
+- 4. Fixed: healthy twice, 20 seconds apart.
+- 6. Fixed.
+- 2, 3 and 5 are older and go beyond what D-023 allows in this file. Asked.
