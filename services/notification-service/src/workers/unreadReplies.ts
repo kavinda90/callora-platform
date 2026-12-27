@@ -3,7 +3,7 @@
  * Their job gave up after about four hours or vanished with Redis, and each may hold
  * an opt-out.
  */
-import { prisma } from "@callora/shared";
+import { prisma, reportError, stopping } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
 import { within } from "../lib/within.js";
 
@@ -12,9 +12,15 @@ const HOUR_MS = 60 * 60 * 1000;
 const UNREAD_AFTER_MS = 5 * HOUR_MS;
 /** One that still can't be read after so long needs a person. */
 const TRY_FOR_MS = 30 * 24 * HOUR_MS;
+/** Until the next day's job has shown that it fails too. */
+const KEEP_FAILED_S = 2 * 24 * 60 * 60;
 const BATCH = 500;
 const MAX_REPLIES = 10_000;
 const QUEUE_TIMEOUT_MS = 10_000;
+
+class UnreadRepliesError extends Error {
+  name = "UnreadRepliesError";
+}
 
 export async function queueUnreadReplies(now = new Date()): Promise<void> {
   const day = now.toISOString().slice(0, 10);
@@ -32,13 +38,21 @@ export async function queueUnreadReplies(now = new Date()): Promise<void> {
       select: { id: true },
     });
     for (const { id } of replies) {
+      if (stopping.aborted) return;
       // Another id than the job that gave up, which is kept; the same one all day.
       const jobId = `classify-${id.replace(/:/g, "-")}-${day}`;
-      await within(coldReplyQueue.add("classify", { replyId: id }, { jobId }), QUEUE_TIMEOUT_MS);
+      await within(coldReplyQueue.add("classify", { replyId: id }, { jobId, removeOnFail: { age: KEEP_FAILED_S } }), QUEUE_TIMEOUT_MS);
     }
     queued += replies.length;
     if (replies.length < BATCH) break;
     after = replies[replies.length - 1].id;
   }
   if (queued) console.warn(`[cold-reply] ${queued} unread replies queued again`);
+
+  const givenUp = await prisma.coldReply.count({
+    where: { handled: false, receivedAt: { lt: new Date(now.getTime() - TRY_FOR_MS) } },
+  });
+  if (givenUp) {
+    reportError("job", "notification-service", new UnreadRepliesError(`${givenUp} replies unread for over 30 days`));
+  }
 }

@@ -4,14 +4,16 @@ import { queueUnreadReplies } from "../workers/unreadReplies.js";
 
 const h = vi.hoisted(() => ({
   findMany: vi.fn(),
+  count: vi.fn(async (..._args: unknown[]) => 0),
+  sweeps: vi.fn(async () => 0),
   add: vi.fn(async (..._args: unknown[]) => ({})),
   report: vi.fn(),
   stopping: new AbortController(),
 }));
 vi.mock("@callora/shared", () => ({
   prisma: {
-    coldReply: { findMany: h.findMany },
-    $executeRaw: async () => 0,
+    coldReply: { findMany: h.findMany, count: h.count },
+    $executeRaw: h.sweeps,
     $queryRaw: async () => [],
   },
   expireClaims: async () => undefined,
@@ -28,6 +30,7 @@ beforeEach(() => {
   h.findMany.mockReset().mockResolvedValue([]);
   h.add.mockReset().mockResolvedValue({});
   h.report.mockReset();
+  h.count.mockReset().mockResolvedValue(0);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 afterEach(() => vi.useRealTimers());
@@ -45,7 +48,13 @@ describe("queueUnreadReplies", () => {
   it("queues each under an id of the day, without a colon, and says nothing about being late", async () => {
     h.findMany.mockResolvedValue([{ id: "inbound:msg_1" }]);
     await queueUnreadReplies(NOW);
-    expect(h.add.mock.calls).toEqual([["classify", { replyId: "inbound:msg_1" }, { jobId: "classify-inbound-msg_1-2026-12-26" }]]);
+    expect(h.add.mock.calls).toEqual([["classify", { replyId: "inbound:msg_1" }, { jobId: "classify-inbound-msg_1-2026-12-26", removeOnFail: { age: 172_800 } }]]);
+  });
+
+  it("reports how many were given up, and no address", async () => {
+    h.count.mockResolvedValue(2);
+    await queueUnreadReplies(NOW);
+    expect(h.report.mock.calls.map((c) => String(c[2]))).toEqual(["UnreadRepliesError: 2 replies unread for over 30 days"]);
   });
 
   it("goes on in batches, to 10,000 at most", async () => {
@@ -74,7 +83,17 @@ it("runs a minute after the start and then daily; after a failure a minute later
   expect(h.findMany).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(HOUR + 60_000);
   expect(h.findMany).toHaveBeenCalledTimes(3);
+  // A queue that hangs doesn't hold up the sweep.
+  h.findMany.mockReturnValueOnce(new Promise(() => undefined));
+  await vi.advanceTimersByTimeAsync(24 * HOUR);
+  const sweeps = h.sweeps.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(h.sweeps.mock.calls.length).toBeGreaterThan(sweeps);
+  h.findMany.mockClear();
   h.stopping.abort();
   await vi.advanceTimersByTimeAsync(48 * HOUR);
-  expect(h.findMany).toHaveBeenCalledTimes(3);
+  expect(h.findMany).not.toHaveBeenCalled();
+  h.findMany.mockResolvedValue([{ id: "r1" }]);
+  await queueUnreadReplies(NOW);
+  expect(h.add).not.toHaveBeenCalled();
 });

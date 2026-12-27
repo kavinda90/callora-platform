@@ -148,6 +148,14 @@ describe("an opt-out", () => {
     expect(suppressed()).toEqual([BOTH[0]]);
   });
 
+  it("the limit also holds when the replies are read days later (CAL-216)", async () => {
+    const then = (minutes: number) => new Date(Date.now() - 48 * 3_600_000 + minutes * 60_000);
+    seed({ bodyText: "Which price?", receivedAt: then(9) });
+    for (let i = 0; i < 5; i++) fakeDb.seed("coldReply", { id: `m${i}`, recipientId: "rcpt-1", receivedAt: then(i) });
+    await run(true);
+    expect(gemini.asked).toEqual([]);
+  });
+
   it("the job is tried for hours", () => {
     expect((coldReplyQueue as unknown as { opts: { defaultJobOptions: unknown } }).opts.defaultJobOptions).toMatchObject({
       attempts: 10,
@@ -216,9 +224,11 @@ describe("a late reply only counts as an opt-out", () => {
     expect(fakeDb.rows("coldReply")[0]).toMatchObject({ handled: true, taskId: "new", dealId: "new" });
   });
 
-  it("a reply whose recipient is gone is done", async () => {
-    seed({ recipientId: "gone" });
+  it("a reply whose recipient is gone still blocks the address we wrote to", async () => {
+    seed({ recipientId: "gone", bodyText: "remove me" });
+    fakeDb.client.coldSend.findUnique.mockImplementation((async () => ({ subject: "Hi", email: US })) as never);
     await run(true);
+    expect(suppressed()).toEqual([BOTH[0]]);
     expect(fakeDb.rows("coldReply")[0].handled).toBe(true);
   });
 

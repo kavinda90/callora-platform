@@ -140,17 +140,20 @@ export function startEmailSweep(): void {
   let busy = false;
   // Also after each start; the job ids keep it to once a day.
   let repliesDue = 0;
+  let repliesBusy = false;
   const timer = setInterval(() => {
-    if (busy || stopping.aborted) return;
+    if (stopping.aborted) return;
+    // On its own: a slow queue must not hold up the rest.
+    if (!repliesBusy && Date.now() >= repliesDue) {
+      repliesBusy = true;
+      queueUnreadReplies()
+        .then(() => (repliesDue = Date.now() + DAY_MS))
+        .catch(report)
+        .finally(() => (repliesBusy = false));
+    }
+    if (busy) return;
     busy = true;
-    void emailSweep()
-      .then(async () => {
-        if (Date.now() < repliesDue) return;
-        await queueUnreadReplies();
-        repliesDue = Date.now() + DAY_MS;
-      })
-      .catch(report)
-      .finally(() => (busy = false));
+    void emailSweep().finally(() => (busy = false));
   }, INTERVAL_MS);
   timer.unref();
   stopping.addEventListener("abort", () => clearInterval(timer), { once: true });

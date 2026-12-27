@@ -151,17 +151,30 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     where: { id: reply.recipientId },
     select: { id: true, email: true, contactId: true, leadId: true, organizationId: true },
   });
+  const send = reply.sendId
+    ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true, email: true } })
+    : null;
+  const subject = ownSubject(reply.subject ?? "", send?.subject);
   if (!recipient) {
-    // Nobody to stop, and it would be queued again every day (CAL-216).
+    // Only their address is left to block. Not left unhandled: it would be queued
+    // again every day (CAL-216).
+    const { classification } = await classifyReply(reply.bodyText, reply.organizationId, subject, true);
+    if (send && classification === "UNSUBSCRIBE") {
+      await upsertSuppression({
+        email: send.email,
+        organizationId: reply.organizationId,
+        reason: "UNSUBSCRIBED",
+        source: "COLD_REPLY",
+      });
+    }
     await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
     return;
   }
 
-  const send = reply.sendId
-    ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true } })
-    : null;
+  // Up to this reply, which may be read weeks later (CAL-216).
+  const until = new Date(reply.receivedAt);
   const recent = await prisma.coldReply.findMany({
-    where: { recipientId: recipient.id, receivedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+    where: { recipientId: recipient.id, receivedAt: { gte: new Date(until.getTime() - 24 * 60 * 60 * 1000), lte: until } },
     select: { id: true },
     take: MAX_REPLIES_A_DAY + 1,
   });
@@ -173,7 +186,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     const judged = await classifyReply(
       reply.bodyText,
       reply.organizationId,
-      ownSubject(reply.subject ?? "", send?.subject),
+      subject,
       flood,
     );
     classification = judged.classification;
