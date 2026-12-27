@@ -4,7 +4,7 @@
  * crm-service never serves platform-issued JWTs.
  */
 import type { Request } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
 export async function writeAuditLog(
@@ -35,6 +35,6 @@ export async function writeAuditLog(
     });
   } catch (err) {
     // eslint-disable-next-line no-console
-    console.error("[crm-service] auditLog write failed:", err);
+    console.error("[crm-service] auditLog write failed:", describeVendorError(err));
   }
 }

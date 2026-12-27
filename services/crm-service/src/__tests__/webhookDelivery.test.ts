@@ -26,7 +26,8 @@ vi.mock("../lib/publicPost.js", async () => {
     },
   };
 });
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     webhookDelivery: {
       findUnique: async () => h.row,

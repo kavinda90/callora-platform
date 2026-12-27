@@ -37,6 +37,9 @@ describe("parsePhone", () => {
 
   it.each([
     ["0014155550101", "+14155550101"],
+    // Perhaps a Singapore number without its "+".
+    ["65 9876 5432", "+16598765432"],
+    ["6562345678", "+16562345678"],
     ["+0014155550101", "+14155550101"],
     ["011 44 20 7946 0958", "+442079460958"],
     ["00442079460958", "+442079460958"],
@@ -154,6 +157,9 @@ describe("phonesToBlock", () => {
   });
 
   it("keeps both readings where the old one was another number", () => {
+    for (const typed of ["65 9876 5432", "65 9876 5432 ext 5", "\uff16\uff15 9876 5432"]) {
+      expect(numbers(typed)).toEqual(expect.arrayContaining(["+16598765432", "+6598765432"]));
+    }
     expect(numbers("+442079460958\u00b2")).toEqual(["+4420794609582", "+442079460958"]);
   });
 

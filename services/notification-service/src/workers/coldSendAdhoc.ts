@@ -30,14 +30,21 @@ import {
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
+import { isFirstEmail } from "../lib/firstEmail.js";
+import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isSuppressed } from "../lib/email.js";
 import { buildReplyTo } from "../lib/replyToken.js";
 import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
+  type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { nothingLeftToSendFrom } from "../lib/poolUse.js";
+import { onlySpamStops } from "../lib/spamStops.js";
+import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
 import { SHADOW_NAME, type PauseAction } from "../lib/pauseBlockedOrgs.js";
@@ -128,8 +135,8 @@ export type AdhocSendResult =
   | { kind: "suppressed" }
   /** Replied, or the sequence was paused, since the tick read them. */
   | { kind: "gone" }
-  /** Everyone else in the sequence would be refused too. */
-  | { kind: "pause"; action: PauseAction }
+  /** Everyone else in the sequence would be refused too. `stop`: this person is done all the same. */
+  | { kind: "pause"; action: PauseAction; stop?: true }
   | { kind: "refused"; retry: "soon" | "later" | "never"; error: string };
 
 const soon = (error: string): AdhocSendResult => ({ kind: "refused", retry: "soon", error });
@@ -181,9 +188,21 @@ async function earlierResult(input: AdhocSendInput, stepKey: string): Promise<Ad
   return { kind: "unknown" };
 }
 
-export async function dispatchAdhocColdSend(
-  input: AdhocSendInput,
-): Promise<AdhocSendResult> {
+interface Reached {
+  /** Reserved for an email that certainly hasn't gone out: given back at the end (CAL-188). */
+  unspent?: CapResult;
+}
+
+export async function dispatchAdhocColdSend(input: AdhocSendInput): Promise<AdhocSendResult> {
+  const reached: Reached = {};
+  try {
+    return await dispatchStep(input, reached);
+  } finally {
+    if (reached.unspent) await releaseColdEmailSpend(input.organizationId, reached.unspent);
+  }
+}
+
+async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<AdhocSendResult> {
   // First, so nothing is reserved, metered or generated (CAL-126).
   if (!coldSendingEnabled()) return soon("cold_email_off");
   const { organizationId } = input;
@@ -192,7 +211,7 @@ export async function dispatchAdhocColdSend(
   // tenant's chosen persona without us needing to pass it through).
   const outreachSeq = await prisma.outreachSequence.findFirst({
     where: { id: input.outreachSequenceId, organizationId },
-    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true },
+    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true, updatedAt: true },
   });
   if (!outreachSeq) return soon("sequence_missing");
   const fromName = input.fromNamePersona || outreachSeq.personaFromName || "Callora";
@@ -206,9 +225,16 @@ export async function dispatchAdhocColdSend(
   const earlier = await earlierResult(input, stepKey);
   if (earlier) return earlier;
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) return { kind: "refused", retry: "later", error: "resend_paused" };
+
   // Allocate sender (prefer tenant-owned)
   const allocated = await allocateSender(null, organizationId);
-  if (!allocated) return soon("no_sender_capacity");
+  if (!allocated) {
+    return (await nothingLeftToSendFrom(organizationId))
+      ? { kind: "pause", action: "WORK_PAUSED_POOL_CLOSED" }
+      : soon("no_sender_capacity");
+  }
 
   // Before the spend cap is reserved and an opener is paid for.
   try {
@@ -218,8 +244,11 @@ export async function dispatchAdhocColdSend(
   }
 
   // Spend cap
-  const cap = await assertColdEmailSpendCap(organizationId);
-  if (!cap.ok) return soon(`spend_cap:${cap.scope ?? "?"}`);
+  const cap = await assertColdEmailSpendCap(organizationId).catch(() => null);
+  if (!cap) return { kind: "refused", retry: "later", error: "spend_cap_check_failed" };
+  // Paused: looked at again and again, they would hold up other customers' people.
+  if (!cap.ok) return { kind: "pause", action: "WORK_PAUSED_SPEND_CAP" };
+  reached.unspent = cap;
 
   // AI opener, kept on the recipient so that another try doesn't pay again.
   let vars = input.vars;
@@ -252,7 +281,7 @@ export async function dispatchAdhocColdSend(
 
   // Render
   const sendId = newSendId();
-  const isFirstStep = input.stepOrder === 0;
+  const isFirstStep = await isFirstEmail(organizationId, shadowRecipientId);
   const renderArgs: RenderArgs = {
     sendId,
     recipientId: shadowRecipientId,
@@ -291,7 +320,7 @@ export async function dispatchAdhocColdSend(
           },
           select: { id: true },
         });
-        if (!there) throw new StepGoneError();
+        if (!there || (await hasUnreadReply(tx, organizationId, input.recipientEmail))) throw new StepGoneError();
         // Each send gets a step at the next order: templates differ.
         const last = await tx.coldSequenceStep.findFirst({
           where: { sequenceId: shadowSeqId },
@@ -356,12 +385,15 @@ export async function dispatchAdhocColdSend(
     });
     // Harmless without this person's own data: stop only them.
     const withoutData = lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep });
-    return withoutData.shouldBlock
-      ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" }
+    if (withoutData.shouldBlock) return { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" };
+    return (await onlySpamStops(organizationId, shadowSeqId, outreachSeq.updatedAt))
+      ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK", stop: true }
       : { kind: "refused", retry: "never", error: "spam_check" };
   }
 
   // Send
+  // From here it may go out.
+  reached.unspent = undefined;
   let outcome: Outcome;
   let failure: unknown;
   try {
@@ -382,6 +414,7 @@ export async function dispatchAdhocColdSend(
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -406,7 +439,7 @@ export async function dispatchAdhocColdSend(
         data: {
           status: "FAILED",
           failedAt: new Date(),
-          errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+          errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
         },
       });
     }
@@ -417,6 +450,10 @@ export async function dispatchAdhocColdSend(
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId: input.outreachRecipientId, outcome: outcome.kind }, "[outreach] email not confirmed as sent");
     if (outcome.kind === "refused") {
+      reached.unspent = cap;
+      if (ownDomainRefused(failure, allocated.domain, organizationId)) {
+        return { kind: "pause", action: "WORK_PAUSED_SENDER_DOMAIN" };
+      }
       return { kind: "refused", retry: outcome.retry ? "later" : "never", error: "vendor_refused" };
     }
   }

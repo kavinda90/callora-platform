@@ -14,7 +14,7 @@ const one = (model: string, local: string): Rel => ({ model, many: false, local,
 const back = (model: string, foreign: string, many = true): Rel => ({ model, many, local: "id", foreign });
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
-  organization: { users: back("user", "organizationId"), subscription: back("subscription", "organizationId", false) },
+  organization: { users: back("user", "organizationId"), leads: back("lead", "organizationId"), subscription: back("subscription", "organizationId", false) },
   user: { organization: one("organization", "organizationId") },
   subscription: { organization: one("organization", "organizationId"), plan: one("plan", "planId") },
   lead: {
@@ -25,6 +25,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   },
   callLog: { lead: one("lead", "leadId") },
   contact: { deals: back("deal", "contactId") },
+  coldSequence: { steps: back("coldSequenceStep", "sequenceId") },
   coldRecipient: { sequence: one("coldSequence", "sequenceId") },
   outreachRecipient: { sequence: one("outreachSequence", "sequenceId") },
   outreachSequence: { steps: back("outreachStep", "sequenceId") },
@@ -39,7 +40,8 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   emailCampaignList: { list: one("emailRecipientList", "listId") },
   emailRecipientListMember: { list: one("emailRecipientList", "listId") },
   webhookDelivery: { webhook: one("tenantWebhook", "webhookId") },
-  coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
+  coldEmailSender: { domain: one("coldEmailDomain", "domainId"), sends: back("coldSend", "senderId") },
+  coldSend: { sender: one("coldEmailSender", "senderId") },
   coachingDigest: { insights: back("coachingInsight", "digestId") },
 };
 
@@ -49,6 +51,9 @@ const UNIQUE: Record<string, string[]> = {
   lead: ["id"],
   usageRecord: ["organizationId", "periodStart"],
   dncEntry: ["phoneE164"],
+  // One ledger per organisation, and a top-up attempt's id is chosen (CAL-091).
+  creditLedger: ["organizationId"],
+  creditTransaction: ["id"],
 };
 
 const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte", "startsWith", "endsWith"];
@@ -114,11 +119,12 @@ export function createFakeDb() {
     });
   }
 
-  function ordered(rows: Row[], orderBy?: Row): Row[] {
-    const [entry] = Object.entries(orderBy ?? {});
-    if (!entry) return rows;
-    const [field, dir] = entry;
-    return [...rows].sort((a, b) => (a[field] > b[field] ? 1 : a[field] < b[field] ? -1 : 0) * (dir === "desc" ? -1 : 1));
+  function ordered(rows: Row[], orderBy: Row | Row[] = []): Row[] {
+    const keys = ([] as Row[]).concat(orderBy).flatMap((o) => Object.entries(o));
+    const compare = (a: any, b: any) => (a > b ? 1 : a < b ? -1 : 0);
+    return [...rows].sort((a, b) =>
+      keys.reduce((found, [field, dir]) => found || compare(a[field], b[field]) * (dir === "desc" ? -1 : 1), 0),
+    );
   }
 
   /** Apply include / select, returning only what Prisma would return. */
@@ -158,6 +164,9 @@ export function createFakeDb() {
     const row: Row = { createdAt: new Date(), ...data, id: data.id ?? `${model}-new-${++seq}` };
     // As the schema defaults it: opt-outs are saved only where it is false.
     if (model === "lead") row.doNotCall ??= false;
+    if (model === "creditLedger") {
+      for (const f of ["balanceCents", "lifetimeAddedCents"]) row[f] ??= 0;
+    }
     if (model === "usageRecord") {
       for (const f of ["callsMade", "placesScraped", "aiTokens", "emailsSent", "leadsScraped"]) row[f] ??= 0;
     }
@@ -301,7 +310,6 @@ export function createFakeDb() {
     },
     $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
     $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => raw(sql.join("?"), values),
-    $queryRawUnsafe: async (sql: string, ...values: unknown[]) => raw(sql, values),
   };
 
   /** The database as seen outside a transaction, or inside the one `undo` belongs to. */

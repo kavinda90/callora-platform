@@ -179,10 +179,11 @@ async function fakeResend(port) {
 }
 
 async function fakeBilling(port) {
-  const billing = { asked: [], reports: [], answer: () => 200 };
+  const billing = { asked: [], released: [], reports: [], answer: () => 200 };
   billing.server = await listen(port, (req, res) =>
     read(req, ({ orgId }) => {
       if (req.url === "/internal/usage/report") billing.reports.push(orgId);
+      else if (req.url === "/internal/spend-cap/release") billing.released.push(orgId);
       else billing.asked.push(orgId);
       res.writeHead(billing.answer(orgId), { "content-type": "application/json", connection: "close" });
       res.end(JSON.stringify({ scope: "daily" }));
@@ -354,6 +355,8 @@ async function makeContext(slot, index, admin) {
         HOME: process.env.HOME,
         ...(process.env.TZ && { TZ: process.env.TZ }),
         NODE_ENV: "production",
+        // For the unsubscribe links, which are never opened here.
+        APP_URL: "http://app.invalid",
         LOG_LEVEL: "info",
         SECRETS_BACKEND: "env",
         COLD_EMAIL_SENDING_ENABLED: "true",
@@ -965,21 +968,34 @@ for (const kind of KINDS) {
     test(`${k}: a ${status}: nothing kept, then sent once`, async (ctx) => {
       const t = await ctx.seed(kind);
       ctx.vendor.status = () => status;
-      await ctx.start();
+      const io = await ctx.start();
       await ctx.tick(kind);
       await triedLater(ctx, t, 1);
+      await waitFor("the reservation to be given back", () => ctx.billing.released.length === 1);
       ctx.vendor.status = () => 200;
+      if (status === 401) {
+        // Our key is refused: for a while nobody is tried, and nothing reserved (CAL-188).
+        const asked = ctx.billing.asked.length;
+        await ctx.makeDue(t);
+        await ctx.tick(kind);
+        assert.equal(ctx.asked(t.emails[0]), 1, "tried while our key is refused");
+        assert.equal(ctx.billing.asked.length, asked, "reserved while our key is refused");
+        await io.kill();
+        await ctx.start();
+      }
       await thenSentOnce(ctx, t);
     });
   }
 
   test(`${k}: a refused connection: nothing kept, then sent once`, async (ctx) => {
     const t = await ctx.seed(kind);
-    await ctx.start();
+    const io = await ctx.start();
     await ctx.vendor.down();
     await ctx.tick(kind);
     await ctx.vendor.up();
     await triedLater(ctx, t, 0);
+    await io.kill(); // the pause of a minute ends with it (CAL-188)
+    await ctx.start();
     await thenSentOnce(ctx, t);
   });
 
@@ -1958,7 +1974,6 @@ for (const [what, { code, outcome, env }] of Object.entries({
   "a cut connection": { code: "cut", outcome: "unknown" },
   "a 2xx without a list": { code: "noid", outcome: "unknown" },
   "a 2xx with one id too few": { code: "short", outcome: "unknown" },
-  "a 422": { code: 422, outcome: "refused" },
   "no answer within the time limit": { outcome: "unknown", env: { REPEAT_VENDOR_TIMEOUT_MS: "800" } },
 })) {
   campaignTest(`${what} for one chunk: asked once, the others are sent`, async (ctx, c) => {
@@ -1973,6 +1988,20 @@ for (const [what, { code, outcome, env }] of Object.entries({
     assert.equal(ctx.vendor.calls.length, 3);
   });
 }
+
+campaignTest("a bad address: only that person is refused (CAL-190)", async (ctx, c) => {
+  const t = await c.seed(250);
+  const bad = t.emails[136];
+  // Longer than is read: the query that cuts contacts runs on the real database.
+  await ctx.db.contact.create({ data: { organizationId: t.orgId, email: t.emails[0], businessName: "x".repeat(2_000_000), phone: "" } });
+  ctx.vendor.status = (e) => (e.all.some((m) => m.to === bad) ? 422 : 200);
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([136, "sent"], [1, "refused"], [113, "sent"]));
+  assert.ok(ctx.vendor.calls.length < 20, `${ctx.vendor.calls.length} requests`);
+});
 
 campaignTest("a list with one id missing: only that person is unknown", async (ctx, c) => {
   const t = await c.seed(150);
@@ -3274,7 +3303,7 @@ automationTest("another organisation's template, opt-out and requests change and
   assert.equal((await patch(two, one.sequence.id, { name: "mine" })).status, 404);
   const own = await ctx.db.emailAutomation.findUnique({ where: { id: one.sequence.id } });
   assert.deepEqual([own.active, own.name], [true, "follow up"]);
-  const back = await patch(two, two.sequence.id, { sequence: [send(two.sequence.templates[0].id), branch(0, 0)] });
+  const back = await patch(two, two.sequence.id, { sequence: [send(two.sequence.templates[0].id), { ...branch(0, 0), condition: { field: "tag", op: "=", value: "pro" } }] });
   assert.equal(back.status, 400, "a branch pointing back was saved");
 });
 

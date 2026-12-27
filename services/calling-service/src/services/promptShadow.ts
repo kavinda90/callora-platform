@@ -18,9 +18,9 @@ import {
   geminiTokens,
   QuotaExceededError,
   type GeminiBudget,
+  describeVendorError,
 } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
 

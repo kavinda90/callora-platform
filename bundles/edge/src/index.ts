@@ -30,6 +30,7 @@ import {
   guardApp,
   closeWithUpstream,
   plainProxyError,
+  requireSigningSecrets,
 } from "@callora/shared";
 
 // In-process service apps (no HTTP hop).
@@ -72,7 +73,8 @@ const IO_URL = process.env.IO_BUNDLE_URL || "http://io:4004";
 // it to the visitor's address, and the frontend passes that on when it signs
 // people in or up (`frontend/src/lib/clientIp.ts`, CAL-145). A private address is
 // a request that the frontend made for itself: it is not limited, or all
-// customers would share one allowance. There is no lockout per account (CAL-154).
+// customers would share one allowance. The logins also count wrong passwords per
+// account, from any address (CAL-154, `shared/src/auth/loginGuard.ts`).
 const isPrivateIp = (ip: string | undefined): boolean => {
   if (!ip) return false;
   const v = ip.replace(/^::ffff:/, "");
@@ -436,14 +438,7 @@ app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
 
 finishGuard();
 
-// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
-// so a misconfigured container fails at deploy time instead of rejecting every request.
-for (const key of ["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]) {
-  if (!process.env[key]) {
-    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
-    process.exit(1);
-  }
-}
+requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]);
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);

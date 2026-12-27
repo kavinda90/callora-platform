@@ -43,12 +43,16 @@ export async function claimEvent(event: {
   return { outcome: row?.processedAt ? "done" : "busy" };
 }
 
-/** `receivedAt` identifies our claim: a delivery that took over has another one. */
-export async function completeClaim(eventId: string, receivedAt: Date): Promise<void> {
-  await prisma.stripeWebhookEvent.updateMany({
+/**
+ * `receivedAt` identifies our claim: a delivery that took over has another one, and
+ * the answer is then false.
+ */
+export async function completeClaim(eventId: string, receivedAt: Date): Promise<boolean> {
+  const { count } = await prisma.stripeWebhookEvent.updateMany({
     where: { id: eventId, receivedAt },
     data: { processedAt: new Date() },
   });
+  return count === 1;
 }
 
 /** After a failure, so that Stripe's next delivery starts at once. */

@@ -1,6 +1,7 @@
 import { Router } from "express";
-import { sendEmail } from "../lib/email.js";
-import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed } from "@callora/shared";
+import { MAYBE_SENT, sendEmail } from "../lib/email.js";
+import { outcomeOf } from "../lib/emailClaim.js";
+import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed, describeVendorError } from "@callora/shared";
 import { welcomeEmail } from "../emails/welcome.js";
 import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
 import { trialExpiryEmail } from "../emails/trialExpiry.js";
@@ -10,7 +11,6 @@ import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
 import { OPTIONAL_TEMPLATES, optionalEmail } from "../lib/ownEmails.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const router = Router();
 
@@ -91,6 +91,9 @@ router.get("/templates", (_req, res) => {
  *
  * CAL-217: optional emails aren't sent to someone who unsubscribed from them:
  * 409 UNSUBSCRIBED when `required`, else 200 ok:true,skipped:true.
+ *
+ * CAL-163: 502 EMAIL_RESULT_UNKNOWN when the email may have been sent, such as
+ * after a timeout. Don't send it again without a look.
  *
  * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
  * email for sent.
@@ -193,6 +196,9 @@ router.post("/send-email", async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     console.error("[notification-service] send-email error:", describeVendorError(error));
+    if (outcomeOf(error).kind === "unknown") {
+      return res.status(502).json({ error: "EMAIL_RESULT_UNKNOWN", explanation: MAYBE_SENT });
+    }
     res.status(500).json({ error: 'Failed to send email' });
   }
 });

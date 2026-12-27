@@ -12,12 +12,15 @@ import { prisma } from "@callora/shared";
 import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailSweep } from "../workers/emailSweep.js";
 import router from "../routes/emailMarketing.js";
+import compliance from "../routes/emailCompliance.js";
 
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.COLD_EMAIL_REPLY_DOMAIN = "reply.callora-test.example";
   return {
     batch: vi.fn(),
+    cap: vi.fn(),
+    release: vi.fn(async (_org: string, _cap: unknown, _emails: number) => undefined),
     add: vi.fn(),
     getJobs: vi.fn(),
     reportError: vi.fn(),
@@ -46,10 +49,14 @@ vi.mock("@callora/shared", async () => {
 vi.mock("../lib/resendClient.js", () => ({
   sendResendBatch: h.batch,
   sendResendEmail: vi.fn(),
+  isResendBusy: (err: { busy?: boolean }) => err?.busy === true,
   ResendError: class extends Error {
-    status = 0;
+    static [Symbol.hasInstance](err: unknown) {
+      return (err as Error | null)?.name === "ResendError";
+    }
   },
 }));
+vi.mock("../lib/coldEmailBilling.js", () => ({ COLD_EMAIL_COST_CENTS: 1, assertColdEmailSpendCap: h.cap, releaseColdEmailSpend: h.release }));
 vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_CAMPAIGNS_ENABLED: true,
   get EMAIL_AUTOMATIONS_ENABLED() {
@@ -88,7 +95,7 @@ const db = prisma as unknown as {
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string, error?: Error): void;
   after(model: string, op: string, fn: () => void): void;
-  onRaw(fn: () => unknown): void;
+  onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
 };
 
 const OLD = () => new Date(Date.now() - 5 * 60_000);
@@ -104,7 +111,7 @@ function seedCampaign(people = 2, over: Row = {}) {
   db.seed("coldEmailDomain", { id: "dom", organizationId: "a", domain: "a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", {
     id: "c", organizationId: "a", status: "SENDING", deletedAt: null, scheduledAt: null, fromName: "Ann", fromEmail: "ann@a.test",
-    replyTo: null, subject: "Hi {{firstName}}", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: people, updatedAt: OLD(), ...over,
+    replyTo: null, subject: "Hi {{firstName}}", htmlBody: "<p>News</p>", totalSent: 0, totalUnsubscribed: 0, totalRecipients: people, updatedAt: OLD(), ...over,
   });
   db.seed("emailRecipientList", { id: "list", organizationId: "a", deletedAt: null });
   db.seed("emailCampaignList", { campaignId: "c", listId: "list" });
@@ -115,18 +122,20 @@ function seedCampaign(people = 2, over: Row = {}) {
 
 const RUN = () => Date.now();
 function job(data: Row = {}) {
-  return {
-    data: { campaignId: "c", organizationId: "a", run: RUN(), ...data },
-    moveToDelayed: vi.fn(async () => undefined),
+  const made = {
+    data: { campaignId: "c", organizationId: "a", run: RUN(), ...data } as Row,
+    moveToDelayed: vi.fn(async (_at: number, _token?: string) => undefined),
+    updateData: vi.fn(async (next: Row) => void (made.data = next)),
   };
+  return made;
 }
 const dispatch = (data: Row = {}) => emailCampaignDispatch(job(data) as never);
 /** As BullMQ does: a job that was put back runs again. */
 async function dispatchToTheEnd(data: Row = {}): Promise<void> {
-  const same = { run: RUN(), ...data };
+  const same = job(data);
   for (let tries = 0; tries < 20; tries++) {
     try {
-      return await dispatch(same);
+      return await emailCampaignDispatch(same as never);
     } catch (err) {
       if ((err as Error).name !== "DelayedError") throw err;
       await new Promise((r) => setTimeout(r, 5));
@@ -150,6 +159,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use(router);
+  app.use("/api/email", compliance);
   server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -167,9 +177,20 @@ async function api(method: string, path: string, body?: unknown, org = "a") {
   return { status: res.status, body: (await res.json().catch(() => null)) as Row };
 }
 
+const CAP = { ok: true, reservedAt: new Date() };
+/** Reserved and not given back. */
+const spent = () =>
+  h.cap.mock.calls.reduce((n, c) => n + c[1], 0) - h.release.mock.calls.reduce((n, c) => n + c[2], 0);
+
 beforeEach(() => {
+  h.cap.mockReset().mockResolvedValue(CAP);
+  h.release.mockClear();
   db.reset();
-  db.onRaw(() => []);
+  db.onRaw((sql, values) => {
+    if (!sql.includes('FROM "Contact"')) return [];
+    const [organizationId, emails] = values as [string, string[]];
+    return prisma.contact.findMany({ where: { organizationId, email: { in: emails } } });
+  });
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   h.stopping.aborted = false;
@@ -179,6 +200,296 @@ beforeEach(() => {
   h.add.mockResolvedValue(undefined);
   h.getJobs.mockResolvedValue([]);
   seedOrg("a");
+});
+
+/** Resend refuses every batch with one of these in it. */
+function refuse(bad: Set<string>, status = 422) {
+  h.batch.mockImplementation(async (mails: Row[]) => {
+    if (mails.some((m) => bad.has(m.to))) throw resendError(status);
+    return mails.map(() => `re-${++ids}`);
+  });
+}
+
+describe("one bad address (CAL-190)", () => {
+  const got = () => sends().filter((s) => s.status === "SENT").map((s) => s.email);
+
+  it.each([400, 422])("a %i: found, and only that person gets nothing", async (status) => {
+    seedCampaign(250);
+    const bad = [address(1), address(137)];
+    refuse(new Set(bad), status);
+    await dispatch();
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 248 });
+    expect(sends().filter((s) => s.status === "FAILED").map((s) => [s.email, s.errorMessage])).toEqual(
+      bad.map((email) => [email, `resend_${status}`]),
+    );
+    expect(units()).toBe(248);
+    expect(got()).toHaveLength(248);
+    expect(h.batch.mock.calls.length).toBeLessThan(35);
+    // Nobody was in two requests that were accepted.
+    expect(new Set(sends().map((s) => s.providerMessageId).filter(Boolean)).size).toBe(248);
+  });
+
+  it("a shutdown during a refusal: nobody is refused for good, and no try is used", async () => {
+    seedCampaign(100);
+    h.batch.mockImplementationOnce(async () => {
+      h.stopping.aborted = true;
+      throw resendError(422);
+    });
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect([sends(), units(), h.batch.mock.calls.length]).toEqual([[], 0, 1]);
+
+    h.stopping.aborted = false;
+    refuse(new Set([address(7)]));
+    await dispatchToTheEnd({ run: queued.data.run });
+    expect([campaign().status, got().length]).toEqual(["SENT", 99]);
+  });
+
+  it("a slow Resend: the parts left after 30 seconds wait for another try, below the claim's expiry", async () => {
+    seedCampaign(100);
+    let clock = 0;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const starts: number[] = [];
+    h.batch.mockImplementation(async (mails: Row[]) => {
+      starts.push(clock);
+      clock += 20_000;
+      if (mails.some((m) => m.to === address(1))) throw resendError(422);
+      return mails.map(() => `re-${++ids}`);
+    });
+    await dispatch().catch(() => undefined);
+    spy.mockRestore();
+    expect(Math.max(...starts)).toBeLessThan(30_000);
+    expect(sends().every((s) => s.status !== "FAILED" && s.status !== "UNKNOWN")).toBe(true);
+    expect(campaign().status).toBe("SENDING");
+  });
+
+  it("many bad addresses: other campaigns get a turn after about 60 requests", async () => {
+    seedCampaign(1_000);
+    const bad = new Set(Array.from({ length: 20 }, (_, i) => address(i * 50 + 3)));
+    refuse(bad);
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch.mock.calls.length).toBeGreaterThanOrEqual(60);
+    expect(h.batch.mock.calls.length).toBeLessThan(95);
+    expect(queued.data.next.after).toBeTruthy();
+  });
+
+  it("a campaign refused for everybody: a few requests, then paused", async () => {
+    seedCampaign(500);
+    refuse(new Set(Array.from({ length: 500 }, (_, i) => address(i + 1))));
+    await dispatch();
+    expect(campaign().status).toBe("PAUSED");
+    expect(h.batch).toHaveBeenCalledTimes(30);
+    expect(units()).toBe(0);
+  });
+
+  it("a later run mails new people first, then those refused earlier", async () => {
+    seedCampaign(300);
+    const first = new Set(Array.from({ length: 200 }, (_, i) => address(i + 1)));
+    refuse(first);
+    await dispatch();
+    expect([campaign().status, got().length]).toEqual(["PAUSED", 0]);
+
+    h.batch.mockClear();
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatch({ run: Date.now() + 1000 });
+    expect(h.batch.mock.calls[0][0].map((m: Row) => m.to)).toEqual(
+      Array.from({ length: 100 }, (_, i) => address(i + 201)),
+    );
+    expect([campaign().status, got().length]).toEqual(["PAUSED", 100]);
+
+    refuse(new Set());
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatchToTheEnd({ run: Date.now() + 2000 });
+    expect([campaign().status, new Set(got()).size, sends().length]).toEqual(["SENT", 300, 300]);
+  });
+
+  it.each([
+    ["no answer to a part", 500, "UNKNOWN", 50],
+    ["our key refused for a part", 401, null, 50],
+  ])("%s: the parts not yet asked again wait, and nobody is mailed twice", async (_what, status, left, before) => {
+    seedCampaign(100);
+    const ok = async (mails: unknown[]) => mails.map(() => `re-${++ids}`);
+    h.batch
+      .mockRejectedValueOnce(resendError(422))
+      .mockImplementationOnce(ok)
+      .mockRejectedValueOnce(resendError(status));
+    const queued = job();
+    await emailCampaignDispatch(queued as never).catch(() => undefined);
+    expect(got()).toHaveLength(before);
+    expect(sends().filter((s) => s.status !== "SENT").every((s) => s.status === left)).toBe(true);
+    await dispatchToTheEnd({ run: queued.data.run });
+    const all = h.batch.mock.calls.slice(3).flatMap((c) => c[0].map((m: Row) => m.to));
+    expect(all.some((to: string) => Number(to.slice(1, 5)) <= 50)).toBe(false);
+    expect(all).toHaveLength(left ? 0 : 50);
+    expect(campaign().status).toBe("SENT");
+  });
+});
+
+describe("unsubscribing (CAL-127)", () => {
+  const links = (mail: Row) => ({
+    footer: /href="([^"]+\/api\/email\/unsubscribe\?t=[^"]+)"/.exec(mail.html)?.[1],
+    header: /^<(.+)>$/.exec(mail.headers["List-Unsubscribe"])?.[1],
+    post: mail.headers["List-Unsubscribe-Post"],
+  });
+  const open = (link: string) => fetch(base + new URL(link).pathname + new URL(link).search, { method: "POST" });
+
+  it("every email has its own link, in the text and as a one-click header", async () => {
+    seedCampaign(3);
+    await dispatchToTheEnd();
+    const all = h.batch.mock.calls[0][0].map(links);
+    for (const l of all) expect(l).toEqual({ footer: l.header, header: expect.stringContaining("?t="), post: "List-Unsubscribe=One-Click" });
+    expect(new Set(all.map((l: Row) => l.footer)).size).toBe(3);
+  });
+
+  it.each(["<!-- draft", "<style>p{", "<title>News", "<textarea>"])("the customer's HTML leaves %s open: closed before the link", async (htmlBody) => {
+    seedCampaign(1, { htmlBody });
+    await dispatchToTheEnd();
+    const { html } = h.batch.mock.calls[0][0][0];
+    expect(html.startsWith(`${htmlBody}\n<!-- --></style></title></textarea><div`)).toBe(true);
+  });
+
+  it("the link stops that customer's email to that person, and counts once", async () => {
+    seedCampaign(2);
+    await dispatchToTheEnd();
+    const link = links(h.batch.mock.calls[0][0].find((m: Row) => m.to === address(1))).footer!;
+    const answers = await Promise.all([open(link), open(link)]);
+    expect(answers.map((r) => r.status)).toEqual([204, 204]);
+    expect(db.rows("emailSuppression").map((r) => [r.email, r.organizationId, r.reason])).toEqual([[address(1), "a", "UNSUBSCRIBED"]]);
+    expect(sends().map((s) => [s.email, s.status])).toEqual([[address(1), "UNSUBSCRIBED"], [address(2), "SENT"]]);
+    expect(campaign().totalUnsubscribed).toBe(1);
+
+    db.seed("emailCampaign", { ...campaign(), id: "c2", status: "SENDING" });
+    db.seed("emailCampaignList", { campaignId: "c2", listId: "list" });
+    h.batch.mockClear();
+    await dispatchToTheEnd({ campaignId: "c2" });
+    expect(mailed()).toEqual([address(2)]);
+  });
+
+  it("no signing key: nothing is claimed or sent", async () => {
+    seedCampaign(1);
+    const secret = process.env.NEXTAUTH_SECRET;
+    delete process.env.NEXTAUTH_SECRET;
+    try {
+      await expect(dispatch()).rejects.toThrow("not configured");
+    } finally {
+      process.env.NEXTAUTH_SECRET = secret;
+    }
+    expect([attempts().length, mailed().length, h.cap.mock.calls.length]).toEqual([0, 0, 0]);
+  });
+});
+
+describe("the spend cap (CAL-128)", () => {
+  it("each chunk is reserved before its claim, and stays reserved when it is sent", async () => {
+    seedCampaign(130);
+    h.cap.mockImplementation(async () => {
+      expect(attempts().filter((a) => a.state === "CLAIMED")).toEqual([]);
+      return CAP;
+    });
+    await dispatchToTheEnd();
+    expect(h.cap.mock.calls).toEqual([["a", 100], ["a", 30]]);
+    expect([mailed().length, spent()]).toEqual([130, 130]);
+  });
+
+  it.each(["daily", "monthly"])("used up (%s): paused with an audit row, nothing claimed; resumed, only the rest", async (scope) => {
+    seedCampaign(130);
+    h.cap.mockResolvedValueOnce(CAP).mockResolvedValueOnce({ ok: false, scope });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, units()]).toEqual(["PAUSED", 100, 100]);
+    expect(audits()).toContain("WORK_PAUSED_SPEND_CAP");
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, new Set(mailed()).size]).toEqual(["SENT", 130, 130]);
+  });
+
+  it("can't be checked: nothing claimed or sent, and the job is tried again", async () => {
+    seedCampaign(2);
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await expect(dispatch()).rejects.toThrow("try later");
+    expect([campaign().status, mailed().length, attempts().length, h.release.mock.calls.length]).toEqual(["SENDING", 0, 0, 0]);
+    await dispatchToTheEnd();
+    expect(mailed()).toHaveLength(2);
+  });
+
+  /** Billing with this much left of the day and of the month. */
+  const capWith = (day: number, month = 1e6) => {
+    const left = { daily: day, monthly: month };
+    h.cap.mockImplementation(async (_org: string, emails: number) => {
+      for (const scope of ["daily", "monthly"] as const) {
+        if (emails > left[scope]) return { ok: false, scope, capCents: 1000 + left[scope], currentCents: 1000 };
+      }
+      left.daily -= emails;
+      left.monthly -= emails;
+      return CAP;
+    });
+  };
+
+  it.each([
+    ["the day", 50, 1e6, 50],
+    ["the month", 1e6, 50, 50],
+    ["both", 80, 50, 50],
+    ["a full chunk and a bit", 110, 1e6, 110],
+  ])("less room than a chunk (%s): sends what fits, then pauses; the rest later", async (_what, day, month, fits) => {
+    seedCampaign(130);
+    capWith(day, month);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length]).toEqual(["PAUSED", fits]);
+    capWith(1000);
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, new Set(mailed()).size]).toEqual(["SENT", 130, 130]);
+  });
+
+  const optOut = (n: number) => db.seed("emailSuppression", { email: address(n), organizationId: n % 2 ? "a" : null, reason: "UNSUBSCRIBED" });
+
+  it("people who opted out need no room", async () => {
+    seedCampaign(100);
+    for (let n = 1; n <= 90; n++) optOut(n);
+    capWith(10);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length]).toEqual(["SENT", 10]);
+  });
+
+  it("only people left who opted out: SENT, also without room", async () => {
+    seedCampaign(3);
+    for (let n = 1; n <= 3; n++) optOut(n);
+    capWith(0);
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, h.cap.mock.calls.length]).toEqual(["SENT", 0, 0]);
+  });
+
+  it("sent, but saving fails: nothing is given back", async () => {
+    seedCampaign(1);
+    h.batch.mockImplementationOnce(async () => {
+      for (let i = 0; i < 3; i++) db.failOnce("emailSend", "updateMany", new Error("db"));
+      return ["re-1"];
+    });
+    await expect(dispatch()).rejects.toThrow("db");
+    expect(spent()).toBe(1);
+  });
+
+  it("given back for opt-outs since the look and for refused emails, not for unknown ones", async () => {
+    seedCampaign(3);
+    h.cap.mockImplementationOnce(async () => {
+      optOut(1);
+      return CAP;
+    });
+    h.batch.mockRejectedValueOnce(resendError(429));
+    await expect(dispatch()).rejects.toThrow();
+    expect([h.cap.mock.calls[0], spent()]).toEqual([["a", 3], 0]);
+    expect(h.release.mock.calls.every((c) => c[0] === "a")).toBe(true);
+    h.batch.mockRejectedValueOnce(new Error("connection lost"));
+    await dispatch().catch(() => undefined);
+    expect(sends().map((s) => s.status)).toEqual(["UNKNOWN", "UNKNOWN"]);
+    expect(spent()).toBe(2);
+  });
+
+  it("given back when the claim is refused", async () => {
+    seedCampaign(3);
+    db.failOnce("emailSend", "createMany", new Error("db"));
+    await expect(dispatch()).rejects.toThrow("db");
+    expect([h.cap.mock.calls.length, spent()]).toEqual([1, 0]);
+  });
 });
 
 describe("the dispatch job", () => {
@@ -231,10 +542,10 @@ describe("the dispatch job", () => {
 
   it("refused for good: FAILED, units back, the next chunk goes on, asked again only in a later run", async () => {
     seedCampaign(150);
-    h.batch.mockRejectedValueOnce(resendError(422));
+    refuse(new Set(Array.from({ length: 100 }, (_, i) => address(i + 1))));
     const run = RUN();
     await dispatch({ run });
-    expect(h.batch).toHaveBeenCalledTimes(2);
+    expect(h.batch).toHaveBeenCalledTimes(16);
     expect(sends().filter((s) => s.status === "FAILED")).toHaveLength(100);
     expect(JSON.stringify(sends().map((s) => s.errorMessage))).not.toContain("private");
     expect([units(), campaign().status, campaign().totalSent]).toEqual([50, "SENT", 50]);
@@ -242,11 +553,12 @@ describe("the dispatch job", () => {
     // The same run again, for example after a restart.
     await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
     await dispatch({ run });
-    expect(h.batch).toHaveBeenCalledTimes(2);
+    expect(h.batch).toHaveBeenCalledTimes(16);
 
     await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    refuse(new Set());
     await dispatch({ run: Date.now() + 1000 });
-    expect(h.batch).toHaveBeenCalledTimes(3);
+    expect(h.batch).toHaveBeenCalledTimes(17);
     expect(sends()).toHaveLength(150);
     expect(sends().every((s) => s.status === "SENT")).toBe(true);
     expect([units(), campaign().totalSent]).toEqual([150, 150]);
@@ -299,7 +611,7 @@ describe("the dispatch job", () => {
     seedCampaign(350);
     h.batch.mockRejectedValue(resendError(status));
     await dispatch();
-    expect(h.batch).toHaveBeenCalledTimes(2);
+    expect(h.batch).toHaveBeenCalledTimes(status === 422 ? 30 : 2);
     expect(sends().map((s) => s.status)).toEqual(Array(200).fill(row));
     expect([units(), campaign().status, audits()]).toEqual([charged, "PAUSED", ["WORK_PAUSED_EMAIL_SEND_FAILED"]]);
 
@@ -326,8 +638,91 @@ describe("the dispatch job", () => {
     await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     expect(run.moveToDelayed).toHaveBeenCalledTimes(1);
     expect([sends().length, units(), campaign().status]).toEqual([100, 100, "SENDING"]);
+    // Its place was kept, so it looks once more from the beginning.
+    await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     await emailCampaignDispatch(run as never);
     expect([campaign().status, campaign().totalSent]).toEqual(["SENT", 150]);
+  });
+
+  it("ten good batches: put back, and the next turn goes on after them", async () => {
+    seedCampaign(1_250);
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch).toHaveBeenCalledTimes(10);
+    expect(queued.data.next).toEqual({ after: address(1_000), underWay: false, failed: 0, sent: true, owed: false, again: false });
+    expect(campaign().status).toBe("SENDING");
+
+    // Added before the place where the next turn goes on.
+    db.seed("emailRecipientListMember", { id: "early", listId: "list", email: "early@prospect.test", unsubscribedAt: null });
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch).toHaveBeenCalledTimes(13);
+    expect(campaign().status).toBe("SENDING");
+    await emailCampaignDispatch(queued as never, "token");
+    expect(h.batch).toHaveBeenCalledTimes(14);
+    expect(new Set(mailed()).size).toBe(1_251);
+    expect(mailed()).toHaveLength(1_251);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 1_251 });
+  });
+
+  it("someone under way in an earlier turn is looked at again from the beginning", async () => {
+    seedCampaign(150);
+    db.seed("contactAttempt", { id: "x", organizationId: "a", stepKey: keyOf(address(1)), state: "CLAIMED", channel: "EMAIL", claimedAt: new Date() });
+    db.seed("emailSend", { id: "s", campaignId: "c", organizationId: "a", email: address(1), status: "QUEUED" });
+    const queued = job({ next: { after: address(100), underWay: true, failed: 0, sent: true } });
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect(mailed()).toHaveLength(50);
+    expect(queued.data.next).toBeUndefined();
+    expect(campaign().status).toBe("SENDING");
+  });
+
+  it("Resend is busy again and again: put back each time, no try used, then each once", async () => {
+    seedCampaign(250);
+    const busy = Object.assign(resendError(429), { busy: true });
+    const ok = async (mails: unknown[]) => mails.map(() => `re-${++ids}`);
+    h.batch.mockImplementationOnce(ok);
+    for (let i = 0; i < 6; i++) h.batch.mockRejectedValueOnce(busy);
+    await dispatchToTheEnd();
+    expect(h.batch).toHaveBeenCalledTimes(9);
+    expect(units()).toBe(250);
+    expect(sends()).toHaveLength(250);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 250 });
+    expect(audits()).not.toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("busy between two failed batches: paused all the same", async () => {
+    seedCampaign(1_000);
+    h.batch
+      .mockRejectedValueOnce(resendError(500))
+      .mockRejectedValueOnce(Object.assign(resendError(429), { busy: true }))
+      .mockRejectedValueOnce(resendError(500));
+    await dispatchToTheEnd();
+    expect(h.batch).toHaveBeenCalledTimes(3);
+    expect(campaign().status).toBe("PAUSED");
+    expect(audits()).toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("refused at the start of a turn after a good one: put back, no try used", async () => {
+    seedCampaign(200);
+    h.batch.mockRejectedValueOnce(resendError(401));
+    const queued = job({ next: { after: address(100), underWay: false, failed: 0, sent: true } });
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    // Not for ever: the next refusal does use one.
+    h.batch.mockRejectedValueOnce(resendError(401));
+    await expect(emailCampaignDispatch(queued as never)).rejects.toThrow("try later");
+  });
+
+  it("a batch is measured as it is sent", async () => {
+    seedCampaign(100, { htmlBody: "\u0001".repeat(100_000) });
+    await dispatchToTheEnd();
+    const bytes = h.batch.mock.calls.map((c) => Buffer.byteLength(JSON.stringify(c[0].map((m: Row) => m.html))));
+    expect(Math.max(...bytes)).toBeLessThan(4_100_000);
+    expect(mailed()).toHaveLength(100);
+  });
+
+  it("the footers count towards the size of a batch", async () => {
+    seedCampaign(100, { htmlBody: "x".repeat(39_990) });
+    await dispatchToTheEnd();
+    expect([h.batch.mock.calls.length, mailed().length]).toEqual([2, 100]);
   });
 
   it("large emails go out in smaller batches, each person once, also with opt-outs", async () => {
@@ -351,14 +746,14 @@ describe("the dispatch job", () => {
     seedCampaign(1, { htmlBody: "<p>{{company}}|{{phone}}{{contact.phone}}</p>" });
     db.seed("contact", { id: "theirs", organizationId: "b", email: address(1), businessName: "Theirs", phone: "222" });
     await dispatch();
-    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ subject: "Hi", html: "<p>|</p>" });
+    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ subject: "Hi", html: expect.stringMatching(/^<p>\|<\/p>\n/) });
 
     db.seed("contact", { id: "ours", organizationId: "a", email: address(2), businessName: "Ours <1>", phone: "111" });
     db.seed("contact", { id: "theirs2", organizationId: "b", email: address(2), businessName: "Theirs", phone: "222" });
     db.seed("emailRecipientListMember", { id: "m2", listId: "list", email: address(2), unsubscribedAt: null });
     await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
     await dispatch();
-    expect(h.batch.mock.calls[1][0][0]).toMatchObject({ html: "<p>Ours &lt;1&gt;|111</p>" });
+    expect(h.batch.mock.calls[1][0][0]).toMatchObject({ html: expect.stringMatching(/^<p>Ours &lt;1&gt;\|111<\/p>\n/) });
     expect(sends().map((s) => s.contactId)).toEqual([null, "ours"]);
   });
 
@@ -523,6 +918,7 @@ describe("the dispatch job", () => {
     });
     await dispatch();
     expect([mailed().length, attempts().length, units(), campaign().status]).toEqual([100, 100, 100, status]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual(status === "PAUSED" ? ["WORK_PAUSED_SENDER_DOMAIN"] : []);
   });
 
   it("refused by another copy of this run between the look and the claim: not asked again", async () => {
@@ -650,6 +1046,7 @@ describe("send, schedule, pause and resume", () => {
     const res = await api("POST", `/campaigns/c/${action}`, body);
     expect(res).toMatchObject({ status: 503, body: { error: "queue_unavailable" } });
     expect(campaign().status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toMatchObject([{ action: "WORK_PAUSED_EMAIL_JOB_LOST", entityId: "c", organizationId: "a" }]);
   });
 
   it.each([

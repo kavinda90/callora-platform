@@ -20,15 +20,17 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
+import { isOwnDomain, undoRegistration } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
+import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
+import { auditOperator, auditSavedChange, changedFields } from "../lib/operatorAudit.js";
 import {
   createResendDomain,
   getResendDomain,
-  ResendError,
 } from "../lib/resendClient.js";
 
 const router = express.Router();
@@ -37,12 +39,6 @@ router.use(requirePlatformAdmin);
 // ---------------------------------------------------------------------
 // Domain registration
 // ---------------------------------------------------------------------
-
-const PRIMARY_DOMAIN_DENYLIST = new Set([
-  "callora.com",
-  "callora.ai",
-  "redot.global",
-]);
 
 const domainCreateSchema = z.object({
   domain: z
@@ -62,7 +58,7 @@ router.post(
     const body = req.body as z.infer<typeof domainCreateSchema>;
     const lowered = body.domain.trim().toLowerCase();
 
-    if (PRIMARY_DOMAIN_DENYLIST.has(lowered)) {
+    if (isOwnDomain(lowered)) {
       return res.status(400).json({
         error: "primary_domain_blocked",
         message:
@@ -84,25 +80,36 @@ router.post(
         region: body.region,
       });
     } catch (err) {
-      if (err instanceof ResendError) {
-        return res.status(502).json({
-          error: "resend_create_failed",
-          status: err.status,
-          body: err.body,
-        });
-      }
-      throw err;
+      // Resend's own text stays out of the answer and the log (CAL-126).
+      const reason = describeVendorError(err);
+      logger.warn({ domain: lowered, err: reason }, "[cold-domains] register failed");
+      return res.status(502).json({ error: "resend_create_failed", status: reason.status });
     }
 
-    const created = await prisma.coldEmailDomain.create({
-      data: {
-        domain: lowered,
-        resendDomainId: resendDomain.id,
-        region: resendDomain.region ?? body.region ?? null,
-        status: "PENDING_DNS",
-        warmupRampPerDay: body.warmupRampPerDay ?? 20,
-        dailyCapTarget: body.dailyCapTarget ?? 200,
-      },
+    let created;
+    try {
+      created = await prisma.coldEmailDomain.create({
+        data: {
+          domain: lowered,
+          resendDomainId: resendDomain.id,
+          region: resendDomain.region ?? body.region ?? null,
+          status: "PENDING_DNS",
+          warmupRampPerDay: body.warmupRampPerDay ?? 20,
+          dailyCapTarget: body.dailyCapTarget ?? 200,
+        },
+      });
+    } catch (err) {
+      await undoRegistration(resendDomain.id);
+      logger.error({ err: (err as Error)?.name }, "[cold-admin] registered domain not stored");
+      return res.status(500).json({ error: "internal_error" });
+    }
+
+    await auditSavedChange({
+      action: "COLD_DOMAIN_CREATE",
+      entity: "ColdEmailDomain",
+      entityId: created.id,
+      organizationId: null,
+      metadata: { domain: lowered },
     });
 
     return res.status(201).json({
@@ -138,7 +145,7 @@ router.get("/domains/:id", async (req: Request, res: Response) => {
       resendRecords = remote.records ?? null;
     } catch (err) {
       // Surface but don't fail — the local row is the source of truth.
-      resendRecords = err instanceof ResendError ? { error: err.body } : null;
+      logger.warn({ domainId: domain.id, err: describeVendorError(err) }, "[cold-domains] read failed");
     }
   }
 
@@ -249,6 +256,18 @@ router.patch(
           where: needsVerified ? VERIFIED : undefined,
         });
         if (changed) {
+          const { notes, ...shown } = fields;
+          // A customer reads the rows of their own domain, and never our notes.
+          const changes = changedFields(row, { ...shown, ...(!row.organizationId && { notes }), cooldownUntil: end });
+          if (Object.keys(changes).length) {
+            await auditSavedChange({
+              action: "COLD_DOMAIN_SETTINGS_CHANGE",
+              entity: "ColdEmailDomain",
+              entityId: row.id,
+              organizationId: row.organizationId,
+              metadata: { domain: row.domain, changes },
+            });
+          }
           return res.json(await prisma.coldEmailDomain.findUnique({ where: { id: row.id } }));
         }
         if (status !== undefined && status !== "SUSPENDED") break;
@@ -295,15 +314,25 @@ router.post(
     }
 
     try {
-      const created = await prisma.coldEmailSender.create({
-        data: {
-          domainId: domain.id,
-          fromEmail: fromEmailLower,
-          fromName: body.fromName,
-          replyToEmail: body.replyToEmail ?? null,
-          signatureHtml: body.signatureHtml ?? null,
-          dailyCap: body.dailyCap ?? 50,
-        },
+      const created = await prisma.$transaction(async (tx: Pick<typeof prisma, "coldEmailSender" | "auditLog">) => {
+        const sender = await tx.coldEmailSender.create({
+          data: {
+            domainId: domain.id,
+            fromEmail: fromEmailLower,
+            fromName: body.fromName,
+            replyToEmail: body.replyToEmail ?? null,
+            signatureHtml: body.signatureHtml ?? null,
+            dailyCap: body.dailyCap ?? 50,
+          },
+        });
+        await auditOperator(tx, {
+          action: "COLD_SENDER_CREATE",
+          entity: "ColdEmailSender",
+          entityId: sender.id,
+          organizationId: domain.organizationId,
+          metadata: { domain: domain.domain, dailyCap: sender.dailyCap },
+        });
+        return sender;
       });
       res.status(201).json(created);
     } catch (err: unknown) {
@@ -312,7 +341,8 @@ router.post(
       if (code === "P2002") {
         return res.status(409).json({ error: "sender_exists" });
       }
-      throw err;
+      logger.error({ domainId: domain.id, err: (err as Error)?.name }, "[cold-admin] mailbox not stored");
+      return res.status(500).json({ error: "internal_error" });
     }
   },
 );
@@ -330,25 +360,18 @@ router.patch(
   validateBody(senderPatchSchema),
   async (req: Request, res: Response) => {
     const body = req.body as z.infer<typeof senderPatchSchema>;
-    try {
-      const updated = await prisma.coldEmailSender.update({
-        where: { id: req.params.id },
-        data: body,
-      });
-      res.json(updated);
-    } catch {
-      res.status(404).json({ error: "not_found" });
-    }
+    const updated = await patchSenderAsOperator(req.params.id, body);
+    if (!updated) return res.status(404).json({ error: "not_found" });
+    res.json(updated);
   },
 );
 
 router.delete("/senders/:id", async (req: Request, res: Response) => {
-  try {
-    await prisma.coldEmailSender.delete({ where: { id: req.params.id } });
-    res.status(204).end();
-  } catch {
-    res.status(404).json({ error: "not_found" });
-  }
+  const sender = await prisma.coldEmailSender.findUnique({ where: { id: req.params.id }, select: { id: true } });
+  if (!sender) return res.status(404).json({ error: "not_found" });
+  const refusal = await deleteSender(sender.id, "operator");
+  if (refusal) return res.status(409).json(refusal);
+  res.status(204).end();
 });
 
 export default router;

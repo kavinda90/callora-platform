@@ -27,7 +27,8 @@ const h = vi.hoisted(() => {
   return { add, prisma };
 });
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: h.prisma,
   checkTenantSession: async (_db: unknown, header: string | undefined) =>
     header === "Bearer org-a"
@@ -35,6 +36,7 @@ vi.mock("@callora/shared", () => ({
       : { ok: false, status: 401, error: "Unauthorized" },
   getSecret: async () => "",
   buildStateDefaults: () => [],
+  reserveSpend: async () => undefined,
   assertWithinQuota: async () => undefined,
   recordUsage: async () => undefined,
   QuotaError: class extends Error {},

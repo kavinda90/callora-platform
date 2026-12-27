@@ -41,7 +41,7 @@ export default function LoginPage() {
       return;
     }
     if (errMsg === "RATE_LIMITED") {
-      setError("Too many attempts from your network. Please try again in 15 minutes.");
+      setError("Too many attempts to sign in. Try again in an hour, or reset your password to sign in now.");
       return;
     }
     setError("Invalid email or password. Please try again.");

@@ -185,7 +185,7 @@ export async function purchaseNumber(opts: PurchaseOptions): Promise<PurchasedNu
       );
       const { id, number } = res.data as { id: string; number: string };
       if (!id || !number) {
-        throw new Error(`vapi returned unexpected shape: ${JSON.stringify(res.data)}`);
+        throw new Error("Vapi returned a number without its id or digits");
       }
       return { id, number };
     } catch (err: any) {

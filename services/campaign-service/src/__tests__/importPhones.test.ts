@@ -13,7 +13,7 @@ const h = vi.hoisted(() => {
   const campaign = {
     findUnique: async ({ where }: any) =>
       where.id === "camp-a" && where.organizationId === "org-a" ? { id: "camp-a" } : null,
-    update: vi.fn(async () => undefined),
+    updateMany: vi.fn(async (_args: any) => ({ count: 1 })),
   };
   const lead = {
     findMany: async ({ where }: any) =>
@@ -76,7 +76,7 @@ describe("POST /campaigns/:id/import", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       success: true,
-      count: 2,
+      count: 2, running: false,
       refusedCount: 8,
       refused: [
         { row: 2, reason: PHONE_NOT_CALLABLE },
@@ -107,6 +107,13 @@ describe("POST /campaigns/:id/import", () => {
     ]);
   });
 
+  it("a number in Florida that could be one in Singapore keeps its +1, or it could not be called (CAL-173)", async () => {
+    await importRows([{ phone: "+1 656 234 5678" }]);
+    expect(stored()).toEqual(["+16562345678"]);
+    expect(parsePhone(stored()[0])).toMatchObject({ callable: true });
+    expect((await importRows([{ phone: "65 6234 5678" }])).body.count).toBe(0);
+  });
+
   it.each([["+1 415-555-0101", "4155550101"], ["(415) 555-0101", "+14155550101"], ["+44 20 7946 0958", "+44-2079-460958"]])(
     "skips %s when the campaign has it as %s (CAL-198)",
     async (typed, saved) => {
@@ -128,11 +135,21 @@ describe("POST /campaigns/:id/import", () => {
   });
 
   it("changes the campaign only if a lead was saved", async () => {
-    h.campaign.update.mockClear();
+    h.campaign.updateMany.mockClear();
     await importRows([{ phone: "x" }]);
-    expect(h.campaign.update).not.toHaveBeenCalled();
-    await importRows([{ phone: "4155550101" }]);
-    expect(h.campaign.update).toHaveBeenCalledTimes(1);
+    expect(h.campaign.updateMany).not.toHaveBeenCalled();
+    expect((await importRows([{ phone: "4155550101" }])).body.running).toBe(false);
+    expect(h.campaign.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a running campaign running, and says that the new leads wait (CAL-184)", async () => {
+    h.campaign.updateMany.mockClear();
+    h.campaign.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect((await importRows([{ phone: "4155550101" }])).body).toMatchObject({ count: 1, running: true });
+    expect(h.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "camp-a", organizationId: "org-a", status: { notIn: ["RUNNING", "CALLING"] } },
+      data: { status: "READY" },
+    });
   });
 
   it("lists the first 100 refused rows and counts them all", async () => {

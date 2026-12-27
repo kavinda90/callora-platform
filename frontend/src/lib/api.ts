@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import { authOptions } from "./auth";
 import { apiUrl } from "./apiUrl";
 import { endDeadSession, isDeadSession } from "./deadSession";
+import { refusalText } from "./refusal";
 
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
@@ -74,7 +75,8 @@ function rawRequest(
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly explanation?: string
+    readonly explanation?: string,
+    readonly status?: number
   ) {
     super(message);
   }
@@ -108,7 +110,8 @@ export async function fetchWithAuth(path: string, options: RequestInit & { timeo
   if (!res.ok) {
     throw new ApiError(
       data?.error || `API Error: ${res.status} ${res.statusText}`,
-      [data?.explanation, data?.message].find((text) => typeof text === "string")
+      [data?.explanation, data?.message, refusalText(res.status, data)].find((text) => typeof text === "string"),
+      res.status
     );
   }
   return data;

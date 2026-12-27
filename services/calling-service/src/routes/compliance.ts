@@ -14,7 +14,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, phonesToBlock, PHONE_PROBLEMS } from "@callora/shared";
+import { prisma, phonesToBlock, PHONE_PROBLEMS, pageQuery, readPage, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -58,8 +58,8 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
     await writeAuditLog(req, "DNC_ADDED", "DNCEntry", row.id, { reason: reason ?? null });
     // `readAs` lets the person see how their text was understood.
     res.status(201).json({ id: row.id, readAs: e164, phoneMasked: maskPhone(e164), reason: row.reason, createdAt: row.createdAt });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -73,33 +73,21 @@ router.delete("/dnc/:id", async (req: Request, res: Response) => {
     await prisma.dNCEntry.delete({ where: { id: row.id } });
     await writeAuditLog(req, "DNC_REMOVED", "DNCEntry", row.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
 router.get("/dnc", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-  const cursor = (req.query.cursor as string | undefined) || undefined;
   try {
-    const rows = await prisma.dNCEntry.findMany({
-      where: { organizationId },
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-    });
-    const hasMore = rows.length > limit;
-    const items = (hasMore ? rows.slice(0, limit) : rows).map((r: any) => ({
-      id: r.id,
-      source: r.source,
-      reason: r.reason,
-      createdAt: r.createdAt,
+    res.json(await readPage(prisma.dNCEntry, {
+      scope: { organizationId },
+      ...pageQuery(req.query),
+      select: { id: true, source: true, reason: true, createdAt: true },
     }));
-    const nextCursor = hasMore ? rows[limit - 1].id : null;
-    res.json({ items, nextCursor });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -197,8 +185,8 @@ router.post(
         imported, skipped, total: rowCount,
       });
       res.json({ imported, skipped, refused, total: rowCount, capped: rowCount >= MAX_DNC_ROWS });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -208,33 +196,26 @@ router.post(
 // ---------------------------------------------------------------------------
 // Tenant-owned rows only. Global rows (organizationId null) can hold another
 // tenant's recipient, so they are never listed (CAL-055).
+interface SuppressionRow {
+  id: string;
+  email: string;
+  reason: string;
+  source: string | null;
+  createdAt: Date;
+}
+
 router.get("/suppressions", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   // `{ organizationId: undefined }` is no filter at all in Prisma.
   if (typeof organizationId !== "string" || !organizationId) {
     return res.status(401).json({ error: "Unauthorized" });
   }
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-  const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
   try {
-    // Prisma positions on the cursor row even when `where` excludes it, so only
-    // the caller's own rows may be used. Any other id gets an empty page.
-    if (cursor) {
-      const own = await prisma.emailSuppression.findFirst({
-        where: { id: cursor, organizationId },
-        select: { id: true },
-      });
-      if (!own) return res.json({ items: [], nextCursor: null });
-    }
-    const rows = await prisma.emailSuppression.findMany({
-      where: { organizationId },
-      // `id` breaks createdAt ties; without it, pages can drop rows.
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
-      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+    const { items: rows, nextCursor } = await readPage<SuppressionRow>(prisma.emailSuppression, {
+      scope: { organizationId },
+      ...pageQuery(req.query),
     });
-    const hasMore = rows.length > limit;
-    const items = (hasMore ? rows.slice(0, limit) : rows).map((r: any) => ({
+    const items = rows.map((r) => ({
       id: r.id,
       // Mask email for COMPLAINED rows (privacy — spam complaints often
       // contain the original recipient identity).
@@ -244,10 +225,9 @@ router.get("/suppressions", async (req: Request, res: Response) => {
       organizationScope: "TENANT",
       createdAt: r.createdAt,
     }));
-    const nextCursor = hasMore ? rows[limit - 1].id : null;
     res.json({ items, nextCursor });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -268,8 +248,8 @@ router.delete("/suppressions/:id", async (req: Request, res: Response) => {
     await prisma.emailSuppression.delete({ where: { id: row.id } });
     await writeAuditLog(req, "SUPPRESSION_REMOVED", "EmailSuppression", row.id, { reason: row.reason });
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

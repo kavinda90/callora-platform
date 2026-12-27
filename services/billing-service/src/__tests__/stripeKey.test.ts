@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ getServiceSecret: vi.fn(), keys: [] as string[] }));
 vi.mock("../config.js", () => ({ getServiceSecret: h.getServiceSecret }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
 }));

@@ -33,6 +33,7 @@ export async function sharedMock() {
   const log = (...args: unknown[]) => void logs.push(args);
   const logger = { info: log, warn: log, error: log, debug: log, child: () => logger };
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     ...(await (await import("./realPhone")).realPhone()),
     ...quota,
     ...limits,

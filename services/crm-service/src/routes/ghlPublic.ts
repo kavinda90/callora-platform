@@ -12,7 +12,7 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { prisma, getSecret, logger, isOrgClosed } from "@callora/shared";
-import { exchangeCodeForTokens } from "../services/ghlClient.js";
+import { errorCode, exchangeCodeForTokens } from "../services/ghlClient.js";
 import {
   ingestGhlContact,
   ingestGhlOpportunity,
@@ -147,7 +147,7 @@ ghlWebhookRouter.post(
         ghlContactId: ghlId,
         prefetched: contact,
       }).catch((err) =>
-        logger.warn({ err: (err as Error).message }, "[ghl webhook] ingest failed"),
+        logger.warn({ err: errorCode(err) }, "[ghl webhook] ingest failed"),
       );
       return res.status(202).json({ ok: true });
     }
@@ -168,7 +168,7 @@ ghlWebhookRouter.post(
         ghlOpportunityId: oppId,
         prefetched: opp,
       }).catch((err) =>
-        logger.warn({ err: (err as Error).message }, "[ghl webhook] opp ingest failed"),
+        logger.warn({ err: errorCode(err) }, "[ghl webhook] opp ingest failed"),
       );
       return res.status(202).json({ ok: true });
     }
@@ -185,7 +185,7 @@ ghlWebhookRouter.post(
         channel,
         body,
       }).catch((err) =>
-        logger.warn({ err: (err as Error).message }, "[ghl webhook] inbound failed"),
+        logger.warn({ err: errorCode(err) }, "[ghl webhook] inbound failed"),
       );
       return res.status(202).json({ ok: true });
     }
@@ -221,7 +221,7 @@ ghlInternalRouter.post("/push/call-log", async (req: Request, res: Response) => 
   if (!organizationId || !callLogId) return res.status(400).json({ error: "missing_fields" });
   const { pushCallLogNote } = await import("../services/ghlSync.js");
   pushCallLogNote({ organizationId, callLogId }).catch((err) =>
-    logger.warn({ err: (err as Error).message }, "[ghl internal] pushCallLogNote failed"),
+    logger.warn({ err: errorCode(err) }, "[ghl internal] pushCallLogNote failed"),
   );
   res.status(202).json({ ok: true });
 });
@@ -231,7 +231,7 @@ ghlInternalRouter.post("/push/booking", async (req: Request, res: Response) => {
   if (!organizationId || !bookingId) return res.status(400).json({ error: "missing_fields" });
   const { pushBooking } = await import("../services/ghlSync.js");
   pushBooking({ organizationId, bookingId }).catch((err) =>
-    logger.warn({ err: (err as Error).message }, "[ghl internal] pushBooking failed"),
+    logger.warn({ err: errorCode(err) }, "[ghl internal] pushBooking failed"),
   );
   res.status(202).json({ ok: true });
 });

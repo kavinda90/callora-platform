@@ -4,7 +4,8 @@
  *   GET /api/cold-email/track/open/:sendId/:hash.gif    1×1 transparent pixel
  *   GET /api/cold-email/track/click/:sendId/:hash       redirect to ?u=<url>
  *
- * Hash is the truncated HMAC-SHA256 produced by signTrackingHash. Forged URLs
+ * Hash is the truncated HMAC-SHA256 of lib/coldEmailRender.ts; a click's covers the
+ * target too, so that our link can't be pointed at another page. Forged URLs
  * (including hash mismatches across re-rotated secrets) are silently ignored
  * for the pixel and 404 for clicks — we never confirm or deny existence.
  *
@@ -16,7 +17,7 @@
 
 import express, { type Request, type Response } from "express";
 import { prisma } from "@callora/shared";
-import { verifyTrackingHash } from "../lib/coldEmailRender.js";
+import { isWebLink, verifyClickHash, verifyTrackingHash } from "../lib/coldEmailRender.js";
 
 const router = express.Router();
 
@@ -65,13 +66,13 @@ router.get("/open/:sendId/:hashWithExt", async (req: Request, res: Response) => 
 
 router.get("/click/:sendId/:hash", async (req: Request, res: Response) => {
   const { sendId, hash } = req.params;
-  const target = (req.query.u as string | undefined) ?? "";
+  const target = req.query.u;
 
-  if (!target || !verifyTrackingHash(sendId, hash)) {
+  if (typeof target !== "string" || !verifyClickHash(sendId, target, hash)) {
     return res.status(404).send("not_found");
   }
   // Defense — only allow http(s) targets.
-  if (!/^https?:\/\//i.test(target)) {
+  if (!isWebLink(target)) {
     return res.status(400).send("bad_target");
   }
 

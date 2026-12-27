@@ -10,13 +10,14 @@ import {
   encryptSecret,
   decryptSecret,
   clearSecretsCache,
+  describeVendorError,
 } from "@callora/shared";
 import {
   authenticatePlatform,
   requireSuperAdmin,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 import { SECRET_CATALOG, isManagedSecret, getSecretMeta } from "../lib/secretCatalog.js";
 
 const router = express.Router();
@@ -89,32 +90,30 @@ router.put("/:key", requireSuperAdmin, async (req: Request, res: Response) => {
   let valueEncrypted: string;
   try {
     valueEncrypted = encryptSecret(parsed.data.value);
-  } catch (err: any) {
-    return res.status(500).json({ error: `Encryption failed: ${err.message}` });
+  } catch (err) {
+    // Only our own setting can be wrong here; its message never holds the key.
+    console.error("[secrets] encryption failed:", describeVendorError(err));
+    return res.status(500).json({ error: "The key couldn't be encrypted. Check SECRETS_ENCRYPTION_KEY on the server." });
   }
 
   const actor = (req as PlatformAuthRequest).platformUser!;
-  await prisma.platformSecret.upsert({
-    where: { key },
-    update: { valueEncrypted, updatedBy: actor.email },
-    create: {
-      key,
-      valueEncrypted,
-      updatedBy: actor.email,
-      description: meta.description,
-    },
+  await prisma.$transaction(async (tx: Pick<typeof prisma, "platformSecret" | "auditLog">) => {
+    await tx.platformSecret.upsert({
+      where: { key },
+      update: { valueEncrypted, updatedBy: actor.email },
+      create: {
+        key,
+        valueEncrypted,
+        updatedBy: actor.email,
+        description: meta.description,
+      },
+    });
+    await writeAuditOrThrow(tx, { actorType: "PLATFORM", actorId: actor.id, action: "secret_updated", target: key });
   });
 
   // Invalidate the in-memory cache so the next read picks up the new value
   // within this process. Other bundles will pick it up on TTL expiry.
   clearSecretsCache();
-
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    action: "secret_updated",
-    target: key,
-  });
 
   res.json({ ok: true, key });
 });
@@ -125,19 +124,12 @@ router.delete("/:key", requireSuperAdmin, async (req: Request, res: Response) =>
   if (!isManagedSecret(key)) {
     return res.status(400).json({ error: `Key "${key}" is not a managed secret.` });
   }
-  try {
-    await prisma.platformSecret.delete({ where: { key } });
-  } catch (err: any) {
-    if (err?.code !== "P2025") throw err;
-  }
-  clearSecretsCache();
   const actor = (req as PlatformAuthRequest).platformUser!;
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    action: "secret_deleted",
-    target: key,
+  await prisma.$transaction(async (tx: Pick<typeof prisma, "platformSecret" | "auditLog">) => {
+    await tx.platformSecret.deleteMany({ where: { key } });
+    await writeAuditOrThrow(tx, { actorType: "PLATFORM", actorId: actor.id, action: "secret_deleted", target: key });
   });
+  clearSecretsCache();
   res.json({ ok: true });
 });
 

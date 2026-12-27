@@ -19,7 +19,7 @@
  */
 import type { Request, Response, NextFunction } from "express";
 import crypto from "node:crypto";
-import { prisma, meterAndCharge, QuotaExceededError } from "@callora/shared";
+import { prisma, meterAndCharge, QuotaExceededError, serverError } from "@callora/shared";
 import type { AuthRequest } from "./requireAuth.js";
 
 // Public API keys are prefixed `cal_` for easy identification + to let
@@ -128,8 +128,8 @@ export async function apiKeyAuth(
       throw err;
     }
     next();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 }
 

@@ -11,7 +11,7 @@
  */
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, readPage } from "@callora/shared";
 import { requireAuth, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -36,9 +36,9 @@ router.get("/", async (req: Request, res: Response) => {
   }
   const { from, to, entity, action, limit = 50, cursor } = parsed.data;
 
-  const logs = await prisma.auditLog.findMany({
-    where: {
-      targetOrganizationId: organizationId,
+  res.json(await readPage(prisma.auditLog, {
+    scope: { targetOrganizationId: organizationId },
+    filter: {
       ...(entity ? { entity } : {}),
       ...(action ? { action: { contains: action, mode: "insensitive" } } : {}),
       ...(from || to
@@ -50,9 +50,8 @@ router.get("/", async (req: Request, res: Response) => {
           }
         : {}),
     },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    cursor,
+    limit,
     select: {
       id: true,
       actorType: true,
@@ -63,15 +62,7 @@ router.get("/", async (req: Request, res: Response) => {
       metadata: true,
       createdAt: true,
     },
-  });
-
-  const hasMore = logs.length > limit;
-  const items = hasMore ? logs.slice(0, limit) : logs;
-
-  res.json({
-    items,
-    nextCursor: hasMore ? items[items.length - 1].id : null,
-  });
+  }));
 });
 
 export default router;

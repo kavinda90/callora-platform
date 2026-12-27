@@ -37,6 +37,9 @@ export const startable = () => ({
 /** The query for the postponed leads that are due. */
 export const duePostponed = () => ({ status: POSTPONED, nextCallAt: { lte: new Date() } });
 
+/** What the start of a run takes from the spend cap. Each call takes its own. */
+export const RUN_RESERVATION_CENTS = Number(process.env.SPEND_CAP_CAMPAIGN_RUN_CENTS) || 100;
+
 export interface CampaignCallJobData {
   campaignId: string;
   organizationId: string;

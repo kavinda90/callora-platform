@@ -2,6 +2,22 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-022 — 2026-12-27 — Where Callora calls at launch, invitations, the qualified-lead email
+1. At launch Callora calls numbers in the US, Canada and Singapore, on every plan, and no others, always within calling
+   hours in the time zone of the person called (CAL-173). The lawyer confirms the hours and the rules on consent.
+2. Nobody is emailed a calendar invitation for a meeting booked during a call (CAL-202 stays off).
+3. The customer's own admin gets an email when the AI marks a lead as qualified after a call, at most once per call
+   (CAL-177). — Kavinda
+
+## D-021 — 2026-12-27 — Calls after a deleted step, reply texts, late results, demo calls
+1. People waiting at a deleted sequence step go on to the next step, so they get the later calls and emails (CAL-147).
+2. The text of replies is fetched from Resend before cold email is switched on, so that "remove me" is noticed. This uses
+   some Gemini requests, within each customer's limits (CAL-031; replaces the parking of 2026-11-28).
+3. A call result that is found within 24 hours counts like one that arrived on time: people who didn't answer become due
+   again, but are only called when the customer presses Start or "Run follow-ups" (CAL-210).
+4. After a demo call of which we never learned whether Vapi placed it, the customer may call that number again after 15
+   minutes, by pressing the button (CAL-208). — Kavinda
+
 ## D-020 — 2026-12-26 — Turning an automation off stops its remaining emails
 Turning an automation off stops all its unsent emails, also for people who are partway through it; an email being sent at
 that moment may still arrive. Turning it back on doesn't restart those people: it applies only to new ones. The page

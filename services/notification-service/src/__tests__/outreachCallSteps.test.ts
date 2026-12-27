@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { prisma } from "@callora/shared";
+import { waitForReply } from "../lib/unreadReply.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 
 const h = vi.hoisted(() => {
@@ -71,6 +72,16 @@ describe("outreach call step", () => {
     expect(requests[0].source).toEqual({ kind: "outreach", recipientId: "r1", sequenceId: "s1", step: 3 });
     expect(recipient()).toMatchObject({ currentStep: 4, status: "ACTIVE", lastCallLogId: "call-1" });
     expect(recipient().nextActionAt.getTime()).toBeGreaterThan(Date.now() + DAY);
+  });
+
+  it("nobody is called while their reply is unread (CAL-031)", async () => {
+    seed(["r1", "r2"]);
+    await prisma.outreachRecipient.update({ where: { id: "r1" }, data: { email: "Jane@prospect.test" } });
+    await waitForReply("inbound:1", "a", "jane@prospect.test");
+    await tick();
+    expect(requests.map((r) => r.source.recipientId)).toEqual(["r2"]);
+    expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 3 });
+    expect(inMinutes()).toBe(30);
   });
 
   it("409 ACCEPTED: the call was made, so it advances", async () => {
@@ -141,15 +152,18 @@ describe("outreach call step", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("the trial's call limit pauses the sequence, and nobody else in it is tried", async () => {
+  it.each([
+    ["the trial's call limit", "trial_call_cap_exceeded", "WORK_PAUSED_TRIAL_CALL_CAP"],
+    ["the spending cap", "spend_cap_exceeded", "WORK_PAUSED_SPEND_CAP"],
+  ])("%s pauses the sequence, and nobody else in it is tried", async (_what, error, action) => {
     seed(["r1", "r2"]);
-    answer = reply(429, { error: "trial_call_cap_exceeded" });
+    answer = reply(429, { error });
     await tick();
-    answer = reply(200, { callLogId: "call-1" }); // the customer upgrades
+    answer = reply(200, { callLogId: "call-1" }); // the customer upgrades or raises it
     await tick();
     expect(requests).toHaveLength(1);
     expect(db.row("outreachSequence", "s1")!.status).toBe("PAUSED");
-    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_TRIAL_CALL_CAP", entityId: "s1" })]);
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action, entityId: "s1" })]);
     for (const id of ["r1", "r2"]) expect(recipient(id)).toMatchObject({ status: "ACTIVE", currentStep: 3 });
   });
 

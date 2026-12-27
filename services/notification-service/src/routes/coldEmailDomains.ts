@@ -5,6 +5,7 @@
  *   GET    /api/cold-email/domains                  list tenant domains
  *   GET    /api/cold-email/domains/:id              detail (with senders + DNS)
  *   POST   /api/cold-email/domains/:id/verify       re-trigger DNS verification
+ *   DELETE /api/cold-email/domains/:id              delete one that never sent
  *   POST   /api/cold-email/domains/:id/senders      add sender mailbox
  *   PATCH  /api/cold-email/senders/:id              edit sender (name/cap/signature)
  *   DELETE /api/cold-email/senders/:id              remove sender
@@ -14,15 +15,16 @@
  * NULL) live behind the existing admin routes.
  */
 
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
-import { describeVendorError } from "../lib/vendorError.js";
+import { deleteOwnDomain, registrationRefusal, undoRegistration } from "../lib/domainRelease.js";
+import { deleteSender, patchOwnSender, SENDER_HELD } from "../lib/senderHold.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -31,11 +33,11 @@ import {
 const router = express.Router();
 router.use(authenticate);
 
-const PRIMARY_DOMAIN_DENYLIST = new Set([
-  "callora.com",
-  "callora.ai",
-  "redot.global",
-]);
+/** Registering and deleting a domain is for admins, like other settings (CAL-237). */
+function adminOnly(req: Request, res: Response, next: NextFunction) {
+  if ((req as AuthRequest).user?.role === "ADMIN") return next();
+  res.status(403).json({ error: "forbidden", explanation: "Only an admin of your organisation can do this." });
+}
 
 // ---------------------------------------------------------------------
 // Domains
@@ -70,6 +72,7 @@ const detailLimiter = orgRateLimit({ name: "cold-domain-detail", points: 30, dur
 
 router.post(
   "/",
+  adminOnly,
   createLimiter,
   validateBody(domainCreateSchema),
   async (req: Request, res: Response) => {
@@ -77,20 +80,8 @@ router.post(
     const body = req.body as z.infer<typeof domainCreateSchema>;
     const lowered = body.domain.trim().toLowerCase();
 
-    if (PRIMARY_DOMAIN_DENYLIST.has(lowered)) {
-      return res.status(400).json({
-        error: "primary_domain_blocked",
-        message:
-          "Cold email cannot send from a Callora primary domain. Use a domain you own.",
-      });
-    }
-
-    const existing = await prisma.coldEmailDomain.findUnique({
-      where: { domain: lowered },
-    });
-    if (existing) {
-      return res.status(409).json({ error: "domain_exists" });
-    }
+    const refusal = await registrationRefusal(lowered, organizationId);
+    if (refusal) return res.status(refusal.error === "primary_domain_blocked" ? 400 : 409).json(refusal);
 
     let resendDomain;
     try {
@@ -100,20 +91,31 @@ router.post(
       return res.status(502).json({
         error: "resend_create_failed",
         message: "We couldn't register this domain. Please try again in a few minutes.",
+        explanation: "We couldn't register this domain. Please try again in a few minutes.",
       });
     }
 
-    const created = await prisma.coldEmailDomain.create({
-      data: {
-        domain: lowered,
-        organizationId,
-        resendDomainId: resendDomain.id,
-        region: resendDomain.region ?? null,
-        status: "PENDING_DNS",
-        warmupRampPerDay: body.warmupRampPerDay ?? 20,
-        dailyCapTarget: body.dailyCapTarget ?? 200,
-      },
-    });
+    let created;
+    try {
+      created = await prisma.coldEmailDomain.create({
+        data: {
+          domain: lowered,
+          organizationId,
+          resendDomainId: resendDomain.id,
+          region: resendDomain.region ?? null,
+          status: "PENDING_DNS",
+          warmupRampPerDay: body.warmupRampPerDay ?? 20,
+          dailyCapTarget: body.dailyCapTarget ?? 200,
+        },
+      });
+    } catch (err) {
+      await undoRegistration(resendDomain.id);
+      if ((err as { code?: string })?.code !== "P2002") {
+        logger.error({ err: (err as Error)?.name }, "[cold-domains] registered domain not stored");
+        return res.status(500).json({ error: "internal_error" });
+      }
+      return res.status(409).json({ error: "domain_exists", explanation: "This domain is already registered." });
+    }
 
     await writeAuditLog(req, "COLD_DOMAIN_CREATE", "ColdEmailDomain", created.id, {
       domain: lowered,
@@ -153,6 +155,24 @@ router.get("/:id", detailLimiter, async (req: Request, res: Response) => {
     }
   }
   res.json({ domain: forCustomer(domain), dnsRecords });
+});
+
+router.delete("/:id", adminOnly, verifyLimiter, async (req: Request, res: Response) => {
+  const { organizationId, userId } = (req as AuthRequest).user!;
+  const own = await prisma.coldEmailDomain.findFirst({ where: { id: req.params.id, organizationId }, select: { id: true } });
+  if (!own) return res.status(404).json({ error: "not_found" });
+  let refusal;
+  try {
+    refusal = await deleteOwnDomain(own.id, organizationId, userId);
+  } catch (err) {
+    logResendFailure("delete", err, own.id);
+    return res.status(502).json({
+      error: "domain_delete_failed",
+      explanation: "We couldn't delete this domain. Please try again in a few minutes.",
+    });
+  }
+  if (refusal) return res.status(refusal.error === "not_found" ? 404 : 409).json(refusal);
+  res.status(204).end();
 });
 
 router.post("/:id/verify", verifyLimiter, async (req: Request, res: Response) => {
@@ -267,10 +287,8 @@ senderRouter.patch(
       where: { id: req.params.id, domain: { organizationId } },
     });
     if (!sender) return res.status(404).json({ error: "not_found" });
-    const updated = await prisma.coldEmailSender.update({
-      where: { id: sender.id },
-      data: body,
-    });
+    const updated = await patchOwnSender(sender.id, body);
+    if (!updated) return res.status(409).json(SENDER_HELD);
     res.json(updated);
   },
 );
@@ -281,7 +299,8 @@ senderRouter.delete("/:id", async (req: Request, res: Response) => {
     where: { id: req.params.id, domain: { organizationId } },
   });
   if (!sender) return res.status(404).json({ error: "not_found" });
-  await prisma.coldEmailSender.delete({ where: { id: sender.id } });
+  const refusal = await deleteSender(sender.id, "customer");
+  if (refusal) return res.status(409).json(refusal);
   res.status(204).end();
 });
 

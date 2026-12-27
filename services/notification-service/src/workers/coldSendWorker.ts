@@ -29,6 +29,8 @@ import {
   renderColdEmail,
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
+import { isFirstEmail } from "../lib/firstEmail.js";
+import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
 import { isSuppressed } from "../lib/email.js";
@@ -37,8 +39,13 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
+  type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { nothingLeftToSendFrom } from "../lib/poolUse.js";
+import { onlySpamStops } from "../lib/spamStops.js";
+import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
@@ -185,8 +192,14 @@ async function onQuotaError(err: unknown, at: AtStep): Promise<void> {
   await pauseColdSequence(at.organizationId, at.sequenceId, "WORK_PAUSED_EMAIL_QUOTA");
 }
 
+interface Reached {
+  at?: AtStep;
+  /** Reserved for an email that certainly hasn't gone out: given back at the end (CAL-188). */
+  unspent?: CapResult;
+}
+
 export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
-  const reached: { at?: AtStep } = {};
+  const reached: Reached = {};
   try {
     await dispatchStep(job, reached);
   } catch (err) {
@@ -199,10 +212,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       });
     }
     throw err;
+  } finally {
+    if (reached.unspent) await releaseColdEmailSpend(job.data.organizationId, reached.unspent);
   }
 }
 
-async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Promise<void> {
+async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<void> {
   const { recipientId, stepId } = job.data;
 
   const recipient = await prisma.coldRecipient.findUnique({
@@ -277,6 +292,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // They replied, and we can't read it yet: it may ask us to stop (CAL-031).
+  if (await hasUnreadReply(prisma, organizationId, recipient.email)) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "unread_reply");
+    return;
+  }
+
   // Window re-check.
   const now = new Date();
   if (!isWithinWindow(now, seq, null)) {
@@ -303,9 +324,20 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "resend_paused");
+    return;
+  }
+
   // Sender allocation (sticky; prefer tenant-owned domains).
   const allocated = await allocateSender(recipient.assignedSenderId, organizationId);
   if (!allocated) {
+    // For up to 30 days, so not again and again: they would hold up other customers' people.
+    if (await nothingLeftToSendFrom(organizationId)) {
+      await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_POOL_CLOSED");
+      return;
+    }
     // No sender capacity right now — defer 30 minutes.
     await deferRecipient(
       recipient,
@@ -326,14 +358,21 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   // Spend-cap gate (Wave D). Reserves COLD_EMAIL_COST_CENTS BEFORE the
   // Resend call. On cap violation we mark the send SKIPPED + pause the
   // sequence so the operator/tenant can decide whether to raise the cap.
-  const cap = await assertColdEmailSpendCap(organizationId);
+  const cap = await assertColdEmailSpendCap(organizationId).catch(() => null);
+  if (!cap) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "spend_cap_check_failed");
+    return;
+  }
   if (!cap.ok) {
     await recordSkip(at, `spend_cap:${cap.scope ?? "unknown"}`);
-    await pauseColdSequence(organizationId, seq.id);
+    await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPEND_CAP");
     return;
   }
 
-  const isFirstStep = step.order === 0;
+  reached.unspent = cap;
+
+  // `threadId` is set by an email that went out. Its row goes when its step is deleted.
+  const isFirstStep = !recipient.threadId && (await isFirstEmail(organizationId, recipient.id));
   let vars = (recipient.vars as Record<string, unknown>) ?? {};
 
   // AI opener — only when the step opted in. Cached on recipient.vars so a
@@ -382,7 +421,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   let references: string | undefined;
   if (!isFirstStep && step.threadWithPrev) {
     const firstSend = await prisma.coldSend.findFirst({
-      where: { recipientId: recipient.id, organizationId, stepId: { not: step.id } },
+      where: { recipientId: recipient.id, organizationId, stepId: { not: step.id }, providerMessageId: { not: null } },
       orderBy: { createdAt: "asc" },
       select: { providerMessageId: true },
     });
@@ -403,7 +442,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
           where: { ...stillThere(at), sequence: { status: "RUNNING", deletedAt: null } },
           select: { id: true },
         });
-        if (!there) throw new StepGoneError();
+        if (!there || (await hasUnreadReply(tx, organizationId, recipient.email))) throw new StepGoneError();
         await tx.coldSend.create({
           data: {
             id: sendId,
@@ -463,6 +502,9 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
         where: stillThere(at),
         data: { status: "SKIPPED", nextSendAt: null },
       });
+      if (await onlySpamStops(organizationId, seq.id, seq.updatedAt)) {
+        await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPAM_CHECK");
+      }
       return;
     }
     // Hard stop — pause sequence so the tenant sees + edits before more sends.
@@ -470,6 +512,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // From here it may go out.
+  reached.unspent = undefined;
   let outcome: Outcome;
   let failure: unknown;
   try {
@@ -493,6 +537,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -521,7 +566,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
             : {
                 status: "FAILED",
                 failedAt: new Date(),
-                errorMessage: failure instanceof ResendError ? `resend_${failure.status}:${failure.message}` : "send_failed",
+                errorMessage: failure instanceof ResendError ? `resend_${failure.status}` : "send_failed",
               },
       });
       await tx.coldRecipient.updateMany({ where: stillThere(at), data: { nextSendAt: null } });
@@ -532,7 +577,13 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     // Name, code and place only: a vendor's text can quote the address.
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
-    if (outcome.kind === "refused") return;
+    if (outcome.kind === "refused") {
+      reached.unspent = cap;
+      if (ownDomainRefused(failure, allocated.domain, organizationId)) {
+        await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SENDER_DOMAIN");
+      }
+      return;
+    }
   }
 
   // Maybe sent counts against the mailbox's daily limit too.

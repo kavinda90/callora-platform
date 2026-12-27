@@ -16,7 +16,7 @@ export default async function ConcurrencyPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Tenant concurrency</h1>
-        <p className="text-sm text-ink-500 mt-1">Per-tenant call/email worker slot caps + active noisy-neighbor throttles. Bump caps for paying tenants; clear stuck throttles here.</p>
+        <p className="text-sm text-ink-500 mt-1">How many campaign call jobs each customer may run at once, and which customers are slowed down automatically.</p>
       </div>
       {error && <div className="text-sm text-danger">{error}</div>}
       <ConcurrencyEditor initial={items} />

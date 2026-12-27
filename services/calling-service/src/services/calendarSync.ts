@@ -20,6 +20,18 @@ import { getServiceSecret } from "../config.js";
 
 type Provider = "GOOGLE" | "OUTLOOK";
 
+/**
+ * What may be stored, shown or logged of an error: one of our own codes, such as
+ * "google_create:403". Anything else can hold a vendor's or the database's text (CAL-113).
+ */
+export function errorCode(err: unknown): string {
+  const message = err instanceof Error ? err.message : "";
+  return /^\w{1,64}(?::\d{3})?$/.test(message) ? message : "request_failed";
+}
+
+/** For the customer. */
+const RECONNECT = "This calendar no longer lets Callora in. Disconnect it and connect it again.";
+
 const PUBLIC_GATEWAY_URL =
   process.env.PUBLIC_GATEWAY_URL || process.env.APP_URL || "http://localhost:4000";
 const OAUTH_REDIRECT_PATH = "/api/calendar-oauth/callback";
@@ -97,7 +109,7 @@ export async function exchangeCodeForTokens(provider: Provider, code: string): P
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
     });
-    if (!r.ok) throw new Error(`google_token_exchange_failed:${r.status}:${await r.text()}`);
+    if (!r.ok) throw new Error(`google_token_exchange_failed:${r.status}`);
     const json = await r.json() as { access_token: string; refresh_token?: string; expires_in: number; scope?: string; id_token?: string };
     let email: string | undefined;
     if (json.id_token) {
@@ -126,7 +138,7 @@ export async function exchangeCodeForTokens(provider: Provider, code: string): P
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
-  if (!r.ok) throw new Error(`outlook_token_exchange_failed:${r.status}:${await r.text()}`);
+  if (!r.ok) throw new Error(`outlook_token_exchange_failed:${r.status}`);
   const json = await r.json() as { access_token: string; refresh_token?: string; expires_in: number; scope?: string };
   let email: string | undefined;
   try {
@@ -181,11 +193,14 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
       });
     }
     if (!r.ok) {
-      const text = await r.text();
-      await prisma.calendarConnection.update({
-        where: { id: connectionId },
-        data: { status: "ERROR", errorMessage: `refresh_${r.status}:${text.slice(0, 200)}` },
-      });
+      logger.warn({ conn: connectionId, status: r.status }, "[calendarSync] refresh refused");
+      // Only a refused grant: an outage ends by itself.
+      if (r.status === 400 || r.status === 401) {
+        await prisma.calendarConnection.update({
+          where: { id: connectionId },
+          data: { status: "ERROR", errorMessage: RECONNECT },
+        });
+      }
       return null;
     }
     const json = await r.json() as { access_token: string; expires_in: number; refresh_token?: string };
@@ -201,7 +216,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
     });
     return json.access_token;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[calendarSync] refresh failed");
+    logger.warn({ err: errorCode(err) }, "[calendarSync] refresh failed");
     return null;
   }
 }
@@ -223,7 +238,7 @@ export async function listBusyForOrg(orgId: string, from: Date, to: Date): Promi
       all.push(...ranges);
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, conn: conn.id },
+        { err: errorCode(err), conn: conn.id },
         "[calendarSync] listBusy failed",
       );
     }
@@ -331,7 +346,7 @@ export async function syncBookingToProvider(args: {
           }),
         }),
       );
-      if (!r.ok) throw new Error(`google_create:${r.status}:${(await r.text()).slice(0, 200)}`);
+      if (!r.ok) throw new Error(`google_create:${r.status}`);
       const json = await r.json() as { id: string };
       externalId = json.id;
     } else {
@@ -350,7 +365,7 @@ export async function syncBookingToProvider(args: {
           }),
         }),
       );
-      if (!r.ok) throw new Error(`outlook_create:${r.status}:${(await r.text()).slice(0, 200)}`);
+      if (!r.ok) throw new Error(`outlook_create:${r.status}`);
       const json = await r.json() as { id: string };
       externalId = json.id;
     }
@@ -372,7 +387,7 @@ export async function syncBookingToProvider(args: {
   } catch (err) {
     await prisma.calendarBooking.update({
       where: { id: args.bookingId },
-      data: { syncStatus: "ERROR", syncError: (err as Error).message },
+      data: { syncStatus: "ERROR", syncError: errorCode(err) },
     });
     throw err;
   }

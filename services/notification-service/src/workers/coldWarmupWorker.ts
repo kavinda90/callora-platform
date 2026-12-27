@@ -20,16 +20,17 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { releaseUnusedDomains } from "../lib/domainRelease.js";
 import type { Job } from "bullmq";
-import { prisma, logger, reportError } from "@callora/shared";
+import { prisma, logger, reportError, describeVendorError } from "@callora/shared";
 import {
   fetchYesterdayStats,
   summarizeIpReputation,
 } from "../lib/postmaster.js";
 import { changeDomain, cooldownEnd, isVerified, VERIFIED, type DomainRead } from "../lib/domainStatus.js";
+import { POOL_POINTS_BACK } from "../lib/poolUse.js";
 import { fetchSnds, summarizeSnds } from "../lib/snds.js";
 import { applyDomainRead, readDomain } from "../lib/domainCheck.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 /** Between two domain reads, to stay under Resend's request limit. */
 const CHECK_PAUSE_MS = 1_000;
@@ -83,7 +84,7 @@ async function refreshDomainReputation(
     })
     .catch((err: unknown) =>
       logger.warn(
-        { err: (err as Error).message, domainId },
+        { err: describeVendorError(err), domainId },
         "[cold-warmup] reputation upsert failed",
       ),
     );
@@ -257,11 +258,14 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
       if (changed) cooledFromPostmaster++;
     } else if (action === "halve" && d.dailyCapCurrent > 20) {
       if (await halveCap(d)) halvedFromPostmaster++;
-    } else if (action === "ok") {
+    } else if (action === "ok" || (action === "no_data" && d.organizationId === null)) {
       await changeDomain(
         d,
         d.status,
-        { consecutiveBadDays: 0, reputationScore: { increment: 1 } },
+        {
+          ...(action === "ok" && { consecutiveBadDays: 0 }),
+          reputationScore: { increment: d.organizationId === null ? POOL_POINTS_BACK : 1 },
+        },
         "job",
       );
     }
@@ -293,6 +297,9 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
       });
     }
   }
+
+  // Last, so that a failure here leaves the rest done.
+  await releaseUnusedDomains(now, CHECK_PAUSE_MS);
 
   if (
     ramped ||

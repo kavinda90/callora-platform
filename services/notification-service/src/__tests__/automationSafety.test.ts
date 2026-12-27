@@ -18,6 +18,7 @@ import { validateAutomationSequence } from "../routes/emailMarketing/automationS
 import { plainAddress, publicContext } from "../lib/automationContext.js";
 
 const h = vi.hoisted(() => {
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.SMTP_HOST = "smtp.test";
   return {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
@@ -46,6 +47,10 @@ vi.mock("@callora/shared", async () => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp, verify: h.verify }) } }));
+vi.mock("../lib/coldEmailBilling.js", () => ({
+  assertColdEmailSpendCap: async () => ({ ok: true, reservedAt: new Date() }),
+  releaseColdEmailSpend: async () => undefined,
+}));
 vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_CAMPAIGNS_ENABLED: true,
   get EMAIL_AUTOMATIONS_ENABLED() {
@@ -548,10 +553,10 @@ describe("size limits of what is saved", () => {
   });
 
   const override = (n: number) => [{ ...SEND, subjectOverride: "s".repeat(n) }];
-  /** A sequence whose JSON has exactly `size` characters, in a branch's text. */
+  /** A sequence whose JSON has exactly `size` characters. */
   const sized = (size: number) => {
     const steps = (value: string) => [
-      { kind: "BRANCH", condition: { field: "plan", op: "=", value }, ifTrue: 1, ifFalse: 1 },
+      { kind: "WAIT", days: 1, unknown: value },
       SEND,
     ];
     return steps("v".repeat(size - JSON.stringify(steps("")).length));
@@ -600,7 +605,7 @@ describe("text the database refuses", () => {
     await tick();
     expect(h.smtp).toHaveBeenCalledOnce();
     const mail = h.smtp.mock.calls[0][0] as { subject: string; html: string };
-    expect(mail).toMatchObject({ subject: "y".repeat(997), html: `<p>${"x".repeat(499)}</p>` });
+    expect(mail).toMatchObject({ subject: "y".repeat(997), html: expect.stringMatching(/^<p>x{499}<\/p>\n/) });
     expect(JSON.stringify(db.rows("emailLog"))).not.toMatch(/\\ud83d/i);
     expect(db.rows("emailLog")).toHaveLength(1);
   });
@@ -640,7 +645,7 @@ describe("an email too large when it is built", () => {
     await template({ htmlBody: "{{v}}".repeat(2_000) });
     await tick();
     expect(state()).toEqual(["COMPLETED", 1]);
-    expect(mails()[0].html).toHaveLength(1_000_000);
+    expect(mails()[0].html.split("\n<!-- -->")[0]).toHaveLength(1_000_000);
   });
 
   it.each([
@@ -661,7 +666,7 @@ describe("an email too large when it is built", () => {
     seed([SEND], { context: { v: "x".repeat(2_000_000), deep: { a: "y".repeat(2_000_000) } } });
     await template({ htmlBody: "[{{v}}{{deep}}{{deep.a}}]" });
     await tick();
-    expect(mails()[0].html).toBe(`[${"x".repeat(500)}]`);
+    expect(mails()[0].html).toMatch(/^\[x{500}\]\n/);
   });
 
   it("an old draft's overlong subject is cut to 998 characters, and `&` stays `&`", async () => {

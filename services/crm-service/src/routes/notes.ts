@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { ownsReferences } from "../lib/ownership.js";
 
@@ -21,8 +21,8 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
     });
     res.json(notes);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -47,8 +47,8 @@ router.post("/", async (req: Request, res: Response) => {
     const { pushNote } = await import("../services/ghlSync.js");
     pushNote({ organizationId, noteId: note.id }).catch(() => {});
     res.status(201).json(note);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -61,8 +61,8 @@ router.patch("/:id", async (req: Request, res: Response) => {
       data: { content },
     });
     res.json(note);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -71,8 +71,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
   try {
     await prisma.note.deleteMany({ where: { id: req.params.id, organizationId } });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

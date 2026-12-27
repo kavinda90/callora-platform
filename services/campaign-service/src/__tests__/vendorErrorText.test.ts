@@ -8,7 +8,7 @@ const MARKER = "KEYMARKER-123";
 const h = vi.hoisted(() => ({ fail: vi.fn(), lines: [] as unknown[], writes: [] as unknown[] }));
 const budget = vi.hoisted(() => ({ next: async () => undefined, record: async () => undefined }));
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const log = (...a: unknown[]) => void h.lines.push(a);
   const write = async (args: unknown) => {
     h.writes.push(args);
@@ -16,11 +16,12 @@ vi.mock("@callora/shared", () => {
   };
   const call = { id: "c1", status: "COMPLETED", duration: 60, transcript: "hello", lead: { id: "l1", organizationId: "org-a" } };
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     prisma: {
       callLog: { findMany: async () => Array.from({ length: 12 }, () => call), findUnique: async () => call },
       coachingDigest: { findFirst: async () => null, upsert: write, update: write },
       callScorecard: { upsert: write },
-      $queryRawUnsafe: async () => [],
+      $queryRaw: async () => [],
     },
     getSecret: async () => "key-1",
     reserveGemini: async () => budget,

@@ -7,6 +7,13 @@ export const TRIGGER_LABELS = {
 
 export type Trigger = keyof typeof TRIGGER_LABELS;
 
+/** What a branch can ask about. The server takes only these. */
+export const BRANCH_FIELDS = {
+ businessName: "Business name",
+ email: "Email address",
+ tag: "Tag",
+} as const;
+
 /** Shown while the server answers that automations can't be turned on. */
 export const UNAVAILABLE_NOTICE =
  "Automations can't send email yet. You can save drafts, but you can't turn them on.";

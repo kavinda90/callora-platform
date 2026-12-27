@@ -5,6 +5,7 @@ import {
  listColdReplies,
 } from "@/app/actions/cold-email";
 import { AttemptTime } from "@/components/lead-call-details";
+import { PausedReason } from "@/components/paused-reason";
 import SequenceControls from "./SequenceControls";
 import StepsEditor from "./StepsEditor";
 import RecipientsAdder from "./RecipientsAdder";
@@ -46,6 +47,7 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  </div>
  <SequenceControls sequenceId={seq.id} status={seq.status} />
  </div>
+ <PausedReason reason={seq.pausedReason} />
 
  <section>
  <h2 className="text-sm font-semibold mb-2">Steps</h2>
@@ -123,6 +125,12 @@ export default async function SequenceDetail({ params }: { params: Promise<{ id:
  </div>
  <div className="text-xs text-zinc-500 mt-1">{rep.subject}</div>
  {rep.summary && <div className="text-xs mt-2 italic">{rep.summary}</div>}
+ {rep.hasText === false && (
+ <div className="text-xs mt-2 text-amber-700">
+ This reply has no text that Callora could read. It may be a request to stop. If the text couldn&apos;t be
+ loaded, Callora sends this person no more cold email or outreach.
+ </div>
+ )}
  </li>
  ))}
  </ul>

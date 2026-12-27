@@ -4,8 +4,9 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
 import { redisConnection } from "../lib/redis.js";
+import { describeVendorError } from "@callora/shared";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -25,6 +26,8 @@ const KNOWN_QUEUE_NAMES = [
 const queueCache = new Map<string, Queue>();
 
 function getQueue(name: string): Queue | null {
+  // Never another queue: its jobs may call or email people (CAL-229).
+  if (!(KNOWN_QUEUE_NAMES as readonly string[]).includes(name)) return null;
   const cached = queueCache.get(name);
   if (cached) return cached;
   try {
@@ -32,7 +35,7 @@ function getQueue(name: string): Queue | null {
     queueCache.set(name, q);
     return q;
   } catch (err) {
-    console.error(`[dlq] failed to instantiate queue ${name}:`, err);
+    console.error(`[dlq] failed to instantiate queue ${name}:`, describeVendorError(err));
     return null;
   }
 }
@@ -66,7 +69,7 @@ router.get("/", async (_req: Request, res: Response) => {
         }
       }
     } catch (err) {
-      console.error(`[dlq] failed to read ${name}:`, err);
+      console.error(`[dlq] failed to read ${name}:`, describeVendorError(err));
     }
     if (capped) break;
   }
@@ -86,20 +89,24 @@ router.post("/:queue/:jobId/retry", async (req: Request, res: Response) => {
 
   const job = await q.getJob(jobId);
   if (!job) return res.status(404).json({ error: "Job not found" });
+  if (!(await job.isFailed())) return res.status(409).json({ error: "This job has not failed" });
 
-  try {
-    await job.retry();
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message ?? "retry failed" });
-  }
-
-  await writeAudit({
+  const ended = await auditBefore({
     actorType: "PLATFORM",
     actorId: platformUser.id,
     action: "DLQ_RETRY",
     target: `${queue}:${jobId}`,
     metadata: { queue, jobId },
   });
+  try {
+    await job.retry();
+  } catch (err) {
+    // Maybe done all the same: the row stays without an outcome.
+    console.error("[dlq] retry failed:", (err as Error)?.name);
+    return res.status(400).json({ error: "The job could not be retried. Reload the page to see its state." });
+  }
+
+  await ended({ ok: true });
 
   res.json({ ok: true });
 });
@@ -117,20 +124,23 @@ router.post("/:queue/:jobId/discard", async (req: Request, res: Response) => {
 
   const job = await q.getJob(jobId);
   if (!job) return res.status(404).json({ error: "Job not found" });
+  if (!(await job.isFailed())) return res.status(409).json({ error: "This job has not failed" });
 
-  try {
-    await job.remove();
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message ?? "remove failed" });
-  }
-
-  await writeAudit({
+  const ended = await auditBefore({
     actorType: "PLATFORM",
     actorId: platformUser.id,
     action: "DLQ_DISCARD",
     target: `${queue}:${jobId}`,
     metadata: { queue, jobId },
   });
+  try {
+    await job.remove();
+  } catch (err) {
+    console.error("[dlq] discard failed:", (err as Error)?.name);
+    return res.status(400).json({ error: "The job could not be discarded. Reload the page to see its state." });
+  }
+
+  await ended({ ok: true });
 
   res.json({ ok: true });
 });

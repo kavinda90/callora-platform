@@ -451,12 +451,20 @@ describe("the order of events doesn't matter", () => {
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
+    ["none, CAL-144", null],
   ])("an invoice of another subscription (%s) changes no status and sends nothing: the app can't show it", async (_n, subscription) => {
     seed();
     stripe.invoices.get("in_1")!.subscription = subscription;
     expect(await paymentFailed()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
     expect(sent).toEqual([]);
+  });
+
+  it("a paid invoice of no subscription doesn't read the stored one again (CAL-144)", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    Object.assign(stripe.invoices.get("in_1")!, { subscription: null, status: "paid" });
+    expect(await paymentFailed()).toBe(200);
+    expect([orgStatus(), subRow().status]).toEqual(["PAST_DUE", "PAST_DUE"]);
   });
 });
 
@@ -747,6 +755,25 @@ describe("events with missing or unknown things", () => {
 // ── The claim ───────────────────────────────────────────────────────────────
 
 describe("the claim on an event", () => {
+  it("a payment email goes out once, also when saving the event fails first (CAL-166)", async () => {
+    seed();
+    db.failOnce("stripeWebhookEvent", "updateMany");
+    // The first claim is an insert; the failure hits the save at the end.
+    expect(await paymentFailed("evt_once")).toBe(500);
+    expect(sent).toEqual([]);
+    expect(await paymentFailed("evt_once")).toBe(200);
+    expect(await paymentFailed("evt_once")).toBe(200);
+    expect(sent).toEqual(["paymentFailed"]);
+  });
+
+  it("a delivery that lost its claim leaves the payment email to the other one", async () => {
+    seed();
+    stripe.onRead = () =>
+      void (prisma as any).stripeWebhookEvent.update({ where: { id: "evt_lost" }, data: { receivedAt: new Date(0) } });
+    expect(await paymentFailed("evt_lost")).toBe(200);
+    expect(sent).toEqual([]);
+  });
+
   it.each<[string, () => Promise<number>]>([
     ["checkout.session.completed", () => checkout("evt_c")],
     ["customer.subscription.created", () => subEvent("created", "active", "evt_c")],

@@ -24,10 +24,10 @@ const many = (model: string, key: string): Relation => ({ model, key, many: true
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
   coldSequence: { steps: many("coldSequenceStep", "sequenceId") },
-  coldSequenceStep: { sequence: one("coldSequence", "sequenceId") },
+  coldSequenceStep: { sequence: one("coldSequence", "sequenceId"), sends: many("coldSend", "stepId") },
   outreachSequence: { steps: many("outreachStep", "sequenceId") },
   outreachStep: { sequence: one("outreachSequence", "sequenceId") },
-  coldEmailSender: { domain: one("coldEmailDomain", "domainId") },
+  coldEmailSender: { domain: one("coldEmailDomain", "domainId"), sends: many("coldSend", "senderId") },
   emailCampaign: { recipientLists: many("emailCampaignList", "campaignId") },
   emailCampaignList: { list: one("emailRecipientList", "listId") },
   emailRecipientListMember: { list: one("emailRecipientList", "listId") },
@@ -68,7 +68,9 @@ export function createTenantDb() {
       if (field === "OR") return (condition as Row[]).some((w) => matches(model, row, w));
       const relation = RELATIONS[model]?.[field];
       if (relation) {
-        return related(relation, row).some((r) => matches(relation.model, r, condition as Row));
+        const none = isObject(condition) && "none" in condition;
+        const wanted = (none ? condition.none : condition) as Row;
+        return related(relation, row).some((r) => matches(relation.model, r, wanted)) !== none;
       }
       if (isObject(condition)) {
         if (Array.isArray(condition.in)) return condition.in.includes(row[field]);
@@ -179,9 +181,12 @@ export function createTenantDb() {
     },
   };
 
-  const prisma = new Proxy({} as Record<string, unknown>, {
+  const prisma: Record<string, unknown> = new Proxy({} as Record<string, unknown>, {
     get: (_t, model: string) =>
-      new Proxy({}, {
+      // No rollback and no isolation; a raw query is only ever a row lock.
+      model === "$transaction" ? (run: (tx: unknown) => unknown) => run(prisma)
+      : model === "$queryRaw" ? async () => []
+      : new Proxy({}, {
         get: (_m, method: string) => async (args: Args = {}) => {
           const run = methods[method];
           if (!run) throw new Error(`fake prisma: unsupported ${model}.${method}`);

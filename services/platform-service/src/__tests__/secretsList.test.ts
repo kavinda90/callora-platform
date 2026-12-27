@@ -14,23 +14,28 @@ const h = vi.hoisted(() => {
   return { isSuperAdmin: true, rows: [] as { key: string; valueEncrypted: string }[], writes: [] as unknown[], audits: [] as unknown[] };
 });
 
-vi.mock("@callora/shared", () => ({
-  prisma: {
+vi.mock("@callora/shared", async () => {
+  const prisma = {
+    $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
     platformSecret: {
       findMany: async () => h.rows,
       upsert: async (a: unknown) => void h.writes.push(a),
-      delete: async (a: unknown) => void h.writes.push(a),
+      deleteMany: async (a: unknown) => void h.writes.push(a),
     },
     auditLog: { create: async (a: unknown) => void h.audits.push(a) },
     platformUser: { findUnique: async () => ({ id: "p1", email: "p@example.com", isSuperAdmin: h.isSuperAdmin }) },
-  },
+  };
+  return {
+    ...(await vi.importActual<object>("@callora/shared")),
+  prisma,
   encryptSecret: (v: string) => `enc:${v}`,
   decryptSecret: (v: string) => {
     if (!v.startsWith("enc:")) throw new Error(`cannot decrypt ${v}`);
     return v.slice(4);
   },
   clearSecretsCache: () => undefined,
-}));
+  };
+});
 
 let server: Server;
 let base: string;

@@ -724,6 +724,14 @@ describe("webhook: a call whose answer was lost", () => {
     expect(db.rows("callLog")).toHaveLength(1);
   });
 
+  it("dates the call log by the dial, not by the late report (CAL-225)", async () => {
+    const id = await unknownCall();
+    const dialled = new Date(Date.now() - 3_600_000);
+    await (prisma as any).contactAttempt.updateMany({ where: { id }, data: { claimedAt: dialled } });
+    await app.webhook(ended(id));
+    expect(db.rows("callLog")[0].createdAt).toEqual(dialled);
+  });
+
   it("leaves a re-armed lead re-armed", async () => {
     const id = await unknownCall();
     await setLead({ status: "PENDING_FOLLOWUP" });

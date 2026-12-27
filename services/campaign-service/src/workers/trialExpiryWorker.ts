@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { prisma, internalHeaders } from "@callora/shared";
+import { prisma, internalHeaders, describeVendorError } from "@callora/shared";
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
@@ -22,7 +22,7 @@ async function audit(
       },
     });
   } catch (err) {
-    console.error("[trial-expiry] audit write failed:", err);
+    console.error("[trial-expiry] audit write failed:", describeVendorError(err));
   }
 }
 

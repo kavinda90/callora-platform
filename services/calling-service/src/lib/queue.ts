@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
+import { describeVendorError } from "@callora/shared";
 
 /**
  * BullMQ producer for calling-service. The webhook handler enqueues
@@ -14,7 +15,7 @@ export const redisConnection = new Redis(REDIS_URL, {
 });
 
 redisConnection.on("error", (err: Error) => {
-  console.error("[calling-service] Redis connection error:", err);
+  console.error("[calling-service] Redis connection error:", describeVendorError(err));
 });
 
 // IMPORTANT: queue name must match the consumer worker in campaign-service

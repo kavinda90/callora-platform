@@ -1,9 +1,10 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import {
   assertSpendCap,
   peekSpendCap,
+  releaseSpendCap,
   SpendCapExceededError,
 } from "../spendCap.js";
 import {
@@ -46,8 +47,33 @@ router.post("/spend-cap/check", async (req: Request, res: Response) => {
         attemptedCents: err.attemptedCents,
       });
     }
-    console.error("[/internal/spend-cap/check] error:", err);
-    return res.status(500).json({ error: "internal_error", message: err?.message });
+    return serverError(res, err);
+  }
+});
+
+const HOUR_MS = 60 * 60 * 1000;
+const releaseSchema = z.object({
+  orgId: z.string().min(1),
+  // For single emails: a wrong call can't undo much.
+  costCents: z.number().int().positive().max(100),
+  reservedAt: z.coerce.date().refine((at) => Math.abs(Date.now() - at.getTime()) < HOUR_MS, "not recent"),
+});
+
+/**
+ * POST /internal/spend-cap/release  (CAL-188)
+ *
+ * Gives a reservation back for something that certainly didn't happen. Not safe
+ * to repeat: a caller that gets no answer must leave it reserved.
+ */
+router.post("/spend-cap/release", async (req: Request, res: Response) => {
+  const parsed = releaseSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  try {
+    await releaseSpendCap(parsed.data.orgId, parsed.data.costCents, parsed.data.reservedAt);
+    return res.json({ ok: true });
+  } catch (err: unknown) {
+    console.error("[/internal/spend-cap/release] failed:", err instanceof Error ? err.name : "unknown");
+    return res.status(500).json({ error: "internal_error" });
   }
 });
 
@@ -59,8 +85,7 @@ router.get("/spend-cap/:orgId", async (req: Request, res: Response) => {
     const data = await peekSpendCap(req.params.orgId);
     return res.json(data);
   } catch (err: any) {
-    console.error("[/internal/spend-cap/:orgId] error:", err);
-    return res.status(500).json({ error: "internal_error", message: err?.message });
+    return serverError(res, err);
   }
 });
 

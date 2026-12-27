@@ -10,7 +10,8 @@
  *   - recipient.status = ACTIVE
  *   - recipient.nextSendAt <= now()
  *   - now() falls inside sequence.sendingDays + window (in defaultTimezone)
- *   - sequence has a step at recipient.currentStep (else mark COMPLETED)
+ *   - sequence has a step at recipient.currentStep (if it was deleted: go on to
+ *     the next one; if there is none: mark COMPLETED)
  *
  * For window-misses we push nextSendAt forward to the next allowed start
  * — no job is enqueued and we move on. This keeps the tick idempotent.
@@ -18,10 +19,13 @@
 
 import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
+import { afterDeletedStep } from "../lib/deletedStep.js";
+import { coldStepKey } from "../lib/emailClaim.js";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
+import { resendPaused } from "../lib/resendPause.js";
 
 const SCAN_BATCH = 250;
 
@@ -34,6 +38,9 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
     await pauseColdWork();
     return;
   }
+
+  // Everyone stays due and goes on where they were (CAL-188).
+  if (resendPaused()) return;
 
   const now = new Date();
 
@@ -72,8 +79,9 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
     const seq = r.sequence;
 
     // Step lookup — required to know where to send next.
-    const step = await prisma.coldSequenceStep.findUnique({
-      where: { sequenceId_order: { sequenceId: seq.id, order: r.currentStep } },
+    const step = await prisma.coldSequenceStep.findFirst({
+      where: { sequenceId: seq.id, order: { gte: r.currentStep } },
+      orderBy: { order: "asc" },
     });
 
     if (!step) {
@@ -83,6 +91,23 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
         data: { status: "COMPLETED", nextSendAt: null },
       });
       completed++;
+      continue;
+    }
+
+    // Their step was deleted (CAL-147).
+    if (step.order !== r.currentStep) {
+      const then = await afterDeletedStep(
+        r.organizationId, [coldStepKey(r.id, r.currentStep)], r.nextSendAt ?? now, step.waitDays,
+      );
+      await prisma.coldRecipient.updateMany({
+        // The date too: an out-of-office reply may have moved it.
+        where: { id: r.id, status: "ACTIVE", currentStep: r.currentStep, nextSendAt: r.nextSendAt },
+        data:
+          then.next === "hold"
+            ? { nextSendAt: null } // as `hold` in coldSendWorker.ts: there is no status for it
+            : { nextSendAt: then.at, ...(then.next === "go on" && { currentStep: step.order }) },
+      });
+      deferred++;
       continue;
     }
 

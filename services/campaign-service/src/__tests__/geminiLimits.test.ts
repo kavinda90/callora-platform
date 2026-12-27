@@ -13,14 +13,14 @@ import jwt from "jsonwebtoken";
 import { prisma } from "@callora/shared";
 import coachingRouter from "../routes/coaching.js";
 import { coachingDigestWorker } from "../workers/coachingDigestWorker.js";
-import { scorecardWorker } from "../workers/scorecardWorker.js";
+import { fairShares, scorecardWorker } from "../workers/scorecardWorker.js";
 
 const TOKENS = 12;
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
   process.env.COACHING_MIN_CALLS = "2";
-  return { gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[] };
+  return { gemini: vi.fn(), billing: vi.fn(), lines: [] as unknown[], mail: null as null | (() => Response) };
 });
 
 vi.mock("../../../../shared/src/prisma/index", async () => ({
@@ -56,6 +56,7 @@ interface FakeDb {
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
   onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
+  after(model: string, op: string, fn: () => void): void;
   failOnce(model: string, op: string, error?: Error): void;
 }
 const db = prisma as unknown as FakeDb;
@@ -85,6 +86,7 @@ beforeAll(async () => {
     if (input.endsWith("/internal/spend-cap/check")) return h.billing(JSON.parse(String(init?.body)));
     if (input.endsWith("/internal/send-email")) {
       emails.push(JSON.parse(String(init?.body)).to);
+      if (h.mail) return h.mail();
       return Response.json(emails.length <= unsubscribed ? { ok: true, skipped: true } : { ok: true });
     }
     return realFetch(input, init);
@@ -109,6 +111,7 @@ beforeEach(() => {
   db.reset();
   unsubscribed = 0;
   emails.length = 0;
+  h.mail = null;
   h.lines.length = 0;
   h.gemini.mockReset().mockImplementation(goodAnswer);
   h.billing.mockReset().mockImplementation(async () => Response.json({ ok: true }));
@@ -227,6 +230,61 @@ describe("daily scorecards", () => {
     expect(tokens("a")).toBe(TOKENS);
   });
 
+  it("a busy customer leaves room for the others (CAL-182)", async () => {
+    for (const org of ["a", "b", "c"]) seedOrg(org);
+    seedCalls("a", 620);
+    seedCalls("b", 3);
+    seedCalls("c", 1);
+
+    await expect(runScorecards()).resolves.toMatchObject({ scored: 500 });
+
+    const of = (org: string) => scorecardOrgs().filter((o) => o === org).length;
+    expect([of("a"), of("b"), of("c")]).toEqual([496, 3, 1]);
+    expect(reserved().map((r: Row) => r.orgId)).toEqual(["a", "b", "c"]);
+  });
+
+  it("the newest calls come first", async () => {
+    seedOrg("a");
+    seedCalls("a", 505);
+    for (let n = 1; n <= 5; n++) db.seed("callLog", { id: `new-${n}`, leadId: "lead-a", status: "COMPLETED", transcript: TRANSCRIPT, duration: 90, createdAt: new Date() });
+
+    await runScorecards();
+
+    const scored = db.rows("callScorecard").map((r) => r.callLogId);
+    expect(scored).toHaveLength(500);
+    expect(scored.filter((id) => id.startsWith("new-"))).toHaveLength(5);
+  });
+
+  it("calls scored before take no place of the ones that wait", async () => {
+    seedOrg("a");
+    seedCalls("a", 510);
+    for (let n = 1; n <= 505; n++) db.seed("callScorecard", { id: `s${n}`, organizationId: "a", callLogId: `call-a-${n}`, score: 60 });
+
+    await expect(runScorecards()).resolves.toMatchObject({ scored: 5 });
+  });
+
+  it("goes on with the next customer when one's calls can't be read", async () => {
+    seedOrg("a");
+    seedOrg("b");
+    seedCalls("a", 1);
+    seedCalls("b", 1);
+    db.failOnce("callLog", "findMany");
+
+    await runScorecards();
+
+    expect(scorecardOrgs()).toEqual(["b"]);
+  });
+
+  it.each([
+    [[600, 3, 1], 500, [496, 3, 1]],
+    [[5, 5, 5], 7, [3, 2, 2]],
+    [[1, 1, 1], 2, [1, 1, 0]],
+    [[], 5, []],
+    [[2, 0], 5, [2, 0]],
+  ])("shares %j of %i as %j", (wanted, total, shares) => {
+    expect(fairShares(wanted, total)).toEqual(shares);
+  });
+
   it("reserves nothing when there is nothing to score", async () => {
     seedOrg("a");
     seedOrg("b");
@@ -265,6 +323,11 @@ function seedCoaching(org: string, plan?: { limit: number; used: number }, calls
 const userRows = () => db.onRaw((_sql, values) => [{ user_id: `u-${values[0]}` }]);
 /** The real database refuses a null user in the upsert's unique key (CAL-085). */
 const noOrgWideDigest = () => db.failOnce("coachingDigest", "upsert");
+const onlyTheUsers = () =>
+  h.gemini.mockImplementationOnce(async (input: unknown) => {
+    noOrgWideDigest();
+    return goodAnswer(input);
+  });
 const digests = (org: string) => db.rows("coachingDigest").filter((r) => r.organizationId === org);
 const runDigests = () => coachingDigestWorker({} as never);
 
@@ -285,6 +348,27 @@ describe("weekly coaching digest", () => {
     // The org-wide digest still sends nothing.
     expect(emails).toEqual(["owner@customer-a.test"]);
     expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => Response, string, boolean]>([
+    ["certainly wasn't sent", () => new Response("{}", { status: 503 }), "email_503", false],
+    ["may have been sent", () => new Response("{}", { status: 502 }), "email_502", true],
+    ["had no connection", () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }, "email_failed", false],
+    ["got no answer", () => { throw new Error("down"); }, "email_failed", true],
+  ])("stays open to read when its email %s, and isn't emailed twice (CAL-163)", async (_why, mail, errorMessage, maybeSent) => {
+    seedCoaching("a");
+    h.mail = mail;
+    await runDigests();
+    const digest = digests("a").find((d) => d.userId === "u-a")!;
+    expect(digest).toMatchObject({ status: "READY", errorMessage });
+    expect(Boolean(digest.emailedAt)).toBe(maybeSent);
+
+    if (!maybeSent) return;
+    emails.length = 0;
+    h.mail = null;
+    noOrgWideDigest();
+    await runDigests();
+    expect(emails).toEqual([]);
   });
 
   it("counts an answer that can't be read", async () => {
@@ -358,6 +442,63 @@ describe("weekly coaching digest", () => {
     expect(emails).toHaveLength(1);
     expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(digests("a")).toEqual([expect.objectContaining({ status: "READY", emailedAt: expect.any(Date) })]);
+  });
+
+  it("two runs at once send each digest once (CAL-182)", async () => {
+    seedCoaching("a");
+    // The other run claims it after this one read it.
+    db.after("coachingDigest", "findUnique", () => void prisma.coachingDigest.updateMany({ where: { userId: "u-a" }, data: { emailedAt: new Date() } }));
+    onlyTheUsers();
+
+    await runDigests();
+
+    expect(emails).toEqual([]);
+  });
+
+  it.each<[string, Row]>([
+    ["the customer is blocked meanwhile", { status: "SUSPENDED" }],
+    ["the customer is deleted meanwhile", { gdprDeletedAt: new Date() }],
+  ])("isn't emailed or claimed when %s", async (_why, data) => {
+    seedCoaching("a");
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      await prisma.organization.update({ where: { id: "a" }, data });
+      return goodAnswer(input);
+    });
+    await runDigests();
+    expect(emails).toEqual([]);
+    expect(digests("a").every((d) => !d.emailedAt)).toBe(true);
+  });
+
+  it("isn't sent when it was made anew by the other run", async () => {
+    seedCoaching("a");
+    db.after("coachingDigest", "findUnique", () => void prisma.coachingDigest.updateMany({ where: { userId: "u-a" }, data: { status: "PENDING" } }));
+    onlyTheUsers();
+    await runDigests();
+    expect(emails).toEqual([]);
+  });
+
+  it("gives the claim back even if saving that fails once", async () => {
+    seedCoaching("a");
+    h.mail = () => {
+      db.failOnce("coachingDigest", "update");
+      return new Response("{}", { status: 503 });
+    };
+    onlyTheUsers();
+    await runDigests();
+    expect(digests("a").find((d) => d.userId === "u-a")).toMatchObject({ status: "READY", emailedAt: null });
+  });
+
+  it("is claimed before the email leaves", async () => {
+    seedCoaching("a");
+    let claimed: unknown;
+    h.mail = () => {
+      claimed = digests("a").find((d) => d.userId === "u-a")!.emailedAt;
+      return Response.json({ ok: true });
+    };
+    onlyTheUsers();
+    await runDigests();
+    h.mail = null;
+    expect(claimed).toBeInstanceOf(Date);
   });
 
   it("doesn't generate or send an emailed digest again", async () => {

@@ -84,3 +84,6 @@ new column must be in the database before the code runs.
 - **B3, B5** and the rest of **B4** (an address that someone reads) are filed as CAL-218. The error page now says to try again in a few minutes.
 - **B6 fixed:** a skipped weekly summary stays "Ready" and isn't written again.
 - **B7 fixed:** the choice is in the data export.
+
+## After merging the later work (main session)
+The migration `20261226010000_user_optional_emails_off` is added: one nullable column. The unsubscribe check now stands next to the later rules for uncertain results (CAL-163) and the digest's claim (CAL-182): a digest that was skipped keeps its claim, so it isn't written again that week. All suites pass. The merge itself wasn't reviewed again.

@@ -10,7 +10,7 @@
  * They are NOT legal advice — operations should review per state with
  * counsel before sending traffic.
  */
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import { buildStateDefaults } from "./callWindow.js";
 
 export async function ensureCallWindowDefaults(): Promise<{ seeded: number }> {
@@ -34,7 +34,7 @@ export async function ensureCallWindowDefaults(): Promise<{ seeded: number }> {
     } catch (err) {
       // Race-safe: another process may have inserted in the meantime.
       // Log and continue — don't crash boot over a benign collision.
-      console.warn(`[tcpaSeed] could not seed ${row.state}:`, err);
+      console.warn(`[tcpaSeed] could not seed ${row.state}:`, describeVendorError(err));
     }
   }
   return { seeded };

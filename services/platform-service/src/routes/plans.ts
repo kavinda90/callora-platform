@@ -4,7 +4,9 @@ import { prisma } from "@callora/shared";
 import {
   authenticatePlatform,
   requireSuperAdmin,
+  type PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 
@@ -30,10 +32,19 @@ router.put("/:tier", requireSuperAdmin, async (req: Request, res: Response) => {
   if (!parsed.success)
     return res.status(400).json({ error: parsed.error.flatten() });
 
-  const plan = await prisma.plan.upsert({
-    where: { tier: parsed.data.tier },
-    update: parsed.data,
-    create: parsed.data,
+  const actorId = (req as PlatformAuthRequest).platformUser!.id;
+  const { tier } = parsed.data;
+  const plan = await prisma.$transaction(async (tx: Pick<typeof prisma, "plan" | "auditLog">) => {
+    const before = await tx.plan.findUnique({ where: { tier } });
+    const row = await tx.plan.upsert({ where: { tier }, update: parsed.data, create: parsed.data });
+    await writeAuditOrThrow(tx, {
+      actorType: "PLATFORM",
+      actorId,
+      action: "plan_updated",
+      target: tier,
+      metadata: { before, after: parsed.data },
+    });
+    return row;
   });
   res.json(plan);
 });

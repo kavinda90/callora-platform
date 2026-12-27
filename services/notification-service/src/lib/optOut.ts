@@ -45,7 +45,8 @@ function headers(text: string): { start: number; end: number }[] {
   return found.sort((a, b) => a.start - b.start);
 }
 
-function ownText(body: string): string {
+/** What the sender wrote, without what they quote. */
+export function ownText(body: string): string {
   let text = body
     .slice(0, MAX_CHARS)
     .replace(/\r\n?/g, "\n")

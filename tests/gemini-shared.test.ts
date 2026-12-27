@@ -354,14 +354,14 @@ describe("the io bundle", () => {
     }
   });
 
-  it("points the Gemini check at itself, and leaves cold email where it was", { timeout: 30_000 }, async () => {
+  it("points the spend-cap checks at itself, and leaves cold email's usage report where it was", { timeout: 30_000 }, async () => {
     await load(undefined);
     expect(process.env.BILLING_SERVICE_URL).toBe(`http://localhost:${PORT}`);
 
     await (await cold()).assertColdEmailSpendCap("a");
     await (await cold()).reportColdEmailSend("a");
     expect(sent().map((s) => s.url)).toEqual([
-      "http://billing-service:4006/internal/spend-cap/check",
+      `http://localhost:${PORT}/internal/spend-cap/check`,
       "http://billing-service:4006/internal/usage/report",
     ]);
   });

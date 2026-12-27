@@ -125,6 +125,14 @@ openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leav
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
 
+The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET` or a filled-in `COLD_EMAIL_TRACK_SECRET` is
+shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
+(CAL-058); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
+holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
+`io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
+already sent (and, while the tracking key is empty, their tracking links and reply addresses), so change it before the first
+email goes out.
+
 Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never change `DNC_HASH_PEPPER`**: saved do-not-call
 numbers and customers' API keys would stop matching. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
@@ -136,6 +144,14 @@ and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_
 
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
+
+**Top-ups (CAL-091).** Deploy `io` before the frontend. Stripe's webhook must send the events listed in
+`docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`; without `payment_intent.succeeded`, a payment whose answer was lost is credited only when the
+customer presses the button again. Refunds and disputes made in Stripe only leave an audit row: the balance doesn't change. To find paid
+top-ups without credit, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
+`node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. An unfinished attempt whose payment has another
+amount or currency than we asked for blocks that customer's next top-up and has no tool yet: a developer has to close it. In Stripe's **test mode** try: a double click, a
+reload while paying, a card that is declined, a card that asks for confirmation (must be declined), and sending an event again.
 
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price

@@ -52,7 +52,8 @@ vi.mock("@google/generative-ai", () => ({
 vi.mock("../lib/transcriptSearch.js", () => ({ TRANSCRIPT_SEARCH_ENABLED: true }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() }, redisConnection: {} }));
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: any, _res: unknown, next: () => void) => {
     req.user = { organizationId: "org-a" };
     next();
@@ -69,7 +70,7 @@ interface FakeDb {
   failOnce(model: string, op: string, error?: Error): void;
   after(model: string, op: string, fn: () => void): void;
   onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
-  $executeRawUnsafe?: (sql: string, ...values: unknown[]) => Promise<number>;
+  $executeRaw?: (sql: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
 }
 const db = prisma as unknown as FakeDb;
 
@@ -143,7 +144,7 @@ beforeEach(() => {
   h.billing.mockReset().mockImplementation(async () => new Response("{}", { status: 200 }));
   h.embed.mockReset().mockImplementation(async () => ({ embedding: { values: [0.1, 0.2] } }));
   h.generate.mockReset().mockImplementation(async () => evaluation());
-  db.$executeRawUnsafe = async (_sql, ...v) => {
+  db.$executeRaw = async (_sql, ...v) => {
     db.seed("callEmbedding", { id: v[0], organizationId: v[1], callLogId: v[2], content: v[5] });
     return 1;
   };
@@ -271,8 +272,8 @@ describe("transcript index", () => {
 
   it("stops at the first piece that can't be stored, without logging its words", async () => {
     seedCall("cl-1", LONG);
-    db.$executeRawUnsafe = async () => Promise.reject(Object.assign(new Error(`row: ${WORDS}`), { code: "P2010" }));
-    const insert = vi.spyOn(db, "$executeRawUnsafe" as never);
+    db.$executeRaw = async () => Promise.reject(Object.assign(new Error(`row: ${WORDS}`), { code: "P2010" }));
+    const insert = vi.spyOn(db, "$executeRaw" as never);
     await expect(indexCallTranscript("cl-1")).resolves.toEqual({ chunks: 0 });
     expect(insert).toHaveBeenCalledTimes(1);
     expect(logged()).toContain("P2010");
@@ -323,8 +324,8 @@ describe("search during a call", () => {
     expect(answer.snippets.map((s) => s.content)).toEqual(["OURS"]);
     expect(cents()).toEqual([1]);
     expect(tokens()).toBe(Math.ceil(QUERY.length / 4));
-    expect(raw[0].sql).toContain('"organizationId" = $2');
-    expect(raw[0].values.slice(1)).toEqual([ORG, "WON"]);
+    expect(raw[0].sql).toContain('"organizationId" = ?');
+    expect(raw[0].values.slice(1, 4)).toEqual([ORG, "WON", "WON"]);
   });
 
   it.each(ALL_REFUSALS)("%s: an empty result and no request", async (_n, refuse) => {
@@ -388,13 +389,15 @@ describe("search box", () => {
   it.each(["", "&outcome=WON"])("asks only for this organisation's rows (%j)", async (outcome) => {
     await fetch(`${url}/transcript-search?q=pricing${outcome}`);
     expect(raw).toHaveLength(1);
-    const place = /"organizationId"\s*=\s*\$(\d+)/.exec(raw[0].sql);
-    expect(raw[0].values[Number(place?.[1]) - 1]).toBe(ORG);
+    const [before, after] = raw[0].sql.split('"organizationId" = ?');
+    expect(after).toBeDefined();
+    expect(raw[0].values[before.split("?").length - 1]).toBe(ORG);
   });
 
   it("a `k` that is no number gives the usual 10", async () => {
     expect((await fetch(`${url}/transcript-search?q=pricing&k=abc`)).status).toBe(200);
-    expect(raw[0].sql).toContain("LIMIT 10");
+    expect(raw[0].sql).toMatch(/LIMIT \?$/);
+    expect(raw[0].values.at(-1)).toBe(10);
   });
 
   it("answers 500 when the limit can't be read", async () => {

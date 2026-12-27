@@ -14,7 +14,7 @@
  * (e.g. notes, internal status flags) — only stable public fields.
  */
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { pageQuery, prisma, readPage } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { requireApiOrJwt } from "../middleware/apiKeyAuth.js";
 
@@ -22,20 +22,13 @@ const router = express.Router();
 
 router.use(requireApiOrJwt(authenticate));
 
-function parsePagination(req: Request) {
-  const limit = Math.min(Number(req.query.limit) || 50, 200);
-  const cursor = req.query.cursor ? String(req.query.cursor) : null;
-  return { limit, cursor };
-}
-
 router.get("/contacts", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { limit, cursor } = parsePagination(req);
-  const rows = await prisma.contact.findMany({
-    where: { organizationId },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  const { limit, cursor } = pageQuery(req.query);
+  res.json(await readPage(prisma.contact, {
+    scope: { organizationId },
+    cursor,
+    limit,
     select: {
       id: true,
       businessName: true,
@@ -46,22 +39,16 @@ router.get("/contacts", async (req: Request, res: Response) => {
       createdAt: true,
       updatedAt: true,
     },
-  });
-  const hasMore = rows.length > limit;
-  res.json({
-    items: rows.slice(0, limit),
-    nextCursor: hasMore ? rows[limit - 1]?.id ?? null : null,
-  });
+  }));
 });
 
 router.get("/leads", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { limit, cursor } = parsePagination(req);
-  const rows = await prisma.lead.findMany({
-    where: { organizationId },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  const { limit, cursor } = pageQuery(req.query);
+  res.json(await readPage(prisma.lead, {
+    scope: { organizationId },
+    cursor,
+    limit,
     select: {
       id: true,
       businessName: true,
@@ -73,22 +60,16 @@ router.get("/leads", async (req: Request, res: Response) => {
       createdAt: true,
       updatedAt: true,
     },
-  });
-  const hasMore = rows.length > limit;
-  res.json({
-    items: rows.slice(0, limit),
-    nextCursor: hasMore ? rows[limit - 1]?.id ?? null : null,
-  });
+  }));
 });
 
 router.get("/deals", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { limit, cursor } = parsePagination(req);
-  const rows = await prisma.deal.findMany({
-    where: { organizationId },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  const { limit, cursor } = pageQuery(req.query);
+  res.json(await readPage(prisma.deal, {
+    scope: { organizationId },
+    cursor,
+    limit,
     select: {
       id: true,
       title: true,
@@ -100,12 +81,7 @@ router.get("/deals", async (req: Request, res: Response) => {
       createdAt: true,
       updatedAt: true,
     },
-  });
-  const hasMore = rows.length > limit;
-  res.json({
-    items: rows.slice(0, limit),
-    nextCursor: hasMore ? rows[limit - 1]?.id ?? null : null,
-  });
+  }));
 });
 
 export default router;

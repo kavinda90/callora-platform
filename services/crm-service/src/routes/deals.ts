@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { ownsReferences } from "../lib/ownership.js";
 
@@ -24,8 +24,8 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
     });
     res.json(deals);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -41,8 +41,8 @@ router.get("/:id", async (req: Request, res: Response) => {
     });
     if (!deal) return res.status(404).json({ error: "Not found" });
     res.json(deal);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -67,8 +67,8 @@ router.post("/", async (req: Request, res: Response) => {
       },
     });
     res.status(201).json(deal);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -98,8 +98,8 @@ router.patch("/:id", async (req: Request, res: Response) => {
       pushDeal({ organizationId, dealId: req.params.id }).catch(() => {});
     }
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -108,8 +108,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
   try {
     await prisma.deal.deleteMany({ where: { id: req.params.id, organizationId } });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

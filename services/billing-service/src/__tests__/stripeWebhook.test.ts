@@ -227,7 +227,7 @@ describe("POST /api/billing/webhook (Stripe)", () => {
   });
 
   it("records no event that it doesn't act on", async () => {
-    const payload = JSON.stringify(event("evt_other", "payment_intent.succeeded"));
+    const payload = JSON.stringify(event("evt_other", "payment_intent.created"));
     expect((await deliver(payload, sign(payload))).status).toBe(200);
     expect(db.stripeWebhookEvent.createMany).not.toHaveBeenCalled();
   });

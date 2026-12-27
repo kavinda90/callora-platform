@@ -10,9 +10,13 @@ import {
   PHONE_NOT_CALLABLE,
   PHONE_PROBLEMS,
   internalHeaders,
+  refusalAnswer,
+  reserveSpend,
+  serverError,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
+  RUN_RESERVATION_CENTS,
   startable,
   startCampaignRun,
 } from "../lib/campaignRun.js";
@@ -28,7 +32,7 @@ const MAX_REFUSED_LISTED = 100;
 
 /**
  * The text a lead's number is stored as: ten digits for North America, `+` and
- * the country code elsewhere. Only a number that needs no interpreting is
+ * the country code elsewhere, or where ten digits alone can't be called (CAL-173). Only a number that needs no interpreting is
  * imported (CAL-097); otherwise the reason, for the customer.
  */
 function importedPhone(raw: unknown): { phone: string } | { reason: string } {
@@ -37,7 +41,8 @@ function importedPhone(raw: unknown): { phone: string } | { reason: string } {
   if ("problem" in parsed) return { reason: PHONE_PROBLEMS[parsed.problem] };
   if (!parsed.callable) return { reason: PHONE_NOT_CALLABLE };
   // No country code but North America's starts with 1.
-  return { phone: parsed.e164[1] === "1" ? parsed.national : parsed.e164 };
+  const short = parsed.e164[1] === "1" ? parsePhone(parsed.national) : null;
+  return { phone: short && "callable" in short && short.callable ? parsed.national : parsed.e164 };
 }
 
 router.use(authenticate);
@@ -52,8 +57,8 @@ router.get("/", async (req: Request, res: Response) => {
       include: { _count: { select: { leads: true } } },
     });
     res.json(campaigns);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -77,8 +82,8 @@ router.post("/", async (req: Request, res: Response) => {
       },
     });
     res.status(201).json(campaign);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -121,8 +126,8 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
     });
 
     res.json(updated);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -155,8 +160,8 @@ router.get("/:id", async (req: Request, res: Response) => {
         unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,
       })),
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -189,7 +194,7 @@ router.post("/:id/import", async (req: Request, res: Response) => {
     const refused: { row: number; reason: string }[] = [];
     let refusedCount = 0;
 
-    const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    const { count, running } = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       const rows: { businessName: string; phone: string; notes: string | null }[] = [];
       // Compared as numbers, not as text (CAL-198).
       const saved: { phone: string | null }[] = await tx.lead.findMany({
@@ -229,18 +234,17 @@ router.post("/:id/import", async (req: Request, res: Response) => {
         });
       }
 
-      // Nothing saved, nothing changed: this would stop a running campaign.
-      if (rows.length > 0) {
-        await tx.campaign.update({
-          where: { id: campaignId },
-          data: { status: "READY" },
-        });
-      }
-
-      return rows.length;
+      if (rows.length === 0) return { count: 0, running: false };
+      // A running campaign goes on with the leads it was started with. The new ones
+      // aren't among them: they wait for the next Start (CAL-184).
+      const ready = await tx.campaign.updateMany({
+        where: { id: campaignId, organizationId, status: { notIn: ["RUNNING", "CALLING"] } },
+        data: { status: "READY" },
+      });
+      return { count: rows.length, running: ready.count === 0 };
     });
 
-    res.json({ success: true, count, refused, refusedCount });
+    res.json({ success: true, count, running, refused, refusedCount });
   } catch (error: any) {
     // Not the error's text: it can quote the query.
     console.error("[campaigns] import failed:", error?.name, error?.code);
@@ -404,6 +408,15 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
       }
     }
 
+    // Each call is checked too, but "started" must be true (D-016, CAL-180).
+    try {
+      await reserveSpend(organizationId, RUN_RESERVATION_CENTS);
+    } catch (err) {
+      const refusal = refusalAnswer(err);
+      if (!refusal) throw err;
+      return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
+    }
+
     const jobId = await startCampaignRun(campaignId, organizationId, leads);
     if (!jobId) return res.status(400).json({ error: "Campaign already running" });
 
@@ -446,8 +459,8 @@ router.get("/:id/progress", async (req: Request, res: Response) => {
       progress,
       campaignStatus: campaign.status,
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -471,8 +484,8 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
     });
 
     res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -489,8 +502,8 @@ router.get("/:id/followups/pending", async (req: Request, res: Response) => {
     ]);
 
     res.json({ retryCount, followUpCount, total: retryCount + followUpCount });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

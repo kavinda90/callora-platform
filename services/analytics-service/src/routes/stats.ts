@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -21,8 +21,8 @@ router.get("/", async (req: Request, res: Response) => {
     });
 
     res.json({ campaignCount, leadCount, qualifiedCount, callCount });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -85,8 +85,8 @@ router.get("/activity", async (req: Request, res: Response) => {
     events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
     res.json(events.slice(0, 15));
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

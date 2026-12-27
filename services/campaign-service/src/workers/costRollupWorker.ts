@@ -10,7 +10,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 interface AggRow {
   campaignId: string | null;
@@ -42,8 +42,7 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
   let totalRows = 0;
   for (const org of orgs) {
     try {
-      const rows = await prisma.$queryRawUnsafe<AggRow[]>(
-        `SELECT
+      const rows = await prisma.$queryRaw<AggRow[]>`SELECT
            c."campaignId" AS "campaignId",
            c."promptVariantId" AS "promptVariantId",
            c."outboundAreaCode" AS "areaCode",
@@ -56,57 +55,44 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
            COALESCE(SUM(c."geminiTokensOut"), 0)::bigint AS "geminiTokensOut"
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-         LEFT JOIN "Contact" co ON co.id = l."contactId"
+         LEFT JOIN "Contact" co ON co.id = l."contactId" AND co."organizationId" = l."organizationId"
          LEFT JOIN LATERAL (
-           SELECT stage FROM "Deal" WHERE "contactId" = co.id ORDER BY "updatedAt" DESC LIMIT 1
+           SELECT stage FROM "Deal" WHERE "contactId" = co.id AND "organizationId" = l."organizationId" ORDER BY "updatedAt" DESC LIMIT 1
          ) d ON TRUE
-         WHERE l."organizationId" = $1
-           AND c."createdAt" >= $2
-           AND c."createdAt" <  $3
-         GROUP BY c."campaignId", c."promptVariantId", c."outboundAreaCode"`,
-        org.id, yesterday, today,
-      );
+         WHERE l."organizationId" = ${org.id}
+           AND c."createdAt" >= ${yesterday}
+           AND c."createdAt" <  ${today}
+         GROUP BY c."campaignId", c."promptVariantId", c."outboundAreaCode"`;
 
       for (const r of rows) {
-        await prisma.campaignCostRollup.upsert({
-          where: {
-            organizationId_dayUtc_campaignId_promptVariantId_areaCode: {
-              organizationId: org.id,
-              dayUtc: yesterday,
-              campaignId: r.campaignId,
-              promptVariantId: r.promptVariantId,
-              areaCode: r.areaCode,
-            },
-          },
-          create: {
-            organizationId: org.id,
-            dayUtc: yesterday,
-            campaignId: r.campaignId,
-            promptVariantId: r.promptVariantId,
-            areaCode: r.areaCode,
-            callsTotal: Number(r.callsTotal),
-            callsConnected: Number(r.callsConnected),
-            callsQualified: Number(r.callsQualified),
-            callsBooked: Number(r.callsBooked),
-            vapiCostCents: Number(r.vapiCostCents),
-            geminiTokensIn: Number(r.geminiTokensIn),
-            geminiTokensOut: Number(r.geminiTokensOut),
-          },
-          update: {
-            callsTotal: Number(r.callsTotal),
-            callsConnected: Number(r.callsConnected),
-            callsQualified: Number(r.callsQualified),
-            callsBooked: Number(r.callsBooked),
-            vapiCostCents: Number(r.vapiCostCents),
-            geminiTokensIn: Number(r.geminiTokensIn),
-            geminiTokensOut: Number(r.geminiTokensOut),
-          },
+        const key = {
+          organizationId: org.id,
+          dayUtc: yesterday,
+          campaignId: r.campaignId,
+          promptVariantId: r.promptVariantId,
+          areaCode: r.areaCode,
+        };
+        const data = {
+          callsTotal: Number(r.callsTotal),
+          callsConnected: Number(r.callsConnected),
+          callsQualified: Number(r.callsQualified),
+          callsBooked: Number(r.callsBooked),
+          vapiCostCents: Number(r.vapiCostCents),
+          geminiTokensIn: Number(r.geminiTokensIn),
+          geminiTokensOut: Number(r.geminiTokensOut),
+        };
+        // No upsert: Prisma refuses one whose key has a null, as most rows have (CAL-231).
+        // The lock keeps two runs at once from both creating the row.
+        await prisma.$transaction(async (tx: Pick<typeof prisma, "campaignCostRollup" | "$executeRaw">) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cost-rollup:${org.id}`}))`;
+          const { count } = await tx.campaignCostRollup.updateMany({ where: key, data });
+          if (count === 0) await tx.campaignCostRollup.create({ data: { ...key, ...data } });
         });
         totalRows++;
       }
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, orgId: org.id },
+        { err: describeVendorError(err), orgId: org.id },
         "[costRollup] org rollup failed",
       );
     }

@@ -58,7 +58,19 @@ vi.mock("stripe", async () => {
 vi.mock("../lib/queue.js", () => ({
   redisConnection: {
     get: async (k: string) => h.redis.get(k) ?? null,
-    set: async (k: string, v: string) => void h.redis.set(k, v),
+    set: async (key: string, value: string, ...flags: unknown[]) => {
+      const old = h.redis.get(key) ?? null;
+      if (!(flags.includes("XX") && old === null) && !(flags.includes("NX") && old !== null)) h.redis.set(key, value);
+      return flags.includes("GET") ? old : "OK";
+    },
+    del: async (key: string) => void h.redis.delete(key),
+    mget: async (...keys: string[]) => keys.map((key) => h.redis.get(key) ?? null),
+    eval: async (_script: string, n: number, ...args: Array<string | number>) => {
+      for (let i = 0; i < n; i++) {
+        const key = String(args[i]);
+        if (Number(args[n + i]) > Number(h.redis.get(key) ?? -1)) h.redis.set(key, String(args[n + i]));
+      }
+    },
   },
 }));
 
@@ -150,7 +162,7 @@ const fakeStripe = http.createServer((req, res) => {
     }
     const invoicePath = /^\/v1\/invoices\/([^/]+)$/.exec(url.pathname);
     if (invoicePath) {
-      return send(200, { id: invoicePath[1], object: "invoice", status: "open", subscription: null });
+      return send(200, { id: invoicePath[1], object: "invoice", status: "open", subscription: `sub_${invoicePath[1].slice(3)}` });
     }
     if (/\/usage_records$/.test(url.pathname)) return send(200, { id: "mbur_1", object: "usage_record" });
     if (/^\/v1\/invoices\/[^/]+\/pay$/.test(url.pathname)) return send(200, { id: "in_1", object: "invoice", status: "open" });
@@ -676,6 +688,7 @@ describe("reportUsage", () => {
       db.after("usageRecord", "findMany", () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: MARKED } }));
     }
 
+    h.redis.set("billing:usage:lastRound", String(Date.now())); // not the first round, which sends nothing
     await usageReporterWorker({} as never);
 
     expect(usageCalls().sort()).toEqual(expected);

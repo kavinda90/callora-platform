@@ -25,7 +25,7 @@
 import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { within } from "../lib/within.js";
-import { syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
+import { errorCode, syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
 import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
 
@@ -173,7 +173,7 @@ async function bookedRangesForDay(orgId: string, day: Date): Promise<Array<{ sta
     external = await listBusyForOrg(orgId, dayStart, dayEnd);
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message },
+      { err: errorCode(err) },
       "[callTools] external busy fetch failed; falling back to internal-only",
     );
   }
@@ -378,7 +378,7 @@ export async function handleBookMeeting(
     method: "POST",
     headers: internalHeaders(),
     body: JSON.stringify({ organizationId: ctx.organizationId, bookingId: booking.id }),
-  }).catch((err) => logger.warn({ err: (err as Error).message }, "[ghl push] booking failed"));
+  }).catch((err) => logger.warn({ err: errorCode(err) }, "[ghl push] booking failed"));
 
   // Wave F3 — push the booking into the org's connected provider
   // (Google Calendar / Outlook). Best-effort; failure does NOT roll back

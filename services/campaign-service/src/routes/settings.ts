@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -22,8 +22,8 @@ router.get("/ai-caller", async (req: Request, res: Response) => {
     });
     if (!org) return res.status(404).json({ error: "Organization not found" });
     res.json(org);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -35,7 +35,7 @@ const aiCallerSchema = z.object({
 });
 
 // PATCH /api/settings/ai-caller
-router.patch("/ai-caller", async (req: Request, res: Response) => {
+router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
 
   const parsed = aiCallerSchema.safeParse(req.body);
@@ -63,8 +63,8 @@ router.patch("/ai-caller", async (req: Request, res: Response) => {
       },
     });
     res.json(updated);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -104,8 +104,8 @@ router.get("/", async (req: Request, res: Response) => {
       aiSystemPrompt: org?.aiSystemPrompt ?? null,
       vapiPhoneNumber: org?.vapiPhoneNumber ?? null,
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -151,8 +151,8 @@ router.patch("/", requireRole("ADMIN"), async (req: Request, res: Response) => {
     }
 
     res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

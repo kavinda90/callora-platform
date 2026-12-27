@@ -23,10 +23,12 @@ export type Row = Record<string, unknown>;
 interface Args {
   where?: Row;
   data?: Row;
+  skipDuplicates?: boolean;
   create?: Row;
   update?: Row;
   orderBy?: Record<string, "asc" | "desc">;
   include?: Row;
+  select?: Row;
 }
 
 const MODELS = [
@@ -48,9 +50,9 @@ const MODELS = [
 
 export type Model = (typeof MODELS)[number];
 
-const METHODS = ["findUnique", "findFirst", "findMany", "create", "update", "updateMany", "upsert"] as const;
+const METHODS = ["findUnique", "findFirst", "findMany", "create", "createMany", "update", "updateMany", "upsert"] as const;
 type Method = (typeof METHODS)[number];
-const WRITES: readonly Method[] = ["create", "update", "updateMany", "upsert"];
+const WRITES: readonly Method[] = ["create", "createMany", "update", "updateMany", "upsert"];
 
 const tables = new Map<Model, Row[]>();
 let sequence = 0;
@@ -85,7 +87,13 @@ function matches(row: Row, where: Row = {}): boolean {
       return not === null ? (row[field] ?? null) !== null : row[field] !== not;
     }
     if (isObject(condition) && condition.gte instanceof Date) {
-      return row[field] instanceof Date && row[field] >= condition.gte;
+      const value = row[field];
+      if (!(value instanceof Date) || !(value >= condition.gte)) return false;
+      return !(condition.lte instanceof Date) || value <= condition.lte;
+    }
+    if (isObject(condition) && condition.lt instanceof Date) {
+      const value = row[field];
+      return value instanceof Date && value < condition.lt;
     }
     if (condition === null) return (row[field] ?? null) === null;
     return row[field] === condition;
@@ -120,6 +128,7 @@ function select(model: Model, args: Args): Row[] {
 
 function insert(model: Model, data: Row = {}): Row {
   const row: Row = { ...data, id: data.id ?? `${model}-${++sequence}` };
+  if (model === "resendWebhookEvent" || model === "coldReply") row.receivedAt ??= new Date();
   if (table(model).some((r) => r.id === row.id)) {
     throw new Error(`PrismaClientKnownRequestError: unique constraint failed on ${model}.id`);
   }
@@ -147,12 +156,21 @@ function execute(model: Model, method: Method, args: Args): unknown {
     case "findUnique":
     case "findFirst": {
       const row = select(model, args)[0];
+      if (row && model === "coldEmailSender" && args.select?.domain) {
+        return { ...row, domain: { ...table("coldEmailDomain").find((d) => d.id === row.domainId) } };
+      }
       return row ? { ...row } : null;
     }
     case "findMany":
       return select(model, args).map((r) => ({ ...r }));
     case "create":
       return insert(model, args.data);
+    case "createMany": {
+      const given = args.data as unknown as Row[];
+      const fresh = args.skipDuplicates ? given.filter((d) => !table(model).some((r) => r.id === d.id)) : given;
+      fresh.forEach((d) => insert(model, d));
+      return { count: fresh.length };
+    }
     case "update": {
       const row = select(model, args)[0];
       if (!row) throw new Error(`PrismaClientKnownRequestError: ${model} record to update not found`);

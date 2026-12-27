@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -50,36 +50,33 @@ router.post("/:orgId", async (req: Request, res: Response) => {
   const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
 
-  const existing = await prisma.usageRecord.upsert({
-    where: {
-      organizationId_periodStart: { organizationId: orgId, periodStart },
-    },
-    update: {},
-    create: { organizationId: orgId, periodStart, periodEnd },
-  });
-
   const field = KIND_FIELD[kind];
-  const before = (existing as Record<string, unknown>)[field] as number;
-  const after = Math.max(0, before - units);
-  const applied = before - after;
+  const where = { organizationId_periodStart: { organizationId: orgId, periodStart } };
+  const { before, after, applied, usage } = await prisma.$transaction(
+    async (tx: Pick<typeof prisma, "usageRecord" | "auditLog">) => {
+      // Adding 0 locks the row, so usage recorded meanwhile isn't lost.
+      const existing = await tx.usageRecord.upsert({
+        where,
+        update: { [field]: { increment: 0 } },
+        create: { organizationId: orgId, periodStart, periodEnd },
+      });
+      const before = existing[field] ?? 0;
+      const after = Math.max(0, before - units);
+      const applied = before - after;
+      const usage = await tx.usageRecord.update({ where, data: { [field]: after } });
+      await writeAuditOrThrow(tx, {
+        actorType: "PLATFORM",
+        actorId: platformUser.id,
+        organizationId: orgId,
+        action: "QUOTA_CREDIT",
+        target: orgId,
+        metadata: { kind, units, applied, before, after, reason },
+      });
+      return { before, after, applied, usage };
+    }
+  );
 
-  const updated = await prisma.usageRecord.update({
-    where: {
-      organizationId_periodStart: { organizationId: orgId, periodStart },
-    },
-    data: { [field]: after },
-  });
-
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: platformUser.id,
-    organizationId: orgId,
-    action: "QUOTA_CREDIT",
-    target: orgId,
-    metadata: { kind, units, applied, before, after, reason },
-  });
-
-  res.json({ ok: true, kind, before, after, applied, usage: updated });
+  res.json({ ok: true, kind, before, after, applied, usage });
 });
 
 export default router;

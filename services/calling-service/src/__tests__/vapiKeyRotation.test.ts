@@ -5,7 +5,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ getServiceSecret: vi.fn(), post: vi.fn(), get: vi.fn(), delete: vi.fn() }));
 vi.mock("../config.js", () => ({ getServiceSecret: h.getServiceSecret }));
 vi.mock("axios", () => ({ default: { post: h.post, get: h.get, delete: h.delete } }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   setCircuitBreakerState: () => undefined,
   giveUp: new AbortController().signal,

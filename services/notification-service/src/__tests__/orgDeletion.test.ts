@@ -70,6 +70,7 @@ vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
   sendResendBatch: h.batch,
+  getReceivedEmail: async () => ({ text: "Please send pricing", html: "" }),
   ResendError: class extends Error {},
 }));
 vi.mock("@google/generative-ai", () => ({
@@ -496,7 +497,7 @@ function seedSentCold() {
 async function inbound(svixId: string) {
   const body = JSON.stringify({
     type: "email.received",
-    data: { from: PROSPECT, to: [replyAddressFor(SEND_ID)], subject: "Re: hi", text: "Please send pricing" },
+    data: { email_id: "mail-1", from: PROSPECT, to: [replyAddressFor(SEND_ID)], subject: "Re: hi" },
   });
   const res = await realFetch(`${base}/api/cold-email/inbound/resend`, {
     method: "POST",

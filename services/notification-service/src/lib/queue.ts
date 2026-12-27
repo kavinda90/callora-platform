@@ -1,6 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
-import { describeVendorError } from "./vendorError.js";
+import { describeVendorError } from "@callora/shared";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 

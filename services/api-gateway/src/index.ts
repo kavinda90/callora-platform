@@ -316,14 +316,13 @@ app.use(
 // bearer token); the gateway just rate-limits + proxies.
 app.use("/api/v1", apiLimiter, tenantProxy(LEAD_SERVICE_URL));
 
-// Campaigns: per-org hourly cap on POST (campaign creation) + spend cap on
-// "campaign-run" trigger endpoint.
+// Campaigns: per-org hourly cap on POST. The spend cap is checked by the services
+// behind it: at the start of a run, for each call and for a lead search.
 app.use(
   "/api/campaigns",
   apiLimiter,
   tenantAuth,
   campaignsHourLimiter,
-  spendCap({ action: "campaign-run" }),
   tenantProxy(CAMPAIGN_SERVICE_URL)
 );
 
@@ -346,13 +345,13 @@ app.use(
   tenantProxy(CALLING_SERVICE_URL)
 );
 
-// One-shot demo call flow lives in calling-service.
+// One-shot demo call flow lives in calling-service, which reserves the spend cap
+// when it really places a call (CAL-188).
 app.use(
   "/api/demo",
   apiLimiter,
   tenantAuth,
   callsMinuteLimiter,
-  spendCap({ action: "call-trigger" }),
   tenantProxy(CALLING_SERVICE_URL)
 );
 

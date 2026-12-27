@@ -1,11 +1,12 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, readPage } from "@callora/shared";
 import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
+import { ownLinks } from "../lib/emailLinks.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -49,20 +50,8 @@ router.get("/", async (req: Request, res: Response) => {
     ...(status ? { status } : {}),
   };
 
-  const items = await prisma.emailLog.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-
-  const hasMore = items.length > limit;
-  const trimmed = hasMore ? items.slice(0, limit) : items;
-
-  res.json({
-    items: trimmed,
-    nextCursor: hasMore ? trimmed[trimmed.length - 1].id : null,
-  });
+  // An operator sees every organisation's rows.
+  res.json(await readPage(prisma.emailLog, { scope: "everyone", filter: where, cursor, limit }));
 });
 
 const sendSchema = z.object({
@@ -76,7 +65,7 @@ const sendSchema = z.object({
  * POST /api/platform/emails/send
  *
  * Admin-triggered email send. Proxies to notification-service
- * /internal/send-email and writes an AuditLog row regardless of outcome.
+ * /internal/send-email and writes an AuditLog row first, whatever the outcome.
  */
 router.post("/send", async (req: Request, res: Response) => {
   const parsed = sendSchema.safeParse(req.body);
@@ -87,8 +76,17 @@ router.post("/send", async (req: Request, res: Response) => {
   }
   const platformUser = (req as PlatformAuthRequest).platformUser!;
   const { template, to, data, organizationId } = parsed.data;
+  const links = ownLinks(data, process.env.TENANT_APP_ORIGIN || "http://localhost:3000");
+  if (!links) return res.status(400).json({ error: "An email may only link to the Callora app" });
 
-  let upstream: { ok: boolean; status: number; body: unknown };
+  const ended = await auditBefore({
+    actorType: "PLATFORM",
+    actorId: platformUser.id,
+    organizationId: organizationId ?? null,
+    action: "EMAIL_SEND",
+    target: to,
+    metadata: { template, organizationId: organizationId ?? null, links },
+  });
   try {
     const r = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
@@ -103,30 +101,14 @@ router.post("/send", async (req: Request, res: Response) => {
         required: true,
       }),
     });
-    upstream = { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
-  } catch (err: any) {
-    upstream = {
-      ok: false,
-      status: 502,
-      body: { error: err?.message ?? "notification-service unreachable" },
-    };
+    // 502: it may have been sent, so the row names no outcome (CAL-163).
+    await ended({ ...(r.status !== 502 && { ok: r.ok }), upstreamStatus: r.status });
+    res.status(r.ok ? 200 : r.status).json(await r.json().catch(() => ({})));
+  } catch (err) {
+    // It may have been sent: the row stays without an outcome.
+    console.error("[platform emails/send] no answer:", (err as Error)?.name);
+    res.status(502).json({ error: "No answer from notification-service. The email may have been sent." });
   }
-
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: platformUser.id,
-    organizationId: organizationId ?? null,
-    action: "EMAIL_SEND",
-    target: to,
-    metadata: {
-      template,
-      organizationId: organizationId ?? null,
-      upstreamStatus: upstream.status,
-      ok: upstream.ok,
-    },
-  });
-
-  res.status(upstream.ok ? 200 : upstream.status).json(upstream.body);
 });
 
 export default router;

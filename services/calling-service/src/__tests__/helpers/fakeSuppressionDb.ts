@@ -21,7 +21,7 @@ export interface SuppressionRow {
 }
 
 type Field = keyof SuppressionRow;
-type Where = { [K in Field]?: SuppressionRow[K] } & { OR?: Where[] };
+type Where = { [K in Field]?: SuppressionRow[K] | { lt: string | Date } } & { OR?: Where[]; AND?: Where[] };
 type OrderBy = { [K in Field]?: "asc" | "desc" };
 type Select = { [K in Field]?: boolean };
 
@@ -38,11 +38,15 @@ function matches(row: SuppressionRow, where: Where = {}): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (value === undefined) return true;
     if (key === "OR") return (value as Where[]).some((w) => matches(row, w));
+    if (key === "AND") return (value as Where[]).every((w) => matches(row, w));
     if (!(key in row)) throw new Error(`fake prisma: unsupported where key ${key}`);
-    if (value !== null && typeof value === "object" && !(value instanceof Date)) {
+    const have = row[key as Field];
+    if (value instanceof Date) return have instanceof Date && +have === +value;
+    if (value !== null && typeof value === "object") {
+      if (Object.keys(value).join() === "lt") return have !== null && have < (value as { lt: string | Date }).lt;
       throw new Error(`fake prisma: unsupported filter on ${key}`);
     }
-    return row[key as Field] === value;
+    return have === value;
   });
 }
 

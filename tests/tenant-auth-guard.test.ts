@@ -67,8 +67,8 @@ const TOKEN_HANDLERS: Record<string, string> = {
   "services/api-gateway/src/middleware/tenantAuth.ts": "signature check only; each service checks again",
   "services/platform-service/src/middleware/platformAuth.ts": "platform JWTs, not tenant logins",
   "services/platform-service/src/routes/impersonate.ts": "signs impersonation tokens",
-  "services/notification-service/src/lib/coldEmailRender.ts": "signs unsubscribe links",
   "services/notification-service/src/lib/ownEmails.ts": "signs unsubscribe links",
+  "services/notification-service/src/lib/unsubscribe.ts": "signs unsubscribe links",
   "services/notification-service/src/routes/emailCompliance.ts": "verifies unsubscribe links",
 };
 
@@ -488,7 +488,7 @@ describe("where the CAL-071 gates are used (source scan)", () => {
       "requireAuthNotBlocked",
       "services/auth-service/src/middleware/requireAuth.ts",
       "services/auth-service/src/routes/me.ts",
-      ["POST /provisioning/retry", "POST /provisioning/start"],
+      ["PATCH /business-profile", "POST /provisioning/retry", "POST /provisioning/start"],
     ],
   ])("%s guards only its own routes", (gate, definedIn, usedIn, routes) => {
     const users = productionSources().filter(({ source }) => new RegExp(`\\b${gate}\\b`).test(source));

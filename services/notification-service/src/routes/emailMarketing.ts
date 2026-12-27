@@ -13,15 +13,16 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage, describeVendorError, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { emailCampaignQueue } from "../lib/queue.js";
 import { validateAutomationSequence, type AutomationStep } from "./emailMarketing/automationSchema.js";
 import { renderMergeTags, renderSubject, buildMergeContext, MAX_SUBJECT } from "../lib/mergeTags.js";
-import { sendEmail, isSuppressed } from "../lib/email.js";
-import { assertColdEmailSpendCap } from "../lib/coldEmailBilling.js";
+import { MAYBE_SENT, sendEmail, isSuppressed } from "../lib/email.js";
+import { outcomeOf } from "../lib/emailClaim.js";
+import { assertColdEmailSpendCap, releaseColdEmailSpend } from "../lib/coldEmailBilling.js";
 import type { Tx } from "../lib/emailClaim.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { campaignsUnavailable } from "../middleware/campaignsUnavailable.js";
@@ -29,8 +30,9 @@ import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 import { dispatchJobId, type DispatchJobData } from "../lib/campaignJob.js";
 import { within } from "../lib/within.js";
+import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
+import { pauseReason } from "../lib/pauseReason.js";
 import { plainAddress, publicContext } from "../lib/automationContext.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -51,18 +53,6 @@ router.use(authenticate);
 // =====================================================================
 // Helpers
 // =====================================================================
-
-const cursorPaging = z.object({
-  cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-
-function pageQuery(req: Request) {
-  return cursorPaging.parse({
-    cursor: req.query.cursor,
-    limit: req.query.limit ?? 50,
-  });
-}
 
 function emailLower(s: string): string {
   return s.trim().toLowerCase();
@@ -159,8 +149,8 @@ router.post(
         name: campaign.name,
       });
       res.status(201).json(campaign);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -168,23 +158,17 @@ router.post(
 router.get("/campaigns", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const status = (req.query.status as string | undefined) || undefined;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
-    const items = await prisma.emailCampaign.findMany({
-      where: { organizationId, deletedAt: null, ...(status ? { status: status as any } : {}) },
+    res.json(await readPage(prisma.emailCampaign, {
+      scope: { organizationId },
+      filter: { deletedAt: null, ...(status && { status }) },
+      cursor,
+      limit,
       select: CAMPAIGN_IN_LIST,
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({
-      items: page,
-      nextCursor: hasMore ? page[page.length - 1].id : null,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    }));
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -196,9 +180,9 @@ router.get("/campaigns/:id", async (req: Request, res: Response) => {
       include: { recipientLists: { where: { list: { organizationId } }, include: { list: true } } },
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
-    res.json(campaign);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.json({ ...campaign, pausedReason: await pauseReason("EmailCampaign", campaign) });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -250,8 +234,8 @@ router.patch(
       });
       await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", updated.id, forAudit(rest));
       res.json(updated);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -274,8 +258,8 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
     });
     await writeAuditLog(req, "EMAIL_CAMPAIGN_DELETE", "EmailCampaign", existing.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -344,10 +328,7 @@ async function queueDispatch(data: DispatchJobData, status: "SENDING" | "SCHEDUL
     return true;
   } catch (err) {
     console.error("[email-marketing] campaign not queued:", describeVendorError(err));
-    await prisma.emailCampaign.updateMany({
-      where: { id: data.campaignId, organizationId: data.organizationId, status },
-      data: { status: "PAUSED" },
-    });
+    await pauseEmailCampaign(data.organizationId, data.campaignId, [status], "WORK_PAUSED_EMAIL_JOB_LOST");
     return false;
   }
 }
@@ -504,7 +485,7 @@ async function logTestSend(data: {
   organizationId: string;
   recipient: string;
   subject: string;
-  status: "SENT" | "FAILED" | "SUPPRESSED";
+  status: "SENT" | "FAILED" | "SUPPRESSED" | "UNKNOWN";
   error?: string;
 }): Promise<void> {
   try {
@@ -559,23 +540,30 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
 
     if (await isOrgBlocked(organizationId)) return refuseTestSend(res, "account_blocked");
 
-    const cap = await assertColdEmailSpendCap(organizationId, { failClosed: true });
+    const cap = await assertColdEmailSpendCap(organizationId);
     if (!cap.ok) return refuseTestSend(res, "spend_cap_reached");
 
     try {
       await meterAndCharge(organizationId, "EMAIL", 1);
     } catch (err) {
+      await releaseColdEmailSpend(organizationId, cap);
       if (!(err instanceof QuotaExceededError)) throw err;
       return refuseTestSend(res, err.blocked ? "account_blocked" : "email_quota_exceeded");
     }
 
     // As for campaign and automation sends, the unit stays used if the send fails.
+    let configured = true;
     try {
-      if (!(await sendEmail({ to: recipient, subject, html }))) {
-        throw new Error("SMTP is not configured");
-      }
+      configured = await sendEmail({ to: recipient, subject, html });
+      if (!configured) throw new Error("SMTP is not configured");
     } catch (err) {
-      await logTestSend({ ...log, status: "FAILED", error: (err as Error)?.message });
+      // The reservation doesn't, if the email certainly didn't go out (CAL-222).
+      if (!configured || outcomeOf(err).kind === "refused") await releaseColdEmailSpend(organizationId, cap);
+      if (configured && outcomeOf(err).kind === "unknown") {
+        await logTestSend({ ...log, status: "UNKNOWN", error: "result_unknown" });
+        return res.status(502).json({ error: "result_unknown", explanation: MAYBE_SENT });
+      }
+      await logTestSend({ ...log, status: "FAILED", error: configured ? describeVendorError(err).reason : "SMTP is not configured" });
       throw err;
     }
     await logTestSend({ ...log, status: "SENT" });
@@ -644,15 +632,15 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
       complaintRate,
       dailyOpensTrend,
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
 router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const status = (req.query.status as string | undefined) || undefined;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
     const campaign = await prisma.emailCampaign.findFirst({
       where: { id: req.params.id, organizationId, deletedAt: null },
@@ -660,15 +648,11 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
 
-    const items = await prisma.emailSend.findMany({
-      where: {
-        campaignId: campaign.id,
-        organizationId,
-        ...(status ? { status: status as any } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    res.json(await readPage(prisma.emailSend, {
+      scope: { campaignId: campaign.id, organizationId },
+      filter: status ? { status } : {},
+      cursor,
+      limit,
       select: {
         id: true,
         email: true,
@@ -682,15 +666,9 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
         complainedAt: true,
         errorMessage: true,
       },
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({
-      items: page,
-      nextCursor: hasMore ? page[page.length - 1].id : null,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    }));
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -720,27 +698,24 @@ router.post(
         name: list.name,
       });
       res.status(201).json(list);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
 
 router.get("/lists", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
-    const items = await prisma.emailRecipientList.findMany({
-      where: { organizationId, deletedAt: null },
-      orderBy: { createdAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({ items: page, nextCursor: hasMore ? page[page.length - 1].id : null });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.json(await readPage(prisma.emailRecipientList, {
+      scope: { organizationId },
+      filter: { deletedAt: null },
+      cursor,
+      limit,
+    }));
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -752,8 +727,8 @@ router.get("/lists/:id", async (req: Request, res: Response) => {
     });
     if (!list) return res.status(404).json({ error: "not_found" });
     res.json(list);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -770,8 +745,8 @@ router.patch(
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_LIST_UPDATE", "EmailRecipientList", req.params.id, req.body);
       res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -786,8 +761,8 @@ router.delete("/lists/:id", async (req: Request, res: Response) => {
     if (!result.count) return res.status(404).json({ error: "not_found" });
     await writeAuditLog(req, "EMAIL_LIST_DELETE", "EmailRecipientList", req.params.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -868,26 +843,26 @@ router.post(
         skipped,
       });
       res.json({ inserted, skipped, memberCount });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
 
 router.get("/lists/:id/members", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   try {
     const list = await prisma.emailRecipientList.findFirst({
       where: { id: req.params.id, organizationId, deletedAt: null },
       select: { id: true },
     });
     if (!list) return res.status(404).json({ error: "not_found" });
-    const items = await prisma.emailRecipientListMember.findMany({
-      where: { listId: list.id },
-      orderBy: { subscribedAt: "desc" },
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    res.json(await readPage(prisma.emailRecipientListMember, {
+      scope: { listId: list.id },
+      by: "subscribedAt",
+      cursor,
+      limit,
       select: {
         id: true,
         email: true,
@@ -895,12 +870,9 @@ router.get("/lists/:id/members", async (req: Request, res: Response) => {
         subscribedAt: true,
         unsubscribedAt: true,
       },
-    });
-    const hasMore = items.length > limit;
-    const page = hasMore ? items.slice(0, limit) : items;
-    res.json({ items: page, nextCursor: hasMore ? page[page.length - 1].id : null });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    }));
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -928,8 +900,8 @@ router.delete(
         memberId: req.params.memberId,
       });
       res.status(204).end();
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1036,8 +1008,8 @@ router.post(
         errors: errors.length,
       });
       res.json({ inserted, skipped, errors });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1066,8 +1038,8 @@ router.post(
       });
       await writeAuditLog(req, "EMAIL_TEMPLATE_CREATE", "EmailTemplate", t.id, { name: t.name });
       res.status(201).json(t);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1081,8 +1053,8 @@ router.get("/templates", async (req: Request, res: Response) => {
       select: TEMPLATE_IN_LIST,
     });
     res.json({ items });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -1112,8 +1084,8 @@ router.patch(
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_TEMPLATE_UPDATE", "EmailTemplate", req.params.id, forAudit(req.body));
       res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1128,8 +1100,8 @@ router.delete("/templates/:id", async (req: Request, res: Response) => {
     if (!result.count) return res.status(404).json({ error: "not_found" });
     await writeAuditLog(req, "EMAIL_TEMPLATE_DELETE", "EmailTemplate", req.params.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

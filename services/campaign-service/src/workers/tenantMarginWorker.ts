@@ -14,7 +14,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 // Cost rates — tweak via env when vendor pricing changes.
 const GEMINI_IN_PER_M = Number(process.env.GEMINI_INPUT_PER_M_TOKENS_USD || 0.075);
@@ -53,8 +53,7 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
   let rows = 0;
   for (const org of orgs) {
     try {
-      const aggArr = await prisma.$queryRawUnsafe<AggRow[]>(
-        `SELECT
+      const aggArr = await prisma.$queryRaw<AggRow[]>`SELECT
            COUNT(c.id)::bigint AS "callsTotal",
            SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS "callsQualified",
            COALESCE(SUM(c."vapiCostCents"), 0)::bigint AS "vapiCents",
@@ -63,11 +62,9 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
            0::bigint AS "emails"
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-         WHERE l."organizationId" = $1
-           AND c."createdAt" >= $2
-           AND c."createdAt" <  $3`,
-        org.id, yesterday, today,
-      );
+         WHERE l."organizationId" = ${org.id}
+           AND c."createdAt" >= ${yesterday}
+           AND c."createdAt" <  ${today}`;
       const a = aggArr[0] ?? { callsTotal: 0n, callsQualified: 0n, vapiCents: 0n, geminiTokensIn: 0n, geminiTokensOut: 0n, emails: 0n };
 
       // Email volume from ColdSend rows.
@@ -123,7 +120,7 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
       });
       rows++;
     } catch (err) {
-      logger.warn({ err: (err as Error).message, orgId: org.id }, "[tenantMargin] org rollup failed");
+      logger.warn({ err: describeVendorError(err), orgId: org.id }, "[tenantMargin] org rollup failed");
     }
   }
   return { days: 1, rows };

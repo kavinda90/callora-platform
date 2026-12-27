@@ -25,8 +25,9 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, pageQuery, readPage } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { pauseReason } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import multer from "multer";
@@ -42,18 +43,6 @@ const MAX_CSV_ROWS = 10_000;
 
 const router = express.Router();
 router.use(authenticate);
-
-const cursorPaging = z.object({
-  cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-
-function pageQuery(req: Request) {
-  return cursorPaging.parse({
-    cursor: req.query.cursor,
-    limit: req.query.limit ?? 50,
-  });
-}
 
 // ---------------------------------------------------------------------
 // Sequences
@@ -115,24 +104,14 @@ router.post(
 
 router.get("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   const status = (req.query.status as string | undefined) || undefined;
-  const items = await prisma.coldSequence.findMany({
-    where: {
-      organizationId,
-      deletedAt: null,
-      ...(status ? { status: status as never } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-  const hasMore = items.length > limit;
-  const page = hasMore ? items.slice(0, limit) : items;
-  res.json({
-    items: page,
-    nextCursor: hasMore ? page[page.length - 1].id : null,
-  });
+  res.json(await readPage(prisma.coldSequence, {
+    scope: { organizationId },
+    filter: { deletedAt: null, ...(status && { status }) },
+    cursor,
+    limit,
+  }));
 });
 
 router.get("/:id", async (req: Request, res: Response) => {
@@ -142,7 +121,7 @@ router.get("/:id", async (req: Request, res: Response) => {
     include: { steps: { orderBy: { order: "asc" } } },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
-  res.json(seq);
+  res.json({ ...seq, pausedReason: await pauseReason("ColdSequence", seq) });
 });
 
 const sequencePatchSchema = sequenceCreateSchema.partial();
@@ -254,14 +233,24 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const guard = await assertSequenceOwnedAndEditable(req.params.id, organizationId);
   if (guard.error) return res.status(guard.error === "not_found" ? 404 : 409).json({ error: guard.error });
-  const { count } = await prisma.coldSequenceStep.deleteMany({
-    where: {
-      id: req.params.stepId,
-      sequenceId: req.params.id,
-      sequence: { organizationId },
-    },
+  const where = { id: req.params.stepId, sequenceId: req.params.id, sequence: { organizationId } };
+  const step = await prisma.coldSequenceStep.findFirst({ where, select: { id: true } });
+  if (!step) return res.status(404).json({ error: "step_not_found" });
+  // Its emails would go with it, and with them their bounces and complaints (CAL-149).
+  const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    // Waits for an email that is being written.
+    await tx.$queryRaw`SELECT 1 FROM "ColdSequenceStep" WHERE "id" = ${step.id} FOR UPDATE`;
+    const deleted = await tx.coldSequenceStep.deleteMany({
+      where: { ...where, sends: { none: { status: { not: "SKIPPED" } } } },
+    });
+    return deleted.count;
   });
-  if (!count) return res.status(404).json({ error: "step_not_found" });
+  if (!count) {
+    return res.status(409).json({
+      error: "step_has_sent",
+      explanation: "This step has sent email, so it can't be deleted. You can still change its text.",
+    });
+  }
   res.status(204).end();
 });
 
@@ -475,18 +464,17 @@ router.post(
 
 router.get("/:id/recipients", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   const seq = await prisma.coldSequence.findFirst({
     where: { id: req.params.id, organizationId, deletedAt: null },
     select: { id: true },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
 
-  const items = await prisma.coldRecipient.findMany({
-    where: { sequenceId: seq.id },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  const { items, nextCursor } = await readPage(prisma.coldRecipient, {
+    scope: { sequenceId: seq.id },
+    cursor,
+    limit,
     select: {
       id: true,
       email: true,
@@ -499,14 +487,12 @@ router.get("/:id/recipients", async (req: Request, res: Response) => {
       createdAt: true,
     },
   });
-  const hasMore = items.length > limit;
-  const page = hasMore ? items.slice(0, limit) : items;
   // When a send's result isn't known, the recipient is held (CAL-169).
   const unknown: Array<{ recipientId: string; createdAt: Date }> = await prisma.coldSend.findMany({
     where: {
       organizationId,
       sequenceId: seq.id,
-      recipientId: { in: page.map((r: { id: string }) => r.id) },
+      recipientId: { in: items.map((r) => r.id) },
       status: "UNKNOWN",
     },
     orderBy: { createdAt: "asc" },
@@ -514,8 +500,8 @@ router.get("/:id/recipients", async (req: Request, res: Response) => {
   });
   const unknownAt = new Map(unknown.map((s) => [s.recipientId, s.createdAt]));
   res.json({
-    items: page.map((r: { id: string }) => ({ ...r, unknownSendAt: unknownAt.get(r.id) ?? null })),
-    nextCursor: hasMore ? page[page.length - 1].id : null,
+    items: items.map((r) => ({ ...r, unknownSendAt: unknownAt.get(r.id) ?? null })),
+    nextCursor,
   });
 });
 
@@ -684,24 +670,32 @@ const lintPreviewSchema = z.object({
 
 router.get("/:id/replies", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { cursor, limit } = pageQuery(req);
+  const { cursor, limit } = pageQuery(req.query);
   const seq = await prisma.coldSequence.findFirst({
     where: { id: req.params.id, organizationId, deletedAt: null },
     select: { id: true },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
 
-  const items = await prisma.coldReply.findMany({
-    where: { sequenceId: seq.id },
-    orderBy: { receivedAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  const { items, nextCursor } = await readPage(prisma.coldReply, {
+    scope: { sequenceId: seq.id },
+    by: "receivedAt",
+    cursor,
+    limit,
+    // Without the texts, which can be long: the page shows the summary.
+    select: {
+      id: true, sequenceId: true, recipientId: true, sendId: true, fromEmail: true, subject: true,
+      classification: true, summary: true, taskId: true, dealId: true, receivedAt: true, handled: true,
+    },
   });
-  const hasMore = items.length > limit;
-  const page = hasMore ? items.slice(0, limit) : items;
+  const empty = await prisma.coldReply.findMany({
+    where: { id: { in: items.map((r) => r.id) }, bodyText: "" },
+    select: { id: true },
+  });
+  const withoutText = new Set(empty.map((r: { id: string }) => r.id));
   res.json({
-    items: page,
-    nextCursor: hasMore ? page[page.length - 1].id : null,
+    items: items.map((r) => ({ ...r, hasText: !withoutText.has(r.id) })),
+    nextCursor,
   });
 });
 

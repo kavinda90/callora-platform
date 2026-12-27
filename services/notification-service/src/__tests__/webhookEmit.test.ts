@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
   created: [] as Record<string, unknown>[],
   update: vi.fn(async (_args: unknown) => undefined),
 }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     tenantWebhook: { findMany: h.find },
     webhookDelivery: {

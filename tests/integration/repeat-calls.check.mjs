@@ -1471,10 +1471,14 @@ test("demo: io killed with the request held by Vapi, then a press: no second req
   await ctx.db.$executeRaw`UPDATE "ContactAttempt" SET "claimedAt" = "claimedAt" - interval '15 minutes'
                            WHERE "id" = ${open.id}`;
   assert.equal((await demo(ctx, t, { ask: id })).body.state, "UNKNOWN");
-  const late = await demo(ctx, t);
-  assert.deepEqual([late.status, late.body.error], [409, "call_result_unknown"]);
-  assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "vendor requests");
+  assert.equal(ctx.vendor.count(DEMO_PHONE), 1, "nobody is called without a press");
   assert.equal(await ctx.used(t), 1, "the uncertain call counts as usage");
+  ctx.vendor.holdIf = () => false;
+  // Two presses at the same moment, 15 minutes later: one new call (D-021).
+  const late = await Promise.all([demo(ctx, t), demo(ctx, t)]);
+  assert.deepEqual(late.map((r) => r.status), [202, 202]);
+  assert.equal(ctx.vendor.count(DEMO_PHONE), 2, "vendor requests");
+  assert.equal(await ctx.used(t), 2);
 });
 
 test("demo: io killed during the call, the report sent twice: saved and qualified once", async (ctx) => {
@@ -1535,7 +1539,7 @@ test("demo: io killed during the call, the report sent twice: saved and qualifie
 // =====================================================================
 
 /** Two io processes, each reading lost calls, over one campaign call nobody reported. */
-async function lostCall(ctx, age) {
+async function lostCall(ctx, age, status) {
   const t = await ctx.seed({ leads: 1 });
   const fast = { REPEAT_LOST_TIMER: "1" };
   await ctx.both();
@@ -1554,9 +1558,12 @@ async function lostCall(ctx, age) {
   const logs = await ctx.db.callLog.findMany({ where: { leadId } });
   assert.deepEqual(logs.map((l) => l.status), ["NO_ANSWER"]);
   assert.ok(ctx.vendor.reads.length >= 1 && ctx.vendor.reads.length <= 2, `reads: ${ctx.vendor.reads.length}`);
-  // Only saved: no retry is due, and nobody is dialled.
-  await ctx.check(t, { requests: [1], statuses: ["CALLED"] });
-  assert.equal((await ctx.leads(t))[0].nextCallAt, null);
+  // Within a day a retry becomes due (D-021); nobody is dialled by it.
+  await waitFor(`the lead to be ${status}`, async () => (await ctx.statuses(t))[0] === status);
+  await ctx.check(t, { requests: [1], statuses: [status] });
+  const [{ nextCallAt }] = await ctx.leads(t);
+  if (status === "CALLED") assert.equal(nextCallAt, null);
+  else assert.ok(nextCallAt > new Date(), "the retry is due in the future");
   assert.equal(ctx.vendor.requests.length, 1, "a second request to /call");
 
   /** Vapi's report, late after all. */
@@ -1577,19 +1584,18 @@ async function lostCall(ctx, age) {
   return { t, reportLate };
 }
 
-test("a lost report, 15 minutes old, two io processes: one result, no retry; the report then makes one due", async (ctx) => {
-  const { t, reportLate } = await lostCall(ctx, "15 minutes");
+test("a lost report, 15 minutes old, two io processes: one result, one retry due, also after the report", async (ctx) => {
+  const { t, reportLate } = await lostCall(ctx, "15 minutes", "PENDING_RETRY");
+  const [before] = await ctx.leads(t);
   await reportLate();
   await reportLate();
-  await waitFor("the retry to be due", async () => (await ctx.statuses(t))[0] === "PENDING_RETRY");
-  const [lead] = await ctx.leads(t);
-  assert.ok(lead.nextCallAt > new Date(), "the retry is due in the future");
-  await sleep(1_000);
+  await sleep(2_000);
+  assert.deepEqual((await ctx.leads(t))[0].nextCallAt, before.nextCallAt, "the retry was put off");
   await ctx.check(t, { requests: [1], statuses: ["PENDING_RETRY"] });
 });
 
 test("a lost report, 2 days old: the result is saved, the lead stays CALLED, also after the report", async (ctx) => {
-  const { t, reportLate } = await lostCall(ctx, "2 days");
+  const { t, reportLate } = await lostCall(ctx, "2 days", "CALLED");
   await reportLate();
   await sleep(2_000);
   await ctx.check(t, { requests: [1], statuses: ["CALLED"] });

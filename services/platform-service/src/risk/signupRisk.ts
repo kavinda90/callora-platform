@@ -11,6 +11,7 @@
 //     flags >= REVIEW_THRESHOLD → review; else allow.
 
 import { getServiceSecret } from "../config.js";
+import { describeVendorError } from "@callora/shared";
 
 export type SignupDecision = "allow" | "review" | "block";
 
@@ -115,7 +116,7 @@ async function verifyCaptcha(
   } catch (err) {
     console.warn(
       "[signupRisk] hCaptcha request threw — failing soft (allow + review).",
-      err
+      describeVendorError(err)
     );
     return { ok: true, degraded: true, reason: "captcha_service_unreachable" };
   }

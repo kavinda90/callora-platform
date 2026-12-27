@@ -14,11 +14,11 @@ import {
   parsePhone,
   phoneKey,
   type GeminiBudget,
+  describeVendorError,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import { enrichLead } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
 import { scoringBudget } from "../lib/scoringBudget.js";
@@ -65,10 +65,12 @@ function sendRefusal(res: Response, error: unknown): boolean {
  * 429 (quota or spend cap) and 503 mean that no Gemini request was made.
  */
 router.post("/qualify", async (req: Request, res: Response) => {
-  const { leadId, organizationId, transcript: providedTranscript } = req.body as {
+  const { leadId, organizationId, transcript: providedTranscript, callLogId } = req.body as {
     leadId?: string;
     organizationId?: string;
     transcript?: string;
+    /** The call of the transcript. */
+    callLogId?: unknown;
   };
 
   // Strings only: an object here would be read as a query filter.
@@ -116,8 +118,20 @@ router.post("/qualify", async (req: Request, res: Response) => {
 
     const newStatus = analysis.isQualified ? "QUALIFIED" : "CALLED";
 
-    await prisma.lead.update({
-      where: { id: lead.id, organizationId: lead.organizationId },
+    // A result can come late (CAL-223): it doesn't replace what a newer talk said.
+    const call =
+      typeof callLogId === "string"
+        ? await prisma.callLog.findFirst({ where: { id: callLogId, leadId: lead.id }, select: { createdAt: true } })
+        : null;
+    const newest = call && {
+      calls: {
+        // The lead again: Prisma's subquery would read every customer's calls.
+        none: { leadId: lead.id, createdAt: { gt: call.createdAt }, status: "COMPLETED" as const, transcript: { not: null, notIn: [""] } },
+      },
+    };
+
+    await prisma.lead.updateMany({
+      where: { id: lead.id, organizationId: lead.organizationId, ...newest },
       data: {
         // The summary goes on the call. The notes are the customer's own (CAL-177).
         interestScore: analysis.interestScore,
@@ -129,6 +143,7 @@ router.post("/qualify", async (req: Request, res: Response) => {
         id: lead.id,
         organizationId: lead.organizationId,
         status: { in: QUALIFIABLE_STATUSES },
+        ...newest,
       },
       data: { status: newStatus },
     });
@@ -258,7 +273,12 @@ router.post("/scrape", async (req: Request, res: Response) => {
         },
       });
       created.push(lead.id);
-      await recordUsage(organizationId, "lead", 1);
+      try {
+        await recordUsage(organizationId, "lead", 1);
+      } catch (error) {
+        // The other results are paid for: a failed count doesn't lose them (CAL-194).
+        console.error("[lead-service] lead not counted:", { organizationId, code: describeVendorError(error).code });
+      }
       scoring ??= scoringBudget(organizationId, limited.length);
 
       // Wave F1 — fire-and-forget enrichment + scoring + best-time predict.
@@ -268,6 +288,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
       (async () => {
         try {
           const enrichment = await enrichLead({
+            organizationId,
             businessName: place.name,
             notes: place.notes ?? null,
             address: place.address ?? null,

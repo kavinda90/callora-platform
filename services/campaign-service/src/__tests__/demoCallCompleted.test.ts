@@ -89,13 +89,13 @@ function seed(campaign: "__DEMO__" | "Spring", lead: Row = {}, call: Row = {}) {
 beforeEach(() => {
   db.reset();
   db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
-  db.seed("user", { id: "u", organizationId: "a", role: "ADMIN", email: "owner@example.test", name: "O" });
+  db.seed("user", { id: "u", organizationId: "a", role: "ADMIN", email: "owner@example.test", name: "O", emailVerified: true });
   qualifies.length = 0;
   emails.length = 0;
   h.progress.mockClear();
   qualifyStatus = 200;
-  // The email needs 60, more than Gemini's scale gives; used here to show the demo check.
-  answer = { status: "QUALIFIED", interestScore: 90 };
+  // A verdict that sends the email for any other lead.
+  answer = { status: "QUALIFIED", interestScore: 9 };
 });
 
 const run = () => callCompletedWorker({ data: { vapiCallId: "v1", callLogId: "c1", leadId: "l1" } } as never);
@@ -107,12 +107,12 @@ describe("a demo's lead", () => {
     seed("__DEMO__");
     await run();
     await run();
-    expect(qualifies).toEqual([{ leadId: "l1", organizationId: "a", transcript: "User: yes" }]);
+    expect(qualifies).toEqual([{ leadId: "l1", organizationId: "a", transcript: "User: yes", callLogId: "c1" }]);
     expect(db.rows("contactAttempt").filter((a) => a.stepKey === "after-call:c1")).toEqual([
       expect.objectContaining({ organizationId: "a", state: "ACCEPTED", units: 0 }),
     ]);
     // CALLED and not QUALIFIED: the status was set after the qualification.
-    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 90 });
+    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 9 });
     expect(db.row("callLog", "c1")!.summary).toBe("keen");
     expect(emails).toEqual([]);
     expect(milestone()).toBeNull();
@@ -161,7 +161,7 @@ describe("a demo's lead", () => {
     await expect(run()).rejects.toThrow("qualification unavailable");
     qualifyStatus = 200;
     await run();
-    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 90 });
+    expect(lead()).toMatchObject({ status: "CALLED", interestScore: 9 });
     expect(qualifies).toHaveLength(2);
   });
 

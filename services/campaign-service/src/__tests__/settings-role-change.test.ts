@@ -14,11 +14,13 @@ type User = { id: string; organizationId: string; role: string; name: string; em
 
 const store = vi.hoisted(() => ({ users: [] as any[] }));
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const matches = (u: any, where: any) =>
     Object.entries(where ?? {}).every(([k, v]) => u[k] === v);
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     prisma: {
+      organization: { update: vi.fn(async ({ data }: any) => data) },
       user: {
         findFirst: vi.fn(async ({ where }: any) => store.users.find((u) => matches(u, where)) ?? null),
         count: vi.fn(async ({ where }: any) => store.users.filter((u) => matches(u, where)).length),
@@ -165,5 +167,23 @@ describe("PATCH /api/settings/team/:userId/role", () => {
     const res = await patchRole(member, admin2.id, "VIEWER");
     expect(res.status).toBe(403);
     expect(admin2.role).toBe("ADMIN");
+  });
+});
+
+describe("PATCH /api/settings/ai-caller (CAL-135)", () => {
+  it.each([["ADMIN", 200, 1], ["MEMBER", 403, 0], ["VIEWER", 403, 0]])("%s: %i", async (role, status, writes) => {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/settings/ai-caller`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-test-user": JSON.stringify({ organizationId: "org-1", role }) },
+        body: JSON.stringify({ aiCallerName: "Sam", aiCallerCompany: "Acme" }),
+      });
+      expect(res.status).toBe(status);
+      expect(prisma.organization.update).toHaveBeenCalledTimes(writes);
+    } finally {
+      server.close();
+    }
   });
 });

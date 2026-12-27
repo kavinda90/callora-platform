@@ -73,6 +73,7 @@ export default prisma;
 
 // CAL-061: the REAL tenant session check, never a fake that accepts.
 export { checkTenantSession } from "../../shared/src/auth/index";
+export { LoginGuard } from "../../shared/src/auth/loginGuard";
 
 // CAL-081: the REAL shutdown signals; they take no signal handler under test.
 export { stopping, giveUp, trackWorker, trackServer } from "../../shared/src/shutdown";
@@ -82,12 +83,14 @@ export {
   guardApp,
   installProcessHandlers,
   reportError,
+  serverError,
   watchWorker,
   closeWithUpstream,
   plainProxyError,
   wireObservabilityFront,
 } from "../../shared/src/observability/wire";
 export { describeError } from "../../shared/src/observability/crashGuard";
+export { describeVendorError, vendorFailure, WRONG_KEY } from "../../shared/src/observability/vendorError";
 export { registry, errorsCounter, PROM_CONTENT_TYPE } from "../../shared/src/observability/metrics";
 export { requestIdMiddleware } from "../../shared/src/observability/requestId";
 export { httpMetricsMiddleware } from "../../shared/src/observability/httpMetrics";
@@ -107,6 +110,8 @@ export const expireClaims = async (...args: any[]) => ((await claims()).expireCl
 export const chargeInTx = async (...args: any[]) =>
   ((await import("../../shared/src/quota/index")).chargeInTx as any)(...args);
 export { internalHeaders } from "../../shared/src/internal";
+export { pageLimit, pageQuery, readPage } from "../../shared/src/page";
+export { requireSigningSecrets } from "../../shared/src/signingSecrets";
 export {
   buildStateDefaults,
   callStates,
@@ -114,4 +119,16 @@ export {
   inferStateFromAreaCode,
   isWithinAllowedWindow,
   nextAllowedWindow,
+  stateTimezone,
 } from "../../shared/src/callWindow";
+export { callCountry } from "../../shared/src/callCountries";
+// CAL-238: the REAL check of addresses that others supply, never a fake that lets all through.
+export {
+  checkedUrl,
+  destinationChecks,
+  guardedLookup,
+  isPublicAddress,
+  requestErrorCode,
+  DestinationNotAllowedError,
+  PublicRequestError,
+} from "../../shared/src/publicDestination";

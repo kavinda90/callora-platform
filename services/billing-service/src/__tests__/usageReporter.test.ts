@@ -77,6 +77,12 @@ describe("reportUsage", () => {
     expect(mocks.createUsageRecord).not.toHaveBeenCalled();
   });
 
+  it("says so when Stripe has had the key with another quantity (CAL-110)", async () => {
+    mocks.createUsageRecord.mockRejectedValue({ type: "StripeIdempotencyError" });
+    const out = await reportUsage("org_x", "call_minutes", 7, "2026-04-30T14");
+    expect(out).toEqual({ ok: false, reason: "already reported" });
+  });
+
   it("rejects non-positive quantities", async () => {
     const out = await reportUsage("org_x", "call_minutes", 0, "2026-04-30T16");
     expect(out.ok).toBe(false);

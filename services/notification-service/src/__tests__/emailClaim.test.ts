@@ -14,6 +14,8 @@ import { dispatchAdhocColdSend } from "../workers/coldSendAdhoc.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { emailSweep, startEmailSweep } from "../workers/emailSweep.js";
 import router from "../routes/coldEmailSequences.js";
+import { replyJudged, waitForReply } from "../lib/unreadReply.js";
+import { clearResendPause, noteResendFailure, resendPaused, RESEND_PAUSE_MS } from "../lib/resendPause.js";
 
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
@@ -21,9 +23,11 @@ const h = vi.hoisted(() => {
     resend: vi.fn(),
     cap: vi.fn(),
     report: vi.fn(async () => undefined),
+    release: vi.fn(async () => undefined),
     senderUse: vi.fn(async () => undefined),
     opener: vi.fn(),
     lint: vi.fn(),
+    domainOf: null as string | null,
     reportError: vi.fn(),
   };
 });
@@ -38,14 +42,19 @@ vi.mock("@callora/shared", async () => ({
 }));
 vi.mock("../lib/resendClient.js", () => ({
   sendResendEmail: h.resend,
-  ResendError: class extends Error {},
+  ResendError: class extends Error {
+    static [Symbol.hasInstance](err: unknown) {
+      return (err as Error | null)?.name === "ResendError";
+    }
+  },
 }));
 vi.mock("../lib/senderPool.js", () => ({
-  allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: {} }),
+  allocateSender: async () => ({ sender: { id: "snd", fromEmail: "hi@pool.test", replyToEmail: null }, domain: { organizationId: h.domainOf } }),
   recordSenderUse: h.senderUse,
 }));
 vi.mock("../lib/coldEmailBilling.js", () => ({
   assertColdEmailSpendCap: h.cap,
+  releaseColdEmailSpend: h.release,
   reportColdEmailSend: h.report,
 }));
 vi.mock("../lib/coldEmailAi.js", () => ({ generateOpener: h.opener }));
@@ -141,12 +150,14 @@ async function markUnknown(sql: string): Promise<number> {
 beforeEach(() => {
   vi.stubEnv("COLD_EMAIL_SENDING_ENABLED", "true");
   db.reset();
+  clearResendPause();
   vi.clearAllMocks();
   let n = 0;
   h.resend.mockImplementation(async () => ({ id: `re-${++n}` }));
   h.cap.mockResolvedValue({ ok: true });
   h.opener.mockResolvedValue("Nice shop.");
   h.lint.mockReturnValue({ shouldBlock: false, score: 0, issues: [] });
+  h.domainOf = null;
   db.onRaw(markUnknown);
   seedOrg("a");
 });
@@ -207,7 +218,7 @@ describe("cold email", () => {
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(units()).toBe(0);
     expect(attempts()[0]).toMatchObject({ state: "RELEASED", units: 0 });
-    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED" })]);
+    expect(sends()).toEqual([expect.objectContaining({ status: "FAILED", errorMessage: "resend_422" })]);
     expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0, nextSendAt: null });
     expect(h.senderUse).not.toHaveBeenCalled();
   });
@@ -229,6 +240,24 @@ describe("cold email", () => {
     expect(sends()).toEqual([expect.objectContaining({ status: "SENT" })]);
     expect(attempts()).toEqual([expect.objectContaining({ state: "ACCEPTED" })]);
     expect(recipient().currentStep).toBe(1);
+  });
+
+  it("the spend cap is reached: paused, with the reason (CAL-227)", async () => {
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(db.rows("coldSequence").map((r) => r.status)).toEqual(["PAUSED"]);
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPEND_CAP" })]);
+  });
+
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    await job();
+    expect(h.resend).toHaveBeenCalledTimes(1);
   });
 
   it("two jobs at once give one email", async () => {
@@ -537,6 +566,7 @@ describe("outreach email", () => {
     expect(db.rows("coldSequenceStep")).toEqual([]);
     expect(units()).toBe(0);
 
+    clearResendPause();
     await prisma.outreachRecipient.update({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
     await tick();
     expect(h.resend).toHaveBeenCalledTimes(2);
@@ -578,6 +608,24 @@ describe("outreach email", () => {
     await tick();
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(h.cap).toHaveBeenCalledTimes(1);
+  });
+
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await tick();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(out().nextActionAt)).toBe(30);
+  });
+
+  it("the spend cap is reached: the sequence is paused, so it is asked once", async () => {
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await tick();
+    await tick();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(db.row("outreachSequence", "out")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPEND_CAP" })]);
   });
 
   it("quota used up: the sequence is paused; no spend cap, no opener", async () => {
@@ -779,5 +827,323 @@ describe("the timer", () => {
     expect(db.row("emailSend", "campaign")!.status).toBe("UNKNOWN");
     expect(db.row("contactAttempt", "fresh")!.state).toBe("CLAIMED");
     expect(h.resend).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refused email costs nothing (CAL-188)", () => {
+  const refusal = (status: number, name?: string) => Object.assign(resendError(status), { body: { name } });
+  const channels = [
+    ["cold", seedCold, () => job()],
+    ["outreach", seedOutreach, () => adhoc()],
+  ] as const;
+
+  describe.each(channels)("%s", (_name, seed, run) => {
+    beforeEach(() => seed());
+
+    it.each([[422, "missing_required_field"], [429, "rate_limit_exceeded"], [403, "validation_error"], [401, "missing_api_key"]])(
+      "%i %s: the reservation goes back once",
+      async (status, name) => {
+        h.resend.mockRejectedValueOnce(refusal(status, name));
+        await run();
+        expect(h.release).toHaveBeenCalledTimes(1);
+        expect(h.release).toHaveBeenCalledWith("a", { ok: true });
+      },
+    );
+
+    it("sent, or maybe sent: it stays", async () => {
+      await run();
+      h.resend.mockRejectedValueOnce(refusal(500));
+      db.reset();
+      seedOrg("a");
+      seed();
+      await run();
+      expect(h.resend).toHaveBeenCalledTimes(2);
+      expect(h.release).not.toHaveBeenCalled();
+    });
+
+    it("stopped by the spam check: it goes back", async () => {
+      h.lint.mockReturnValue({ shouldBlock: true, score: 9, issues: [] });
+      await run();
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(h.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("a failure before the claim: it goes back", async () => {
+      db.failOnce("contactAttempt", "create", new Error("db"));
+      db.failOnce("contactAttempt", "createMany", new Error("db"));
+      await Promise.resolve(run()).catch(() => undefined);
+      expect(h.cap).toHaveBeenCalledTimes(1);
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(h.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("while our key is refused, nothing is reserved, generated or asked", async () => {
+      noteResendFailure(refusal(401));
+      const result = await run();
+      expect(h.cap).not.toHaveBeenCalled();
+      expect(h.opener).not.toHaveBeenCalled();
+      expect(h.resend).not.toHaveBeenCalled();
+      expect(attempts()).toEqual([]);
+      if (result) expect(result).toMatchObject({ kind: "refused", retry: "later" });
+      else expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    });
+  });
+
+  it.each([
+    [401, undefined, true],
+    [401, "validation_error", true],
+    [403, "restricted_api_key", true],
+    [403, "suspended_api_key", true],
+    [429, "daily_quota_exceeded", true],
+    [429, "monthly_quota_exceeded", true],
+    [403, "validation_error", false],
+    [403, undefined, false],
+    [429, "rate_limit_exceeded", false],
+    [422, "invalid_parameter", false],
+    [500, "application_error", false],
+  ])("%i %s stops everyone: %s", (status, name, stops) => {
+    noteResendFailure(refusal(status, name));
+    expect(resendPaused()).toBe(stops);
+    expect(resendPaused(Date.now() + RESEND_PAUSE_MS + 1_000)).toBe(false);
+  });
+
+  it("without a key or a connection everyone waits a minute, never shortening a longer pause", () => {
+    const notSent = Object.assign(new Error(), { name: "ResendNotSentError" });
+    noteResendFailure(notSent);
+    expect([resendPaused(), resendPaused(Date.now() + 61_000)]).toEqual([true, false]);
+    noteResendFailure(refusal(401));
+    noteResendFailure(notSent);
+    expect(resendPaused(Date.now() + 61_000)).toBe(true);
+  });
+
+  it("too many requests at once pauses nobody", () => {
+    noteResendFailure(Object.assign(new Error(), { name: "ResendNotSentError", busy: true }));
+    expect(resendPaused()).toBe(false);
+  });
+
+  it("another error never does", () => {
+    for (const err of [undefined, null, "x", new Error("x"), { status: 401 }]) noteResendFailure(err);
+    expect(resendPaused()).toBe(false);
+  });
+});
+
+describe("an unread reply (CAL-031)", () => {
+  const HOUR = 3_600_000;
+  const quiet = () => {
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([sends(), attempts(), units()]).toEqual([[], [], 0]);
+  };
+  const marker = () => db.rows("resendWebhookEvent")[0];
+
+  it("cold email: a job queued before waits, and costs nothing; once read, it is sent", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "a", LOWER);
+    await job();
+    quiet();
+    expect(h.cap).not.toHaveBeenCalled();
+    expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    await replyJudged("inbound:1");
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it("outreach email waits too, also at a WAIT step", async () => {
+    seedOutreach();
+    await waitForReply("inbound:1", "a", EMAIL);
+    await tick();
+    quiet();
+    expect(out()).toMatchObject({ status: "ACTIVE", currentStep: 0 });
+    expect(inMinutes(out().nextActionAt)).toBe(30);
+  });
+
+  it("one that arrives during the work stops the claim, and the spend cap is given back", async () => {
+    seedCold();
+    seedOutreach();
+    // After the first check, before the claim.
+    h.cap.mockImplementation(async () => {
+      await waitForReply("inbound:1", "a", EMAIL);
+      return { ok: true };
+    });
+    await job();
+    expect(await adhoc()).toEqual({ kind: "gone" });
+    quiet();
+    expect(h.release).toHaveBeenCalledTimes(2);
+  });
+
+  it("the wait ends after 12 hours, or never when the text can't be read", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "a", EMAIL);
+    const hours = (marker().processedAt.getTime() - Date.now()) / HOUR;
+    expect(hours).toBeGreaterThan(11.9);
+    expect(hours).toBeLessThanOrEqual(12);
+    await prisma.resendWebhookEvent.updateMany({ where: {}, data: { processedAt: new Date(Date.now() - 1) } });
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+
+    await waitForReply("inbound:1", "a", EMAIL, true);
+    await replyJudged("inbound:1");
+    expect(marker().processedAt).toBeNull();
+    await job({ stepId: "s1" });
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it("holds nobody else: another person, organisation, or another reply that is read", async () => {
+    seedCold();
+    await waitForReply("inbound:1", "b", EMAIL);
+    await waitForReply("inbound:2", "a", "other@prospect.test");
+    expect(JSON.stringify(db.rows("resendWebhookEvent"))).not.toMatch(/prospect/i);
+    await job();
+    expect(h.resend).toHaveBeenCalledOnce();
+    // Reading one reply doesn't release the wait for another.
+    await waitForReply("inbound:3", "a", EMAIL);
+    await waitForReply("inbound:4", "a", EMAIL);
+    await replyJudged("inbound:3");
+    await job({ stepId: "s1" });
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the first email a person gets (CAL-219)", () => {
+  const first = () => h.lint.mock.calls.map((c) => c[0].isFirstStep);
+  const seedSend = (over: Row = {}) =>
+    db.seed("coldSend", { id: "before", organizationId: "a", recipientId: "r", stepId: "gone", status: "SENT", createdAt: new Date(0), ...over });
+
+  it("cold email: step 0 is first, the next step isn't", async () => {
+    seedCold();
+    await job();
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([true, false]);
+    expect(h.resend).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["nothing was sent", null],
+    ["the earlier step was skipped", { status: "SKIPPED" }],
+    ["the earlier one was refused", { status: "FAILED" }],
+    ["another person got one", { recipientId: "other" }],
+    ["another organisation holds the row", { organizationId: "b" }],
+  ])("cold email: a later step is first when %s", async (_what, send) => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
+    if (send) seedSend(send);
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([true]);
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+
+  it.each(["QUEUED", "UNKNOWN", "SENT", "BOUNCED", "COMPLAINED"])("cold email: not first after one that is %s", async (status) => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
+    seedSend({ status });
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([false]);
+  });
+
+  it("cold email: not first when the step that was sent has been deleted with its row", async () => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1, threadId: "re-0" } });
+    await job({ stepId: "s1" });
+    expect(first()).toEqual([false]);
+  });
+
+  it("cold email: threads with the email that was sent, not with a skipped row", async () => {
+    seedCold();
+    await prisma.coldRecipient.update({ where: { id: "r" }, data: { currentStep: 1 } });
+    seedSend({ id: "skipped", status: "SKIPPED", providerMessageId: null });
+    seedSend({ id: "sent", providerMessageId: "re-0", createdAt: new Date(1) });
+    await job({ stepId: "s1" });
+    expect(h.resend.mock.calls[0][0].in_reply_to).toBe("<re-0@resend.dev>");
+  });
+
+  it("outreach: a second email isn't first", async () => {
+    seedOutreach();
+    await tick();
+    await prisma.outreachStep.update({ where: { id: "os1" }, data: { kind: "EMAIL", subjectTemplate: "Again", bodyTemplate: "<p>Again</p>" } });
+    await prisma.outreachRecipient.update({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
+    await tick();
+    expect(first()).toEqual([true, false]);
+  });
+
+  it("outreach: the first email is first, also at a later step", async () => {
+    seedOutreach();
+    await prisma.outreachStep.update({ where: { id: "os0" }, data: { order: 5 } });
+    await prisma.outreachRecipient.update({ where: { id: "o1" }, data: { currentStep: 5 } });
+    await tick();
+    expect(first()).toEqual([true]);
+    expect(h.resend).toHaveBeenCalledOnce();
+  });
+});
+
+describe("what stops a whole sequence (CAL-222)", () => {
+  const refused = (status: number, name?: string) => Object.assign(resendError(status), { body: { name } });
+  const seedKind = { cold: seedCold, outreach: () => seedOutreach() };
+  const runKind = { cold: () => job(), outreach: () => tick() };
+  const paused = { cold: () => db.row("coldSequence", "seq")!.status, outreach: () => db.row("outreachSequence", "out")!.status };
+  const audits = () => db.rows("auditLog").map((r) => r.action);
+
+  describe.each(["cold", "outreach"] as const)("%s", (kind) => {
+    it("Resend refuses the customer's own domain: paused with a reason, given back, sent after a resume", async () => {
+      seedKind[kind]();
+      h.domainOf = "a";
+      h.resend.mockRejectedValueOnce(refused(403, "validation_error"));
+      await runKind[kind]();
+      expect([paused[kind](), audits()]).toEqual(["PAUSED", ["WORK_PAUSED_SENDER_DOMAIN"]]);
+      expect([sends().filter((s) => s.status !== "SKIPPED").length, units(), h.release.mock.calls.length]).toEqual([0, 0, 1]);
+
+      await prisma.coldSequence.updateMany({ where: { id: "seq" }, data: { status: "RUNNING" } });
+      await prisma.outreachSequence.updateMany({ where: { id: "out" }, data: { status: "RUNNING" } });
+      await prisma.outreachRecipient.updateMany({ where: { id: "o1" }, data: { nextActionAt: new Date(0) } });
+      await runKind[kind]();
+      expect(sends().map((s) => s.status)).toEqual(["SENT"]);
+    });
+
+    it.each([
+      ["a pool domain", null, 403, "validation_error"],
+      ["another organisation's domain", "b", 403, "validation_error"],
+      ["a limit", "a", 429, "rate_limit_exceeded"],
+      ["another refusal", "a", 403, undefined],
+    ])("%s: not paused, tried again", async (_what, domainOf, status, name) => {
+      seedKind[kind]();
+      h.domainOf = domainOf;
+      h.resend.mockRejectedValueOnce(refused(status as number, name as string | undefined));
+      await runKind[kind]();
+      expect([paused[kind](), audits()]).toEqual(["RUNNING", []]);
+    });
+
+    const block = () => h.lint.mockReturnValueOnce({ shouldBlock: true, score: 90, issues: [{ code: "x" }] });
+    const before = (statuses: string[], over: Row = {}) => {
+      const sequenceId = kind === "cold" ? "seq" : "osh_out";
+      statuses.forEach((status, i) =>
+        db.seed("coldSend", {
+          id: `b${i}`, organizationId: "a", sequenceId, recipientId: `p${i}`, email: `p${i}@x.test`, status,
+          skipReason: status === "SKIPPED" ? "spam_lint:90:x" : null, createdAt: new Date(1_000 + i), ...over,
+        }),
+      );
+    };
+    const S = "SKIPPED";
+    it.each([
+      ["four before it", [S, S, S, S], {}, "PAUSED"],
+      ["only three", [S, S, S], {}, "RUNNING"],
+      ["one was sent in between", [S, S, S, "SENT", S], {}, "RUNNING"],
+      ["skipped for another reason", [S, S, S, S], { skipReason: "suppressed:X" }, "RUNNING"],
+      ["stopped before the last resume", [S, S, S, S], { createdAt: new Date(400) }, "RUNNING"],
+      ["an older one was sent", ["SENT", S, S, S, S], {}, "PAUSED"],
+      ["another one is under way", [S, S, S, S, "QUEUED"], {}, "PAUSED"],
+      ["another organisation's", [S, S, S, S], { organizationId: "b" }, "RUNNING"],
+      ["another sequence's", [S, S, S, S], { sequenceId: "other" }, "RUNNING"],
+    ])("spam words in one person's data, %s", async (_what, statuses, over, expected) => {
+      seedKind[kind]();
+      // Resumed, or an email sent, at this time.
+      await prisma.coldSequence.updateMany({ where: { id: "seq" }, data: { updatedAt: new Date(500) } });
+      await prisma.outreachSequence.updateMany({ where: { id: "out" }, data: { updatedAt: new Date(500) } });
+      before(statuses as string[], over);
+      block();
+      await runKind[kind]();
+      expect(paused[kind]()).toBe(expected);
+      expect(audits()).toEqual(expected === "PAUSED" ? ["WORK_PAUSED_SPAM_CHECK"] : []);
+      // This person is stopped either way.
+      expect(kind === "cold" ? recipient().status : out().status).toBe(kind === "cold" ? "SKIPPED" : "STOPPED");
+    });
   });
 });

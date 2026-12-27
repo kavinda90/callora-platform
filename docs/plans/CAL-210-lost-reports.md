@@ -171,6 +171,8 @@ A, then B, then the security review.
    Recommended: yes. **Ask before merging** (D-010). If no: `FOLLOW_UP_WITHIN_MS` becomes 15 minutes, and every result the timer finds is
    only saved.
 
+**Answered 2026-12-27: yes (D-021).** The timer now follows the 24-hour rule too.
+
 ## Log
 - 2026-12-26 architect: technical plan, by reading the code; nothing was run, and Vapi's documentation wasn't read.
 - 2026-12-26 main session: plan approved for building, with one change **until the owner answers question 1**: a result that the *timer*

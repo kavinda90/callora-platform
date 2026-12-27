@@ -1,4 +1,6 @@
 import { unstable_rethrow } from "next/navigation";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import {
   listAvailability,
   listPricing,
@@ -25,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 export const dynamic = "force-dynamic";
 
 export default async function CallConfigPage() {
+  const session = await getServerSession(authOptions);
   let availability: any[] = [];
   let pricing: any[] = [];
   let escalation: any[] = [];
@@ -204,7 +207,7 @@ export default async function CallConfigPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <PromptLabTab initial={prompts} />
+              <PromptLabTab initial={prompts} canEdit={session?.user?.role === "ADMIN"} />
             </CardContent>
           </Card>
 

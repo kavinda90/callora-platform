@@ -1,6 +1,7 @@
 import nodemailer, { type Transporter } from "nodemailer";
-import { prisma, giveUp, stopping } from "@callora/shared";
-import { describeVendorError } from "./vendorError.js";
+import { prisma, giveUp, stopping, describeVendorError } from "@callora/shared";
+import { marketingFooter, unsubscribeFor } from "./unsubscribe.js";
+import { assertColdEmailSpendCap, releaseColdEmailSpend } from "./coldEmailBilling.js";
 import {
   automationStepKey,
   claimEmails,
@@ -46,7 +47,26 @@ function getTransporter(): Transporter | null {
   return _transporter;
 }
 
-/** False when nothing was sent because SMTP isn't configured. */
+/** Below the 15 seconds the web app waits, so that it gets an answer. */
+const SEND_LIMIT_MS = 12_000;
+
+/** Nodemailer limits each wait, not all of them together (CAL-163). What it does later is unknown. */
+async function withinLimit<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("send limit"), { code: "ETIMEDOUT" })), SEND_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What to say when `outcomeOf` the error is unknown. */
+export const MAYBE_SENT = "The email may have been sent. Check before you send it again.";
+
+/** False when nothing was sent because SMTP isn't configured. Throws if it failed: ask `outcomeOf` how. */
 export async function sendEmail(args: {
   to: string;
   subject: string;
@@ -60,7 +80,7 @@ export async function sendEmail(args: {
       console.warn("[email] Skipped — SMTP_HOST is not set");
       return false;
     }
-    const info = await transporter.sendMail({ from: FROM, to, subject, html, ...(headers && { headers }) });
+    const info = await withinLimit(transporter.sendMail({ from: FROM, to, subject, html, ...(headers && { headers }) }));
     console.log(`[email] Sent id=${info.messageId}`);
     return true;
   } catch (err) {
@@ -105,6 +125,17 @@ export async function sendCheck<T extends PromiseLike<unknown>>(check: T): Promi
   }
 }
 
+/** The day's spend cap is used up (CAL-128). Nothing was sent; it starts again at `until`. */
+export class SpendCapWaitError extends Error {
+  readonly until: number;
+  /** Of the day in which billing was asked: it can answer after midnight. */
+  constructor(askedAt: Date) {
+    super("daily spend cap");
+    this.until = new Date(askedAt).setUTCHours(24, 0, 0, 0);
+    this.name = "SpendCapWaitError";
+  }
+}
+
 /** What happens to a run once its email step is settled. */
 export type RunChange = "next" | "UNKNOWN" | "FAILED";
 
@@ -142,13 +173,14 @@ async function unlessGivenUp<T>(work: () => Promise<T>): Promise<T> {
  * The email of one automation step, claimed before it is sent (CAL-169), so that
  * it goes out once at most. Whatever is settled here is written together with the
  * `EmailLog` row and the run's change:
- *  - sent, opted out or over the email quota: the run goes on (the last two are
- *    only logged);
+ *  - sent, opted out, over the email quota or the monthly spend cap: the run goes
+ *    on (all but the first are only logged);
  *  - refused for good: the run is FAILED;
  *  - maybe sent, now or before: the run is UNKNOWN.
  *
  * Throws `SendCheckError` when the email certainly didn't go out and can be tried
- * again, and `QuotaExceededError` with `blocked` for a blocked organisation.
+ * again, `SpendCapWaitError` when the day's spend cap is used up, and
+ * `QuotaExceededError` with `blocked` for a blocked organisation.
  * Returns without a change when someone else has the step or during a shutdown.
  */
 export async function sendTenantEmail(email: TenantEmail): Promise<void> {
@@ -194,72 +226,90 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
     return;
   }
 
+  const unsubscribe = unsubscribeFor({ recipient: to, orgId: organizationId });
+  const mail = { subject: content.subject, html: content.html + marketingFooter(unsubscribe), headers: unsubscribe.headers };
+
   // Before the claim: a mail server that is down must not make people unknown.
   const transporter = getTransporter();
   if (!transporter) throw new SendCheckError("SMTP_HOST is not set");
   await sendCheck(transporter.verify());
   if (stopping.aborted) return;
 
-  let claim: Awaited<ReturnType<typeof claimEmails>>;
+  // Before the claim too. Given back unless the email went out, or may have.
+  const askedAt = new Date();
+  const cap = await sendCheck(assertColdEmailSpendCap(organizationId));
+  if (!cap.ok) {
+    // As over the email quota, which is monthly too.
+    if (cap.scope === "monthly") return skip("SPEND_CAP", "spend_cap:monthly");
+    throw new SpendCapWaitError(askedAt);
+  }
+  let unspent = true;
   try {
-    claim = await claimEmails(organizationId, [{ stepKey, to, recipientId: runId }], async (tx: Tx) => {
-      // Looked at once more: switched off or deleted since (D-020).
-      const there = await tx.emailAutomationRun.findFirst({
-        where: {
-          id: runId,
-          organizationId,
-          status: "RUNNING",
-          currentStep: step,
-          contactId,
-          automation: { active: true, deletedAt: null },
-        },
-        select: { id: true },
+    let claim: Awaited<ReturnType<typeof claimEmails>>;
+    try {
+      claim = await claimEmails(organizationId, [{ stepKey, to, recipientId: runId }], async (tx: Tx) => {
+        // Looked at once more: switched off or deleted since (D-020).
+        const there = await tx.emailAutomationRun.findFirst({
+          where: {
+            id: runId,
+            organizationId,
+            status: "RUNNING",
+            currentStep: step,
+            contactId,
+            automation: { active: true, deletedAt: null },
+          },
+          select: { id: true },
+        });
+        if (!there) throw new StepGoneError();
       });
-      if (!there) throw new StepGoneError();
-    });
-  } catch (err) {
-    if (err instanceof StepGoneError) return;
-    const refusal = err as { name?: string; blocked?: boolean; message: string };
-    if (refusal?.name !== "QuotaExceededError") throw new SendCheckError(err);
-    if (refusal.blocked) throw err;
-    await skip("QUOTA_EXCEEDED", refusal.message);
-    return;
-  }
-  if (claim.suppressed.length) {
-    await skip("SUPPRESSED", `suppressed:${claim.suppressed[0].reason}`);
-    return;
-  }
-  if (claim.taken.length) return claimedBefore(claim.taken[0].state);
-
-  let outcome: Outcome;
-  let failure: unknown;
-  try {
-    // As an object, nodemailer doesn't parse the address: one recipient.
-    const info = await unlessGivenUp(() =>
-      transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...content }),
-    );
-    outcome = { kind: "sent", vendorId: info.messageId ?? "" };
-  } catch (err) {
-    failure = err;
-    outcome = outcomeOf(err);
-  }
-
-  await settleEmail(claim.won[0].attemptId, outcome, async (tx) => {
-    if (outcome.kind === "sent") {
-      await move(tx, "next");
-      await log(tx, "SENT", null, outcome.vendorId || null);
-    } else if (outcome.kind === "unknown") {
-      await unknown(tx);
-    } else if (!outcome.retry) {
-      await move(tx, "FAILED");
-      // The code only: the server's text can quote the address.
-      const { smtp } = describeVendorError(failure);
-      await log(tx, "FAILED", smtp ? `smtp_${smtp}` : "send_failed");
+    } catch (err) {
+      if (err instanceof StepGoneError) return;
+      const refusal = err as { name?: string; blocked?: boolean; message: string };
+      if (refusal?.name !== "QuotaExceededError") throw new SendCheckError(err);
+      if (refusal.blocked) throw err;
+      await skip("QUOTA_EXCEEDED", refusal.message);
+      return;
     }
-  });
+    if (claim.suppressed.length) {
+      await skip("SUPPRESSED", `suppressed:${claim.suppressed[0].reason}`);
+      return;
+    }
+    if (claim.taken.length) return claimedBefore(claim.taken[0].state);
 
-  if (outcome.kind !== "sent") {
-    console.warn(`[email] Automation run ${runId} not confirmed as sent:`, describeVendorError(failure));
+    let outcome: Outcome;
+    let failure: unknown;
+    unspent = false;
+    try {
+      // As an object, nodemailer doesn't parse the address: one recipient.
+      const info = await unlessGivenUp(() =>
+        transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...mail }),
+      );
+      outcome = { kind: "sent", vendorId: info.messageId ?? "" };
+    } catch (err) {
+      failure = err;
+      outcome = outcomeOf(err);
+    }
+    unspent = outcome.kind === "refused";
+
+    await settleEmail(claim.won[0].attemptId, outcome, async (tx) => {
+      if (outcome.kind === "sent") {
+        await move(tx, "next");
+        await log(tx, "SENT", null, outcome.vendorId || null);
+      } else if (outcome.kind === "unknown") {
+        await unknown(tx);
+      } else if (!outcome.retry) {
+        await move(tx, "FAILED");
+        // The code only: the server's text can quote the address.
+        const { smtp } = describeVendorError(failure);
+        await log(tx, "FAILED", smtp ? `smtp_${smtp}` : "send_failed");
+      }
+    });
+
+    if (outcome.kind !== "sent") {
+      console.warn(`[email] Automation run ${runId} not confirmed as sent:`, describeVendorError(failure));
+    }
+    if (outcome.kind === "refused" && outcome.retry) throw new SendCheckError("refused for now");
+  } finally {
+    if (unspent) await releaseColdEmailSpend(organizationId, cap);
   }
-  if (outcome.kind === "refused" && outcome.retry) throw new SendCheckError("refused for now");
 }

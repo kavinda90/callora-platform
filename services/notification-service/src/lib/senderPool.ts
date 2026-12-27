@@ -24,6 +24,7 @@
 
 import { prisma } from "@callora/shared";
 import { isVerified } from "./domainStatus.js";
+import { poolClosedTo } from "./poolUse.js";
 
 // Local structural types — we deliberately do NOT import the generated
 // Prisma model types here because @callora/shared doesn't re-export them
@@ -102,16 +103,18 @@ export async function allocateSender(
 ): Promise<AllocatedSender | null> {
   const today = utcDayOfYear();
 
-  // An organisation with a suspended domain may not send through the pool.
+  // An organisation with a suspended domain, or whose emails cost the pool too much
+  // (CAL-149), may not send through the pool.
   // Looked up once, and only when a pool sender would be used.
   let poolAllowed: boolean | undefined;
   const mayUsePool = async (): Promise<boolean> =>
     (poolAllowed ??=
       !forOrganizationId ||
-      (await prisma.coldEmailDomain.findFirst({
+      ((await prisma.coldEmailDomain.findFirst({
         where: { organizationId: forOrganizationId, status: "SUSPENDED" },
         select: { id: true },
-      })) === null);
+      })) === null &&
+        !(await poolClosedTo(forOrganizationId))));
 
   if (preferredSenderId) {
     const preferred = (await prisma.coldEmailSender.findUnique({

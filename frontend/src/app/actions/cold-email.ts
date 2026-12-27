@@ -25,12 +25,21 @@ export async function createColdDomain(input: {
   warmupRampPerDay?: number;
   dailyCapTarget?: number;
 }) {
-  const r = await fetchWithAuth(DOMAINS, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  const r = await explained(
+    fetchWithAuth(DOMAINS, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  );
   revalidatePath("/cold-email/domains");
   return r;
+}
+
+export async function deleteColdDomain(id: string): Promise<{ explanation?: string }> {
+  const r = await explained(fetchWithAuth(`${DOMAINS}/${id}`, { method: "DELETE" }));
+  if (r?.explanation) return { explanation: r.explanation };
+  revalidatePath("/cold-email/domains");
+  return {};
 }
 
 export type ColdDomainVerifyResult =
@@ -164,9 +173,9 @@ export async function patchColdStep(
 }
 
 export async function deleteColdStep(sequenceId: string, stepId: string) {
-  const r = await fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
+  const r = await explained(fetchWithAuth(`${SEQS}/${sequenceId}/steps/${stepId}`, {
     method: "DELETE",
-  });
+  }));
   revalidatePath(`/cold-email/sequences/${sequenceId}`);
   return r;
 }

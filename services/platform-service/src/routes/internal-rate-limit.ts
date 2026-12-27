@@ -10,6 +10,7 @@ import {
   incrementCounter,
   isRateLimitBucket,
 } from "../risk/rateLimit.js";
+import { describeVendorError } from "@callora/shared";
 
 const router = express.Router();
 
@@ -22,7 +23,7 @@ router.get("/:orgId/:bucket", async (req: Request, res: Response) => {
     const result = await getCounter(orgId, bucket);
     res.json(result);
   } catch (err) {
-    console.error("[rate-limit] get failed:", err);
+    console.error("[rate-limit] get failed:", describeVendorError(err));
     res.status(500).json({ error: "internal_error" });
   }
 });
@@ -38,7 +39,7 @@ router.post("/:orgId/:bucket/increment", async (req: Request, res: Response) => 
     const after = await getCounter(orgId, bucket);
     res.json({ ...after, count });
   } catch (err) {
-    console.error("[rate-limit] increment failed:", err);
+    console.error("[rate-limit] increment failed:", describeVendorError(err));
     res.status(500).json({ error: "internal_error" });
   }
 });

@@ -17,7 +17,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked, refusalAnswer, internalHeaders } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, refusalAnswer, internalHeaders, reportError } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -37,13 +37,24 @@ function lastWeekMondayUtc(): Date {
   return new Date(monThis.getTime() - 7 * 24 * 60 * 60 * 1000);
 }
 
+/**
+ * The digest itself is fine, so it stays READY and can be opened. Unless its email may
+ * have been sent, the claim is given back so that a later run can send it.
+ */
+async function notSent(digestId: string, errorMessage: string, maybeSent: boolean): Promise<void> {
+  await prisma.coachingDigest.update({
+    where: { id: digestId },
+    data: { errorMessage, ...(!maybeSent && { emailedAt: null }) },
+  });
+}
+
 async function emailDigest(digestId: string): Promise<void> {
   const digest = await prisma.coachingDigest.findUnique({
     where: { id: digestId },
     include: { insights: { orderBy: { rank: "asc" } } },
   });
   if (!digest || digest.status !== "READY") return;
-  if (digest.emailedAt && digest.emailedAt.getTime() > digest.weekStartUtc.getTime()) return;
+  if (digest.emailedAt) return;
 
   let to: string | null = null;
   let recipientName: string | null = null;
@@ -66,6 +77,18 @@ async function emailDigest(digestId: string): Promise<void> {
   }
   if (!to) return;
 
+  // Blocked or marked while Gemini was answering (CAL-070, CAL-124).
+  if (await isOrgBlocked(digest.organizationId)) return;
+
+  // Claimed before sending: of two runs at once only one sends, and one that stops
+  // here isn't sent again (CAL-182).
+  const { count } = await prisma.coachingDigest.updateMany({
+    where: { id: digestId, status: "READY", emailedAt: null },
+    data: { emailedAt: new Date() },
+  });
+  if (!count) return;
+
+  let refused = false;
   try {
     const r = await fetch(`${NOTIF_URL}/internal/send-email`, {
       method: "POST",
@@ -98,11 +121,9 @@ async function emailDigest(digestId: string): Promise<void> {
       }),
     });
     if (!r.ok) {
-      const body = await r.text().catch(() => "");
-      await prisma.coachingDigest.update({
-        where: { id: digestId },
-        data: { status: "FAILED", errorMessage: `email_${r.status}:${body.slice(0, 200)}` },
-      });
+      // 502: it may have been sent (CAL-163).
+      refused = r.status !== 502;
+      await notSent(digestId, `email_${r.status}`, !refused);
       return;
     }
     // Not sent to someone who unsubscribed (CAL-217). `emailedAt` still says that
@@ -113,10 +134,10 @@ async function emailDigest(digestId: string): Promise<void> {
       data: { ...(!skipped && { status: "EMAILED" as const }), emailedAt: new Date() },
     });
   } catch (err) {
-    await prisma.coachingDigest.update({
-      where: { id: digestId },
-      data: { status: "FAILED", errorMessage: (err as Error).message },
-    });
+    reportError("job", "campaign-service", err);
+    // No answer: it may have been sent, unless there was no connection at all.
+    const code = (err as { cause?: { code?: string } })?.cause?.code;
+    await notSent(digestId, "email_failed", !refused && code !== "ECONNREFUSED" && code !== "ENOTFOUND");
   }
 }
 
@@ -133,16 +154,14 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
   for (const org of orgs) {
     // Per-user digests (only users that own at least one call last week).
     const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000);
-    const userRows = await prisma.$queryRawUnsafe<Array<{ user_id: string }>>(
-      `SELECT DISTINCT l."assignedToId" AS user_id
+    const userRows = await prisma.$queryRaw<Array<{ user_id: string }>>`
+      SELECT DISTINCT l."assignedToId" AS user_id
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-        WHERE l."organizationId" = $1
+        WHERE l."organizationId" = ${org.id}
           AND l."assignedToId" IS NOT NULL
-          AND c."createdAt" >= $2
-          AND c."createdAt" <  $3`,
-      org.id, weekStart, weekEnd,
-    );
+          AND c."createdAt" >= ${weekStart}
+          AND c."createdAt" <  ${weekEnd}`;
 
     let refused = false;
     for (const u of userRows) {

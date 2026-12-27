@@ -30,6 +30,7 @@ import { VapiCallError, VapiError } from "../services/vapiClient.js";
 import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo } from "../services/callClaim.js";
 import { fetchLostResult } from "../services/callResult.js";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
+import { COUNTRY_NOT_CALLED } from "../compliance/index.js";
 import { TimedOutError, within } from "../lib/within.js";
 
 const router = express.Router();
@@ -151,6 +152,8 @@ function sendRefusal(res: Response, err: unknown): boolean {
       name,
       String(source).startsWith("compliance_check_failed")
         ? "Nobody was called: we couldn't check the do-not-call lists. Try again in a few minutes."
+        : source === COUNTRY_NOT_CALLED
+        ? "Nobody was called: Callora calls numbers in the US, Canada and Singapore only."
         : "Nobody was called: this number has opted out or is blocked by a do-not-call rule.",
     );
   } else if (name === "ConsentRequiredError") {
@@ -199,7 +202,6 @@ router.post("/call", async (req: Request, res: Response) => {
         .status(202)
         .json({ id: latest.running, ...(latest.running !== id && { alreadyRunning: true }) });
     }
-    if (latest.uncertain) return refuse(res, 409, "call_result_unknown", UNCERTAIN);
     if (latest.lost && !isSandbox(latest.lost.vapiCallId)) {
       // The person may have opted out in it: read it first. The dial's own check then refuses.
       try {

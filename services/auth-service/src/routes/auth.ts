@@ -10,6 +10,8 @@ import {
   passwordChecks,
   isStrongPassword,
   internalHeaders,
+  serverError,
+  describeVendorError,
 } from "@callora/shared";
 import {
   requireAuth,
@@ -18,17 +20,20 @@ import {
 } from "../middleware/requireAuth.js";
 import { findAccount, normalizeEmail } from "../lib/account.js";
 import { takeEmailBudget, takeResetBudget } from "../lib/emailBudget.js";
+import { loginGuard } from "../lib/loginGuard.js";
 
 const router = express.Router();
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
-const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
-const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN ?? APP_URL;
+const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 const NOTIFICATION_SERVICE_URL =
   process.env.NOTIFICATION_SERVICE_URL ?? "http://localhost:4008";
 
 function sha256(input: string): string {
   return crypto.createHash("sha256").update(input).digest("hex");
 }
+
+/** Compared for an address without an account, so that login takes as long as for one with. */
+const NO_ACCOUNT_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
 
 function newVerifyToken(): { raw: string; hashed: string; exp: Date } {
   const raw = crypto.randomBytes(32).toString("hex");
@@ -164,7 +169,7 @@ router.post("/register", async (req: Request, res: Response) => {
         limit: error.limit,
       });
     }
-    res.status(500).json({ error: error.message });
+    serverError(res, error);
   }
 });
 
@@ -175,11 +180,14 @@ router.post("/login", async (req: Request, res: Response) => {
   if (typeof password !== "string") return res.status(401).json({ error: "Invalid credentials" });
 
   try {
+    const account = normalizeEmail(email);
+    if (!loginGuard.take(account, req.ip)) {
+      return res.status(429).json({ error: "Too many attempts to sign in. Try again in an hour, or reset your password." });
+    }
     const user = await findAccount(email);
-    if (!user) return res.status(401).json({ error: "Invalid credentials" });
-
-    const isValid = await bcrypt.compare(password, user.password);
-    if (!isValid) return res.status(401).json({ error: "Invalid credentials" });
+    const isValid = await bcrypt.compare(password, user?.password ?? NO_ACCOUNT_HASH);
+    if (!user || !isValid) return res.status(401).json({ error: "Invalid credentials" });
+    loginGuard.succeeded(account, req.ip);
 
     if (!user.emailVerified) {
       return res.status(403).json({
@@ -206,13 +214,16 @@ router.post("/login", async (req: Request, res: Response) => {
         organizationId: user.organizationId,
       },
     });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
 /** Never fails: the address is verified by now, whatever happens here. */
-async function sendWelcomeEmail(user: { email: string; name: string | null; organizationId: string }): Promise<void> {
+async function sendWelcomeEmail(
+  user: { email: string; name: string | null; organizationId: string },
+  withNames = true,
+): Promise<void> {
   try {
     const [org, subscription] = await Promise.all([
       prisma.organization.findUnique({ where: { id: user.organizationId }, select: { name: true } }),
@@ -222,8 +233,8 @@ async function sendWelcomeEmail(user: { email: string; name: string | null; orga
       }),
     ]);
     await sendNotificationEmail("welcome", user.email, {
-      name: user.name ?? "",
-      orgName: org?.name ?? "",
+      name: (withNames && user.name) || "",
+      orgName: (withNames && org?.name) || "",
       trialEndDate: subscription?.trialEndsAt ?? null,
     });
   } catch (err) {
@@ -249,7 +260,7 @@ async function handleVerify(rawToken: string, password: string, res: Response) {
   if (!(await bcrypt.compare(password, user.password))) {
     return res.status(401).json({
       error: "WRONG_PASSWORD",
-      message: "That isn't the password of this account. If you didn't choose one, reset it first and then open this link again.",
+      message: "That isn't the password of this account. If you didn't choose one, set a new one with \"Forgot password\": that verifies your address too.",
     });
   }
   const { count } = await prisma.user.updateMany({
@@ -321,7 +332,7 @@ router.post(
 
       res.json({ ok: true });
     } catch (error: any) {
-      console.error("resend-verify error:", error);
+      console.error("resend-verify error:", describeVendorError(error));
       res.status(500).json({ error: "Failed to resend verification" });
     }
   }
@@ -348,10 +359,10 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     const expiresAt = new Date(Date.now() + 3600_000);
 
     await prisma.passwordResetToken.create({
-      data: { userId: user.id, token, expiresAt, used: false },
+      data: { userId: user.id, token: sha256(token), expiresAt, used: false },
     });
 
-    const resetUrl = `${APP_URL}/reset-password?token=${token}`;
+    const resetUrl = `${TENANT_APP_ORIGIN}/reset-password?token=${token}`;
     // Not awaited, as above.
     void sendNotificationEmail("passwordReset", user.email, {
       // Until the address is verified, the name may be a stranger's text (CAL-145).
@@ -366,7 +377,11 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   }
 });
 
-// RESET PASSWORD
+/** The link was used, or cancelled by another reset, since it was read. */
+class ResetLinkUsed extends Error {}
+
+// RESET PASSWORD. It cancels the user's other links. The link came by email and its
+// holder has now chosen the password, so the address is verified as well (CAL-162).
 const resetSchema = z.object({
   token: z.string().min(1),
   newPassword: z.string(),
@@ -382,7 +397,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
   try {
     const record = await prisma.passwordResetToken.findFirst({
-      where: { token, used: false, expiresAt: { gt: new Date() } },
+      where: { token: sha256(token), used: false, expiresAt: { gt: new Date() } },
     });
     if (!record) {
       return res.status(400).json({ error: "Invalid or expired reset link" });
@@ -390,20 +405,40 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
     const hashed = await bcrypt.hash(newPassword, 10);
 
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: record.userId },
-        data: { password: hashed, tokenVersion: { increment: 1 } as any },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { used: true },
-      }),
-    ]);
+    const { user, verified } = await prisma.$transaction(
+      async (tx: Pick<typeof prisma, "user" | "passwordResetToken">) => {
+        // First, because it locks the user: of two resets at once, the second then
+        // finds its link cancelled.
+        const user = await tx.user.update({
+          where: { id: record.userId },
+          data: { password: hashed, tokenVersion: { increment: 1 } },
+        });
+        const link = await tx.passwordResetToken.updateMany({
+          where: { id: record.id, used: false },
+          data: { used: true },
+        });
+        if (link.count === 0) throw new ResetLinkUsed();
+        await tx.passwordResetToken.updateMany({
+          where: { userId: record.userId, used: false },
+          data: { used: true },
+        });
+        const { count } = await tx.user.updateMany({
+          where: { id: record.userId, emailVerified: false },
+          data: { emailVerified: true },
+        });
+        return { user, verified: count === 1 };
+      },
+    );
+    loginGuard.ownerReset(user.email, req.ip);
+    // Without names: a stranger may have typed them at sign-up (CAL-145).
+    if (verified) void sendWelcomeEmail(user, false);
 
     res.json({ success: true });
-  } catch (error: any) {
-    console.error("reset-password error:", error);
+  } catch (error) {
+    if (error instanceof ResetLinkUsed) {
+      return res.status(400).json({ error: "Invalid or expired reset link" });
+    }
+    console.error("reset-password error:", (error as Error)?.name, (error as { code?: string })?.code);
     res.status(500).json({ error: "Failed to reset password" });
   }
 });

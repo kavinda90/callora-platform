@@ -3,7 +3,7 @@
  * the demo page's read, or the timer for lost reports. The same result may
  * arrive more than once, also at the same moment.
  */
-import { prisma, isOrgClosed, internalHeaders, type claimStep } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, type claimStep, describeVendorError } from "@callora/shared";
 import { callOutcome } from "../lib/callOutcome.js";
 import type { VapiResult } from "../lib/vapiEvent.js";
 import { VapiService } from "./vapi.js";
@@ -18,11 +18,6 @@ type Tx = Parameters<typeof claimStep>[0];
 export const LOST_AFTER_MS = 15 * 60_000;
 /** A result found later than this after the call's start is only saved: no job, note or index. */
 const FOLLOW_UP_WITHIN_MS = 24 * 60 * 60_000;
-/**
- * Until the owner has decided (CAL-210, question 1), what the timer finds is only
- * saved, at any age. `true` gives it the 24-hour rule of the report and the demo page.
- */
-const TIMER_FOLLOWS_UP: boolean = false;
 /** After a call's end, the timer leaves the report this long to arrive first. */
 const REPORT_GRACE_MS = 5 * 60_000;
 
@@ -122,8 +117,11 @@ export async function saveCallResult(
   if (saved === "closed" || saved === "not_first") return "done";
   const first = saved === "first";
 
-  const followUps =
-    (!timer || TIMER_FOLLOWS_UP) && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
+  // However it was found (D-021). Nothing dials by itself because of it. A talk
+  // that the timer finds without its words is left to a fuller report: the job
+  // runs once per call.
+  const wordless = timer && status === "COMPLETED" && !transcript;
+  const followUps = !wordless && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
 
   // A demo gets the follow-up job only, which qualifies it once: no push,
   // embedding, prompt result or outreach (CAL-093, CAL-208).
@@ -150,13 +148,13 @@ export async function saveCallResult(
           }),
         });
       })
-      .catch((err: unknown) => console.warn("[ghl push] call-log failed:", (err as Error).message));
+      .catch((err: unknown) => console.warn("[ghl push] call-log failed:", describeVendorError(err)));
   }
 
   // Wave F6 — post-call talk-ratio alert (AI over-talking detector).
   if (first && transcript) {
     rollupTalkRatio(existing.id, transcript)
-      .catch((err) => console.warn("[callSignals] rollup failed:", (err as Error).message));
+      .catch((err) => console.warn("[callSignals] rollup failed:", describeVendorError(err)));
   }
 
   // Wave F4 — index the transcript for RAG retrieval. Fire-and-forget;
@@ -164,7 +162,7 @@ export async function saveCallResult(
   // wipes prior chunks for the same callLogId before inserting.
   if (first && followUps && transcript) {
     indexCallTranscript(existing.id).catch((err) => {
-      console.warn("[transcriptRag] index failed:", (err as Error).message);
+      console.warn("[transcriptRag] index failed:", describeVendorError(err));
     });
   }
 
@@ -182,7 +180,7 @@ export async function saveCallResult(
       rejected: outcome === "NOT_INTERESTED",
     });
   } catch (err) {
-    console.warn("[promptOutcome] attribution failed:", (err as Error).message);
+    console.warn("[promptOutcome] attribution failed:", describeVendorError(err));
   }
 
   if (followUps) await queueCallCompleted(vapiCallId, existing.id, existing.leadId);
@@ -210,7 +208,7 @@ export async function saveCallResult(
     }).catch((err) =>
       console.error(
         `[calling-service] outreach result post failed for ${recipientId}:`,
-        err?.message,
+        describeVendorError(err),
       ),
     );
   }

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { createAutomation } from "@/app/actions/email-marketing";
 import { Button } from "@/components/ui/button";
-import { TRIGGER_LABELS, UNAVAILABLE_NOTICE, type Trigger } from "../triggers";
+import { BRANCH_FIELDS, TRIGGER_LABELS, UNAVAILABLE_NOTICE, type Trigger } from "../triggers";
 
 type Condition = { field: string; op: "="; value: string };
 
@@ -63,6 +63,8 @@ function validateLocally(steps: DraftStep[]): string | null {
  if (s.kind === "WAIT" && (!Number.isFinite(s.days) || s.days < 0 || s.days > MAX_WAIT_DAYS))
  return `Step ${i + 1}: days must be between 0 and ${MAX_WAIT_DAYS}`;
  if (s.kind === "BRANCH") {
+ if (!s.condition.field) return `Step ${i + 1}: choose what to compare`;
+ if (!s.condition.value.trim()) return `Step ${i + 1}: enter a value to compare with`;
  if (i === steps.length - 1)
  return `Step ${i + 1}: a branch can't be the last step. Add a step after it, or remove it.`;
  const later = steps.slice(i + 1).map((x) => x.id);
@@ -340,7 +342,8 @@ function StepCard({
  <label className="block text-xs font-medium text-ink-700 mb-1">
  Field
  </label>
- <input
+ <select
+ aria-label="Field"
  value={step.condition.field}
  onChange={(e) =>
  onChange({
@@ -349,20 +352,28 @@ function StepCard({
  })
  }
  className={inputClass}
- placeholder="e.g. email"
- />
+ >
+ <option value="">Choose a field</option>
+ {Object.entries(BRANCH_FIELDS).map(([value, label]) => (
+ <option key={value} value={value}>
+ {label}
+ </option>
+ ))}
+ </select>
  </div>
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1">
  Comparison
  </label>
- <input value="equals" disabled className={inputClass} />
+ <input value={step.condition.field === "tag" ? "contact has it" : "equals"} disabled className={inputClass} />
  </div>
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1">
  Value
  </label>
  <input
+ aria-label="Value"
+ maxLength={500}
  value={step.condition.value}
  onChange={(e) =>
  onChange({
