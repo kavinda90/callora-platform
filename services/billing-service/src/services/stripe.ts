@@ -453,17 +453,25 @@ export async function ensureMeteredItems(stripeSubscriptionId: string, orgId: st
   }
 }
 
+/** Stripe has had another request with this key. */
+export const ALREADY_REPORTED = "already reported";
+export const NO_SUBSCRIPTION = "no stripe subscription";
+export const NO_METER = "no item id for the meter";
+/** Nothing was sent. */
+export const LOOKUP_FAILED = "stripe lookup failed";
+
 /**
- * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{hourBucket}.
+ * Report metered usage to Stripe. Idempotent via {orgId}:{meter}:{bucket}.
  *
- * @param hourBucket  caller-supplied bucket id (e.g. "2026-04-30T14"); identical
- *                    buckets dedupe via the Stripe idempotencyKey.
+ * @param bucket  caller-supplied id of what is reported (e.g. the hour,
+ *                "2026-04-30T14"); identical buckets dedupe via the Stripe
+ *                idempotencyKey.
  */
 export async function reportUsage(
   orgId: string,
   meter: MeterName,
   quantity: number,
-  hourBucket: string
+  bucket: string
 ): Promise<{ ok: true; usageRecordId: string } | { ok: false; reason: string }> {
   if (quantity <= 0) return { ok: false, reason: "non-positive quantity" };
   // No usage, including number rental, is billed to a deleted organisation (CAL-070).
@@ -475,13 +483,24 @@ export async function reportUsage(
     select: { stripeSubscriptionId: true },
   });
   if (!sub?.stripeSubscriptionId) {
-    return { ok: false, reason: "no stripe subscription" };
+    return { ok: false, reason: NO_SUBSCRIPTION };
   }
 
-  const itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
-  if (!itemId) return { ok: false, reason: `no item id for meter ${meter}` };
+  let itemId: string | null;
+  let s: Stripe;
+  try {
+    s = await ensureStripe(); // no key: nothing was sent either
+    itemId = await resolveMeterItemId(orgId, sub.stripeSubscriptionId, meter);
+  } catch (err) {
+    logger.warn({ orgId, meter, err: stripeErrorForLog(err) }, "[billing] usage look-up failed");
+    return { ok: false, reason: LOOKUP_FAILED };
+  }
+  if (!itemId) {
+    // A price is set, so somebody has to look: this usage isn't billed later.
+    if (meterToPriceId(meter)) logger.warn({ orgId, meter, quantity }, "[billing] subscription has no item for this meter");
+    return { ok: false, reason: NO_METER };
+  }
 
-  const s = await ensureStripe();
   try {
     const rec = await timeVendorCall("stripe", "createUsageRecord", () =>
       s.subscriptionItems.createUsageRecord(
@@ -491,13 +510,18 @@ export async function reportUsage(
           action: "increment",
           timestamp: Math.floor(Date.now() / 1000),
         },
-        { idempotencyKey: `usage:${orgId}:${meter}:${hourBucket}` }
+        { idempotencyKey: `usage:${orgId}:${meter}:${bucket}` }
       )
     );
     return { ok: true, usageRecordId: rec.id };
   } catch (err: any) {
+    if (err?.type === "StripeIdempotencyError") {
+      // Also when Stripe had failed on the first one: then this usage isn't billed.
+      logger.warn({ orgId, meter, bucket, quantity }, "[billing] usage not sent again");
+      return { ok: false, reason: ALREADY_REPORTED };
+    }
     logger.error(
-      { orgId, meter, hourBucket, err: stripeErrorForLog(err) },
+      { orgId, meter, bucket, err: stripeErrorForLog(err) },
       "[billing] reportUsage failed"
     );
     return { ok: false, reason: "stripe error" };
