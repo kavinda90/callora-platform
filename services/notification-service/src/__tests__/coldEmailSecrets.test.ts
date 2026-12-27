@@ -15,6 +15,7 @@ import jwt from "jsonwebtoken";
 import { fakeDb } from "./helpers/fakePrisma.js";
 import { renderColdEmail, signTrackingHash, verifyTrackingHash, type RenderArgs } from "../lib/coldEmailRender.js";
 import emailComplianceRouter from "../routes/emailCompliance.js";
+import trackingRouter from "../routes/coldEmailTracking.js";
 
 const reportError = vi.hoisted(() => vi.fn());
 vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client, reportError }));
@@ -22,6 +23,7 @@ vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakeP
 const app = express();
 app.use(express.json());
 app.use("/api/email", emailComplianceRouter);
+app.use("/api/cold-email/track", trackingRouter);
 
 async function post(path: string): Promise<number> {
   const server = app.listen(0, "127.0.0.1");
@@ -184,5 +186,64 @@ describe("tracking hashes", () => {
     delete process.env.NEXTAUTH_SECRET;
     delete process.env.COLD_EMAIL_TRACK_SECRET;
     expect(verifyTrackingHash("send-42", hash)).toBe(false);
+  });
+});
+
+describe("click links (CAL-057)", () => {
+  const linksIn = (bodyTemplate: string, vars = {}, sendId = "send-1") =>
+    [...renderColdEmail({ ...ARGS, sendId, bodyTemplate, vars }).html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  const link = (target: string, sendId?: string) => new URL(linksIn(`<a href="${target}">x</a>`, {}, sendId)[0]);
+  async function open(url: URL) {
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${url.pathname}${url.search}`, { redirect: "manual" });
+      return [res.status, res.headers.get("location")];
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }
+  beforeEach(() => fakeDb.seed("coldSend", { id: "send-1", sequenceId: "s", clickedAt: null, clickCount: 0 }));
+
+  it("leads to the customer's page and is counted", async () => {
+    expect(await open(link("https://acme.test/offer"))).toEqual([302, "https://acme.test/offer"]);
+    expect(fakeDb.rows("coldSend")[0]).toMatchObject({ clickCount: 1, status: "CLICKED" });
+  });
+
+  it.each([
+    ["&amp; in the address", "https://acme.test/?a=1&amp;b=2", "https://acme.test/?a=1&b=2"],
+    ["a plain &", "https://acme.test/?a=1&b=2", "https://acme.test/?a=1&b=2"],
+    ["an escaped &amp;", "https://acme.test/?a=&amp;amp;", "https://acme.test/?a=&amp;"],
+    ["spaces around it", " https://acme.test/ ", "https://acme.test/"],
+  ])("%s: the page a browser would open", async (_what, written, opened) => {
+    expect(await open(link(written))).toEqual([302, opened]);
+  });
+
+  it("a merge value in the address", async () => {
+    const [url] = linksIn('<a href="https://acme.test/?n={{name}}">x</a>', { name: "A&B" });
+    expect(await open(new URL(url))).toEqual([302, "https://acme.test/?n=A&B"]);
+  });
+
+  it("another target, another email or the open's hash: 404, not counted", async () => {
+    const good = link("https://acme.test/offer");
+    const changed = (change: (url: URL) => void) => {
+      const url = new URL(good);
+      change(url);
+      return url;
+    };
+    const bad = [
+      changed((u) => u.searchParams.set("u", "https://other.test/")),
+      changed((u) => u.searchParams.append("u", "https://other.test/")),
+      changed((u) => u.searchParams.delete("u")),
+      changed((u) => (u.pathname = u.pathname.replace("send-1", "send-2"))),
+      changed((u) => (u.pathname = u.pathname.replace(/[^/]+$/, signTrackingHash("send-1")))),
+    ];
+    for (const url of bad) expect(await open(url)).toEqual([404, null]);
+    expect(fakeDb.rows("coldSend")[0].clickCount).toBe(0);
+  });
+
+  it("only web links are tracked; the others stay as written", () => {
+    const others = ["mailto:a@acme.test", "tel:+15550100", "#top", "/offer", "sms:+15550100"];
+    expect(linksIn(others.map((o) => `<a href="${o}">x</a>`).join("")).slice(0, others.length)).toEqual(others);
   });
 });
