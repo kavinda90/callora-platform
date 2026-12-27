@@ -9,6 +9,7 @@ import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
+import { OPTIONAL_TEMPLATES, optionalEmail } from "../lib/ownEmails.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
 const router = Router();
@@ -88,6 +89,9 @@ router.get("/templates", (_req, res) => {
  * CAL-070: nothing is sent for an organisation that is being deleted:
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
  *
+ * CAL-217: optional emails aren't sent to someone who unsubscribed from them:
+ * 200 ok:true,skipped:true.
+ *
  * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
  * email for sent.
  */
@@ -105,6 +109,7 @@ router.post("/send-email", async (req, res) => {
 
   const orgId: string | null = typeof organizationId === "string" ? organizationId : null;
   const { subject, html } = fn(data ?? {});
+  let email: { html: string; headers?: Record<string, string> } = { html };
 
   // Checked here as well as in the meter: a meter failure below lets a passive
   // email through, and its quota branch would store the address (CAL-070).
@@ -119,6 +124,18 @@ router.post("/send-email", async (req, res) => {
     if (closed) {
       if (required) return res.status(409).json({ error: "ORG_CLOSED" });
       return res.json({ ok: true, skipped: true, reason: "ORG_CLOSED" });
+    }
+  }
+
+  // Before the quota: an email that isn't sent doesn't count (CAL-217).
+  if (OPTIONAL_TEMPLATES.has(template)) {
+    try {
+      const optional = await optionalEmail(String(to), html);
+      if (!optional) return res.json({ ok: true, skipped: true, reason: "UNSUBSCRIBED" });
+      email = optional;
+    } catch (err) {
+      console.error("[notification-service] unsubscribe check failed:", (err as Error)?.name);
+      return res.status(500).json({ error: "Failed to send email" });
     }
   }
 
@@ -167,7 +184,7 @@ router.post("/send-email", async (req, res) => {
   }
 
   try {
-    if (!(await sendEmail({ to, subject, html }))) {
+    if (!(await sendEmail({ to, subject, ...email }))) {
       return res.status(503).json({ error: "EMAIL_NOT_CONFIGURED" });
     }
     res.json({ ok: true });

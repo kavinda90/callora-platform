@@ -187,6 +187,8 @@ async function sendEmailRequest(body: Row) {
 }
 
 describe("POST /internal/send-email", () => {
+  beforeEach(() => db.seed("user", { id: "u", email: PROSPECT, optionalEmailsOffAt: null }));
+
   it.each([
     [undefined, 200, { ok: true, skipped: true, reason: "ORG_CLOSED" }],
     [false, 200, { ok: true, skipped: true, reason: "ORG_CLOSED" }],
@@ -244,6 +246,7 @@ describe("POST /internal/send-email", () => {
     "a platform email (%s, no organisation) is still sent during a deletion",
     async (template) => {
       seedOrg("a", true);
+      db.seed("user", { id: "admin", email: "admin@customer.test", optionalEmailsOffAt: null });
 
       const res = await sendEmailRequest({ template, to: "admin@customer.test", data: { resetUrl: "https://x.test/r" } });
 

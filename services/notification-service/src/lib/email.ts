@@ -51,15 +51,16 @@ export async function sendEmail(args: {
   to: string;
   subject: string;
   html: string;
+  headers?: Record<string, string>;
 }): Promise<boolean> {
-  const { to, subject, html } = args;
+  const { to, subject, html, headers } = args;
   try {
     const transporter = getTransporter();
     if (!transporter) {
       console.warn("[email] Skipped — SMTP_HOST is not set");
       return false;
     }
-    const info = await transporter.sendMail({ from: FROM, to, subject, html });
+    const info = await transporter.sendMail({ from: FROM, to, subject, html, ...(headers && { headers }) });
     console.log(`[email] Sent id=${info.messageId}`);
     return true;
   } catch (err) {

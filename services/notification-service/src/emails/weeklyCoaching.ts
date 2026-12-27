@@ -124,6 +124,7 @@ export function weeklyCoachingEmail(input: WeeklyCoachingInput): { subject: stri
     html: wrapEmail({
       hero,
       body: greeting + body + stats + summary + insights,
+      includeUnsubscribe: true,
       transactionalNote: "You receive this digest weekly because you have assigned leads in Callora.",
     }),
   };

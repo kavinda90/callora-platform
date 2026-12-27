@@ -1,4 +1,5 @@
 import { APP_URL } from "../lib/email.js";
+import { UNSUBSCRIBE_LINK } from "../lib/ownEmails.js";
 
 export { APP_URL };
 
@@ -56,7 +57,7 @@ function brandHeader(): string {
 
 function brandFooter(includeUnsubscribe: boolean, transactionalNote?: string): string {
   const unsub = includeUnsubscribe
-    ? `&nbsp;·&nbsp;<a href="${APP_URL}/preferences" style="color:${E.ink500}; text-decoration:underline;">Manage preferences</a>&nbsp;·&nbsp;<a href="${APP_URL}/unsubscribe" style="color:${E.ink500}; text-decoration:underline;">Unsubscribe</a>`
+    ? `&nbsp;·&nbsp;<a href="${UNSUBSCRIBE_LINK}" style="color:${E.ink500}; text-decoration:underline;">Unsubscribe</a>`
     : "";
   const note = transactionalNote
     ? `<div style="margin-top:10px; font-family:${E.font}; font-size:11px; color:${E.ink500}; line-height:1.6;">${transactionalNote}</div>`
