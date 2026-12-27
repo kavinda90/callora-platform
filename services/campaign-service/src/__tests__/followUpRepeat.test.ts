@@ -72,7 +72,7 @@ const ADMIN = "owner@customer-a.test";
 const PHONE = "+15550001111";
 const TRANSCRIPT = "Customer: yes please, call me tomorrow";
 
-const qualified = () => Response.json({ interestScore: 90, summary: "keen", status: "QUALIFIED" });
+const qualified = () => Response.json({ interestScore: 9, summary: "keen", status: "QUALIFIED" });
 const status = (code: number) => () => Response.json({ error: "x" }, { status: code });
 const fails = (code?: string, name = "TypeError") => () => {
   throw Object.assign(new Error("fetch failed"), { name, cause: code ? { code } : undefined });
@@ -124,9 +124,10 @@ beforeEach(() => {
   db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
   db.seed("organization", { id: "b", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
   // First in the table, so that a missing filter finds them.
-  db.seed("user", { id: "u-b", organizationId: "b", role: "ADMIN", email: "owner@customer-b.test", name: "B" });
-  db.seed("user", { id: "u-m", organizationId: "a", role: "MEMBER", email: "member@customer-a.test", name: "M" });
-  db.seed("user", { id: "u-a", organizationId: "a", role: "ADMIN", email: ADMIN, name: "Owner" });
+  db.seed("user", { id: "u-b", organizationId: "b", role: "ADMIN", email: "owner@customer-b.test", name: "B", emailVerified: true });
+  db.seed("user", { id: "u-m", organizationId: "a", role: "MEMBER", email: "member@customer-a.test", name: "M", emailVerified: true });
+  db.seed("user", { id: "u-n", organizationId: "a", role: "ADMIN", email: "unconfirmed@customer-a.test", name: "N", emailVerified: false });
+  db.seed("user", { id: "u-a", organizationId: "a", role: "ADMIN", email: ADMIN, name: "Owner", emailVerified: true });
   db.seed("campaign", { id: "camp-a", organizationId: "a", name: "Spring", maxRetryAttempts: 3, retryDelayHours: 24 });
   qualifies.length = 0;
   emails.length = 0;
@@ -163,6 +164,23 @@ describe("once per call", () => {
     expect(db.row("organization", "b")!.obFirstQualifiedAt).toBeNull();
     expect(timeout).toHaveBeenCalledWith(60_000);
     timeout.mockRestore();
+  });
+
+  it.each([
+    ["QUALIFIED", 1, 1],
+    ["CALLED", 10, 0],
+  ])("the AI's verdict decides, not the score: %s with %i", async (verdict, interestScore, sent) => {
+    lead = () => Response.json({ interestScore, summary: "s", status: verdict });
+    await run();
+    expect(emails).toHaveLength(sent);
+    if (sent) expect(emails[0].data).toMatchObject({ lead: { interestScore }, leadUrl: expect.stringMatching(/\/campaigns\/camp-a$/) });
+  });
+
+  it("nobody has confirmed their address: no email", async () => {
+    await prisma.user.updateMany({ where: { id: "u-a" }, data: { emailVerified: false } });
+    await run();
+    expect(emails).toEqual([]);
+    expect(db.row("callLog", "c1")!.summary).toBe("keen");
   });
 
   it("the same job twice at once: one request, one email", async () => {

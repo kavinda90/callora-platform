@@ -20,7 +20,7 @@ export function qualifiedLeadEmail(
   const safeBiz = escapeHtml(lead.businessName);
   const safePhone = escapeHtml(lead.phone);
   const safeCampaign = escapeHtml(campaignName);
-  const score = Math.max(0, Math.min(100, Math.round(lead.interestScore)));
+  const score = Math.max(1, Math.min(10, Math.round(lead.interestScore) || 1));
   const initials = (lead.businessName || "??")
     .split(/\s+/)
     .filter(Boolean)
@@ -32,7 +32,7 @@ export function qualifiedLeadEmail(
     ${eyebrow("Hot lead · respond now", E.red)}
     ${h1(`<span style="color:${E.red};">${safeBiz}</span> just qualified.`)}
     ${bodyText(
-      `Hi ${escapeHtml(safeName)} — your AI caller scored this lead at <strong>${score}/100</strong> during the <strong>${safeCampaign}</strong> campaign. Strike while it's hot.`,
+      `Hi ${escapeHtml(safeName)} — your AI caller scored this lead at <strong>${score}/10</strong> during the <strong>${safeCampaign}</strong> campaign. Strike while it's hot.`,
     )}
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff; border:2px solid ${E.red}; border-radius:12px; margin-top:22px;">
@@ -51,19 +51,18 @@ export function qualifiedLeadEmail(
       </tr>
     </table>
 
-    <div style="margin-top:22px;">${ctaButton("View lead & transcript →", leadUrl)}</div>
+    <div style="margin-top:22px;">${ctaButton("Open the campaign →", leadUrl)}</div>
     ${divider()}
-    ${eyebrow("Threshold", E.ink500)}
     ${bodyText(
-      `This alert fired because the lead scored &ge; 60/100. Adjust the threshold in your campaign settings.`,
+      `You get this email because the AI marked the lead as qualified after a call. It can be wrong: read the transcript before you act on it.`,
       E.ink600,
     )}
   `);
 
   return {
-    subject: `🔥 ${lead.businessName} just qualified (${score}/100)`,
+    subject: `🔥 ${lead.businessName} just qualified (${score}/10)`,
     html: composeEmail({
-      preheader: `${lead.businessName} scored ${score}/100 — full transcript inside.`,
+      preheader: `${lead.businessName} scored ${score}/10. The transcript is in the campaign.`,
       content,
       includeUnsubscribe: true,
     }),

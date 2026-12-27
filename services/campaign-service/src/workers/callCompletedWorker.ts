@@ -284,10 +284,11 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
       }
 
-      if (!isDemo && isQualified && interestScore >= 60) {
+      // The AI's verdict is enough (D-022). Once per call: a repeated job gets no answer above.
+      if (!isDemo && isQualified) {
         try {
           const adminUser = await prisma.user.findFirst({
-            where: { organizationId: lead.organizationId, role: "ADMIN" },
+            where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
           });
           // Read again: an opt-out may have come in while the request ran.
           const mayMention = await prisma.lead.findFirst({
@@ -309,7 +310,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
                 interestScore,
               },
               campaignName: lead.campaign?.name ?? "",
-              leadUrl: `${APP_URL}/leads/${lead.id}`,
+              leadUrl: `${APP_URL}/campaigns/${lead.campaignId}`,
             });
           }
         } catch (err) {
