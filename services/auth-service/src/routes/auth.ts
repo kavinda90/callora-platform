@@ -219,7 +219,10 @@ router.post("/login", async (req: Request, res: Response) => {
 });
 
 /** Never fails: the address is verified by now, whatever happens here. */
-async function sendWelcomeEmail(user: { email: string; name: string | null; organizationId: string }): Promise<void> {
+async function sendWelcomeEmail(
+  user: { email: string; name: string | null; organizationId: string },
+  withNames = true,
+): Promise<void> {
   try {
     const [org, subscription] = await Promise.all([
       prisma.organization.findUnique({ where: { id: user.organizationId }, select: { name: true } }),
@@ -229,8 +232,8 @@ async function sendWelcomeEmail(user: { email: string; name: string | null; orga
       }),
     ]);
     await sendNotificationEmail("welcome", user.email, {
-      name: user.name ?? "",
-      orgName: org?.name ?? "",
+      name: (withNames && user.name) || "",
+      orgName: (withNames && org?.name) || "",
       trialEndDate: subscription?.trialEndsAt ?? null,
     });
   } catch (err) {
@@ -426,7 +429,8 @@ router.post("/reset-password", async (req: Request, res: Response) => {
       },
     );
     loginGuard.ownerReset(user.email, req.ip);
-    if (verified) void sendWelcomeEmail(user);
+    // Without names: a stranger may have typed them at sign-up (CAL-145).
+    if (verified) void sendWelcomeEmail(user, false);
 
     res.json({ success: true });
   } catch (error) {

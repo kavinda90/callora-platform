@@ -75,6 +75,7 @@ describe("verifying the address", () => {
     expect((await post("verify-email", { token: tokenOf(), password: "Owners-Own-Pass-7" })).body).toMatchObject({ alreadyVerified: true });
     await settled();
     expect(templates()).toEqual(["verifyEmail", "passwordReset", "welcome"]);
+    expect(JSON.stringify(sentEmails)).not.toContain("CANARY");
     expect((await post("login", { email: VICTIM, password: STRONG_PASSWORD })).status).toBe(401);
     expect((await post("login", { email: VICTIM, password: "Owners-Own-Pass-7" })).status).toBe(200);
   });

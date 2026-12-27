@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import bcrypt from "bcryptjs";
 import { buildApp, call } from "./helpers/http";
 import { seedUser, tokenFor, STRONG_PASSWORD } from "./helpers/fixtures";
@@ -164,6 +164,17 @@ describe("POST /api/auth/reset-password", () => {
     const stored = db.tables.user.rows.find((u) => u.id === user.id)!;
     expect(await bcrypt.compare(passwords[answers.findIndex((a) => a.status === 200)], stored.password)).toBe(true);
     expect(stored.tokenVersion).toBe(1);
+  });
+
+  it("changes the user before any link: two resets would block each other the other way round", async () => {
+    const { user } = await seedUser();
+    const token = await requestReset(user.email);
+    const lock = vi.spyOn(db.prisma.user, "update");
+    const claim = vi.spyOn(db.prisma.passwordResetToken, "updateMany");
+    await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: NEW_PASSWORD } });
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(claim.mock.invocationCallOrder[0]);
+    lock.mockRestore();
+    claim.mockRestore();
   });
 
   it("leaves the links of other users alone", async () => {
