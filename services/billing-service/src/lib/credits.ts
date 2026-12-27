@@ -5,7 +5,8 @@ import { ensureStripe } from "../services/stripe.js";
 /**
  * Credit is added here and nowhere else, for the top-up route and the webhook
  * alike (CAL-091). One `CreditTransaction` row is one attempt: its change to
- * `TOPUP` is the one moment when the balance grows.
+ * `TOPUP` is the one moment when the balance grows. A refund made in Stripe takes
+ * its part off again with a `REFUND` row (CAL-235).
  */
 
 export const TOPUP_KIND = {
@@ -14,6 +15,8 @@ export const TOPUP_KIND = {
   declined: "TOPUP_DECLINED",
   expired: "TOPUP_EXPIRED",
 } as const;
+
+export const REFUND_KIND = "REFUND";
 
 export type LockedLedger = { id: string; balanceCents: number; lifetimeAddedCents: number };
 
@@ -142,16 +145,84 @@ export async function declineTopup(
   return count === 1;
 }
 
-async function readMetadata(paymentIntentId: string): Promise<Stripe.Metadata> {
+async function readPayment(paymentIntentId: string): Promise<Stripe.PaymentIntent> {
   const stripe = await ensureStripe();
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, { timeout: 10_000, maxNetworkRetries: 1 });
-  return intent.metadata;
+  return stripe.paymentIntents.retrieve(paymentIntentId, {}, { timeout: 10_000, maxNetworkRetries: 1 });
+}
+
+const paidTopup = (paymentIntentId: string): Promise<{ organizationId: string } | null> =>
+  prisma.creditTransaction.findFirst({
+    where: { ref: paymentIntentId, kind: TOPUP_KIND.paid },
+    select: { organizationId: true },
+  });
+
+/**
+ * Takes the refunded part of a top-up off the balance, which may go below zero.
+ * Stripe sends the total refunded so far, so repeated and late events take nothing
+ * twice. A top-up that was never credited only gets an audit row.
+ */
+export async function applyRefund(charge: Stripe.Charge): Promise<void> {
+  const paymentIntentId = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+  if (!paymentIntentId) return;
+  let paid = await paidTopup(paymentIntentId);
+  let about = charge.metadata;
+  if (!paid) {
+    // The payment decides whether it is a top-up: the charge's copy can be edited alone.
+    const payment = await readPayment(paymentIntentId);
+    about = payment.metadata;
+    // The refund came before the credit: the credit first, or it would be added later.
+    await grantTopup(payment);
+    paid = await paidTopup(paymentIntentId);
+  }
+  const details = { amountRefundedCents: charge.amount_refunded };
+  if (!paid) return recordTopupEvent("credits.topup.refunded", paymentIntentId, details, about);
+
+  const { organizationId } = paid;
+  await prisma.$transaction(
+    async (tx: Pick<typeof prisma, "$queryRaw" | "creditLedger" | "creditTransaction" | "auditLog">) => {
+      const ledger = await lockLedger(tx, organizationId);
+      const rows: { kind: string; amountCents: number }[] = await tx.creditTransaction.findMany({
+        where: { organizationId, ref: paymentIntentId, kind: { in: [TOPUP_KIND.paid, REFUND_KIND] } },
+        select: { kind: true, amountCents: true },
+      });
+      const sum = (kind: string) => rows.filter((r) => r.kind === kind).reduce((n, r) => n + r.amountCents, 0);
+      // Never more than was credited. The rows of earlier refunds are negative.
+      const amountCents = Math.min(charge.amount_refunded, sum(TOPUP_KIND.paid)) + sum(REFUND_KIND);
+      if (amountCents <= 0) return;
+
+      const { balanceCents } = await tx.creditLedger.update({
+        where: { organizationId },
+        data: { balanceCents: { decrement: amountCents } },
+      });
+      await tx.creditTransaction.create({
+        data: {
+          ledgerId: ledger.id,
+          organizationId,
+          kind: REFUND_KIND,
+          amountCents: -amountCents,
+          balanceAfterCents: balanceCents,
+          ref: paymentIntentId,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorType: "SYSTEM",
+          actorId: "stripe",
+          organizationId,
+          action: "credits.topup.refunded",
+          target: paymentIntentId,
+          metadata: { ...details, takenOffCents: amountCents },
+        },
+      });
+    }
+  );
 }
 
 /**
- * Money of a top-up going back (refund, failed refund, dispute): one audit row
- * for an operator. The balance isn't changed. `metadata` is the payment's; without
- * it, a payment that isn't credited (yet) is read from Stripe.
+ * Money of a top-up going back without a change to the balance (failed refund,
+ * dispute, refund of a top-up that isn't credited): one audit row for an operator.
+ * `metadata` is the payment's; without it, a payment that isn't credited (yet) is
+ * read from Stripe.
  */
 export async function recordTopupEvent(
   action: "credits.topup.refunded" | "credits.topup.refund_failed" | "credits.topup.disputed",
@@ -161,13 +232,9 @@ export async function recordTopupEvent(
 ): Promise<void> {
   const paymentIntentId = typeof paymentIntent === "string" ? paymentIntent : paymentIntent?.id;
   if (!paymentIntentId) return;
-  const row = await prisma.creditTransaction.findFirst({
-    where: { ref: paymentIntentId, kind: TOPUP_KIND.paid },
-    select: { organizationId: true },
-  });
-  let organizationId = row?.organizationId;
+  let organizationId = (await paidTopup(paymentIntentId))?.organizationId;
   if (!organizationId) {
-    const about = metadata ?? (await readMetadata(paymentIntentId));
+    const about = metadata ?? (await readPayment(paymentIntentId)).metadata;
     if (about.kind === "credits-topup") organizationId = about.organizationId;
   }
   if (!organizationId) return;

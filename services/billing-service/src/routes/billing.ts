@@ -30,7 +30,7 @@ import {
 } from "../services/planChange.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
-import { declineTopup, grantTopup, recordTopupEvent } from "../lib/credits.js";
+import { applyRefund, declineTopup, grantTopup, recordTopupEvent } from "../lib/credits.js";
 import { topUp } from "../services/topup.js";
 
 const router = express.Router();
@@ -735,17 +735,11 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
       await declineTopup(organizationId, topupId, { message, code: message ? error?.code : undefined });
       break;
     }
-    // These change no balance: an operator decides.
     case "charge.refunded": {
-      const charge = event.data.object;
-      await recordTopupEvent(
-        "credits.topup.refunded",
-        charge.payment_intent,
-        { amountRefundedCents: charge.amount_refunded },
-        charge.metadata
-      );
+      await applyRefund(event.data.object);
       break;
     }
+    // These change no balance: an operator decides.
     case "refund.failed": {
       const refund = event.data.object;
       await recordTopupEvent("credits.topup.refund_failed", refund.payment_intent, { amountCents: refund.amount });
