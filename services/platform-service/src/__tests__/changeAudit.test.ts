@@ -1,8 +1,8 @@
 /**
- * CAL-229: a change of a customer's limits, or of a plan, is saved together with
- * its audit row or not at all. Real routes and session check on a fake database.
+ * CAL-229, CAL-233: an operator's change is saved together with its audit row or not
+ * at all. An action outside the database starts only once its row is saved. Real routes and session check on a fake database.
  */
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import jwt from "jsonwebtoken";
 import type { AddressInfo } from "node:net";
@@ -12,6 +12,8 @@ import { prisma } from "@callora/shared";
 vi.hoisted(() => {
   process.env.PLATFORM_JWT_SECRET = "platform-test-secret-platform-test-secret";
   process.env.NEXTAUTH_SECRET = "tenant-test-secret-tenant-test-secret";
+  process.env.CALLING_SERVICE_URL = "http://calling.test";
+  process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
 });
 const jobs = vi.hoisted(() => ({ failed: true, done: [] as string[] }));
 vi.mock("../lib/redis.js", () => ({ redisConnection: {} }));
@@ -28,6 +30,9 @@ vi.mock("bullmq", () => ({
 vi.mock("@callora/shared", async () => ({
   // Its type would leave tsc's rootDir.
   prisma: (await vi.importActual<{ fakeOrgDb(): unknown }>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+  encryptSecret: (value: string) => `enc:${value}`,
+  decryptSecret: (value: string) => value,
+  clearSecretsCache: () => undefined,
 }));
 
 type Row = Record<string, unknown>;
@@ -36,8 +41,19 @@ const db = prisma as unknown as {
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
   failOnce(model: string, op: string): void;
+  snapshot(): Record<string, Row[]>;
+  onRaw(fn: () => unknown): void;
 };
 const PLAN = { name: "Pro", stripePriceId: "price_1", monthlyCallQuota: 10, monthlyLeadQuota: 10, seatLimit: 1, priceCents: 900 };
+
+/** Requests to other services, and what they answer. */
+const upstream = { asked: [] as string[], status: 200 };
+const realFetch = globalThis.fetch;
+vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  if (!String(url).includes(".test/")) return realFetch(url, init);
+  upstream.asked.push(new URL(String(url)).pathname);
+  return new Response(JSON.stringify({ id: "n1", jobId: "j1" }), { status: upstream.status });
+});
 
 let server: Server;
 let base = "";
@@ -51,6 +67,9 @@ beforeAll(async () => {
   app.use("/plans", plans);
   app.use("/dlq", dlq);
   app.use("/impersonate", impersonate);
+  for (const name of ["spendCap", "quotaCredit", "organizations", "risk", "secrets", "numbers", "provisioning", "emails"]) {
+    app.use(`/${name}`, (await import(`../routes/${name}.ts`)).default);
+  }
   app.use(unitEconomics);
   // Express 4 doesn't catch a rejected handler; production does it with a guard.
   process.on("unhandledRejection", ignore);
@@ -59,6 +78,7 @@ beforeAll(async () => {
 });
 const ignore = () => undefined;
 afterAll(async () => {
+  vi.unstubAllGlobals();
   process.off("unhandledRejection", ignore);
   server.closeAllConnections();
   await new Promise((ok) => server.close(ok));
@@ -67,6 +87,9 @@ beforeEach(() => {
   db.reset();
   jobs.failed = true;
   jobs.done.length = 0;
+  upstream.asked.length = 0;
+  upstream.status = 200;
+  db.onRaw(() => []);
   db.seed("platformUser", { id: "p1", email: "p@example.com", isSuperAdmin: true });
   db.seed("organization", { id: "a", name: "a" });
 });
@@ -139,4 +162,82 @@ it("failed jobs: only of the queues on the page, and only while failed", async (
   expect(jobs.done).toEqual([]);
   expect((await send("POST", "/dlq/campaign-calls/1/retry", {})).status).toBe(200);
   expect(jobs.done).toEqual(["retry campaign-calls 1"]);
+});
+
+const MAIL = { template: "welcome", to: "x@a.test" };
+const month = () => new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+const seedAll = (status = "ACTIVE") => {
+  db.reset();
+  db.onRaw(() => []);
+  db.seed("platformUser", { id: "p1", email: "p@example.com", isSuperAdmin: true });
+  db.seed("organization", { id: "a", name: "a", status, gdprDeletedAt: null });
+  db.seed("plan", { id: "pro", tier: "PRO" });
+  db.seed("subscription", { id: "s", organizationId: "a", planId: "free", status: "ACTIVE" });
+  db.seed("usageRecord", { id: "u", organizationId: "a", periodStart: month(), callsMade: 10 });
+  db.seed("platformSecret", { id: "k", key: "STRIPE_SECRET_KEY", valueEncrypted: "old" });
+  db.seed("tenantProvisioning", { id: "t", organizationId: "a", status: "FAILED" });
+};
+
+describe("a change in the database", () => {
+  it.each<[string, string, Row, string, string?]>([
+    ["PATCH", "/spendCap/a", { dailyCapCents: 500 }, "spend_cap_updated"],
+    ["POST", "/quotaCredit/a", { kind: "VAPI_CALL", units: 4, reason: "r" }, "QUOTA_CREDIT"],
+    ["PATCH", "/organizations/a/status", { status: "SUSPENDED", reason: "r" }, "org.status.change"],
+    ["PATCH", "/organizations/a/plan", { planId: "pro" }, "org.plan.change"],
+    ["POST", "/risk/unsuspend/a", {}, "manual_unsuspend_anomaly", "SUSPENDED"],
+    ["PUT", "/secrets/STRIPE_SECRET_KEY", { value: "new" }, "secret_updated"],
+    ["DELETE", "/secrets/STRIPE_SECRET_KEY", {}, "secret_deleted"],
+  ])("%s %s: with its row, or not at all", async (method, path, body, action, status) => {
+    seedAll(status);
+    const before = structuredClone(db.snapshot());
+    db.failOnce("auditLog", "create");
+    await send(method, path, body, AbortSignal.timeout(300)).catch(() => undefined);
+    expect(db.snapshot()).toEqual(before);
+
+    expect((await send(method, path, body)).status).toBe(200);
+    expect(db.rows("auditLog")).toMatchObject([{ action, actorType: "PLATFORM", actorId: "p1" }]);
+    expect(db.snapshot()).not.toEqual({ ...before, auditLog: db.rows("auditLog") });
+    expect(JSON.stringify(db.rows("auditLog"))).not.toMatch(/enc:|"new"/);
+  });
+
+  it("a credit takes off what was used, never below zero", async () => {
+    seedAll();
+    const res = await send("POST", "/quotaCredit/a", { kind: "VAPI_CALL", units: 40, reason: "r" });
+    expect(await res.json()).toMatchObject({ before: 10, after: 0, applied: 10 });
+    expect(db.rows("usageRecord")).toMatchObject([{ callsMade: 0 }]);
+  });
+});
+
+describe("an action outside the database", () => {
+  const done = () => [...upstream.asked, ...jobs.done];
+
+  it.each<[string, Row, string]>([
+    ["/numbers/pool", { areaCode: "415" }, "pool_number_added"],
+    ["/numbers/pool/n1/rotate", {}, "pool_number_rotate_queued"],
+    ["/provisioning/a/retry", {}, "PROVISIONING_RETRIED"],
+    ["/emails/send", MAIL, "EMAIL_SEND"],
+    ["/dlq/campaign-calls/1/retry", {}, "DLQ_RETRY"],
+    ["/dlq/campaign-calls/1/discard", {}, "DLQ_DISCARD"],
+  ])("%s starts only with its row, which then says how it ended", async (path, body, action) => {
+    seedAll();
+    db.failOnce("auditLog", "create");
+    await send("POST", path, body, AbortSignal.timeout(300)).catch(() => undefined);
+    expect(done()).toEqual([]);
+
+    expect((await send("POST", path, body)).status).toBeLessThan(300);
+    expect(done()).toHaveLength(1);
+    expect(db.rows("auditLog")).toMatchObject([{ action, actorId: "p1", metadata: { ok: true } }]);
+
+    // Done, but the outcome can't be saved: the answer is still that it was done.
+    db.failOnce("auditLog", "update");
+    expect((await send("POST", path, body)).status).toBeLessThan(300);
+    expect((db.rows("auditLog")[1].metadata as Row | undefined)?.ok).toBeUndefined();
+  });
+
+  it("a refusal by the other service is recorded too", async () => {
+    seedAll();
+    upstream.status = 409;
+    expect((await send("POST", "/numbers/pool", {})).status).toBe(409);
+    expect(db.rows("auditLog")).toMatchObject([{ metadata: { ok: false, upstreamStatus: 409 } }]);
+  });
 });

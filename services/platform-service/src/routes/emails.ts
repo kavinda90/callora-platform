@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -76,7 +76,7 @@ const sendSchema = z.object({
  * POST /api/platform/emails/send
  *
  * Admin-triggered email send. Proxies to notification-service
- * /internal/send-email and writes an AuditLog row regardless of outcome.
+ * /internal/send-email and writes an AuditLog row first, whatever the outcome.
  */
 router.post("/send", async (req: Request, res: Response) => {
   const parsed = sendSchema.safeParse(req.body);
@@ -88,6 +88,14 @@ router.post("/send", async (req: Request, res: Response) => {
   const platformUser = (req as PlatformAuthRequest).platformUser!;
   const { template, to, data, organizationId } = parsed.data;
 
+  const ended = await auditBefore({
+    actorType: "PLATFORM",
+    actorId: platformUser.id,
+    organizationId: organizationId ?? null,
+    action: "EMAIL_SEND",
+    target: to,
+    metadata: { template, organizationId: organizationId ?? null },
+  });
   let upstream: { ok: boolean; status: number; body: unknown };
   try {
     const r = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
@@ -112,19 +120,7 @@ router.post("/send", async (req: Request, res: Response) => {
     };
   }
 
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: platformUser.id,
-    organizationId: organizationId ?? null,
-    action: "EMAIL_SEND",
-    target: to,
-    metadata: {
-      template,
-      organizationId: organizationId ?? null,
-      upstreamStatus: upstream.status,
-      ok: upstream.ok,
-    },
-  });
+  await ended({ ok: upstream.ok, upstreamStatus: upstream.status });
 
   res.status(upstream.ok ? 200 : upstream.status).json(upstream.body);
 });

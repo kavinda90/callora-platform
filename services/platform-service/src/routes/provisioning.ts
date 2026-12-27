@@ -4,7 +4,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -47,6 +47,14 @@ router.post("/:orgId/retry", async (req: Request, res: Response) => {
       .json({ error: "Tenant is already provisioned (READY)" });
   }
 
+  const ended = await auditBefore({
+    actorType: "PLATFORM",
+    actorId: platformUser.id,
+    organizationId: orgId,
+    action: "PROVISIONING_RETRIED",
+    target: orgId,
+    metadata: { previousStatus: provisioning.status },
+  });
   let upstream: { ok: boolean; status: number; body: any };
   try {
     const r = await fetch(
@@ -64,21 +72,10 @@ router.post("/:orgId/retry", async (req: Request, res: Response) => {
     });
   }
 
+  await ended({ ok: upstream.ok, upstreamStatus: upstream.status, jobId: upstream.body?.jobId ?? null });
   if (!upstream.ok) {
     return res.status(upstream.status).json(upstream.body);
   }
-
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: platformUser.id,
-    organizationId: orgId,
-    action: "PROVISIONING_RETRIED",
-    target: orgId,
-    metadata: {
-      previousStatus: provisioning.status,
-      jobId: upstream.body?.jobId ?? null,
-    },
-  });
 
   return res.status(200).json({
     jobId: upstream.body?.jobId ?? null,

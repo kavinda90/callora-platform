@@ -4,7 +4,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
 import { redisConnection } from "../lib/redis.js";
 
 const router = express.Router();
@@ -90,19 +90,21 @@ router.post("/:queue/:jobId/retry", async (req: Request, res: Response) => {
   if (!job) return res.status(404).json({ error: "Job not found" });
   if (!(await job.isFailed())) return res.status(409).json({ error: "This job has not failed" });
 
-  try {
-    await job.retry();
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message ?? "retry failed" });
-  }
-
-  await writeAudit({
+  const ended = await auditBefore({
     actorType: "PLATFORM",
     actorId: platformUser.id,
     action: "DLQ_RETRY",
     target: `${queue}:${jobId}`,
     metadata: { queue, jobId },
   });
+  try {
+    await job.retry();
+  } catch (err: any) {
+    await ended({ ok: false });
+    return res.status(400).json({ error: err?.message ?? "retry failed" });
+  }
+
+  await ended({ ok: true });
 
   res.json({ ok: true });
 });
@@ -122,19 +124,21 @@ router.post("/:queue/:jobId/discard", async (req: Request, res: Response) => {
   if (!job) return res.status(404).json({ error: "Job not found" });
   if (!(await job.isFailed())) return res.status(409).json({ error: "This job has not failed" });
 
-  try {
-    await job.remove();
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message ?? "remove failed" });
-  }
-
-  await writeAudit({
+  const ended = await auditBefore({
     actorType: "PLATFORM",
     actorId: platformUser.id,
     action: "DLQ_DISCARD",
     target: `${queue}:${jobId}`,
     metadata: { queue, jobId },
   });
+  try {
+    await job.remove();
+  } catch (err: any) {
+    await ended({ ok: false });
+    return res.status(400).json({ error: err?.message ?? "remove failed" });
+  }
+
+  await ended({ ok: true });
 
   res.json({ ok: true });
 });
