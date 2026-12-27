@@ -74,6 +74,7 @@ export function createTenantDb() {
       }
       if (isObject(condition)) {
         if (Array.isArray(condition.in)) return condition.in.includes(row[field]);
+        if (Array.isArray(condition.notIn)) return !condition.notIn.includes(row[field]);
         const value = row[field] as never;
         if ("gte" in condition) return value >= (condition.gte as never);
         if ("gt" in condition) return value > (condition.gt as never);
@@ -173,6 +174,11 @@ export function createTenantDb() {
       const row = existing(m, a);
       remove(m, [row]);
       return row;
+    },
+    createMany: (m, a) => {
+      const rows = a.data as Row[];
+      for (const row of rows) insert(m, row);
+      return { count: rows.length };
     },
     deleteMany: (m, a) => {
       const rows = select(m, a, false);

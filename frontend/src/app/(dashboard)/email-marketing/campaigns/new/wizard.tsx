@@ -121,7 +121,7 @@ export function CampaignWizard({ lists, templates, campaign }: Props) {
  <h1 className="text-2xl font-semibold text-ink-900 ">{campaign ? "Edit Campaign" : "New Campaign"}</h1>
  <p className="mt-1 text-sm text-ink-500 ">
  {campaign
- ? "Changes apply to emails that haven't been sent yet."
+ ? "Changes are saved at the last step, and apply to emails that haven't been sent yet."
  : "Create and send an email campaign in 3 steps."}
  </p>
  </div>
@@ -133,6 +133,12 @@ export function CampaignWizard({ lists, templates, campaign }: Props) {
  initial={draft.setup}
  submitting={submitting}
  onSubmit={async (values) => {
+ // A saved campaign is changed once, at the end: a scheduled one could start in between.
+ if (campaign) {
+ setDraft((d) => ({ ...d, setup: values }));
+ setStep(2);
+ return;
+ }
  setSubmitting(true);
  try {
  if (draft.campaignId) {
@@ -171,12 +177,18 @@ export function CampaignWizard({ lists, templates, campaign }: Props) {
  {step === 2 && draft.campaignId && (
  <Step2Content
  campaignId={draft.campaignId}
+ subject={draft.setup?.subject}
  htmlBody={draft.htmlBody}
  textBody={draft.textBody}
  templates={templates}
  submitting={submitting}
  onBack={() => setStep(1)}
  onSubmit={async (htmlBody, textBody) => {
+ if (campaign) {
+ setDraft((d) => ({ ...d, htmlBody, textBody }));
+ setStep(3);
+ return;
+ }
  setSubmitting(true);
  try {
  accepted(await updateCampaign(draft.campaignId!, {
@@ -219,7 +231,18 @@ export function CampaignWizard({ lists, templates, campaign }: Props) {
  }
  setSubmitting(true);
  try {
+ const { setup } = draft;
  accepted(await updateCampaign(draft.campaignId!, {
+ ...(campaign && setup && {
+ name: setup.name,
+ subject: setup.subject,
+ previewText: setup.previewText || null,
+ fromName: setup.fromName,
+ fromEmail: setup.fromEmail,
+ replyTo: setup.replyTo || null,
+ htmlBody: draft.htmlBody,
+ textBody: draft.textBody || null,
+ }),
  listIds: draft.selectedListIds,
  }));
  if (draft.sendMode === "save") {
@@ -373,6 +396,7 @@ function Step1Setup({
 
 function Step2Content({
  campaignId,
+ subject,
  htmlBody: initialHtml,
  textBody: initialText,
  templates,
@@ -382,6 +406,7 @@ function Step2Content({
  onLoadTemplate,
 }: {
  campaignId: string;
+ subject?: string;
  htmlBody: string;
  textBody: string;
  templates: TemplateInList[];
@@ -433,11 +458,14 @@ function Step2Content({
  showToast("error", "Enter a test recipient email");
  return;
  }
+ if (!html.trim()) {
+ showToast("error", "Write the HTML body first");
+ return;
+ }
  setTestSending(true);
  try {
- // Persist current draft so the backend renders the latest body.
- accepted(await updateCampaign(campaignId, { htmlBody: html, textBody: text || null }));
- accepted(await sendTestEmail(campaignId, testRecipient));
+ // With the text on the page; nothing is saved.
+ accepted(await sendTestEmail(campaignId, testRecipient, { subject, htmlBody: html }));
  showToast("success", `Test email sent to ${testRecipient}`);
  } catch (err: any) {
  showToast("error", err?.message || "Test send failed");

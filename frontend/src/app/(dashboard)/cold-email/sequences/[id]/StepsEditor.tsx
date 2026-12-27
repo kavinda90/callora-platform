@@ -8,7 +8,7 @@ import {
  lintColdEmailPreview,
 } from "@/app/actions/cold-email";
 import { Button } from "@/components/ui/button";
-import { EDIT_NOTE } from "@/lib/stepText";
+import { EDIT_NOTE, OLD_PLAIN_TEXT } from "@/lib/stepText";
 
 interface Step {
  id: string;
@@ -157,7 +157,7 @@ function StepForm({
  try {
  const input = { waitDays, subjectTemplate: subject, bodyTemplate: body, useAiOpener: useAi };
  const res = step
- ? await patchColdStep(sequenceId, step.id, input)
+ ? await patchColdStep(sequenceId, step.id, { ...input, ...(body !== step.bodyTemplate && OLD_PLAIN_TEXT) })
  : await addColdStep(sequenceId, input);
  if (res?.explanation) setError(res.explanation);
  else onDone();

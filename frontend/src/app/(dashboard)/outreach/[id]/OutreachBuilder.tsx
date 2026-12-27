@@ -7,7 +7,7 @@ import {
  deleteOutreachStep,
 } from "@/app/actions/outreach";
 import { Button } from "@/components/ui/button";
-import { EDIT_NOTE } from "@/lib/stepText";
+import { EDIT_NOTE, OLD_PLAIN_TEXT } from "@/lib/stepText";
 
 interface Step {
  id: string;
@@ -132,7 +132,7 @@ function StepForm({ sequenceId, step, isFirst, onDone }: { sequenceId: string; s
  callMaxDurationSec: kind === "CALL" ? callMax : undefined,
  };
  const res = step
- ? await patchOutreachStep(sequenceId, step.id, input)
+ ? await patchOutreachStep(sequenceId, step.id, { ...input, ...(kind === "EMAIL" && body !== step.bodyTemplate && OLD_PLAIN_TEXT) })
  : await addOutreachStep(sequenceId, { kind, ...input });
  if (res?.explanation) setError(res.explanation);
  else onDone();
