@@ -102,6 +102,15 @@ describe("cold-email unsubscribe links", () => {
     }
   );
 
+  it("refuses to render an email in production without a public address for the link", () => {
+    process.env.NODE_ENV = "production";
+    delete process.env.PUBLIC_GATEWAY_URL;
+    delete process.env.APP_URL;
+    expect(() => renderColdEmail(ARGS)).toThrow(/not configured/);
+    process.env.APP_URL = "https://app.example";
+    expect(() => renderColdEmail(ARGS)).not.toThrow();
+  });
+
   it("refuses to render an email when no signing secret is configured (no forgeable links go out)", () => {
     delete process.env.NEXTAUTH_SECRET;
     delete process.env.COLD_EMAIL_TRACK_SECRET;

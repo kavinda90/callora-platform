@@ -645,7 +645,7 @@ describe("an email too large when it is built", () => {
     await template({ htmlBody: "{{v}}".repeat(2_000) });
     await tick();
     expect(state()).toEqual(["COMPLETED", 1]);
-    expect(mails()[0].html.split("\n<div")[0]).toHaveLength(1_000_000);
+    expect(mails()[0].html.split("\n<!-- -->")[0]).toHaveLength(1_000_000);
   });
 
   it.each([

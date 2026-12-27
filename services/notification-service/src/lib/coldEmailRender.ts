@@ -18,7 +18,7 @@
 
 import crypto from "node:crypto";
 import { renderMergeTags, renderSubject } from "./mergeTags.js";
-import { unsubscribeFor, UNSUB_BASE } from "./unsubscribe.js";
+import { CLOSE_OPEN_TAGS, unsubscribeFor, UNSUB_BASE } from "./unsubscribe.js";
 
 const PUBLIC_BASE =
   process.env.PUBLIC_GATEWAY_URL || process.env.APP_URL || "http://localhost:4000";
@@ -82,7 +82,7 @@ function trackingPixel(sendId: string): string {
 
 function unsubFooter(link: string, fromName: string): string {
   return `
-<div style="margin-top:24px;padding-top:16px;border-top:1px solid #eee;font-family:Arial,sans-serif;font-size:12px;color:#888;">
+${CLOSE_OPEN_TAGS}<div style="margin-top:24px;padding-top:16px;border-top:1px solid #eee;font-family:Arial,sans-serif;font-size:12px;color:#888;">
   <p style="margin:0 0 6px 0;">Sent by ${fromName}.</p>
   <p style="margin:0;">Don't want these? <a href="${link}" style="color:#888;">Unsubscribe</a>.</p>
   <p style="margin:6px 0 0 0;">Callora — Redot Global, 25 Outreach Way, Wilmington, DE 19801</p>

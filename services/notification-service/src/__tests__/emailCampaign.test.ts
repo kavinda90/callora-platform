@@ -342,6 +342,13 @@ describe("unsubscribing (CAL-127)", () => {
     expect(new Set(all.map((l: Row) => l.footer)).size).toBe(3);
   });
 
+  it.each(["<!-- draft", "<style>p{", "<title>News", "<textarea>"])("the customer's HTML leaves %s open: closed before the link", async (htmlBody) => {
+    seedCampaign(1, { htmlBody });
+    await dispatchToTheEnd();
+    const { html } = h.batch.mock.calls[0][0][0];
+    expect(html.startsWith(`${htmlBody}\n<!-- --></style></title></textarea><div`)).toBe(true);
+  });
+
   it("the link stops that customer's email to that person, and counts once", async () => {
     seedCampaign(2);
     await dispatchToTheEnd();
@@ -710,6 +717,12 @@ describe("the dispatch job", () => {
     const bytes = h.batch.mock.calls.map((c) => Buffer.byteLength(JSON.stringify(c[0].map((m: Row) => m.html))));
     expect(Math.max(...bytes)).toBeLessThan(4_100_000);
     expect(mailed()).toHaveLength(100);
+  });
+
+  it("the footers count towards the size of a batch", async () => {
+    seedCampaign(100, { htmlBody: "x".repeat(39_990) });
+    await dispatchToTheEnd();
+    expect([h.batch.mock.calls.length, mailed().length]).toEqual([2, 100]);
   });
 
   it("large emails go out in smaller batches, each person once, also with opt-outs", async () => {
