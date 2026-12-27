@@ -50,6 +50,9 @@ const UNIQUE: Record<string, string[]> = {
   lead: ["id"],
   usageRecord: ["organizationId", "periodStart"],
   dncEntry: ["phoneE164"],
+  // One ledger per organisation, and a top-up attempt's id is chosen (CAL-091).
+  creditLedger: ["organizationId"],
+  creditTransaction: ["id"],
 };
 
 const OPERATORS = ["equals", "in", "notIn", "not", "gt", "gte", "lt", "lte", "startsWith", "endsWith"];
@@ -160,6 +163,9 @@ export function createFakeDb() {
     const row: Row = { createdAt: new Date(), ...data, id: data.id ?? `${model}-new-${++seq}` };
     // As the schema defaults it: opt-outs are saved only where it is false.
     if (model === "lead") row.doNotCall ??= false;
+    if (model === "creditLedger") {
+      for (const f of ["balanceCents", "lifetimeAddedCents"]) row[f] ??= 0;
+    }
     if (model === "usageRecord") {
       for (const f of ["callsMade", "placesScraped", "aiTokens", "emailsSent", "leadsScraped"]) row[f] ??= 0;
     }

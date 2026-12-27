@@ -96,6 +96,10 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/stripe-events.check.mjs
 
+      - name: A top-up is charged once and credited once
+        timeout-minutes: 2
+        run: node tests/integration/topups.check.mjs
+
       - name: An opt-out holds however the number is written
         timeout-minutes: 2
         run: node tests/integration/opt-outs.check.mjs

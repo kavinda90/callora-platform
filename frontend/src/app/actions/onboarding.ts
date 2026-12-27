@@ -93,13 +93,6 @@ export async function attachPaymentMethod(paymentMethodId: string): Promise<{ ok
   return { ok: true };
 }
 
-export async function chargeFirstTopUp(): Promise<{ paymentIntentId: string; status: string }> {
-  return await fetchWithAuth("/billing/credits/topup", {
-    method: "POST",
-    body: JSON.stringify({ amountCents: 2500 }),
-  });
-}
-
 export async function startProvisioning(): Promise<{ enqueued: true }> {
   const data = await fetchWithAuth("/me/provisioning/start", {
     method: "POST",

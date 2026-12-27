@@ -1,14 +1,25 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import {
   addCredits,
+  getTopupScope,
   updateAutoRecharge,
   type CreditsSummary,
 } from "@/app/actions/billing";
 import { ConfirmationModal } from "@/components/confirmation-modal";
 import { Button } from "@/components/ui/button";
+import {
+  NOT_SENT,
+  UNKNOWN_OUTCOME,
+  dollarsShort,
+  payTopup,
+  readTopup,
+  type TopupReport,
+} from "@/lib/topupKey";
+
+const TOPUP_CENTS = 2500;
 
 interface Props {
   credits: CreditsSummary;
@@ -26,7 +37,10 @@ export default function PaygBillingControls({ credits }: Props) {
   const [pending, startTransition] = useTransition();
 
   const [showTopUpConfirm, setShowTopUpConfirm] = useState(false);
-  const [topUpError, setTopUpError] = useState<string | null>(null);
+  const [topUpNote, setTopUpNote] = useState<{ text: string; ok: boolean } | null>(null);
+  const [topUpCents, setTopUpCents] = useState(TOPUP_CENTS);
+  const [unfinished, setUnfinished] = useState(false);
+  const paying = useRef(false);
 
   const [showSettings, setShowSettings] = useState(false);
   const [enabled, setEnabled] = useState(credits.autoRechargeEnabled);
@@ -39,16 +53,58 @@ export default function PaygBillingControls({ credits }: Props) {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsSavedAt, setSettingsSavedAt] = useState<string | null>(null);
 
-  const handleTopUp = () => {
-    setTopUpError(null);
-    startTransition(async () => {
-      const r = await addCredits(2500);
-      if (!r.ok) {
-        setTopUpError(r.error ?? "Top-up failed");
-        return;
+  // A reload keeps an unfinished attempt, and the button has to say so.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const scope = await getTopupScope();
+        const attempt = scope ? readTopup(scope) : null;
+        if (cancelled || !attempt) return;
+        setTopUpCents(attempt.amountCents);
+        setUnfinished(true);
+      } catch (err) {
+        unstable_rethrow(err);
       }
-      setShowTopUpConfirm(false);
-      router.refresh();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showReport = (report: TopupReport) => {
+    setTopUpCents(report.amountCents);
+    setUnfinished(report.unfinished);
+    setTopUpNote(
+      report.message ? { text: report.message, ok: report.status === "succeeded" } : null
+    );
+  };
+
+  const handleTopUp = () => {
+    if (paying.current) return;
+    paying.current = true;
+    setTopUpNote(null);
+    startTransition(async () => {
+      let scope: string | null = null;
+      try {
+        scope = await getTopupScope();
+        if (!scope) {
+          setTopUpNote({ text: "Please sign in again.", ok: false });
+          return;
+        }
+        showReport(
+          await payTopup({ scope, shownCents: topUpCents, checking: unfinished, send: addCredits })
+        );
+        router.refresh();
+      } catch (err) {
+        unstable_rethrow(err);
+        // A stored key stays, so the next press checks the same attempt.
+        setUnfinished(scope !== null && readTopup(scope) !== null);
+        setTopUpNote({ text: scope ? UNKNOWN_OUTCOME : NOT_SENT, ok: false });
+      } finally {
+        paying.current = false;
+        setShowTopUpConfirm(false);
+      }
     });
   };
 
@@ -92,11 +148,11 @@ export default function PaygBillingControls({ credits }: Props) {
           disabled={pending || !credits.hasPaymentMethod}
           title={
             credits.hasPaymentMethod
-              ? "Add $25 to your credit balance"
+              ? `Add ${dollarsShort(topUpCents)} to your credit balance`
               : "Add a payment method first"
           }
         >
-          Add $25
+          {unfinished ? `Check ${dollarsShort(topUpCents)} payment` : `Add ${dollarsShort(topUpCents)}`}
         </Button>
         <Button
           type="button"
@@ -112,8 +168,13 @@ export default function PaygBillingControls({ credits }: Props) {
         )}
       </div>
 
-      {topUpError && (
-        <p className="text-sm text-red-400">{topUpError}</p>
+      {topUpNote && (
+        <p
+          role={topUpNote.ok ? "status" : "alert"}
+          className={`text-sm ${topUpNote.ok ? "text-emerald-700" : "text-red-700"}`}
+        >
+          {topUpNote.text}
+        </p>
       )}
 
       {showSettings && (
@@ -178,9 +239,17 @@ export default function PaygBillingControls({ credits }: Props) {
         isOpen={showTopUpConfirm}
         onClose={() => setShowTopUpConfirm(false)}
         onConfirm={handleTopUp}
-        title="Add $25 in credits?"
-        message="We'll charge your card on file $25.00 and credit your account immediately."
-        confirmText={pending ? "Charging..." : "Charge $25"}
+        title={
+          unfinished
+            ? `Check your ${dollarsShort(topUpCents)} payment?`
+            : `Add ${dollarsShort(topUpCents)} in credits?`
+        }
+        message={
+          unfinished
+            ? `We'll check your earlier payment. If it didn't go through, your card is charged ${dollarsShort(topUpCents)} now. You won't be charged twice.`
+            : `We'll charge your card on file ${dollarsShort(topUpCents)} and add it to your balance.`
+        }
+        confirmText={unfinished ? "Check payment" : `Charge ${dollarsShort(topUpCents)}`}
         isLoading={pending}
       />
     </div>

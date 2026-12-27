@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { unstable_rethrow } from "next/navigation";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 import { getStripe } from "@/lib/stripe";
 import {
  attachPaymentMethod,
- chargeFirstTopUp,
  createSetupIntent,
  startProvisioning,
 } from "@/app/actions/onboarding";
+import { addCredits, getTopupScope } from "@/app/actions/billing";
+import { NOT_SENT, UNKNOWN_OUTCOME, dollarsShort, payTopup, readTopup } from "@/lib/topupKey";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -17,15 +19,26 @@ import { Button } from "@/components/ui/button";
  * Flow:
  * 1. mount -> create SetupIntent on the server, get clientSecret
  * 2. user fills -> stripe.confirmSetup() returns paymentMethodId
- * 3. server -> attach as default + charge first $25
+ * 3. server -> attach as default + charge first $25 (once per organisation)
  * 4. server -> kick off provisioning orchestrator
  * 5. client -> advance the wizard to Step 2
  */
+
+const TOPUP_CENTS = 2500;
 
 export default function PaymentStep({ onComplete }: { onComplete: () => void }) {
  const [clientSecret, setClientSecret] = useState<string | null>(null);
  const [error, setError] = useState<string | null>(null);
  const [loadFailed, setLoadFailed] = useState(false);
+ // Set when a payment was declined: the next card needs a new SetupIntent.
+ const [declined, setDeclined] = useState<string | null>(null);
+ const [round, setRound] = useState(0);
+
+ function startOver(message: string | null) {
+ setDeclined(message);
+ setClientSecret(null);
+ setRound((n) => n + 1);
+ }
 
  useEffect(() => {
  let cancelled = false;
@@ -47,7 +60,7 @@ export default function PaymentStep({ onComplete }: { onComplete: () => void }) 
  return () => {
  cancelled = true;
  };
- }, []);
+ }, [round]);
 
  if (loadFailed) {
  return (
@@ -77,27 +90,66 @@ export default function PaymentStep({ onComplete }: { onComplete: () => void }) 
  }
 
  return (
- <Elements stripe={stripePromise} options={{ clientSecret }}>
- <PaymentForm onComplete={onComplete} />
+ <Elements key={clientSecret} stripe={stripePromise} options={{ clientSecret }}>
+ <PaymentForm onComplete={onComplete} initialError={declined} onNewCard={startOver} />
  </Elements>
  );
 }
 
-function PaymentForm({ onComplete }: { onComplete: () => void }) {
+function PaymentForm({
+ onComplete,
+ initialError,
+ onNewCard,
+}: {
+ onComplete: () => void;
+ initialError: string | null;
+ onNewCard: (message: string | null) => void;
+}) {
  const stripe = useStripe();
  const elements = useElements();
- const [error, setError] = useState<string | null>(null);
+ const [error, setError] = useState<string | null>(initialError);
+ const [cardSaved, setCardSaved] = useState(false);
+ /** Confirmed with Stripe, maybe not yet saved with us. */
+ const confirmedMethod = useRef<string | null>(null);
+ const [paid, setPaid] = useState(false);
+ const [amountCents, setAmountCents] = useState(TOPUP_CENTS);
+ const [unfinished, setUnfinished] = useState(false);
+ const inFlight = useRef(false);
  const [stage, setStage] = useState<
  "idle" | "confirming" | "charging" | "provisioning" | "done"
  >("idle");
  const [pending, startTransition] = useTransition();
 
- async function handleSubmit(e: React.FormEvent) {
- e.preventDefault();
- setError(null);
- if (!stripe || !elements) return;
+ // A reload keeps an unfinished attempt, and the button has to say so.
+ useEffect(() => {
+ let cancelled = false;
+ (async () => {
+ try {
+ const scope = await getTopupScope();
+ const attempt = scope ? readTopup(scope) : null;
+ if (cancelled || !attempt) return;
+ setAmountCents(attempt.amountCents);
+ setUnfinished(true);
+ } catch (err) {
+ unstable_rethrow(err);
+ }
+ })();
+ return () => {
+ cancelled = true;
+ };
+ }, []);
+
+ /** Saves the card once. A confirmed SetupIntent can't be confirmed again. */
+ async function saveCard(): Promise<boolean> {
+ if (cardSaved) return true;
+ if (!stripe || !elements) return false;
 
  setStage("confirming");
+ if (confirmedMethod.current) {
+ await attachPaymentMethod(confirmedMethod.current);
+ setCardSaved(true);
+ return true;
+ }
  const { error: confirmErr, setupIntent } = await stripe.confirmSetup({
  elements,
  confirmParams: { return_url: window.location.href },
@@ -106,33 +158,83 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
 
  if (confirmErr) {
  setError(confirmErr.message ?? "Could not confirm your card.");
- setStage("idle");
- return;
+ return false;
  }
 
  const paymentMethodId = setupIntent?.payment_method;
  if (typeof paymentMethodId !== "string") {
  setError("Could not retrieve payment method. Please try again.");
- setStage("idle");
- return;
+ return false;
  }
 
- startTransition(async () => {
- try {
+ confirmedMethod.current = paymentMethodId;
  await attachPaymentMethod(paymentMethodId);
+ setCardSaved(true);
+ return true;
+ }
+
+ /** True once the money is in. */
+ async function charge(): Promise<boolean> {
+ if (paid) return true;
  setStage("charging");
- await chargeFirstTopUp();
+ let scope: string | null = null;
+ try {
+ scope = await getTopupScope();
+ if (!scope) {
+ setError("Please sign in again.");
+ return false;
+ }
+ const report = await payTopup({
+ scope,
+ shownCents: amountCents,
+ checking: unfinished,
+ firstTopUp: true,
+ send: addCredits,
+ });
+ setAmountCents(report.amountCents);
+ setUnfinished(report.unfinished);
+ if (report.status === "succeeded") {
+ setPaid(true);
+ return true;
+ }
+ if (report.status === "declined") onNewCard(report.message);
+ else setError(report.message);
+ } catch (err) {
+ unstable_rethrow(err);
+ // A stored key stays, so the next press checks the same attempt.
+ setUnfinished(scope !== null && readTopup(scope) !== null);
+ setError(scope ? UNKNOWN_OUTCOME : NOT_SENT);
+ }
+ return false;
+ }
+
+ function handleSubmit(e: React.FormEvent) {
+ e.preventDefault();
+ if (inFlight.current) return;
+ inFlight.current = true;
+ setError(null);
+
+ startTransition(async () => {
+ let charged = paid;
+ try {
+ // An earlier payment comes first: it has its own card.
+ if (!charged && !unfinished && !(await saveCard())) return;
+ charged = await charge();
+ if (!charged) return;
  setStage("provisioning");
  await startProvisioning();
  setStage("done");
  onComplete();
  } catch (err) {
+ unstable_rethrow(err);
  setError(
- err instanceof Error
- ? err.message
- : "We couldn't process your card. Please try a different one."
+ charged
+ ? "Your payment went through, but we couldn't start your account setup. Press the button to try again. You won't be charged again."
+ : "We couldn't save your card. Please try again or use a different one."
  );
- setStage("idle");
+ } finally {
+ inFlight.current = false;
+ setStage((current) => (current === "done" ? current : "idle"));
  }
  });
  }
@@ -147,10 +249,16 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
  stage === "confirming"
  ? "Verifying card…"
  : stage === "charging"
- ? "Charging $25…"
+ ? unfinished
+ ? "Checking payment…"
+ : `Charging ${dollarsShort(amountCents)}…`
  : stage === "provisioning"
  ? "Activating account…"
- : "Add $25 in credits";
+ : paid
+ ? "Continue"
+ : unfinished
+ ? `Check ${dollarsShort(amountCents)} payment`
+ : `Add ${dollarsShort(amountCents)} in credits`;
 
  return (
  <form onSubmit={handleSubmit} className="space-y-5">
@@ -160,9 +268,24 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
  send is deducted from this balance. Pause or refill any time.
  </p>
 
+ {cardSaved ? (
+ <div className="flex items-center justify-between rounded-md border border-ink-200 bg-white p-4 text-[14px] text-ink-600">
+ Your card is saved.
+ {!paid ? (
+ <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onNewCard(null)}>
+ Use a different card
+ </Button>
+ ) : null}
+ </div>
+ ) : unfinished ? (
+ <div className="rounded-md border border-ink-200 bg-white p-4 text-[14px] text-ink-600">
+ We don&apos;t know yet whether your last payment went through. Check it first.
+ </div>
+ ) : (
  <div className="rounded-md border border-ink-200 bg-white p-4">
  <PaymentElement />
  </div>
+ )}
 
  {error ? (
  <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700">
@@ -172,7 +295,7 @@ function PaymentForm({ onComplete }: { onComplete: () => void }) {
 
  <Button
  type="submit"
- disabled={!stripe || busy}
+ disabled={(!stripe && !cardSaved && !unfinished) || busy}
  size="lg"
  className="w-full"
  >
