@@ -2,7 +2,11 @@ export const TRIGGER_LABELS = {
  LEAD_QUALIFIED: "A lead is qualified",
  DEAL_WON: "A deal is won",
  CONTACT_CREATED: "A contact is added",
- CAMPAIGN_COMPLETE: "A campaign finishes",
+ CAMPAIGN_COMPLETE: "An email campaign finishes",
 } as const;
 
 export type Trigger = keyof typeof TRIGGER_LABELS;
+
+/** Shown while the server answers that automations can't be turned on. */
+export const UNAVAILABLE_NOTICE =
+ "Automations can't send email yet. You can save drafts, but you can't turn them on.";
