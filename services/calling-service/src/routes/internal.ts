@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { isOrgBlocked, prisma } from "@callora/shared";
+import { isOrgBlocked, prisma, serverError, describeVendorError } from "@callora/shared";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
@@ -66,11 +66,8 @@ router.post("/numbers/pool", async (req: Request, res: Response) => {
     const id = await addPoolNumber(areaCode);
     res.status(201).json({ id });
   } catch (err: any) {
-    console.error("[/internal/numbers/pool] error:", {
-      code: err?.code,
-      message: err?.message,
-    });
-    res.status(500).json({ error: err?.message || "Failed to add pool number" });
+    console.error("[/internal/numbers/pool] error:", describeVendorError(err));
+    serverError(res, err);
   }
 });
 
@@ -133,10 +130,7 @@ router.post("/provision-number", async (req: Request, res: Response) => {
       alreadyProvisioned: out.alreadyProvisioned,
     });
   } catch (err: any) {
-    console.error("[/internal/provision-number] error:", {
-      code: err?.code,
-      message: err?.message,
-    });
+    console.error("[/internal/provision-number] error:", describeVendorError(err));
     res.status(500).json({ error: "Phone number provisioning failed" });
   }
 });
@@ -373,13 +367,8 @@ router.post("/call", async (req: Request, res: Response) => {
         message: err.message,
       });
     }
-    console.error("[/internal/call] error:", {
-      code: err?.code,
-      message: err?.message,
-    });
-    return res
-      .status(500)
-      .json({ error: err.message || "Failed to place call" });
+    console.error("[/internal/call] error:", describeVendorError(err));
+    return serverError(res, err);
   }
 });
 

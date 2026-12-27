@@ -21,6 +21,7 @@ import inboundRouter from "../routes/coldEmailInbound.js";
 import { htmlToText } from "../lib/htmlToText.js";
 
 vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client,
   isOrgClosed: async () => false,
 }));

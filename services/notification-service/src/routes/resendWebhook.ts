@@ -10,7 +10,7 @@
  * ResendWebhookEvent.
  */
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import { emitTenantEvent } from "../lib/webhookEmit.js";
 import { planColdSendEvent, applyColdSendPlan } from "../lib/coldSendEvents.js";
 import { upsertSuppression } from "../lib/suppression.js";
@@ -18,7 +18,6 @@ import { classifyBounce } from "../lib/bounceType.js";
 import { findOwningRows, attributeResendEvent } from "../lib/resendAttribution.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 

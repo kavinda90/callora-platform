@@ -26,9 +26,9 @@ import {
   geminiTokens,
   refusalAnswer,
   type GeminiBudget,
+  describeVendorError,
 } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
 
 const EMBED_MODEL = "text-embedding-004";

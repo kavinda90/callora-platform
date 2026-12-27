@@ -14,10 +14,11 @@ type User = { id: string; organizationId: string; role: string; name: string; em
 
 const store = vi.hoisted(() => ({ users: [] as any[] }));
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const matches = (u: any, where: any) =>
     Object.entries(where ?? {}).every(([k, v]) => u[k] === v);
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     prisma: {
       organization: { update: vi.fn(async ({ data }: any) => data) },
       user: {

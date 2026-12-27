@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
   conn: { id: "c1", provider: "GOOGLE", calendarId: "primary", accessToken: "t", refreshToken: "r", tokenExpiresAt: null, status: "ACTIVE" },
 }));
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     calendarConnection: { findUnique: async () => h.conn, findFirst: async () => h.conn, findMany: async () => [h.conn], update: h.update },
     calendarBooking: { update: h.update },

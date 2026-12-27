@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { ownsReferences } from "../lib/ownership.js";
 
@@ -25,8 +25,8 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { dueDate: "asc" },
     });
     res.json(tasks);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -49,8 +49,8 @@ router.post("/", async (req: Request, res: Response) => {
       },
     });
     res.status(201).json(task);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -62,8 +62,8 @@ router.patch("/:id/complete", async (req: Request, res: Response) => {
       data: { completed: true, completedAt: new Date() },
     });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -85,8 +85,8 @@ router.patch("/:id", async (req: Request, res: Response) => {
     });
     if (!count) return res.status(404).json({ error: "Not found" });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -95,8 +95,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
   try {
     await prisma.task.deleteMany({ where: { id: req.params.id, organizationId } });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

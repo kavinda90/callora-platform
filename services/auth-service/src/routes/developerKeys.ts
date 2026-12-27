@@ -14,7 +14,7 @@
 import express, { Request, Response, NextFunction } from "express";
 import crypto from "node:crypto";
 import { z, type ZodSchema } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import {
   requireAuth,
   AuthRequest,
@@ -66,7 +66,7 @@ async function writeAudit(params: {
   } catch (err) {
     // Audit failure must never break the user request.
     // eslint-disable-next-line no-console
-    console.error("[developerKeys] audit write failed:", err);
+    console.error("[developerKeys] audit write failed:", describeVendorError(err));
   }
 }
 

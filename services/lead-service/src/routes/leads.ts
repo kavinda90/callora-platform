@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -24,8 +24,8 @@ router.get("/", async (req: Request, res: Response) => {
       include: { campaign: true, calls: true },
     });
     res.json(leads);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -66,8 +66,8 @@ router.patch("/:id/schedule-followup", async (req: Request, res: Response) => {
     });
 
     res.json(updated);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 
@@ -81,8 +81,8 @@ router.get("/:id", async (req: Request, res: Response) => {
     });
     if (!lead) return res.status(404).json({ error: "Lead not found" });
     res.json(lead);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error) {
+    serverError(res, error);
   }
 });
 

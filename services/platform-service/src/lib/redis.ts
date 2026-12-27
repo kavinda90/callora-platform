@@ -1,4 +1,5 @@
 import { Redis } from "ioredis";
+import { describeVendorError } from "@callora/shared";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 
@@ -9,5 +10,5 @@ export const redisConnection = new Redis(REDIS_URL, {
 });
 
 redisConnection.on("error", (err: Error) => {
-  console.error("[platform-service] Redis connection error:", err);
+  console.error("[platform-service] Redis connection error:", describeVendorError(err));
 });

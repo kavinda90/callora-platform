@@ -17,7 +17,7 @@
  */
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import {
   requireAuthAnyOrgStatus,
   requireAuthNotBlocked,
@@ -238,8 +238,7 @@ async function enqueueProvisioningViaCalling(
     body: JSON.stringify({ orgId: organizationId }),
   });
   if (!r.ok) {
-    const body = await r.text().catch(() => "");
-    throw new Error(`calling-service /numbers/provision ${r.status}: ${body}`);
+    throw Object.assign(new Error("calling-service refused to provision a number"), { status: r.status });
   }
   const data = (await r.json().catch(() => ({}))) as { jobId?: string };
   return { jobId: data.jobId ?? null };
@@ -284,7 +283,7 @@ router.post(
       res.json({ enqueued: true, jobId });
     } catch (err: any) {
       // eslint-disable-next-line no-console
-      console.error("[me] enqueueProvisioning failed:", err);
+      console.error("[me] enqueueProvisioning failed:", describeVendorError(err));
       res.status(502).json({ error: "PROVISIONING_ENQUEUE_FAILED" });
     }
   }
@@ -331,7 +330,7 @@ router.post(
       res.json({ enqueued: true, jobId });
     } catch (err: any) {
       // eslint-disable-next-line no-console
-      console.error("[me] enqueueProvisioning retry failed:", err);
+      console.error("[me] enqueueProvisioning retry failed:", describeVendorError(err));
       res.status(502).json({ error: "PROVISIONING_ENQUEUE_FAILED" });
     }
   }

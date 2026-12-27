@@ -31,6 +31,7 @@ vi.mock("bullmq", () => ({
   },
 }));
 vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   // Its type would leave tsc's rootDir.
   prisma: (await vi.importActual<{ fakeOrgDb(): unknown }>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
   encryptSecret: (value: string) => `enc:${value}`,

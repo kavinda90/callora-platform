@@ -28,6 +28,7 @@ vi.mock("@callora/shared", async () => {
   const { fakeDb } = await import("./helpers/fakePrisma.js");
   const crm = { contact: other, lead: other, task: other, deal: other };
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     ...fakeDb.client,
     ...crm,

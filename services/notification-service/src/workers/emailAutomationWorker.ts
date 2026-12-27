@@ -15,7 +15,7 @@
  * compare-and-set on status, step and `_next.at`.
  */
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked, reportError, stopping } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, reportError, stopping, describeVendorError } from "@callora/shared";
 import { sendTenantEmail, sendCheck, SpendCapWaitError, type RunChange } from "../lib/email.js";
 import { automationStepKey, findEmailAttempt, type Tx } from "../lib/emailClaim.js";
 import { branchMatches } from "../lib/branchFields.js";
@@ -30,7 +30,6 @@ import {
   MAX_SUBJECT,
 } from "../lib/mergeTags.js";
 import { pauseAutomationRuns } from "../lib/pauseBlockedOrgs.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import { EMAIL_AUTOMATIONS_ENABLED } from "../lib/marketingSwitches.js";
 
 const MAX_TRIES = 12;

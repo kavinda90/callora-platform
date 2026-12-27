@@ -38,7 +38,6 @@ const FILES: Record<string, Entry> = {
   "calling-service/src/services/promptShadow.ts": by("isOrgBlocked"),
   "calling-service/src/services/transcriptRag.ts": AFTER_CALL,
   "calling-service/src/services/vapiClient.ts": CLIENT,
-  "calling-service/src/services/vapiProvisioning.ts": goesOn("nothing uses it"),
   "campaign-service/src/services/callScorecard.ts": goesOn("scorecardWorker checks first; otherwise signed-in routes"),
   "campaign-service/src/services/coachingAnalyzer.ts": goesOn("coachingDigestWorker checks first; otherwise signed-in routes"),
   "campaign-service/src/workers/callCompletedWorker.ts": OWN_EMAIL,

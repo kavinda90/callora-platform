@@ -20,10 +20,9 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 import { isOwnDomain, undoRegistration } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";

@@ -11,7 +11,7 @@ import { emitTenantEvent } from "../lib/webhookEmit.js";
 import { isSuppressed } from "../lib/email.js";
 import resendWebhookRouter from "../routes/resendWebhook.js";
 
-vi.mock("@callora/shared", async () => ({ prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
+vi.mock("@callora/shared", async () => ({ ...(await vi.importActual<object>("@callora/shared")), prisma: (await import("./helpers/fakePrisma.js")).fakeDb.client }));
 vi.mock("../config.js", () => ({ getServiceSecret: vi.fn() }));
 vi.mock("../lib/webhookEmit.js", () => ({ emitTenantEvent: vi.fn(async () => undefined) }));
 

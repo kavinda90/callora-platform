@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   saved: [] as Record<string, unknown>[],
   selected: [] as string[],
 }));
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const prisma: Record<string, unknown> = {
       organization: { findMany: async () => [{ id: "org-a" }] },
       $queryRaw: async () => h.aggregate,
@@ -27,7 +27,8 @@ vi.mock("@callora/shared", () => {
         findMany: async ({ select }: { select?: object }) => (h.selected.push(...Object.keys(select ?? { everything: true })), []),
       },
   };
-  return { prisma, logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } };
+  return {
+    ...(await vi.importActual<object>("@callora/shared")), prisma, logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } };
 });
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: { user?: object }, _res: unknown, next: () => void) => ((req.user = { organizationId: "org-a" }), next()),

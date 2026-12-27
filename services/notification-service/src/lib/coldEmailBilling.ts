@@ -23,7 +23,7 @@
  * Resend's marginal cost so margin is preserved even on overage.
  */
 
-import { logger, internalHeaders } from "@callora/shared";
+import { logger, internalHeaders, describeVendorError } from "@callora/shared";
 
 const DEFAULT_URL = "http://billing-service:4006";
 /**
@@ -125,7 +125,7 @@ export async function reportColdEmailSend(orgId: string): Promise<void> {
     }
   } catch (err) {
     logger.warn(
-      { orgId, err: (err as Error).message },
+      { orgId, err: describeVendorError(err) },
       "[cold-billing] usage report errored",
     );
   }

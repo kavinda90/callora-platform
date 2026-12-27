@@ -7,9 +7,10 @@ const MARKER = "KEYMARKER-123";
 
 const h = vi.hoisted(() => ({ fail: vi.fn(), lines: [] as unknown[] }));
 
-vi.mock("@callora/shared", () => {
+vi.mock("@callora/shared", async () => {
   const log = (...a: unknown[]) => void h.lines.push(a);
   return {
+    ...(await vi.importActual<object>("@callora/shared")),
     logger: { info: log, warn: log, error: log, debug: log },
     reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     geminiTokens: () => 1,

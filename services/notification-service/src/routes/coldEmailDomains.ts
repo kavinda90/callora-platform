@@ -17,7 +17,7 @@
 
 import express, { type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { validateBody } from "../lib/validate.js";
@@ -25,7 +25,6 @@ import { writeAuditLog } from "../lib/audit.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
 import { deleteOwnDomain, registrationRefusal, undoRegistration } from "../lib/domainRelease.js";
 import { deleteSender, patchOwnSender, SENDER_HELD } from "../lib/senderHold.js";
-import { describeVendorError } from "../lib/vendorError.js";
 import {
   createResendDomain,
   getResendDomain,

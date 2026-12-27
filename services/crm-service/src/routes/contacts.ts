@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma } from "@callora/shared";
+import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -25,8 +25,8 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
     });
     res.json(contacts);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -45,8 +45,8 @@ router.get("/:id", async (req: Request, res: Response) => {
     });
     if (!contact) return res.status(404).json({ error: "Not found" });
     res.json(contact);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -58,8 +58,8 @@ router.post("/", async (req: Request, res: Response) => {
       data: { businessName, phone, address, email, organizationId },
     });
     res.status(201).json(contact);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -72,8 +72,8 @@ router.patch("/:id", async (req: Request, res: Response) => {
       data: { businessName, address, email },
     });
     res.json(contact);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -82,8 +82,8 @@ router.delete("/:id", async (req: Request, res: Response) => {
   try {
     await prisma.contact.deleteMany({ where: { id: req.params.id, organizationId } });
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

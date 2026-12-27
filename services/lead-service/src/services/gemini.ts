@@ -1,8 +1,7 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { geminiTokens, timeVendorCall, type GeminiBudget } from "@callora/shared";
+import { geminiTokens, timeVendorCall, type GeminiBudget, vendorFailure } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { CircuitBreaker } from "../lib/circuitBreaker.js";
-import { vendorFailure } from "../lib/vendorError.js";
 
 export interface QualificationResult {
   sentiment: "POSITIVE" | "NEGATIVE" | "NEUTRAL";

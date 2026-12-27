@@ -14,7 +14,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 // Cost rates — tweak via env when vendor pricing changes.
 const GEMINI_IN_PER_M = Number(process.env.GEMINI_INPUT_PER_M_TOKENS_USD || 0.075);
@@ -120,7 +120,7 @@ export async function tenantMarginWorker(_job: Job): Promise<{ days: number; row
       });
       rows++;
     } catch (err) {
-      logger.warn({ err: (err as Error).message, orgId: org.id }, "[tenantMargin] org rollup failed");
+      logger.warn({ err: describeVendorError(err), orgId: org.id }, "[tenantMargin] org rollup failed");
     }
   }
   return { days: 1, rows };

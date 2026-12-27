@@ -21,11 +21,10 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { geminiTokens, logger, reserveGemini } from "@callora/shared";
+import { geminiTokens, logger, reserveGemini, describeVendorError } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { cutText } from "./mergeTags.js";
 import { asksToOptOut, mayAskToOptOut, ownText } from "./optOut.js";
-import { describeVendorError } from "./vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
 async function getModel(): Promise<GenerativeModel | null> {

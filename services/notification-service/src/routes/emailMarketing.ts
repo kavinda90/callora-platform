@@ -13,7 +13,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage } from "@callora/shared";
+import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage, describeVendorError, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -33,7 +33,6 @@ import { within } from "../lib/within.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { pauseReason } from "../lib/pauseReason.js";
 import { plainAddress, publicContext } from "../lib/automationContext.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 // Per-org rate limit on the send-campaign endpoint.
 const emailSendLimiter = orgRateLimit({
@@ -150,8 +149,8 @@ router.post(
         name: campaign.name,
       });
       res.status(201).json(campaign);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -168,8 +167,8 @@ router.get("/campaigns", async (req: Request, res: Response) => {
       limit,
       select: CAMPAIGN_IN_LIST,
     }));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -182,8 +181,8 @@ router.get("/campaigns/:id", async (req: Request, res: Response) => {
     });
     if (!campaign) return res.status(404).json({ error: "not_found" });
     res.json({ ...campaign, pausedReason: await pauseReason("EmailCampaign", campaign) });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -235,8 +234,8 @@ router.patch(
       });
       await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", updated.id, forAudit(rest));
       res.json(updated);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -259,8 +258,8 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
     });
     await writeAuditLog(req, "EMAIL_CAMPAIGN_DELETE", "EmailCampaign", existing.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -564,7 +563,7 @@ router.post("/campaigns/:id/test-send", testSendLimiter, async (req: Request, re
         await logTestSend({ ...log, status: "UNKNOWN", error: "result_unknown" });
         return res.status(502).json({ error: "result_unknown", explanation: MAYBE_SENT });
       }
-      await logTestSend({ ...log, status: "FAILED", error: (err as Error)?.message });
+      await logTestSend({ ...log, status: "FAILED", error: configured ? describeVendorError(err).reason : "SMTP is not configured" });
       throw err;
     }
     await logTestSend({ ...log, status: "SENT" });
@@ -633,8 +632,8 @@ router.get("/campaigns/:id/analytics", async (req: Request, res: Response) => {
       complaintRate,
       dailyOpensTrend,
     });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -668,8 +667,8 @@ router.get("/campaigns/:id/recipients", async (req: Request, res: Response) => {
         errorMessage: true,
       },
     }));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -699,8 +698,8 @@ router.post(
         name: list.name,
       });
       res.status(201).json(list);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -715,8 +714,8 @@ router.get("/lists", async (req: Request, res: Response) => {
       cursor,
       limit,
     }));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -728,8 +727,8 @@ router.get("/lists/:id", async (req: Request, res: Response) => {
     });
     if (!list) return res.status(404).json({ error: "not_found" });
     res.json(list);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -746,8 +745,8 @@ router.patch(
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_LIST_UPDATE", "EmailRecipientList", req.params.id, req.body);
       res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -762,8 +761,8 @@ router.delete("/lists/:id", async (req: Request, res: Response) => {
     if (!result.count) return res.status(404).json({ error: "not_found" });
     await writeAuditLog(req, "EMAIL_LIST_DELETE", "EmailRecipientList", req.params.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -844,8 +843,8 @@ router.post(
         skipped,
       });
       res.json({ inserted, skipped, memberCount });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -872,8 +871,8 @@ router.get("/lists/:id/members", async (req: Request, res: Response) => {
         unsubscribedAt: true,
       },
     }));
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -901,8 +900,8 @@ router.delete(
         memberId: req.params.memberId,
       });
       res.status(204).end();
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1009,8 +1008,8 @@ router.post(
         errors: errors.length,
       });
       res.json({ inserted, skipped, errors });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1039,8 +1038,8 @@ router.post(
       });
       await writeAuditLog(req, "EMAIL_TEMPLATE_CREATE", "EmailTemplate", t.id, { name: t.name });
       res.status(201).json(t);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1054,8 +1053,8 @@ router.get("/templates", async (req: Request, res: Response) => {
       select: TEMPLATE_IN_LIST,
     });
     res.json({ items });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 
@@ -1085,8 +1084,8 @@ router.patch(
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_TEMPLATE_UPDATE", "EmailTemplate", req.params.id, forAudit(req.body));
       res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
+    } catch (err) {
+      serverError(res, err);
     }
   }
 );
@@ -1101,8 +1100,8 @@ router.delete("/templates/:id", async (req: Request, res: Response) => {
     if (!result.count) return res.status(404).json({ error: "not_found" });
     await writeAuditLog(req, "EMAIL_TEMPLATE_DELETE", "EmailTemplate", req.params.id);
     res.status(204).end();
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  } catch (err) {
+    serverError(res, err);
   }
 });
 

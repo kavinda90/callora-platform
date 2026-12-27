@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { MAYBE_SENT, sendEmail } from "../lib/email.js";
 import { outcomeOf } from "../lib/emailClaim.js";
-import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed } from "@callora/shared";
+import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed, describeVendorError } from "@callora/shared";
 import { welcomeEmail } from "../emails/welcome.js";
 import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
 import { trialExpiryEmail } from "../emails/trialExpiry.js";
@@ -10,7 +10,6 @@ import { verifyEmail } from "../emails/verifyEmail.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
-import { describeVendorError } from "../lib/vendorError.js";
 
 const router = Router();
 

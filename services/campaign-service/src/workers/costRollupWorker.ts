@@ -10,7 +10,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 interface AggRow {
   campaignId: string | null;
@@ -92,7 +92,7 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
       }
     } catch (err) {
       logger.warn(
-        { err: (err as Error).message, orgId: org.id },
+        { err: describeVendorError(err), orgId: org.id },
         "[costRollup] org rollup failed",
       );
     }

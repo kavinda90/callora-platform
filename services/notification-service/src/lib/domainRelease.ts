@@ -3,11 +3,10 @@
  * A name can be registered once, so one that nobody uses would keep its owner out.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 import { applyDomainRead, readDomain } from "./domainCheck.js";
 import { deleteResendDomain, ResendError } from "./resendClient.js";
 import { heldByOperator, SENDER_HELD } from "./senderHold.js";
-import { describeVendorError } from "./vendorError.js";
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type Row = NonNullable<Awaited<ReturnType<typeof prisma.coldEmailDomain.findUnique>>>;

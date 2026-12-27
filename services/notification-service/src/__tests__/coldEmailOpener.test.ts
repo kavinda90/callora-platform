@@ -4,7 +4,8 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 
 const h = vi.hoisted(() => ({ text: "" }));
 
-vi.mock("@callora/shared", () => ({
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
   geminiTokens: () => 1,
   logger: { warn: vi.fn() },

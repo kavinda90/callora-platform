@@ -11,8 +11,7 @@
  */
 
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { prisma, getSecret, logger, geminiTokens, type GeminiBudget } from "@callora/shared";
-import { describeVendorError } from "../lib/vendorError.js";
+import { prisma, getSecret, logger, geminiTokens, type GeminiBudget, describeVendorError } from "@callora/shared";
 
 const TRANSCRIPT_CHAR_CAP = 3500;
 

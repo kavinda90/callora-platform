@@ -2,9 +2,8 @@
  * Per-tenant webhook emit helper. Mirrored from backend/src/lib/webhookEmit.ts.
  * Best-effort: never throws.
  */
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import { tenantWebhookQueue } from "./queue.js";
-import { describeVendorError } from "./vendorError.js";
 import { within } from "./within.js";
 
 export type TenantWebhookEvent =

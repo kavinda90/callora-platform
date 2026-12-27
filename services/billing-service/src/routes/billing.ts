@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import type Stripe from "stripe";
 import { z } from "zod";
-import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
 import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
@@ -70,7 +70,7 @@ async function writeAudit(params: {
       },
     });
   } catch (err) {
-    console.error("auditLog write failed:", err);
+    console.error("auditLog write failed:", describeVendorError(err));
   }
 }
 
@@ -509,7 +509,7 @@ export const webhookHandler = async (req: Request, res: Response) => {
   try {
     event = await verifyWebhook(req.body as Buffer, sig);
   } catch (err: any) {
-    console.error("stripe webhook verify failed:", err.message);
+    console.error("stripe webhook verify failed:", stripeErrorForLog(err));
     return res.status(400).send("Webhook Error");
   }
 
@@ -637,7 +637,7 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
             }
           })
           .catch((err) =>
-            console.error("[billing] provision-number call failed:", err)
+            console.error("[billing] provision-number call failed:", describeVendorError(err))
           );
       } else {
         console.warn("[billing] CALLING_SERVICE_URL not set — skipping phone provisioning");
@@ -688,7 +688,7 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
       if (saysActive && stripeStatus === "active") {
         // Provision a Vapi number if the org doesn't already have one.
         triggerProvisionNumber(organizationId).catch((err) =>
-          console.error("[billing] provision trigger failed:", err)
+          console.error("[billing] provision trigger failed:", describeVendorError(err))
         );
       }
       break;
@@ -974,7 +974,7 @@ async function triggerReleaseNumber(organizationId: string) {
       );
     }
   } catch (err) {
-    console.error("[billing] release-number call failed:", err);
+    console.error("[billing] release-number call failed:", describeVendorError(err));
   }
 }
 

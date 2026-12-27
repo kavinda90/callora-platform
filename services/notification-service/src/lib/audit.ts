@@ -1,7 +1,6 @@
-import { prisma } from "@callora/shared";
+import { prisma, describeVendorError } from "@callora/shared";
 import type { Request } from "express";
 import type { AuthRequest } from "../middleware/requireAuth.js";
-import { describeVendorError } from "./vendorError.js";
 
 export type ActorType = "PLATFORM_USER" | "TENANT_USER" | "SYSTEM";
 

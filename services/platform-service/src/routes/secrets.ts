@@ -10,6 +10,7 @@ import {
   encryptSecret,
   decryptSecret,
   clearSecretsCache,
+  describeVendorError,
 } from "@callora/shared";
 import {
   authenticatePlatform,
@@ -89,8 +90,10 @@ router.put("/:key", requireSuperAdmin, async (req: Request, res: Response) => {
   let valueEncrypted: string;
   try {
     valueEncrypted = encryptSecret(parsed.data.value);
-  } catch (err: any) {
-    return res.status(500).json({ error: `Encryption failed: ${err.message}` });
+  } catch (err) {
+    // Only our own setting can be wrong here; its message never holds the key.
+    console.error("[secrets] encryption failed:", describeVendorError(err));
+    return res.status(500).json({ error: "The key couldn't be encrypted. Check SECRETS_ENCRYPTION_KEY on the server." });
   }
 
   const actor = (req as PlatformAuthRequest).platformUser!;
