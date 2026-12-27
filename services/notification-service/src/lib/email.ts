@@ -48,7 +48,26 @@ function getTransporter(): Transporter | null {
   return _transporter;
 }
 
-/** False when nothing was sent because SMTP isn't configured. */
+/** Below the 15 seconds the web app waits, so that it gets an answer. */
+const SEND_LIMIT_MS = 12_000;
+
+/** Nodemailer limits each wait, not all of them together (CAL-163). What it does later is unknown. */
+async function withinLimit<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("send limit"), { code: "ETIMEDOUT" })), SEND_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What to say when `outcomeOf` the error is unknown. */
+export const MAYBE_SENT = "The email may have been sent. Check before you send it again.";
+
+/** False when nothing was sent because SMTP isn't configured. Throws if it failed: ask `outcomeOf` how. */
 export async function sendEmail(args: {
   to: string;
   subject: string;
@@ -61,7 +80,7 @@ export async function sendEmail(args: {
       console.warn("[email] Skipped — SMTP_HOST is not set");
       return false;
     }
-    const info = await transporter.sendMail({ from: FROM, to, subject, html });
+    const info = await withinLimit(transporter.sendMail({ from: FROM, to, subject, html }));
     console.log(`[email] Sent id=${info.messageId}`);
     return true;
   } catch (err) {
