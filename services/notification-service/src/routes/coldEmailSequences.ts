@@ -27,7 +27,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, pageQuery, readPage } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
-import { pauseReason } from "../lib/pauseReason.js";
+import { pauseReason, STEPS_LOCKED } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import multer from "multer";
@@ -216,15 +216,28 @@ router.patch(
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const guard = await assertSequenceOwnedAndEditable(req.params.id, organizationId);
-    if (guard.error) return res.status(guard.error === "not_found" ? 404 : 409).json({ error: guard.error });
+    if (guard.error === "not_found") return res.status(404).json({ error: guard.error });
+    if (guard.error) return res.status(409).json({ error: guard.error, explanation: STEPS_LOCKED });
     // The step must belong to the sequence in the URL (CAL-103).
     const where = {
       id: req.params.stepId,
       sequenceId: req.params.id,
       sequence: { organizationId },
     };
-    const { count } = await prisma.coldSequenceStep.updateMany({ where, data: req.body });
-    if (!count) return res.status(404).json({ error: "step_not_found" });
+    // The status again, in the write itself: the sequence may have started meanwhile.
+    const { count } = await prisma.coldSequenceStep.updateMany({
+      where: { ...where, sequence: { organizationId, status: { notIn: ["RUNNING", "COMPLETED"] } } },
+      data: req.body,
+    });
+    if (!count) {
+      const started = (await assertSequenceOwnedAndEditable(req.params.id, organizationId)).error === "sequence_locked";
+      if (started) return res.status(409).json({ error: "sequence_locked", explanation: STEPS_LOCKED });
+      return res.status(404).json({ error: "step_not_found" });
+    }
+    await writeAuditLog(req, "COLD_STEP_UPDATE", "ColdSequenceStep", req.params.stepId, {
+      sequenceId: req.params.id,
+      changed: Object.keys(req.body),
+    });
     res.json(await prisma.coldSequenceStep.findFirst({ where }));
   },
 );

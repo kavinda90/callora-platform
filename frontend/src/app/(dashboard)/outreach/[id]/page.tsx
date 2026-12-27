@@ -31,7 +31,7 @@ export default async function OutreachDetail({ params }: { params: Promise<{ id:
  <OutreachControls sequenceId={seq.id} status={seq.status} />
  </div>
  <PausedReason reason={seq.pausedReason} />
- <OutreachBuilder sequenceId={seq.id} steps={seq.steps ?? []} />
+ <OutreachBuilder sequenceId={seq.id} steps={seq.steps ?? []} status={seq.status} />
  </div>
  );
 }

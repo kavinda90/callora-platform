@@ -50,3 +50,6 @@ export async function pauseReason(
     return null;
   }
 }
+
+/** Why a step of a running or finished sequence can't be changed. */
+export const STEPS_LOCKED = "Pause the sequence first, then change its steps. A finished sequence can't be changed.";

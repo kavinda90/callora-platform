@@ -785,15 +785,18 @@ describe("large texts", () => {
     expect((await api("a", "GET", "/templates/t1")).status).toBe(404);
   });
 
-  it.each([["/templates/t1", "emailTemplate"], ["/campaigns/c1", "emailCampaign"]])(
+  it.each([
+    ["/templates/t1", "emailTemplate", { name: "new", htmlBody: "changed", textBody: "changed" }],
+    ["/campaigns/c1", "emailCampaign", { changed: ["name", "htmlBody", "textBody"] }],
+  ])(
     "PATCH %s saves them, and the audit row says only that they changed",
-    async (path, model) => {
+    async (path, model, diff) => {
       seedOrg("a");
       db.seed("emailTemplate", { id: "t1", ...base, htmlBody: "old", textBody: null });
       db.seed("emailCampaign", { id: "c1", ...base, htmlBody: "old", textBody: null, status: "DRAFT" });
       expect((await api("a", "PATCH", path, { name: "new", ...texts })).status).toBe(200);
       expect(db.rows(model)[0]).toMatchObject({ name: "new", ...texts });
-      expect(auditDiffs()[0][3]).toEqual({ name: "new", htmlBody: "changed", textBody: "changed" });
+      expect(auditDiffs()[0][3]).toEqual(diff);
     },
   );
 

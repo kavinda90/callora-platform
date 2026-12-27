@@ -26,6 +26,8 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   callLog: { lead: one("lead", "leadId") },
   contact: { deals: back("deal", "contactId") },
   coldSequence: { steps: back("coldSequenceStep", "sequenceId") },
+  coldSequenceStep: { sequence: one("coldSequence", "sequenceId") },
+  outreachStep: { sequence: one("outreachSequence", "sequenceId") },
   coldRecipient: { sequence: one("coldSequence", "sequenceId") },
   outreachRecipient: { sequence: one("outreachSequence", "sequenceId") },
   outreachSequence: { steps: back("outreachStep", "sequenceId") },

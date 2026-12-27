@@ -50,12 +50,30 @@ interface Template extends TemplateInList {
  textBody?: string | null;
 }
 
+/** A saved campaign to change, as the API gives it. */
+export interface SavedCampaign {
+ id: string;
+ status: string;
+ name: string;
+ subject: string;
+ previewText: string | null;
+ htmlBody: string;
+ textBody: string | null;
+ fromName: string;
+ fromEmail: string;
+ replyTo: string | null;
+ recipientLists: { listId: string; list: { deletedAt: string | null } }[];
+}
+
 interface Props {
  lists: List[];
  templates: TemplateInList[];
+ campaign?: SavedCampaign;
 }
 
 type Step = 1 | 2 | 3;
+/** "save" is for a saved campaign: nothing is sent, and a set date stays. */
+type SendMode = "now" | "schedule" | "save";
 
 interface DraftState {
  campaignId: string | null;
@@ -64,7 +82,7 @@ interface DraftState {
  textBody: string;
  selectedListIds: string[];
  scheduledAt: string;
- sendMode: "now" | "schedule";
+ sendMode: SendMode;
 }
 
 /** A refusal the server explained is an error here, with that text. */
@@ -73,27 +91,38 @@ function accepted<T extends { explanation?: string }>(result: T): T {
  return result;
 }
 
-export function CampaignWizard({ lists, templates }: Props) {
+export function CampaignWizard({ lists, templates, campaign }: Props) {
  const router = useRouter();
  const { showToast } = useToast();
  const [step, setStep] = useState<Step>(1);
  const [draft, setDraft] = useState<DraftState>({
- campaignId: null,
- setup: null,
- htmlBody: "<p>Hello {{firstName}},</p>\n<p>Write your message here.</p>",
- textBody: "",
- selectedListIds: [],
+ campaignId: campaign?.id ?? null,
+ setup: campaign
+ ? {
+ name: campaign.name,
+ fromName: campaign.fromName,
+ fromEmail: campaign.fromEmail,
+ replyTo: campaign.replyTo ?? "",
+ subject: campaign.subject,
+ previewText: campaign.previewText ?? "",
+ }
+ : null,
+ htmlBody: campaign?.htmlBody ?? "<p>Hello {{firstName}},</p>\n<p>Write your message here.</p>",
+ textBody: campaign?.textBody ?? "",
+ selectedListIds: campaign?.recipientLists.filter((r) => !r.list.deletedAt).map((r) => r.listId) ?? [],
  scheduledAt: "",
- sendMode: "now",
+ sendMode: campaign ? "save" : "now",
  });
  const [submitting, setSubmitting] = useState(false);
 
  return (
  <div className="space-y-6 max-w-5xl">
  <div>
- <h1 className="text-2xl font-semibold text-ink-900 ">New Campaign</h1>
+ <h1 className="text-2xl font-semibold text-ink-900 ">{campaign ? "Edit Campaign" : "New Campaign"}</h1>
  <p className="mt-1 text-sm text-ink-500 ">
- Create and send an email campaign in 3 steps.
+ {campaign
+ ? "Changes are saved at the last step, and apply to emails that haven't been sent yet."
+ : "Create and send an email campaign in 3 steps."}
  </p>
  </div>
 
@@ -104,6 +133,12 @@ export function CampaignWizard({ lists, templates }: Props) {
  initial={draft.setup}
  submitting={submitting}
  onSubmit={async (values) => {
+ // A saved campaign is changed once, at the end: a scheduled one could start in between.
+ if (campaign) {
+ setDraft((d) => ({ ...d, setup: values }));
+ setStep(2);
+ return;
+ }
  setSubmitting(true);
  try {
  if (draft.campaignId) {
@@ -142,12 +177,21 @@ export function CampaignWizard({ lists, templates }: Props) {
  {step === 2 && draft.campaignId && (
  <Step2Content
  campaignId={draft.campaignId}
+ subject={draft.setup?.subject}
  htmlBody={draft.htmlBody}
  textBody={draft.textBody}
  templates={templates}
  submitting={submitting}
- onBack={() => setStep(1)}
+ onBack={(htmlBody, textBody) => {
+ setDraft((d) => ({ ...d, htmlBody, textBody }));
+ setStep(1);
+ }}
  onSubmit={async (htmlBody, textBody) => {
+ if (campaign) {
+ setDraft((d) => ({ ...d, htmlBody, textBody }));
+ setStep(3);
+ return;
+ }
  setSubmitting(true);
  try {
  accepted(await updateCampaign(draft.campaignId!, {
@@ -179,6 +223,7 @@ export function CampaignWizard({ lists, templates }: Props) {
  selectedListIds={draft.selectedListIds}
  scheduledAt={draft.scheduledAt}
  sendMode={draft.sendMode}
+ savedStatus={campaign?.status}
  submitting={submitting}
  onBack={() => setStep(2)}
  onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
@@ -189,10 +234,23 @@ export function CampaignWizard({ lists, templates }: Props) {
  }
  setSubmitting(true);
  try {
+ const { setup } = draft;
  accepted(await updateCampaign(draft.campaignId!, {
+ ...(campaign && setup && {
+ name: setup.name,
+ subject: setup.subject,
+ previewText: setup.previewText || null,
+ fromName: setup.fromName,
+ fromEmail: setup.fromEmail,
+ replyTo: setup.replyTo || null,
+ htmlBody: draft.htmlBody,
+ textBody: draft.textBody || null,
+ }),
  listIds: draft.selectedListIds,
  }));
- if (draft.sendMode === "now") {
+ if (draft.sendMode === "save") {
+ showToast("success", "Campaign saved");
+ } else if (draft.sendMode === "now") {
  accepted(await sendCampaign(draft.campaignId!));
  showToast("success", "Campaign sending");
  } else {
@@ -341,6 +399,7 @@ function Step1Setup({
 
 function Step2Content({
  campaignId,
+ subject,
  htmlBody: initialHtml,
  textBody: initialText,
  templates,
@@ -350,11 +409,12 @@ function Step2Content({
  onLoadTemplate,
 }: {
  campaignId: string;
+ subject?: string;
  htmlBody: string;
  textBody: string;
  templates: TemplateInList[];
  submitting: boolean;
- onBack: () => void;
+ onBack: (htmlBody: string, textBody: string) => void;
  onSubmit: (htmlBody: string, textBody: string) => void;
  onLoadTemplate: (t: Template) => void;
 }) {
@@ -401,11 +461,14 @@ function Step2Content({
  showToast("error", "Enter a test recipient email");
  return;
  }
+ if (!html.trim()) {
+ showToast("error", "Write the HTML body first");
+ return;
+ }
  setTestSending(true);
  try {
- // Persist current draft so the backend renders the latest body.
- accepted(await updateCampaign(campaignId, { htmlBody: html, textBody: text || null }));
- accepted(await sendTestEmail(campaignId, testRecipient));
+ // With the text on the page; nothing is saved.
+ accepted(await sendTestEmail(campaignId, testRecipient, { subject, htmlBody: html }));
  showToast("success", `Test email sent to ${testRecipient}`);
  } catch (err: any) {
  showToast("error", err?.message || "Test send failed");
@@ -511,7 +574,7 @@ function Step2Content({
 
  <div className="flex justify-between pt-2">
  <Button
- onClick={onBack}
+ onClick={() => onBack(html, text)}
  variant="outline"
  >
  Back
@@ -534,6 +597,7 @@ function Step3Recipients({
  selectedListIds,
  scheduledAt,
  sendMode,
+ savedStatus,
  submitting,
  onBack,
  onChange,
@@ -542,7 +606,8 @@ function Step3Recipients({
  lists: List[];
  selectedListIds: string[];
  scheduledAt: string;
- sendMode: "now" | "schedule";
+ sendMode: SendMode;
+ savedStatus?: string;
  submitting: boolean;
  onBack: () => void;
  onChange: (patch: Partial<DraftState>) => void;
@@ -605,7 +670,23 @@ function Step3Recipients({
 
  <div>
  <h3 className="text-sm font-semibold text-ink-900 mb-2">Send</h3>
+ {savedStatus === "PAUSED" ? (
+ <p className="text-sm text-ink-700">The campaign stays paused. Press Resume on its page to go on sending.</p>
+ ) : (
  <div className="flex items-center gap-4">
+ {savedStatus && (
+ <label className="flex items-center gap-2">
+ <input
+ type="radio"
+ name="sendMode"
+ checked={sendMode === "save"}
+ onChange={() => onChange({ sendMode: "save" })}
+ />
+ <span className="text-sm text-ink-700 ">
+ {savedStatus === "SCHEDULED" ? "Save and keep the date" : "Save without sending"}
+ </span>
+ </label>
+ )}
  <label className="flex items-center gap-2">
  <input
  type="radio"
@@ -625,6 +706,7 @@ function Step3Recipients({
  <span className="text-sm text-ink-700 ">Schedule</span>
  </label>
  </div>
+ )}
  {sendMode === "schedule" && (
  <input
  type="datetime-local"
@@ -648,6 +730,8 @@ function Step3Recipients({
  >
  {submitting
  ? "Working…"
+ : sendMode === "save"
+ ? "Save campaign"
  : sendMode === "now"
  ? "Send campaign"
  : "Schedule campaign"}

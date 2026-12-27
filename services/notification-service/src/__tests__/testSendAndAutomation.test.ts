@@ -168,11 +168,11 @@ function seedTestSend(options?: Parameters<typeof seedOrg>[1]) {
   db.seed("emailCampaign", { id: "ec-a", organizationId: "a", subject: "News", htmlBody: "<p>News</p>" });
 }
 
-async function testSend(testRecipient: unknown = OWNER.toLowerCase(), campaign = "ec-a") {
+async function testSend(testRecipient: unknown = OWNER.toLowerCase(), campaign = "ec-a", text: Row = {}) {
   const res = await realFetch(`${base}/marketing/campaigns/${campaign}/test-send`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-org": "a" },
-    body: JSON.stringify({ testRecipient }),
+    body: JSON.stringify({ testRecipient, ...text }),
   });
   return { status: res.status, body: (await res.json()) as Row };
 }
@@ -184,6 +184,13 @@ function nothingSent() {
 }
 
 describe("test send", () => {
+  it("with the text on the page: that text is sent, the campaign stays as it is (CAL-241)", async () => {
+    seedTestSend();
+    expect((await testSend(undefined, undefined, { subject: "Draft", htmlBody: "<p>Draft</p>" })).status).toBe(200);
+    expect(h.smtp.mock.calls[0][0]).toMatchObject({ to: OWNER, subject: "[TEST] Draft", html: "<p>Draft</p>" });
+    expect(db.row("emailCampaign", "ec-a")).toMatchObject({ subject: "News", htmlBody: "<p>News</p>" });
+  });
+
   it.each([OWNER, OWNER.toLowerCase(), OWNER.toUpperCase()])(
     "to the team member typed as %s: sent to the stored address, one unit, one SENT row",
     async (typed) => {
