@@ -96,3 +96,50 @@ held back by the internal token; it should be closed now because the change lets
 - **2 fixed as proposed,** and a campaign takes at most 100 lists.
 - **3 fixed as proposed,** checked again with the reviewer's request. `core` now asks for the internal token on every `/internal` route, as `io` does.
 - **4 fixed:** the gateway passes the whole path on, and the test checks it for both.
+
+## Re-review
+
+Commit dc6cb9b against f73c723. Same reviewer, 2026-12-26.
+
+**Verdict:** PASS WITH NOTES. Findings 1 to 4 are fixed. One small new point is worth fixing with the merge; nothing blocks it.
+
+### New
+
+**R1. Low: a template still loading can be lost, and the old text goes out.** `frontend/src/app/(dashboard)/email-marketing/campaigns/new/wizard.tsx:385-397`,
+buttons at `:463` and `:518`. *Read:* only the template menu waits. Someone who picks a template and continues at once saves the text from
+before. Then the page says "Loaded", but the saved campaign, which is what is sent, still has the old text, perhaps the sample.
+Before this commit the template was there at once. Campaigns are still switched off.
+*Fix:* also disable the continue and test buttons while `loadingTemplate` is true.
+
+### What was asked
+
+1. **Whole texts elsewhere.** None left that carries emails. *Read:* every query on campaigns, templates and automations, every audit row of these routes,
+   and the audit lists for customers and operators. Single campaigns and the answers to a change still carry one email's text, which is fine.
+   The sweeps select ids only. The automations list still holds all steps and has no limit on the number of automations, but not more
+   than on main.
+2. **The token in core.** All four callers send it (*read*): qualification, scraping, and the two pushes to GoHighLevel. The compact and tiny
+   files give edge, core and io the same variable and don't start without it. During a deploy with a new token, requests between an old and a
+   new container are refused for a moment, as io did already. The development setup has no token and is unchanged. The check matches
+   paths as the routes behind it do (*run*, also in capitals).
+3. **The path change.** *Run,* old and new edge with 17 addresses: query strings are passed on unchanged, among them OAuth callbacks, unsubscribe and tracking
+   links with encoded characters. The only differences are in unusual paths: a double slash inside becomes one, a backslash becomes a
+   slash, and a full URL becomes its path. The part that decides about login and limits stays the same. JSON bodies still arrive, metrics keep their
+   labels, the in-process apps answer as before, and finding 3 can't be repeated. The webhooks have their own proxies and didn't change.
+4. **The new route.** It asks for the id together with the token's organisation and leaves out deleted templates. Another organisation gets 404 (*run*, in the
+   new test).
+5. **Automations above 100,000 characters.** Edge's old limit was 102,400 bytes for the whole request, so hardly any can exist. One that does
+   keeps running and can be switched on, off and renamed; only new steps must be shorter (*read*).
+
+### What I ran
+
+notification-service tests 2091 of 2091, root tests 1500 of 1500, typechecks of notification-service, api-gateway, edge and core, and one temporary probe
+file, now removed. Not run: a real database, a browser, the frontend's typecheck (its packages aren't installed in this worktree).
+
+### Summary
+
+The lists and the audit log no longer carry whole emails, one request can add at most 10,000 people, and the full path now reaches the services for
+every request. Core is protected by the internal token like io. What is left is a small gap in the campaign page: continuing while a
+template is loading keeps the old text.
+
+### After the re-review (main session)
+**R1 fixed as proposed.**

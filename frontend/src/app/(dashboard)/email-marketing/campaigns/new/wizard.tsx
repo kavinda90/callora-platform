@@ -460,7 +460,7 @@ function Step2Content({
  <Button
  type="button"
  onClick={onTestSend}
- disabled={testSending}
+ disabled={testSending || loadingTemplate}
  variant="outline"
  >
  {testSending ? "Sending…" : "Test send"}
@@ -515,7 +515,7 @@ function Step2Content({
  </Button>
  <Button
  onClick={() => onSubmit(html, text)}
- disabled={submitting}
+ disabled={submitting || loadingTemplate}
  >
  {submitting ? "Saving…" : "Next: Recipients"}
  </Button>
