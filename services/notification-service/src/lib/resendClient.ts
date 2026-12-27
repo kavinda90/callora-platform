@@ -122,7 +122,7 @@ async function sendInTurn<T>(path: string, body: unknown): Promise<T> {
 
 async function resendFetch<T>(
   path: string,
-  init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number } = { method: "GET" },
+  init: { method: "GET" | "POST" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number; holdsAll?: boolean } = { method: "GET" },
 ): Promise<T> {
   let apiKey: string;
   try {
@@ -176,7 +176,7 @@ async function resendFetch<T>(
 
     if (!res.ok) {
       const err = new ResendError(res.status, json);
-      if (tooMany(err)) holdRequests(res.headers.get("retry-after"));
+      if (init.holdsAll !== false && tooMany(err)) holdRequests(res.headers.get("retry-after"));
       throw err;
     }
     return json as T;
@@ -316,7 +316,8 @@ export interface ReceivedEmail {
 
 /**
  * What a received email says: its webhook event doesn't. Needs an API key with
- * full access. Takes no turn, like the domain requests: replies are few.
+ * full access. Takes no turn, like the domain requests: lib/receivedEmail.ts keeps
+ * them apart, and too many of them don't make everybody's email wait.
  * resend.com/docs/api-reference/emails/retrieve-received-email
  */
 export async function getReceivedEmail(emailId: unknown): Promise<ReceivedEmail> {
@@ -326,6 +327,7 @@ export async function getReceivedEmail(emailId: unknown): Promise<ReceivedEmail>
     method: "GET",
     timeoutMs: RECEIVED_TIMEOUT_MS,
     maxBytes: RECEIVED_MAX_BYTES,
+    holdsAll: false,
   });
   // An answer of another kind must not pass for an empty email.
   if (!mail || !("text" in mail || "html" in mail)) throw new ResendError(200, null);

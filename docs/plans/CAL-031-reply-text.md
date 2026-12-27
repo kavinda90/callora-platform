@@ -12,10 +12,11 @@ D-021, point 2.
 ## Behaviour
 1. The text is read after the reply is matched to its send and before it is claimed (CAL-041 covers the text). Unmatched mail costs no request.
 2. The text part is used; if it is blank, the text of the HTML. At most 5 MB are read and 100,000 characters stored. HTML is no longer stored: nothing shows it.
-3. If it can't be read, nothing is stored or claimed, the answer is 503, and Resend tries again. Meanwhile the person's next
-   email waits 12 hours, longer than any gap between two attempts. A later date, or no date, stays.
+3. If it can't be read, nothing is stored or claimed, the answer is 503, and Resend tries again. Meanwhile cold
+   email and outreach to the person, calls included, wait up to 12 hours, longer than any gap between two attempts.
+   Emails are read one at a time.
 4. From 17 hours after the first attempt (Resend's last two), or if the mail is too large, the reply is stored without text.
-   The sequence page then says that it may be a request to stop.
+   The sequence page then says that it may be a request to stop, and cold email and outreach to the person stay stopped.
 5. The rest is as before: clear opt-out words decide alone, quoted text doesn't count, Gemini is asked within the customer's
    token limit and spend cap, and not after 5 replies of one person in 24 hours.
 

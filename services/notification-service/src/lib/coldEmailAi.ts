@@ -24,7 +24,7 @@ import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai"
 import { geminiTokens, logger, reserveGemini } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 import { cutText } from "./mergeTags.js";
-import { asksToOptOut, mayAskToOptOut } from "./optOut.js";
+import { asksToOptOut, mayAskToOptOut, ownText } from "./optOut.js";
 import { describeVendorError } from "./vendorError.js";
 
 // Built per call: getServiceSecret caches the key for 60 seconds, so a rotation takes effect (CAL-073).
@@ -148,7 +148,9 @@ export async function classifyReply(
   const model = await getModel();
   if (!model) return byWords();
 
-  const prompt = `${CLASSIFY_SYSTEM}${subject && `\n\nSubject: ${subject.slice(0, 300)}`}\n\nReply:\n${bodyText.slice(0, 4000)}`;
+  // Our own email, quoted, would be judged with the answer.
+  const own = ownText(bodyText).trim() || bodyText;
+  const prompt = `${CLASSIFY_SYSTEM}${subject && `\n\nSubject: ${subject.slice(0, 300)}`}\n\nReply:\n${own.slice(0, 4000)}`;
 
   try {
     const budget = await reserveGemini(organizationId);

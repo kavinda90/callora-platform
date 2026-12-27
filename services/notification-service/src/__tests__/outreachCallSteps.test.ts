@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { prisma } from "@callora/shared";
+import { waitForReply } from "../lib/unreadReply.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 
 const h = vi.hoisted(() => {
@@ -71,6 +72,16 @@ describe("outreach call step", () => {
     expect(requests[0].source).toEqual({ kind: "outreach", recipientId: "r1", sequenceId: "s1", step: 3 });
     expect(recipient()).toMatchObject({ currentStep: 4, status: "ACTIVE", lastCallLogId: "call-1" });
     expect(recipient().nextActionAt.getTime()).toBeGreaterThan(Date.now() + DAY);
+  });
+
+  it("nobody is called while their reply is unread (CAL-031)", async () => {
+    seed(["r1", "r2"]);
+    await prisma.outreachRecipient.update({ where: { id: "r1" }, data: { email: "Jane@prospect.test" } });
+    await waitForReply("inbound:1", "a", "jane@prospect.test");
+    await tick();
+    expect(requests.map((r) => r.source.recipientId)).toEqual(["r2"]);
+    expect(recipient()).toMatchObject({ status: "ACTIVE", currentStep: 3 });
+    expect(inMinutes()).toBe(30);
   });
 
   it("409 ACCEPTED: the call was made, so it advances", async () => {

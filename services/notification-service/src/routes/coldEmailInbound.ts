@@ -13,7 +13,8 @@
  *      identity. No valid token, or tokens for several sends: recorded as
  *      unmatched (200 matched:false), nothing is written or paused.
  *   3. Reads the text from Resend: the event has none (CAL-031). If that fails,
- *      the person's next email is held back and Resend sends the event again.
+ *      cold email and outreach to the person wait (lib/unreadReply.ts), and
+ *      Resend sends the event again.
  *      Then writes a ColdReply row in OTHER (unclassified) state.
  *   4. Enqueues a `cold-reply` job for Gemini classification + Task/Deal
  *      hydration.
@@ -33,22 +34,18 @@ import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { prisma, isOrgClosed } from "@callora/shared";
 import { coldReplyQueue } from "../lib/queue.js";
-import { htmlToText } from "../lib/htmlToText.js";
 import { cutText } from "../lib/mergeTags.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
-import { getReceivedEmail } from "../lib/resendClient.js";
+import { readReceivedText } from "../lib/receivedEmail.js";
+import { replyRead, waitForReply } from "../lib/unreadReply.js";
 import { looksLikeReplyToken, parseReplyToken } from "../lib/replyToken.js";
 import { describeVendorError } from "../lib/vendorError.js";
 
 const router = express.Router();
 
-/** Resend's attempts are at most 10 hours apart: no email goes out between two. */
-const HOLD_MS = 12 * 60 * 60 * 1000;
 /** Its last two attempts come about 17.5 and 27.5 hours after the first. */
 const STORE_ANYWAY_MS = 17 * 60 * 60 * 1000;
-/** Twice what the opt-out words and Gemini read. */
-const MAX_TEXT_CHARS = 100_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -105,20 +102,19 @@ async function markProcessed(eventId: string): Promise<void> {
 }
 
 /**
- * What the person wrote. "" for a mail without text, and where it can never be read:
- * the reply is then stored for a human. Null: try again at Resend's next attempt.
+ * What the person wrote; "" for a mail without text. `later`: at Resend's next
+ * attempt. `never`: the reply is stored without it, for a human.
  */
-async function readReply(emailId: unknown, svixId: string, firstSeen: Date): Promise<string | null> {
+async function readReply(emailId: unknown, svixId: string, firstSeen: Date): Promise<{ text: string } | "later" | "never"> {
   try {
-    const { text, html } = await getReceivedEmail(emailId);
-    return cutText(text.trim() ? text : htmlToText(html), MAX_TEXT_CHARS);
+    return { text: await readReceivedText(emailId) };
   } catch (err) {
     const giveUp = (err as Error | null)?.name === "ResendTooLargeError" || Date.now() - firstSeen.getTime() >= STORE_ANYWAY_MS;
     console.error(
       `[cold-email-inbound] text not read svix-id=${svixId} ${giveUp ? "stored without it" : "tried again later"}`,
       describeVendorError(err),
     );
-    return giveUp ? "" : null;
+    return giveUp ? "never" : "later";
   }
 }
 
@@ -251,16 +247,29 @@ router.post(
 
       // Only for an attributed reply: anyone can send mail to the reply domain.
       // Before the claim, which covers the text.
-      const bodyText = await readReply(data.email_id, verification.id, seen.receivedAt);
-      if (bodyText === null) {
-        // It may ask us to stop, so nothing is sent until it is read.
-        const heldUntil = new Date(Date.now() + HOLD_MS);
-        await prisma.coldRecipient.updateMany({
-          where: { id: recipient.id, status: { in: ["ACTIVE", "PENDING"] }, nextSendAt: { lt: heldUntil } },
-          data: { nextSendAt: heldUntil },
+      const read = await readReply(data.email_id, verification.id, seen.receivedAt);
+      if (read === "later" || read === "never") {
+        // It may ask us to stop.
+        await waitForReply(replyId, recipient.organizationId, recipient.email, read === "never");
+        if (read === "later") return res.status(503).json({ error: "reply_text_unavailable" });
+        // Another event of the same email may have brought its text.
+        const other = await prisma.coldReply.findFirst({
+          where: {
+            sendId: coldSend.id,
+            fromEmail: cutText(fromEmail, Infinity),
+            subject: cutText(subject, Infinity),
+            bodyText: { not: "" },
+            receivedAt: { gte: new Date(seen.receivedAt.getTime() - 60_000) },
+          },
+          select: { id: true },
         });
-        return res.status(503).json({ error: "reply_text_unavailable" });
+        if (other) {
+          await replyRead(replyId);
+          await markProcessed(eventId);
+          return res.status(200).json({ received: true, matched: true, duplicate: true });
+        }
       }
+      const bodyText = typeof read === "string" ? "" : read.text;
 
       const claimId = mailClaimId(coldSend.id, data.message_id, fromEmail, subject, bodyText);
 
@@ -300,6 +309,7 @@ router.post(
         });
         return { late: false, paused: true };
       });
+      if (typeof read !== "string") await replyRead(replyId);
       if (!stored) {
         // The event that stored it also queues it.
         await markProcessed(eventId);

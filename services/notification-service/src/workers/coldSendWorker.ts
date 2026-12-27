@@ -29,6 +29,7 @@ import {
   renderColdEmail,
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
+import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
 import { isSuppressed } from "../lib/email.js";
@@ -288,6 +289,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
     return;
   }
 
+  // They replied, and we can't read it yet: it may ask us to stop (CAL-031).
+  if (await hasUnreadReply(prisma, organizationId, recipient.email)) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "unread_reply");
+    return;
+  }
+
   // Window re-check.
   const now = new Date();
   if (!isWithinWindow(now, seq, null)) {
@@ -426,7 +433,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
           where: { ...stillThere(at), sequence: { status: "RUNNING", deletedAt: null } },
           select: { id: true },
         });
-        if (!there) throw new StepGoneError();
+        if (!there || (await hasUnreadReply(tx, organizationId, recipient.email))) throw new StepGoneError();
         await tx.coldSend.create({
           data: {
             id: sendId,

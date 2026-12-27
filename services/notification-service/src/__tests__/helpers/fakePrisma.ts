@@ -127,7 +127,7 @@ function select(model: Model, args: Args): Row[] {
 
 function insert(model: Model, data: Row = {}): Row {
   const row: Row = { ...data, id: data.id ?? `${model}-${++sequence}` };
-  if (model === "resendWebhookEvent") row.receivedAt ??= new Date();
+  if (model === "resendWebhookEvent" || model === "coldReply") row.receivedAt ??= new Date();
   if (table(model).some((r) => r.id === row.id)) {
     throw new Error(`PrismaClientKnownRequestError: unique constraint failed on ${model}.id`);
   }

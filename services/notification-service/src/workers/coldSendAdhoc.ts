@@ -30,6 +30,7 @@ import {
   type RenderArgs,
 } from "../lib/coldEmailRender.js";
 import { sendResendEmail, ResendError } from "../lib/resendClient.js";
+import { hasUnreadReply } from "../lib/unreadReply.js";
 import { isSuppressed } from "../lib/email.js";
 import { buildReplyTo } from "../lib/replyToken.js";
 import { generateOpener } from "../lib/coldEmailAi.js";
@@ -312,7 +313,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
           },
           select: { id: true },
         });
-        if (!there) throw new StepGoneError();
+        if (!there || (await hasUnreadReply(tx, organizationId, input.recipientEmail))) throw new StepGoneError();
         // Each send gets a step at the next order: templates differ.
         const last = await tx.coldSequenceStep.findFirst({
           where: { sequenceId: shadowSeqId },
