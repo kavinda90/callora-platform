@@ -92,7 +92,7 @@ export function dunningEmail(
               )
         }
         <div style="text-align:center; margin:28px 0 16px;">
-          ${ctaButton(`${ctaLabel[key]} &rarr;`, escapeHtml(params.billingUrl))}
+          ${ctaButton(`${ctaLabel[key]} &rarr;`, params.billingUrl)}
         </div>
       </td>
     </tr>

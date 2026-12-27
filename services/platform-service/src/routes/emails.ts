@@ -6,6 +6,7 @@ import {
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
 import { auditBefore } from "../lib/audit.js";
+import { ownLinks } from "../lib/emailLinks.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -87,6 +88,8 @@ router.post("/send", async (req: Request, res: Response) => {
   }
   const platformUser = (req as PlatformAuthRequest).platformUser!;
   const { template, to, data, organizationId } = parsed.data;
+  const links = ownLinks(data, process.env.TENANT_APP_ORIGIN || "http://localhost:3000");
+  if (!links) return res.status(400).json({ error: "An email may only link to the Callora app" });
 
   const ended = await auditBefore({
     actorType: "PLATFORM",
@@ -94,7 +97,7 @@ router.post("/send", async (req: Request, res: Response) => {
     organizationId: organizationId ?? null,
     action: "EMAIL_SEND",
     target: to,
-    metadata: { template, organizationId: organizationId ?? null },
+    metadata: { template, organizationId: organizationId ?? null, links },
   });
   try {
     const r = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {

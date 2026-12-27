@@ -12,7 +12,7 @@ export function paymentFailedEmail(name: string, billingUrl: string): { subject:
         ${h1(`Hi ${escapeHtml(safeName)}, we couldn't collect your payment.`)}
         ${bodyText("Your campaigns, calls and emails to leads are paused until the invoice is paid. Your data is safe.")}
         ${bodyText("Sign in to see what is open and pay it on Stripe's secure page.")}
-        <div style="text-align:center; margin-top:24px;">${ctaButton("See the open invoice →", escapeHtml(billingUrl))}</div>
+        <div style="text-align:center; margin-top:24px;">${ctaButton("See the open invoice →", billingUrl)}</div>
         ${bodyText("If you have paid in the meantime, you can ignore this email.", E.ink500)}
       `),
       transactionalNote: "You get this email because you manage your organisation's Callora account.",
