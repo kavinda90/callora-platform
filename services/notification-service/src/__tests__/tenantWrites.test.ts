@@ -154,6 +154,13 @@ describe.each([
   });
 });
 
+// Its bounces and complaints still count (CAL-149).
+it.each([["SENT", 409], ["SKIPPED", 204]])("a cold step with an email that is %s: DELETE answers %i", async (status, answer) => {
+  db.seed("coldSend", { id: "send", stepId: "coldStep-a", status });
+  expect((await call(coldRouter, "DELETE", "/coldSequence-a/steps/coldStep-a")).status).toBe(answer);
+  expect(db.row("coldSequenceStep", "coldStep-a") === undefined).toBe(answer === 204);
+});
+
 describe.each([
   ["cold", coldRouter, "coldSequence", "coldRecipient", "emails"],
   ["outreach", outreachRouter, "outreachSequence", "outreachRecipient", "recipients"],

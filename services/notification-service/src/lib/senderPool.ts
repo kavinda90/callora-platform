@@ -231,6 +231,10 @@ export const SENDER_HAS_SENT = {
  * complaints about its emails couldn't be counted for its domain any more (CAL-150).
  */
 export async function deleteUnusedSender(id: string): Promise<boolean> {
-  const { count } = await prisma.coldEmailSender.deleteMany({ where: { id, sends: { none: {} } } });
-  return count === 1;
+  return prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    // Waits for an email that is being written.
+    await tx.$queryRaw`SELECT 1 FROM "ColdEmailSender" WHERE "id" = ${id} FOR UPDATE`;
+    const { count } = await tx.coldEmailSender.deleteMany({ where: { id, sends: { none: {} } } });
+    return count === 1;
+  });
 }

@@ -24,7 +24,7 @@ const many = (model: string, key: string): Relation => ({ model, key, many: true
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
   coldSequence: { steps: many("coldSequenceStep", "sequenceId") },
-  coldSequenceStep: { sequence: one("coldSequence", "sequenceId") },
+  coldSequenceStep: { sequence: one("coldSequence", "sequenceId"), sends: many("coldSend", "stepId") },
   outreachSequence: { steps: many("outreachStep", "sequenceId") },
   outreachStep: { sequence: one("outreachSequence", "sequenceId") },
   coldEmailSender: { domain: one("coldEmailDomain", "domainId"), sends: many("coldSend", "senderId") },
@@ -181,9 +181,12 @@ export function createTenantDb() {
     },
   };
 
-  const prisma = new Proxy({} as Record<string, unknown>, {
+  const prisma: Record<string, unknown> = new Proxy({} as Record<string, unknown>, {
     get: (_t, model: string) =>
-      new Proxy({}, {
+      // No rollback and no isolation; a raw query is only ever a row lock.
+      model === "$transaction" ? (run: (tx: unknown) => unknown) => run(prisma)
+      : model === "$queryRaw" ? async () => []
+      : new Proxy({}, {
         get: (_m, method: string) => async (args: Args = {}) => {
           const run = methods[method];
           if (!run) throw new Error(`fake prisma: unsupported ${model}.${method}`);

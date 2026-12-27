@@ -1,14 +1,17 @@
 /**
  * CAL-149 — the shared pool domains serve many customers, so what one customer's
  * emails do to them is counted for that customer. At the limit the pool is closed
- * to them, and nothing more is taken off a pool domain on their account: alone
- * they can't use up the 50 points that put a domain into cooldown.
+ * to them, and nothing more is taken off a pool domain on their account. That is at
+ * most 38 points in 30 days, of the 50 that put a domain into cooldown; a pool domain
+ * gets more than that back in the time (`POOL_POINTS_BACK`).
  */
 import { prisma } from "@callora/shared";
 
 export const BOUNCE_POINTS = 2;
 export const COMPLAINT_POINTS = 10;
 export const POOL_LIMIT_POINTS = 30;
+/** A day, unless Postmaster reports a problem. */
+export const POOL_POINTS_BACK = 2;
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 type Db = Pick<Parameters<Parameters<typeof prisma.$transaction>[0]>[0], "coldSend">;

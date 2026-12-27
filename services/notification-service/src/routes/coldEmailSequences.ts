@@ -254,14 +254,24 @@ router.delete("/:id/steps/:stepId", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const guard = await assertSequenceOwnedAndEditable(req.params.id, organizationId);
   if (guard.error) return res.status(guard.error === "not_found" ? 404 : 409).json({ error: guard.error });
-  const { count } = await prisma.coldSequenceStep.deleteMany({
-    where: {
-      id: req.params.stepId,
-      sequenceId: req.params.id,
-      sequence: { organizationId },
-    },
+  const where = { id: req.params.stepId, sequenceId: req.params.id, sequence: { organizationId } };
+  const step = await prisma.coldSequenceStep.findFirst({ where, select: { id: true } });
+  if (!step) return res.status(404).json({ error: "step_not_found" });
+  // Its emails would go with it, and with them their bounces and complaints (CAL-149).
+  const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    // Waits for an email that is being written.
+    await tx.$queryRaw`SELECT 1 FROM "ColdSequenceStep" WHERE "id" = ${step.id} FOR UPDATE`;
+    const deleted = await tx.coldSequenceStep.deleteMany({
+      where: { ...where, sends: { none: { status: { not: "SKIPPED" } } } },
+    });
+    return deleted.count;
   });
-  if (!count) return res.status(404).json({ error: "step_not_found" });
+  if (!count) {
+    return res.status(409).json({
+      error: "step_has_sent",
+      explanation: "This step has sent email, so it can't be deleted. You can still change its text.",
+    });
+  }
   res.status(204).end();
 });
 

@@ -27,6 +27,7 @@ import {
   summarizeIpReputation,
 } from "../lib/postmaster.js";
 import { changeDomain, cooldownEnd, isVerified, VERIFIED, type DomainRead } from "../lib/domainStatus.js";
+import { POOL_POINTS_BACK } from "../lib/poolUse.js";
 import { fetchSnds, summarizeSnds } from "../lib/snds.js";
 import { applyDomainRead, readDomain } from "../lib/domainCheck.js";
 import { describeVendorError } from "../lib/vendorError.js";
@@ -257,11 +258,14 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
       if (changed) cooledFromPostmaster++;
     } else if (action === "halve" && d.dailyCapCurrent > 20) {
       if (await halveCap(d)) halvedFromPostmaster++;
-    } else if (action === "ok") {
+    } else if (action === "ok" || (action === "no_data" && d.organizationId === null)) {
       await changeDomain(
         d,
         d.status,
-        { consecutiveBadDays: 0, reputationScore: { increment: 1 } },
+        {
+          ...(action === "ok" && { consecutiveBadDays: 0 }),
+          reputationScore: { increment: d.organizationId === null ? POOL_POINTS_BACK : 1 },
+        },
         "job",
       );
     }

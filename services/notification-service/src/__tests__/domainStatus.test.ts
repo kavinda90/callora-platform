@@ -876,6 +876,19 @@ describe("a customer with a suspended domain", () => {
     expect(sentTo().sort()).toEqual(["cold@b.prospect.test", "outreach@b.prospect.test"]);
   });
 
+  it.each(["cold", "outreach"])("CAL-149: %s, customer B's emails cost the pool too much: paused, nothing sent", async (kind) => {
+    for (const id of ["1", "2", "3"])
+      db.seed("coldSend", { id, organizationId: "b", senderId: "shared", status: "COMPLAINED", bouncedAt: null, complainedAt: ago(HOUR) });
+    if (kind === "cold") seedCold("b");
+    else seedOutreach("b");
+    await (kind === "cold" ? coldJob("b") : outreach());
+
+    expect([sentTo(), db.rows("coldSend").length, db.rows("usageRecord")]).toEqual([[], 3, []]);
+    const [table, id] = kind === "cold" ? ["coldSequence", "cold-b"] : ["outreachSequence", "out-b"];
+    expect(db.row(table, id)!.status).toBe("PAUSED");
+    expect(db.rows("auditLog").map((r) => r.action)).toContain("WORK_PAUSED_POOL_CLOSED");
+  });
+
   it("their other verified domain still sends", async () => {
     seedDomain("second");
     seedSender("own", "second");
@@ -1493,6 +1506,25 @@ describe("the shared pool", () => {
     expect(await allocateSender(null, "a")).toBeNull();
     expect(await allocateSender("shared", "a")).toBeNull();
     expect((await allocateSender(null, "b"))?.domain.id).toBe("pool");
+  });
+
+  it("events arriving together count each other: the domain is locked before the count", async () => {
+    db.after("coldEmailDomain", "update", () => earlier("complainedAt", 3));
+    await penalty("email.complained", "pool");
+    expect(domain("pool").reputationScore).toBe(100);
+  });
+
+  it.each([
+    ["no data", null, 62],
+    ["ok", { ipReputations: [] }, 62],
+    ["a problem", { ipReputations: [], dkimSuccessRatio: 0.5 }, 55],
+  ])("it recovers day by day: Postmaster %s", async (_what, stats, score) => {
+    set("pool", { reputationScore: 60 });
+    seedDomain("mine", { reputationScore: 60 });
+    h.postmaster.mockResolvedValue(stats && { date: "2026-12-24", ...stats });
+    await tick();
+    expect(domain("pool").reputationScore).toBe(score);
+    expect(domain("mine").reputationScore).toBe(!stats ? 60 : score === 62 ? 61 : 55);
   });
 
   it("another customer's complaint still counts", async () => {

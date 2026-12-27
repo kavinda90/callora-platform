@@ -28,9 +28,11 @@ export default function StepsEditor({
  const router = useRouter();
  const [adding, setAdding] = useState(false);
  const [pending, start] = useTransition();
+ const [refusal, setRefusal] = useState<string | null>(null);
 
  return (
  <div className="space-y-3">
+ {refusal && <div className="text-sm text-red-500">{refusal}</div>}
  {steps.length === 0 && (
  <div className="text-sm text-zinc-500">No steps yet — add one to define what gets sent.</div>
  )}
@@ -47,7 +49,8 @@ export default function StepsEditor({
  onClick={() =>
  start(async () => {
  if (!confirm("Delete this step?")) return;
- await deleteColdStep(sequenceId, s.id);
+ const res = await deleteColdStep(sequenceId, s.id);
+ setRefusal(res?.explanation ?? null);
  router.refresh();
  })
  }
