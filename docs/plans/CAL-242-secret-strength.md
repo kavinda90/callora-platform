@@ -7,3 +7,5 @@
 **Left, needs a human's yes:** the health check in `deploy.yml` asks only `edge`.
 
 Tests: `tests/signing-secrets.test.ts`. No migration. Deploy: all bundles, after checking the two secrets on the server.
+
+**Also here, CAL-137:** `tests/blocked-org-guard.test.ts` sees more ways to send, counts the places in each file, so that a second sender in a listed file needs a decision too, and removes comments with the TypeScript compiler. It found three files that weren't listed; all three already check.

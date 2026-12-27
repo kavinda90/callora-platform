@@ -6,13 +6,14 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
 
 /** Requests to our own services are left out, except for sending an email. */
 const CONTACT =
-  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/;
+  /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|(?<!function )\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
@@ -37,6 +38,7 @@ const FILES: Record<string, Entry> = {
   "calling-service/src/services/numberReputation.ts": by("isOrgBlocked"),
   "calling-service/src/services/promptShadow.ts": by("isOrgBlocked"),
   "calling-service/src/services/transcriptRag.ts": AFTER_CALL,
+  "calling-service/src/services/vapi.ts": by("isOrgBlocked"),
   "calling-service/src/services/vapiClient.ts": CLIENT,
   "campaign-service/src/services/callScorecard.ts": goesOn("scorecardWorker checks first; otherwise signed-in routes"),
   "campaign-service/src/services/coachingAnalyzer.ts": goesOn("coachingDigestWorker checks first; otherwise signed-in routes"),
@@ -45,7 +47,6 @@ const FILES: Record<string, Entry> = {
   "campaign-service/src/workers/trialExpiryWorker.ts": OWN_EMAIL,
   "crm-service/src/services/ghlClient.ts": goesOn("signed-in routes, or the result of a call that took place"),
   "crm-service/src/workers/webhookDeliveryWorker.ts": by("isOrgBlocked"),
-  "lead-service/src/lib/publicPage.ts": goesOn("the reader; only enrichment.ts uses it"),
   "lead-service/src/services/enrichment.ts": SIGNED_IN,
   "lead-service/src/services/gemini.ts": goesOn("signed-in routes, a call that took place, or leads just found"),
   "lead-service/src/services/leadScorer.ts": goesOn("signed-in routes, or leads just found"),
@@ -56,6 +57,8 @@ const FILES: Record<string, Entry> = {
   "notification-service/src/lib/postmaster.ts": NO_CUSTOMER,
   "notification-service/src/lib/resendClient.ts": CLIENT,
   "notification-service/src/lib/snds.ts": NO_CUSTOMER,
+  "notification-service/src/routes/emailMarketing.ts": by("isOrgBlocked"),
+  "notification-service/src/routes/send.ts": OWN_EMAIL,
   // claimEmails charges with chargeInTx, which refuses (CAL-169).
   "notification-service/src/workers/coldSendAdhoc.ts": by("claimEmails"),
   "notification-service/src/workers/coldSendWorker.ts": by("isOrgBlocked"),
@@ -63,6 +66,16 @@ const FILES: Record<string, Entry> = {
   "platform-service/src/risk/anomalyWorker.ts": OWN_EMAIL,
   "platform-service/src/risk/signupRisk.ts": NO_CUSTOMER,
   "platform-service/src/routes/emails.ts": OWN_EMAIL,
+};
+
+/** How many places contact someone, where it is more than one. */
+const PLACES: Record<string, number> = {
+  "calling-service/src/services/calendarSync.ts": 9,
+  "calling-service/src/services/numberProvisioner.ts": 3,
+  "calling-service/src/services/numberReputation.ts": 2,
+  "calling-service/src/services/vapiClient.ts": 4,
+  "crm-service/src/services/ghlClient.ts": 3,
+  "notification-service/src/lib/postmaster.ts": 2,
 };
 
 const sources = execFileSync(
@@ -73,13 +86,20 @@ const sources = execFileSync(
   .split("\n")
   .filter((f) => f && !f.includes("__tests__"));
 const read = (file: string) => readFileSync(resolve(ROOT, file), "utf8");
-const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, "$1");
-const contacts = (code: string) => CONTACT.test(withoutComments(code));
+/** The compiler removes them: `"*\/*"` or `//` inside a text isn't a comment. */
+const withoutComments = (code: string) =>
+  ts.transpileModule(code, {
+    compilerOptions: { removeComments: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true },
+  }).outputText;
+const contacts = (code: string) => withoutComments(code).match(CONTACT)?.length ?? 0;
 
 describe("files that contact a vendor or a prospect", () => {
   it("are all listed, with nothing listed that doesn't", () => {
-    const found = sources.filter((f) => contacts(read(f))).map((f) => f.replace("services/", ""));
-    expect(found.sort()).toEqual(Object.keys(FILES).sort());
+    const found = Object.fromEntries(
+      sources.map((f) => [f.replace("services/", ""), contacts(read(f))] as const).filter(([, places]) => places > 0),
+    );
+    // One more place in a listed file needs the same decision as a new file.
+    expect(found).toEqual(Object.fromEntries(Object.keys(FILES).map((f) => [f, PLACES[f] ?? 1])));
   });
 
   it.each(Object.entries(FILES).flatMap(([f, e]) => ("check" in e ? [[f, e.check]] : [])))(
@@ -102,12 +122,18 @@ describe("files that contact a vendor or a prospect", () => {
     "await postPublic(webhook.url, { headers, body })",
     "await readPublicPage(url)",
     "new GoogleGenerativeAI(key)",
+    "await axios({ url, method: 'POST' })",
+    'https.request(options, done)',
+    "await sendEmail({ to })",
+    "await createCall(input)",
+    'const any = "*/*"; await fetch(url); /* end */',
+    'const link = "x //"; await fetch(url);',
     "fetch(`${NOTIFICATION_URL}/internal/send-email`, {})",
-  ])("the scan sees: %s", (code) => expect(contacts(code)).toBe(true));
+  ])("the scan sees: %s", (code) => expect(contacts(code)).toBe(1));
 
   it.each(["fetch(`${CALLING_SERVICE_URL}/internal/call`, {})", "fetch(\n  `${LEAD_SERVICE_URL}/internal/scrape`)", '// fetch("https://api.vendor.test")'])(
     "the scan leaves out: %s",
-    (code) => expect(contacts(code)).toBe(false)
+    (code) => expect(contacts(code)).toBe(0)
   );
 });
 
@@ -120,16 +146,16 @@ describe("evenIfBlocked", () => {
 
 describe("/internal/send-email", () => {
   it("is called only for our own email to customers, never by calling-service (CAL-131)", () => {
-    const callers = sources.filter((f) => /\/internal\/send-email\b/.test(withoutComments(read(f))));
-    expect(callers.map((f) => f.replace("services/", "")).sort()).toEqual([
-      "auth-service/src/routes/auth.ts",
-      "billing-service/src/routes/billing.ts",
-      "billing-service/src/workers/dunningWorker.ts",
-      "campaign-service/src/workers/callCompletedWorker.ts",
-      "campaign-service/src/workers/coachingDigestWorker.ts",
-      "campaign-service/src/workers/trialExpiryWorker.ts",
-      "platform-service/src/risk/anomalyWorker.ts",
-      "platform-service/src/routes/emails.ts",
-    ]);
+    const callers = sources.map((f) => [f.replace("services/", ""), withoutComments(read(f)).match(/\/internal\/send-email\b/g)?.length ?? 0] as const);
+    expect(Object.fromEntries(callers.filter(([, places]) => places))).toEqual({
+      "auth-service/src/routes/auth.ts": 1,
+      "billing-service/src/routes/billing.ts": 1,
+      "billing-service/src/workers/dunningWorker.ts": 1,
+      "campaign-service/src/workers/callCompletedWorker.ts": 1,
+      "campaign-service/src/workers/coachingDigestWorker.ts": 1,
+      "campaign-service/src/workers/trialExpiryWorker.ts": 1,
+      "platform-service/src/risk/anomalyWorker.ts": 1,
+      "platform-service/src/routes/emails.ts": 1,
+    });
   });
 });
