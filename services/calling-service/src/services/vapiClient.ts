@@ -2,7 +2,7 @@
  * Thin wrapper around the Vapi REST API that:
  *  - lazily resolves the platform Vapi key via getServiceSecret
  *  - guards every call with a circuit breaker
- *  - exposes a small surface (purchaseNumber, releaseNumber, createCall, getCall)
+ *  - exposes a small surface (findNumber, importNumber, releaseNumber, createCall, getCall)
  *
  * Keep this file boring on purpose — the actual Vapi REST shapes can be
  * confirmed/refined later without touching callers.
@@ -25,6 +25,9 @@ const breaker = new CircuitBreaker({
 // stop the reads that act on an opt-out (CAL-208).
 const readBreaker = new CircuitBreaker({ name: "vapi-read", failureThreshold: 5, cooldownMs: 30_000 });
 const pollBreaker = new CircuitBreaker({ name: "vapi-poll", failureThreshold: 5, cooldownMs: 30_000 });
+
+// A number that can't be set up must never stop calls either (CAL-228).
+const numberBreaker = new CircuitBreaker({ name: "vapi-numbers", failureThreshold: 5, cooldownMs: 30_000 });
 
 // Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 function getKey(): Promise<string> {
@@ -155,63 +158,71 @@ export async function assertVapiReady(): Promise<void> {
   if (giveUp.aborted) throw shuttingDown();
 }
 
-export interface PurchasedNumber {
+export interface VapiNumber {
   id: string;
   number: string; // E.164
 }
 
-export interface PurchaseOptions {
-  orgName: string;
-  areaCode?: string;
-  provider?: "vapi" | "twilio";
-}
-
-/**
- * Buy a Vapi-managed phone number. Idempotency is the caller's
- * responsibility — this function always issues a purchase.
- */
-export async function purchaseNumber(opts: PurchaseOptions): Promise<PurchasedNumber> {
+/** A request about our numbers. Errors never hold the key, nor Twilio's. */
+async function numberRequest<T>(what: string, run: (headers: Record<string, string>) => Promise<{ data: T }>): Promise<T> {
   const key = await getKey();
-  return breaker.exec(() => timeVendorCall("vapi", "purchaseNumber", async () => {
+  return numberBreaker.exec(() => timeVendorCall("vapi", what, async () => {
     try {
-      const res = await axios.post(
-        `${BASE_URL}/phone-number`,
-        {
-          provider: opts.provider ?? "vapi",
-          numberDesiredAreaCode: opts.areaCode ?? "415",
-          name: `Callora - ${opts.orgName.slice(0, 40)}`,
-        },
-        { headers: authHeaders(key), timeout: 30_000 }
-      );
-      const { id, number } = res.data as { id: string; number: string };
-      if (!id || !number) {
-        throw new Error("Vapi returned a number without its id or digits");
-      }
-      return { id, number };
-    } catch (err: any) {
-      logger.error({ err: redactErr(err) }, "[vapi.purchaseNumber] failed");
+      return (await run(authHeaders(key))).data;
+    } catch (err: unknown) {
+      logger.error({ err: redactErr(err) }, `[vapi.${what}] failed`);
       throw new VapiError(err);
     }
   }));
 }
 
-/**
- * Release a Vapi-managed phone number. Treats 404 as success (already gone).
- */
+/** The number in Vapi with these digits, or null. */
+export async function findNumber(e164: string): Promise<VapiNumber | null> {
+  const list = await numberRequest<{ id: string; number?: string }[]>("findNumber", (headers) =>
+    axios.get(`${BASE_URL}/phone-number`, { headers, params: { limit: 1000 }, timeout: 15_000, maxRedirects: 0 })
+  );
+  // Not "none": then the number would be imported twice.
+  if (!Array.isArray(list)) throw new VapiError({ message: "Vapi answered without a list" });
+  const found = list.find((n) => n.number === e164);
+  return found ? { id: found.id, number: e164 } : null;
+}
+
+/** Lets Vapi call from a number of our Twilio account (CAL-228). */
+export async function importNumber(opts: {
+  e164: string;
+  name: string;
+  twilio: { accountSid: string; apiKey: string; apiSecret: string };
+}): Promise<VapiNumber> {
+  const data = await numberRequest<{ id?: string }>("importNumber", (headers) =>
+    axios.post(
+      `${BASE_URL}/phone-number`,
+      {
+        provider: "twilio",
+        number: opts.e164,
+        twilioAccountSid: opts.twilio.accountSid,
+        twilioApiKey: opts.twilio.apiKey,
+        twilioApiSecret: opts.twilio.apiSecret,
+        // Callora sends no text messages.
+        smsEnabled: false,
+        name: opts.name.slice(0, 40),
+      },
+      { headers, timeout: 20_000, maxRedirects: 0 }
+    )
+  );
+  if (!data?.id) throw new VapiError({ message: "Vapi returned a number without its id" });
+  return { id: data.id, number: opts.e164 };
+}
+
+/** Removes a number from Vapi; Twilio keeps it. One that is already gone counts as done. */
 export async function releaseNumber(phoneNumberId: string): Promise<void> {
-  const key = await getKey();
-  return breaker.exec(() => timeVendorCall("vapi", "releaseNumber", async () => {
-    try {
-      await axios.delete(`${BASE_URL}/phone-number/${phoneNumberId}`, {
-        headers: authHeaders(key),
-        timeout: 30_000,
-      });
-    } catch (err: any) {
-      if (err?.response?.status === 404) return;
-      logger.error({ err: redactErr(err) }, "[vapi.releaseNumber] failed");
-      throw new VapiError(err);
-    }
-  }));
+  try {
+    await numberRequest("releaseNumber", (headers) =>
+      axios.delete(`${BASE_URL}/phone-number/${encodeURIComponent(phoneNumberId)}`, { headers, timeout: 15_000 })
+    );
+  } catch (err: unknown) {
+    if (err instanceof VapiError && err.httpStatus === 404) return;
+    throw err;
+  }
 }
 
 export interface CreateCallInput {

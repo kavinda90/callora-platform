@@ -32,7 +32,8 @@ vi.mock("@callora/shared", async () => ({
     calendarConnection: { upsert: h.upsertCalendar },
   },
 }));
-vi.mock("bullmq", () => ({
+vi.mock("bullmq", async () => ({
+  ...(await vi.importActual<object>("bullmq")),
   Queue: class {
     add = h.queueAdd;
   },

@@ -607,42 +607,9 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
       // Auto-provision a dedicated Vapi phone number for this org.
       // Fire-and-forget — failure is logged but must not fail the webhook response
       // (Stripe requires a 200 within 30s).
-      const callingServiceUrl = process.env.CALLING_SERVICE_URL;
-      if (callingServiceUrl) {
-        const updatedOrg = await prisma.organization.findUnique({
-          where: { id: organizationId },
-          select: { name: true, status: true },
-        });
-        // A payment doesn't lift a suspension, so nothing is bought for one.
-        if (updatedOrg?.status === "SUSPENDED") break;
-        fetch(`${callingServiceUrl}/internal/provision-number`, {
-          method: "POST",
-          headers: internalHeaders(),
-          body: JSON.stringify({
-            organizationId,
-            orgName: updatedOrg?.name ?? organizationId,
-          }),
-        })
-          .then(async (r) => {
-            if (!r.ok) {
-              const body = await r.text().catch(() => "");
-              console.error(
-                `[billing] provision-number returned ${r.status}: ${body}`
-              );
-            } else {
-              const data = (await r.json().catch(() => ({}))) as { phoneNumber?: string };
-              console.log(
-                `[billing] phone provisioned for org ${organizationId}: ${data.phoneNumber}`
-              );
-            }
-          })
-          .catch((err) =>
-            console.error("[billing] provision-number call failed:", describeVendorError(err))
-          );
-      } else {
-        console.warn("[billing] CALLING_SERVICE_URL not set — skipping phone provisioning");
-      }
-
+      triggerProvisionNumber(organizationId).catch((err) =>
+        console.error("[billing] provision trigger failed:", describeVendorError(err))
+      );
       break;
     }
     case "customer.subscription.updated":
@@ -915,7 +882,7 @@ async function releaseNumberOfClosedOrg(organizationId: string) {
 
 /**
  * POST to calling-service to provision a dedicated Vapi number for `orgId`.
- * Idempotent on the calling-service side.
+ * It queues the purchase, tries it again, and buys only one (CAL-118).
  */
 async function triggerProvisionNumber(organizationId: string) {
   const callingServiceUrl = process.env.CALLING_SERVICE_URL;
@@ -927,23 +894,17 @@ async function triggerProvisionNumber(organizationId: string) {
   }
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
-    select: { name: true, vapiPhoneNumberId: true, status: true },
+    select: { vapiPhoneNumberId: true, status: true },
   });
   if (org?.status === "SUSPENDED") return; // never buy one for a suspended organisation
   if (org?.vapiPhoneNumberId) return; // already has one
-  const r = await fetch(`${callingServiceUrl}/internal/provision-number`, {
+  const r = await fetch(`${callingServiceUrl}/internal/numbers/provision`, {
     method: "POST",
     headers: internalHeaders(),
-    body: JSON.stringify({
-      organizationId,
-      orgName: org?.name ?? organizationId,
-    }),
+    body: JSON.stringify({ orgId: organizationId }),
   });
   if (!r.ok) {
-    const body = await r.text().catch(() => "");
-    console.error(
-      `[billing] provision-number returned ${r.status}: ${body}`
-    );
+    console.error(`[billing] number provision returned ${r.status}`);
   }
 }
 

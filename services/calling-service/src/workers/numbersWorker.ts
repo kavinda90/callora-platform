@@ -8,7 +8,9 @@ import {
   rotatePoolNumber,
   findPoolNumbersDueForRotation,
   getProvisioningMode,
+  NumberPurchasesOffError,
 } from "../services/numberProvisioner.js";
+import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
 import { runReputationCheck } from "../services/numberReputation.js";
 
 const QUEUE = "numbers";
@@ -24,7 +26,13 @@ export function startNumbersWorker(): Worker {
             areaCode?: string;
           };
           if (!orgId) throw new Error("provision: missing orgId");
-          return await provisionDedicated(orgId, areaCode);
+          try {
+            return await provisionDedicated(orgId, areaCode);
+          } catch (err) {
+            // Every signup and payment asks for one. Nothing is wrong.
+            if (err instanceof NumberPurchasesOffError) return { skipped: "number_purchases_off" };
+            throw err;
+          }
         }
         case "release": {
           const { orgId } = job.data as { orgId: string };
@@ -45,7 +53,7 @@ export function startNumbersWorker(): Worker {
             await numbersQueue.add(
               "rotate-one",
               { poolRowId: id },
-              { jobId: `rotate-one:${id}:${Date.now()}` }
+              { jobId: `rotate-one-${id}-${Date.now()}` }
             );
           }
           return { fannedOut: due.length };
@@ -73,7 +81,7 @@ export function startNumbersWorker(): Worker {
 export async function scheduleWeeklyPoolRotation(): Promise<void> {
   // Pool rotation only matters in pool mode. In vapi-managed/byo modes the
   // rotation cron is a no-op and we skip scheduling it entirely.
-  if (getProvisioningMode() !== "pool") return;
+  if (getProvisioningMode() !== "pool" || !NUMBER_PURCHASES_ENABLED) return;
   await numbersQueue.add(
     "rotate-pool",
     {},

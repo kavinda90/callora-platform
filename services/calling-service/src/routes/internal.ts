@@ -34,7 +34,8 @@ router.post("/numbers/provision", async (req: Request, res: Response) => {
   const job = await numbersQueue.add(
     "provision",
     { orgId, areaCode: cleanAreaCode },
-    { jobId: `provision:${orgId}` }
+    // Not one per organisation: a failed or old job would block every later one.
+    { jobId: `provision-${orgId}-${Date.now()}` }
   );
   res.status(202).json({ enqueued: true, jobId: job.id });
 });
@@ -49,7 +50,7 @@ router.post("/numbers/release", async (req: Request, res: Response) => {
   const job = await numbersQueue.add(
     "release",
     { orgId },
-    { jobId: `release:${orgId}:${Date.now()}` }
+    { jobId: `release-${orgId}-${Date.now()}` }
   );
   res.status(202).json({ enqueued: true, jobId: job.id });
 });
@@ -66,6 +67,9 @@ router.post("/numbers/pool", async (req: Request, res: Response) => {
     const id = await addPoolNumber(areaCode);
     res.status(201).json({ id });
   } catch (err: any) {
+    if (err?.name === "NumberPurchasesOffError") {
+      return res.status(409).json({ error: "number_purchases_off", message: err.message });
+    }
     console.error("[/internal/numbers/pool] error:", describeVendorError(err));
     serverError(res, err);
   }
@@ -80,7 +84,7 @@ router.post("/numbers/pool/:id/rotate", async (req: Request, res: Response) => {
   const job = await numbersQueue.add(
     "rotate-one",
     { poolRowId: id },
-    { jobId: `rotate-one:${id}:${Date.now()}` }
+    { jobId: `rotate-one-${id}-${Date.now()}` }
   );
   res.status(202).json({ enqueued: true, jobId: job.id });
 });
@@ -104,35 +108,6 @@ router.get("/numbers/:orgId", async (req: Request, res: Response) => {
     provisionedAt: row.provisionedAt,
     releasedAt: row.releasedAt,
   });
-});
-
-/* ---------------------------------------------------------------- */
-/* Legacy synchronous provisioning (kept for billing-service callers) */
-/* ---------------------------------------------------------------- */
-
-/**
- * POST /internal/provision-number — synchronous variant retained for
- * backwards compatibility. Prefer POST /internal/numbers/provision.
- */
-router.post("/provision-number", async (req: Request, res: Response) => {
-  const { organizationId } = (req.body ?? {}) as { organizationId?: string };
-  if (!organizationId) {
-    return res.status(400).json({ error: "organizationId is required" });
-  }
-  try {
-    const { provisionDedicated } = await import(
-      "../services/numberProvisioner.js"
-    );
-    const out = await provisionDedicated(organizationId);
-    res.json({
-      phoneNumberId: out.vapiPhoneNumberId,
-      phoneNumber: out.e164,
-      alreadyProvisioned: out.alreadyProvisioned,
-    });
-  } catch (err: any) {
-    console.error("[/internal/provision-number] error:", describeVendorError(err));
-    res.status(500).json({ error: "Phone number provisioning failed" });
-  }
 });
 
 /* ---------------------------------------------------------------- */

@@ -55,6 +55,7 @@ export async function sharedMock() {
 }
 
 export const axiosMock = {
+  request: vi.fn(),
   post: vi.fn(),
   get: vi.fn(),
   delete: vi.fn(),
@@ -81,6 +82,7 @@ export function resetWorld() {
   spend.mockReset().mockResolvedValue(undefined);
   logs.length = 0;
 
+  axiosMock.request.mockReset();
   axiosMock.post.mockReset().mockImplementation(async (url: string) => {
     vendor.push(`axios.post ${url}`);
     if (url.endsWith("/phone-number")) return { data: { id: "vapi-num-new", number: "+14155550123" } };

@@ -352,7 +352,7 @@ describe.each([
 
     expect(db.row("subscription", "dbsub-a")).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_late_a" });
     expect(db.writes).toContain("organization.updateMany");
-    expect(outbound.map((o) => o.url)).toContain("http://calling.test/internal/provision-number");
+    expect(outbound.map((o) => o.url)).toContain("http://calling.test/internal/numbers/provision");
     expect(stripeCalls().filter((c) => c.startsWith("DELETE"))).toEqual([]);
     expect(lateAudits()).toEqual([]);
   });

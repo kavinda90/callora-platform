@@ -71,7 +71,7 @@ const ALLOWED: Record<string, [lines: number, why: string]> = {
   // Area code or time zone of an already stored number, to choose a caller number or a call window.
   "services/calling-service/src/routes/internal.ts": [1, "outbound area code on the call log"],
   "services/calling-service/src/services/vapi.ts": [1, "lead's area code, to choose a pool number"],
-  "services/calling-service/src/services/numberProvisioner.ts": [1, "area code of a number to buy"],
+  "services/calling-service/src/services/numberProvisioner.ts": [2, "area code of a number to buy, and its country"],
   "shared/src/callWindow.ts": [1, "state from the area code, for the call window"],
 
   // Not phone numbers.

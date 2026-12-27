@@ -167,6 +167,7 @@ export function createDb() {
         if (name === "$queryRaw") {
           return async (sql: TemplateStringsArray, org?: unknown, value?: unknown) => {
             const text = sql.join("?");
+            if (text.includes("pg_try_advisory_xact_lock")) return [{ locked: true }]; // numberProvisioner.ts
             if (text.includes('FROM "Campaign"')) {
               return table("campaign").filter((r) => r.id === org && r.organizationId === value);
             }

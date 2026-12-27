@@ -3,7 +3,7 @@ import { SecretsForm } from "./SecretsForm";
 
 interface SecretItem {
   key: string;
-  group: "vapi" | "google" | "stripe" | "smtp" | "limits";
+  group: "vapi" | "twilio" | "google" | "stripe" | "smtp" | "limits";
   label: string;
   description: string;
   required: boolean;
@@ -16,13 +16,14 @@ interface SecretItem {
 
 const GROUP_TITLES: Record<SecretItem["group"], string> = {
   vapi: "Vapi (Outbound Calling)",
+  twilio: "Twilio (Phone Numbers)",
   google: "Google (Maps + Gemini)",
   stripe: "Stripe (Billing)",
   smtp: "Email (SMTP)",
   limits: "Limits & Modes",
 };
 
-const GROUP_ORDER: SecretItem["group"][] = ["vapi", "google", "stripe", "smtp", "limits"];
+const GROUP_ORDER: SecretItem["group"][] = ["vapi", "twilio", "google", "stripe", "smtp", "limits"];
 
 export default async function SecretsPage() {
   const data: { items: SecretItem[] } = await platformFetch("/secrets");

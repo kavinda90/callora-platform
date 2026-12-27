@@ -16,10 +16,15 @@ vi.mock("../../../../shared/src/prisma/index.ts", async () => {
 });
 vi.mock("axios", async () => ({ default: (await import("./helpers/closedOrg")).axiosMock }));
 vi.mock("@google/generative-ai", async () => (await import("./helpers/closedOrg")).geminiMock());
-vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
+vi.mock("../lib/numberPurchases.js", () => ({ NUMBER_PURCHASES_ENABLED: true }));
+vi.mock("../config.js", async () => {
+  const { TWILIO } = await import("./helpers/numberVendors");
+  return { getServiceSecret: async (name: string) => TWILIO[name] ?? "test-key" };
+});
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() }, redisConnection: {} }));
 vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
-vi.mock("bullmq", () => ({
+vi.mock("bullmq", async () => ({
+  ...(await vi.importActual<object>("bullmq")),
   Worker: class {
     constructor(_queue: string, run: (job: any) => Promise<unknown>) {
       worker.run = run;
@@ -29,8 +34,9 @@ vi.mock("bullmq", () => ({
 
 import {
   db, vendor, ORG, AUTH_SECRET,
-  resetWorld, mark, failOrgLookup, logText, serve, gemini,
+  resetWorld, mark, failOrgLookup, logText, serve, gemini, axiosMock,
 } from "./helpers/closedOrg";
+import { BUYING, numberVendors } from "./helpers/numberVendors";
 import internalRouter from "../routes/internal.js";
 import { calendarOauthRouter } from "../routes/callConfig.js";
 import { provisionDedicated } from "../services/numberProvisioner.js";
@@ -59,23 +65,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const BUY = "axios.post https://api.vapi.ai/phone-number";
-
 describe("number purchase", () => {
   beforeEach(() => {
     db.table("orgVapiNumber").length = 0;
+    const numbers = numberVendors((request) => vendor.push(request));
+    for (const m of ["request", "get", "post", "delete"] as const) axiosMock[m].mockImplementation(numbers.axios[m] as never);
   });
 
   const PATHS: [string, () => Promise<unknown>][] = [
     ["provisionDedicated, direct", () => provisionDedicated(ORG)],
     ["the queue worker", () => worker.run!({ name: "provision", data: { orgId: ORG, areaCode: "212" } })],
-    [
-      "POST /internal/provision-number",
-      async () => {
-        const res = await app.post("/internal/provision-number", { organizationId: ORG });
-        if (res.status !== 200) throw new Error(String(res.status));
-      },
-    ],
   ];
 
   describe.each(PATHS)("through %s", (_name, buy) => {
@@ -88,7 +87,7 @@ describe("number purchase", () => {
 
     it("control: not marked, a number is bought and stored", async () => {
       await buy();
-      expect(vendor).toEqual([BUY]);
+      expect(vendor).toEqual(BUYING);
       expect(db.written()).toContain("orgVapiNumber.upsert");
       expect(db.written()).toContain("organization.update");
     });

@@ -14,24 +14,28 @@ vi.mock("@callora/shared", async () => ({
   withSpan: (...a: unknown[]) => (a[a.length - 1] as () => unknown)(),
 }));
 
-import { createCall, getCall, purchaseNumber, releaseNumber } from "../services/vapiClient.js";
+import { createCall, findNumber, getCall, importNumber, releaseNumber } from "../services/vapiClient.js";
 
 beforeEach(() => void vi.clearAllMocks());
+
+const twilio = { accountSid: "AC1", apiKey: "SK1", apiSecret: "fake-twilio-secret" };
+const importOne = () => importNumber({ e164: "+15550001111", name: "Test", twilio });
 
 it("uses a rotated key, and recovers after a failed read", async () => {
   h.post.mockResolvedValue({ data: { id: "n1", number: "+15550001111" } });
   h.getServiceSecret.mockResolvedValueOnce("key-1");
-  await purchaseNumber({ orgName: "Test" });
+  await importOne();
   h.getServiceSecret.mockRejectedValueOnce(new Error("db down"));
-  await expect(purchaseNumber({ orgName: "Test" })).rejects.toThrow("db down");
+  await expect(importOne()).rejects.toThrow("db down");
   h.getServiceSecret.mockResolvedValueOnce("key-2");
-  await purchaseNumber({ orgName: "Test" });
+  await importOne();
   expect(h.post.mock.calls.map((c) => c[2].headers.Authorization)).toEqual(["Bearer key-1", "Bearer key-2"]);
 });
 
 const input = { phoneNumberId: "p", toNumber: "+15550001111", customerName: "A", firstMessage: "Hi", systemPrompt: "x" };
 it.each([
-  ["purchaseNumber", () => purchaseNumber({ orgName: "Test" })],
+  ["importNumber", importOne],
+  ["findNumber", () => findNumber("+15550001111")],
   ["releaseNumber", () => releaseNumber("n1")],
   ["createCall", () => createCall(input)],
   ["getCall", () => getCall("c1")],
