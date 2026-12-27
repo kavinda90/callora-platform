@@ -96,7 +96,6 @@ router.post("/send", async (req: Request, res: Response) => {
     target: to,
     metadata: { template, organizationId: organizationId ?? null },
   });
-  let upstream: { ok: boolean; status: number; body: unknown };
   try {
     const r = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
@@ -111,18 +110,13 @@ router.post("/send", async (req: Request, res: Response) => {
         required: true,
       }),
     });
-    upstream = { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
-  } catch (err: any) {
-    upstream = {
-      ok: false,
-      status: 502,
-      body: { error: err?.message ?? "notification-service unreachable" },
-    };
+    await ended({ ok: r.ok, upstreamStatus: r.status });
+    res.status(r.ok ? 200 : r.status).json(await r.json().catch(() => ({})));
+  } catch (err) {
+    // It may have been sent: the row stays without an outcome.
+    console.error("[platform emails/send] no answer:", (err as Error)?.name);
+    res.status(502).json({ error: "No answer from notification-service. The email may have been sent." });
   }
-
-  await ended({ ok: upstream.ok, upstreamStatus: upstream.status });
-
-  res.status(upstream.ok ? 200 : upstream.status).json(upstream.body);
 });
 
 export default router;

@@ -99,9 +99,10 @@ router.post("/:queue/:jobId/retry", async (req: Request, res: Response) => {
   });
   try {
     await job.retry();
-  } catch (err: any) {
-    await ended({ ok: false });
-    return res.status(400).json({ error: err?.message ?? "retry failed" });
+  } catch (err) {
+    // Maybe done all the same: the row stays without an outcome.
+    console.error("[dlq] retry failed:", (err as Error)?.name);
+    return res.status(400).json({ error: "The job could not be retried. Reload the page to see its state." });
   }
 
   await ended({ ok: true });
@@ -133,9 +134,9 @@ router.post("/:queue/:jobId/discard", async (req: Request, res: Response) => {
   });
   try {
     await job.remove();
-  } catch (err: any) {
-    await ended({ ok: false });
-    return res.status(400).json({ error: err?.message ?? "remove failed" });
+  } catch (err) {
+    console.error("[dlq] discard failed:", (err as Error)?.name);
+    return res.status(400).json({ error: "The job could not be discarded. Reload the page to see its state." });
   }
 
   await ended({ ok: true });

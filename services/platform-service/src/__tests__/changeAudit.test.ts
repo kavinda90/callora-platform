@@ -15,14 +15,17 @@ vi.hoisted(() => {
   process.env.CALLING_SERVICE_URL = "http://calling.test";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
 });
-const jobs = vi.hoisted(() => ({ failed: true, done: [] as string[] }));
+const jobs = vi.hoisted(() => ({ failed: true, breaks: false, done: [] as string[], cacheClears: 0 }));
 vi.mock("../lib/redis.js", () => ({ redisConnection: {} }));
 vi.mock("bullmq", () => ({
   Queue: class {
     constructor(readonly name: string) {}
     getJob = async (id: string) => ({
       isFailed: async () => jobs.failed,
-      retry: async () => jobs.done.push(`retry ${this.name} ${id}`),
+      retry: async () => {
+        jobs.done.push(`retry ${this.name} ${id}`);
+        if (jobs.breaks) throw new Error("internal text");
+      },
       remove: async () => jobs.done.push(`remove ${this.name} ${id}`),
     });
   },
@@ -32,7 +35,7 @@ vi.mock("@callora/shared", async () => ({
   prisma: (await vi.importActual<{ fakeOrgDb(): unknown }>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
   encryptSecret: (value: string) => `enc:${value}`,
   decryptSecret: (value: string) => value,
-  clearSecretsCache: () => undefined,
+  clearSecretsCache: () => void jobs.cacheClears++,
 }));
 
 type Row = Record<string, unknown>;
@@ -52,6 +55,7 @@ const realFetch = globalThis.fetch;
 vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
   if (!String(url).includes(".test/")) return realFetch(url, init);
   upstream.asked.push(new URL(String(url)).pathname);
+  if (jobs.breaks) throw new Error("internal text");
   return new Response(JSON.stringify({ id: "n1", jobId: "j1" }), { status: upstream.status });
 });
 
@@ -86,6 +90,8 @@ afterAll(async () => {
 beforeEach(() => {
   db.reset();
   jobs.failed = true;
+  jobs.breaks = false;
+  jobs.cacheClears = 0;
   jobs.done.length = 0;
   upstream.asked.length = 0;
   upstream.status = 200;
@@ -178,6 +184,8 @@ const seedAll = (status = "ACTIVE") => {
   db.seed("tenantProvisioning", { id: "t", organizationId: "a", status: "FAILED" });
 };
 
+type Run = (run: (tx: Row) => unknown) => Promise<unknown>;
+
 describe("a change in the database", () => {
   it.each<[string, string, Row, string, string?]>([
     ["PATCH", "/spendCap/a", { dailyCapCents: 500 }, "spend_cap_updated"],
@@ -193,18 +201,39 @@ describe("a change in the database", () => {
     db.failOnce("auditLog", "create");
     await send(method, path, body, AbortSignal.timeout(300)).catch(() => undefined);
     expect(db.snapshot()).toEqual(before);
+    // The commit itself fails: the row goes too.
+    const commit = prisma.$transaction.bind(prisma) as unknown as Run;
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce(((run: (tx: Row) => unknown) =>
+      commit(async (tx) => {
+        await run(tx);
+        throw new Error("commit failed");
+      })) as never);
+    await send(method, path, body, AbortSignal.timeout(300)).catch(() => undefined);
+    expect(db.snapshot()).toEqual(before);
+    expect(jobs.cacheClears).toBe(0);
 
     expect((await send(method, path, body)).status).toBe(200);
     expect(db.rows("auditLog")).toMatchObject([{ action, actorType: "PLATFORM", actorId: "p1" }]);
     expect(db.snapshot()).not.toEqual({ ...before, auditLog: db.rows("auditLog") });
     expect(JSON.stringify(db.rows("auditLog"))).not.toMatch(/enc:|"new"/);
+    expect(jobs.cacheClears).toBe(path.startsWith("/secrets") ? 1 : 0);
   });
 
   it("a credit takes off what was used, never below zero", async () => {
     seedAll();
+    const commit = prisma.$transaction.bind(prisma) as unknown as Run;
+    let first: Row | undefined;
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce(((run: (tx: Row) => unknown) =>
+      commit((tx) => {
+        const usage = tx.usageRecord as { upsert(a: Row): unknown; update(a: Row): unknown };
+        const upsert = (args: Row) => ((first = args), usage.upsert(args));
+        return run({ auditLog: tx.auditLog, usageRecord: { upsert, update: (args: Row) => usage.update(args) } });
+      })) as never);
     const res = await send("POST", "/quotaCredit/a", { kind: "VAPI_CALL", units: 40, reason: "r" });
     expect(await res.json()).toMatchObject({ before: 10, after: 0, applied: 10 });
     expect(db.rows("usageRecord")).toMatchObject([{ callsMade: 0 }]);
+    // This write locks the row; an empty update wouldn't.
+    expect(first?.update).toEqual({ callsMade: { increment: 0 } });
   });
 });
 
@@ -233,6 +262,18 @@ describe("an action outside the database", () => {
     expect((await send("POST", path, body)).status).toBeLessThan(300);
     expect((db.rows("auditLog")[1].metadata as Row | undefined)?.ok).toBeUndefined();
   });
+
+  it.each([["/numbers/pool", {}], ["/provisioning/a/retry", {}], ["/emails/send", MAIL], ["/dlq/campaign-calls/1/retry", {}]])(
+    "%s: without an answer the row claims no outcome, and the operator sees no internal text",
+    async (path, body) => {
+      seedAll();
+      jobs.breaks = true;
+      const res = await send("POST", path, body);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(await res.text()).not.toContain("internal text");
+      expect(db.rows("auditLog")[0].metadata ?? {}).not.toHaveProperty("ok");
+    },
+  );
 
   it("a refusal by the other service is recorded too", async () => {
     seedAll();

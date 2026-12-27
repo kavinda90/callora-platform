@@ -66,10 +66,9 @@ router.post("/:orgId/retry", async (req: Request, res: Response) => {
       }
     );
     upstream = { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
-  } catch (err: any) {
-    return res.status(502).json({
-      error: err?.message ?? "calling-service unreachable",
-    });
+  } catch (err) {
+    console.error("[platform provisioning] no answer:", (err as Error)?.name);
+    return res.status(502).json({ error: "calling-service unreachable" });
   }
 
   await ended({ ok: upstream.ok, upstreamStatus: upstream.status, jobId: upstream.body?.jobId ?? null });
