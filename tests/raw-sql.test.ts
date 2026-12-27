@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ROOT, sourceFiles } from "./_helpers/crash-guard";
 
-const UNSAFE = /\$(?:query|execute)RawUnsafe|\bPrisma\.raw\b|\braw\s*\}\s*=\s*Prisma\b/;
+const UNSAFE = /\$(?:query|execute)RawUnsafe|\bPrisma\s*\??\.\s*raw\b|\braw\b[^{}]*\}\s*=\s*Prisma\b|\bPrisma\s+as\b/;
 
 const shared = readdirSync(join(ROOT, "shared/src"), { recursive: true })
   .map((file) => join(ROOT, "shared/src", String(file)))
@@ -20,6 +20,6 @@ it("no source file builds SQL from text", () => {
   expect(files.filter((file) => UNSAFE.test(readFileSync(file, "utf8"))).map((file) => relative(ROOT, file))).toEqual([]);
 });
 
-it.each(["await tx.$executeRawUnsafe(sql)", "prisma.$queryRawUnsafe<Row[]>(sql)", "Prisma.raw(name)"])("finds %s", (code) =>
+it.each(["await tx.$executeRawUnsafe(sql)", "prisma.$queryRawUnsafe<Row[]>(sql)", "Prisma.raw(name)", "const { raw, sql } = Prisma", "const { raw: r } = Prisma", "Prisma\n  .raw(name)", "import { Prisma as P }"])("finds %s", (code) =>
   expect(code).toMatch(UNSAFE),
 );

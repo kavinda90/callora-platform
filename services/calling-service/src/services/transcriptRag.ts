@@ -186,10 +186,10 @@ export async function searchTranscripts(
   const budget = await reserveGemini(args.organizationId, { timeoutMs: checkTimeoutMs });
   const v = await embedOne(budget, args.organizationId, args.query);
   if (!v) return [];
-  const k = Math.max(1, Math.min(args.topK ?? TOP_K, 20));
+  const k = Math.max(1, Math.min(Math.trunc(Number(args.topK)) || TOP_K, 20));
   const lit = vectorLiteral(v);
 
-  const outcome = args.outcome ?? null;
+  const outcome = args.outcome || null;
 
   return prisma.$queryRaw<SimilarCallHit[]>`
     SELECT "callLogId","leadId","chunkIndex","content","outcome",

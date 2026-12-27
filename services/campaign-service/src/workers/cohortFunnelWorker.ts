@@ -60,9 +60,9 @@ export async function cohortFunnelWorker(_job: Job): Promise<{ orgs: number; cel
            SUM(CASE WHEN d.stage = 'WON' THEN 1 ELSE 0 END)::bigint AS "won"
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-         LEFT JOIN "Contact" co ON co.id = l."contactId"
+         LEFT JOIN "Contact" co ON co.id = l."contactId" AND co."organizationId" = l."organizationId"
          LEFT JOIN LATERAL (
-           SELECT stage FROM "Deal" WHERE "contactId" = co.id ORDER BY "updatedAt" DESC LIMIT 1
+           SELECT stage FROM "Deal" WHERE "contactId" = co.id AND "organizationId" = l."organizationId" ORDER BY "updatedAt" DESC LIMIT 1
          ) d ON TRUE
          WHERE l."organizationId" = ${org.id}
            AND c."createdAt" >= ${weekStart}
