@@ -1092,6 +1092,7 @@ describe("what stops a whole sequence (CAL-222)", () => {
 
     it.each([
       ["a pool domain", null, 403, "validation_error"],
+      ["another organisation's domain", "b", 403, "validation_error"],
       ["a limit", "a", 429, "rate_limit_exceeded"],
       ["another refusal", "a", 403, undefined],
     ])("%s: not paused, tried again", async (_what, domainOf, status, name) => {
@@ -1118,9 +1119,16 @@ describe("what stops a whole sequence (CAL-222)", () => {
       ["only three", [S, S, S], {}, "RUNNING"],
       ["one was sent in between", [S, S, S, "SENT", S], {}, "RUNNING"],
       ["skipped for another reason", [S, S, S, S], { skipReason: "suppressed:X" }, "RUNNING"],
+      ["stopped before the last resume", [S, S, S, S], { createdAt: new Date(400) }, "RUNNING"],
+      ["an older one was sent", ["SENT", S, S, S, S], {}, "PAUSED"],
+      ["another one is under way", [S, S, S, S, "QUEUED"], {}, "PAUSED"],
+      ["another organisation's", [S, S, S, S], { organizationId: "b" }, "RUNNING"],
       ["another sequence's", [S, S, S, S], { sequenceId: "other" }, "RUNNING"],
     ])("spam words in one person's data, %s", async (_what, statuses, over, expected) => {
       seedKind[kind]();
+      // Resumed, or an email sent, at this time.
+      await prisma.coldSequence.updateMany({ where: { id: "seq" }, data: { updatedAt: new Date(500) } });
+      await prisma.outreachSequence.updateMany({ where: { id: "out" }, data: { updatedAt: new Date(500) } });
       before(statuses as string[], over);
       block();
       await runKind[kind]();

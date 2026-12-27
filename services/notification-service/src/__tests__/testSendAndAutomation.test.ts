@@ -217,6 +217,7 @@ describe("test send", () => {
   it.each([
     ["refused by the mail server", () => h.smtp.mockRejectedValueOnce(Object.assign(new Error("no"), { responseCode: 550, command: "RCPT TO" })), 1],
     ["no connection to it", () => h.smtp.mockRejectedValueOnce(Object.assign(new Error("no"), { syscall: "connect" })), 1],
+    ["no mail server is set up", () => void (h.noSmtp = true), 1],
     ["perhaps sent", () => h.smtp.mockRejectedValueOnce(new Error("connection lost")), 0],
     ["sent", () => undefined, 0],
   ])("the reservation when %s: given back %#", async (_what, arrange, times) => {

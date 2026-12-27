@@ -210,7 +210,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
   // tenant's chosen persona without us needing to pass it through).
   const outreachSeq = await prisma.outreachSequence.findFirst({
     where: { id: input.outreachSequenceId, organizationId },
-    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true },
+    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true, updatedAt: true },
   });
   if (!outreachSeq) return soon("sequence_missing");
   const fromName = input.fromNamePersona || outreachSeq.personaFromName || "Callora";
@@ -381,7 +381,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
     // Harmless without this person's own data: stop only them.
     const withoutData = lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep });
     if (withoutData.shouldBlock) return { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" };
-    return (await onlySpamStops(organizationId, shadowSeqId))
+    return (await onlySpamStops(organizationId, shadowSeqId, outreachSeq.updatedAt))
       ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK", stop: true }
       : { kind: "refused", retry: "never", error: "spam_check" };
   }

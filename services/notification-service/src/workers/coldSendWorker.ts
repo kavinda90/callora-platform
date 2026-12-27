@@ -496,7 +496,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
         where: stillThere(at),
         data: { status: "SKIPPED", nextSendAt: null },
       });
-      if (await onlySpamStops(organizationId, seq.id)) {
+      if (await onlySpamStops(organizationId, seq.id, seq.updatedAt)) {
         await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPAM_CHECK");
       }
       return;
