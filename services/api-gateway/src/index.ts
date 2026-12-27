@@ -24,7 +24,7 @@ import {
   campaignsHourLimiter,
   callsMinuteLimiter,
 } from "./middleware/rateLimitOrg";
-import { spendCap } from "./middleware/spendCap";
+import { FREE_CAMPAIGN_PATHS, spendCap } from "./middleware/spendCap";
 import { guardApp, closeWithUpstream, plainProxyError, type ErrorReport } from "./crashGuard";
 
 const app = express();
@@ -323,7 +323,7 @@ app.use(
   apiLimiter,
   tenantAuth,
   campaignsHourLimiter,
-  spendCap({ action: "campaign-run" }),
+  spendCap({ action: "campaign-run", free: FREE_CAMPAIGN_PATHS }),
   tenantProxy(CAMPAIGN_SERVICE_URL)
 );
 

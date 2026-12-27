@@ -218,7 +218,8 @@ export async function dispatchAdhocColdSend(
   }
 
   // Spend cap
-  const cap = await assertColdEmailSpendCap(organizationId);
+  const cap = await assertColdEmailSpendCap(organizationId).catch(() => null);
+  if (!cap) return soon("spend_cap_check_failed");
   if (!cap.ok) return soon(`spend_cap:${cap.scope ?? "?"}`);
 
   // AI opener, kept on the recipient so that another try doesn't pay again.

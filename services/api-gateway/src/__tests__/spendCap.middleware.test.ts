@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const fetchMock = vi.fn();
 (globalThis as any).fetch = fetchMock;
 
-import { spendCap } from "../middleware/spendCap.js";
+import { FREE_CAMPAIGN_PATHS, spendCap } from "../middleware/spendCap.js";
 
 function makeReqRes(opts: { method?: string; orgId?: string } = {}) {
   const req: any = {
@@ -57,24 +57,39 @@ describe("spendCap middleware", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it("soft-allows on network failure (next called, header set)", async () => {
-    fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
-
-    const mw = spendCap({ action: "campaign-run" });
+  it.each([
+    ["no answer", () => Promise.reject(new Error("ECONNREFUSED"))],
+    ["a 500", () => Promise.resolve({ ok: false, status: 500, json: async () => ({}) })],
+  ])("refuses with a reason when the check fails: %s (CAL-180)", async (_name, answer) => {
+    fetchMock.mockImplementation(answer);
     const { req, res, next } = makeReqRes({ orgId: "org_b" });
-    await mw(req, res, next);
+    await spendCap({ action: "campaign-run" })(req, res, next);
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res._headers["X-SpendCap-Soft-Allow"]).toBe("1");
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(503);
+    expect(res._body).toMatchObject({ error: "spend_cap_check_failed", explanation: expect.any(String) });
   });
 
-  it("soft-allows on non-OK non-402 response (e.g. 500)", async () => {
-    fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
-    const mw = spendCap({ action: "lead-scrape" });
-    const { req, res, next } = makeReqRes({ orgId: "org_c" });
-    await mw(req, res, next);
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res._headers["X-SpendCap-Soft-Allow"]).toBe("1");
+  it("an error of a later handler is not taken for an outage", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+    const { req, res } = makeReqRes({ orgId: "org_b" });
+    const later = () => {
+      throw new Error("later");
+    };
+    await expect(spendCap({ action: "campaign-run" })(req, res, later)).rejects.toThrow("later");
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    ["/", true], ["/c1/import", true], ["/c1/cancel", true], ["/c1/cancel/", true],
+    ["/c1/call", false], ["/c1/call-leads", false], ["/c1/scrape", false], ["/c1/followups", false],
+    ["/c1", false], ["//", false], ["/c1/x/cancel", false], ["/c1/cancel/call", false], ["/c1/cancelled", false],
+  ])("campaigns%s works without the check: %s", async (path, free) => {
+    fetchMock.mockRejectedValue(new Error("down"));
+    const { req, res, next } = makeReqRes({ orgId: "org_b" });
+    (req as unknown as { path: string }).path = path;
+    await spendCap({ action: "campaign-run", free: FREE_CAMPAIGN_PATHS })(req, res, next);
+    expect(next).toHaveBeenCalledTimes(free ? 1 : 0);
   });
 
   it("passes through without checking when no x-organization-id header", async () => {

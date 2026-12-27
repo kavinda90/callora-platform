@@ -326,7 +326,11 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   // Spend-cap gate (Wave D). Reserves COLD_EMAIL_COST_CENTS BEFORE the
   // Resend call. On cap violation we mark the send SKIPPED + pause the
   // sequence so the operator/tenant can decide whether to raise the cap.
-  const cap = await assertColdEmailSpendCap(organizationId);
+  const cap = await assertColdEmailSpendCap(organizationId).catch(() => null);
+  if (!cap) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "spend_cap_check_failed");
+    return;
+  }
   if (!cap.ok) {
     await recordSkip(at, `spend_cap:${cap.scope ?? "unknown"}`);
     await pauseColdSequence(organizationId, seq.id);

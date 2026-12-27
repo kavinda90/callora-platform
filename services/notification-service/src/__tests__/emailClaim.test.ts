@@ -231,6 +231,16 @@ describe("cold email", () => {
     expect(recipient().currentStep).toBe(1);
   });
 
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await job();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(recipient().nextSendAt)).toBe(30);
+    await job();
+    expect(h.resend).toHaveBeenCalledTimes(1);
+  });
+
   it("two jobs at once give one email", async () => {
     await Promise.all([job(), job()]);
     expect(h.resend).toHaveBeenCalledTimes(1);
@@ -578,6 +588,14 @@ describe("outreach email", () => {
     await tick();
     expect(h.resend).toHaveBeenCalledTimes(1);
     expect(h.cap).toHaveBeenCalledTimes(1);
+  });
+
+  it("the spend cap can't be checked: nothing sent, again in 5 minutes (CAL-180)", async () => {
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await tick();
+    expect(h.resend).not.toHaveBeenCalled();
+    expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
+    expect(inMinutes(out().nextActionAt)).toBe(5);
   });
 
   it("quota used up: the sequence is paused; no spend cap, no opener", async () => {
