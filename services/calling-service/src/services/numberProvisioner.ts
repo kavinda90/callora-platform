@@ -1,13 +1,17 @@
 /**
  * Number provisioner.
  *
+ * Numbers are bought in Callora's Twilio account and imported into Vapi (CAL-228).
+ * Buying is off: see lib/numberPurchases.ts.
+ *
  * Owns the lifecycle of OrgVapiNumber rows:
  *   - provisionDedicated(orgId) — buy a number when an org becomes paid
  *   - releaseNumber(orgId)      — release on cancel / long PAST_DUE
  *   - rotatePoolNumber(id)      — release + replace a pool number weekly
  *
- * All operations are idempotent: every entry-point checks current state
- * before touching Vapi so a retried job never double-buys or double-releases.
+ * Each runs under a database lock for its organisation, so that two events of one
+ * checkout never buy two numbers. Twilio holds our name for each number: after a
+ * crash the next try finds what was bought and goes on from there (CAL-118).
  *
  * SCHEMA NOTE
  * -----------
@@ -28,17 +32,15 @@
  *   the report for details.
  */
 
-import { isOrgBlocked, prisma } from "@callora/shared";
+import { callCountry, isOrgBlocked, prisma } from "@callora/shared";
 import { UnrecoverableError } from "bullmq";
-import {
-  purchaseNumber,
-  releaseNumber as vapiReleaseNumber,
-  PurchasedNumber,
-} from "./vapiClient.js";
+import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
+import { assertVapiReady, findNumber, importNumber, releaseNumber as vapiReleaseNumber, type VapiNumber } from "./vapiClient.js";
+import { buyNumber, findNumbers, giveNumberBack, twilioKeys, type TwilioKeys } from "./twilioClient.js";
 
 const DEFAULT_AREA_CODE = process.env.DEFAULT_AREA_CODE ?? "415";
 const DEFAULT_NUMBER_COST_CENTS = Number(
-  process.env.VAPI_NUMBER_MONTHLY_CENTS ?? "200"
+  process.env.VAPI_NUMBER_MONTHLY_CENTS ?? "115" // Twilio, December 2026
 );
 
 export type NumberProvisioningMode = "vapi-managed" | "byo" | "pool";
@@ -73,6 +75,71 @@ async function ensurePoolSentinelOrg(suffix: string): Promise<string> {
   return id;
 }
 
+/** Buying is switched off. A job isn't tried again. */
+export class NumberPurchasesOffError extends UnrecoverableError {
+  constructor() {
+    super("Phone numbers can't be bought yet");
+    this.name = "NumberPurchasesOffError";
+  }
+}
+
+/** Someone else is buying or releasing this number right now: try again later. */
+export class NumberBusyError extends Error {
+  constructor() {
+    super("This number is being bought or released");
+    this.name = "NumberBusyError";
+  }
+}
+
+/**
+ * One at a time for `key`. The lock ends with its transaction, also when the process
+ * dies; what `run` writes is saved on its own. Longer than all vendor time limits together.
+ */
+function oneAtATime<T>(key: string, run: () => Promise<T>): Promise<T> {
+  return prisma.$transaction(
+    async (tx: Pick<typeof prisma, "$queryRaw">) => {
+      const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtext(${`number:${key}`})) AS locked`;
+      if (!row?.locked) throw new NumberBusyError();
+      return run();
+    },
+    { timeout: 180_000, maxWait: 10_000 }
+  );
+}
+
+/** Our name for a number at Twilio, which allows 64 characters. */
+const numberName = (key: string) => `callora:${key}`.slice(0, 64);
+
+const countryOf = (areaCode: string) => {
+  const country = /^[2-9](?!11)\d{2}$/.test(areaCode) ? callCountry(`+1${areaCode}5550100`) : null;
+  return country === "US" || country === "CA" ? country : null;
+};
+
+/** The number called `key`: found if an earlier try bought it, otherwise bought. */
+async function acquireNumber(key: string, wantedAreaCode: string): Promise<VapiNumber & { areaCode: string }> {
+  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  const twilio = await twilioKeys();
+  if (!twilio) throw new Error("No Twilio account is set");
+  // Before the purchase: a number that Vapi can't use still costs money.
+  await assertVapiReady();
+  const name = numberName(key);
+  const areaCode = countryOf(wantedAreaCode) ? wantedAreaCode : DEFAULT_AREA_CODE;
+  const country = countryOf(areaCode) ?? "US";
+  const [owned] = await findNumbers(twilio, { name });
+  const { e164 } = owned ?? (await buyNumber(twilio, { name, country, areaCode }));
+  const imported = (await findNumber(e164)) ?? (await importNumber({ e164, name, twilio }));
+  return { ...imported, areaCode: e164.slice(2, 5) };
+}
+
+/** Takes every number called `key` out of Vapi and gives it back to Twilio. */
+async function giveBackByName(twilio: TwilioKeys, key: string): Promise<void> {
+  for (const owned of await findNumbers(twilio, { name: numberName(key) })) {
+    const imported = await findNumber(owned.e164);
+    if (imported) await vapiReleaseNumber(imported.id);
+    await giveNumberBack(twilio, owned.sid);
+  }
+}
+
 async function pickAreaCodeForOrg(orgId: string): Promise<string> {
   // Best-effort: pick the most common area-code prefix among the org's
   // recent leads. Falls back to DEFAULT_AREA_CODE.
@@ -85,11 +152,10 @@ async function pickAreaCodeForOrg(orgId: string): Promise<string> {
     });
     const counts = new Map<string, number>();
     for (const l of leads) {
-      const phone = l.phone ?? "";
-      const digits = phone.replace(/[^0-9]/g, "");
-      // crude US area code extraction
-      const code = digits.length === 11 ? digits.slice(1, 4) : digits.slice(0, 3);
-      if (code.length === 3) counts.set(code, (counts.get(code) ?? 0) + 1);
+      const digits = (l.phone ?? "").replace(/[^0-9]/g, "");
+      // Only US and Canadian numbers have one.
+      const code = digits.length === 11 && digits[0] === "1" ? digits.slice(1, 4) : digits.length === 10 ? digits.slice(0, 3) : "";
+      if (countryOf(code)) counts.set(code, (counts.get(code) ?? 0) + 1);
     }
     let best: string | null = null;
     let bestN = 0;
@@ -110,9 +176,10 @@ async function pickAreaCodeForOrg(orgId: string): Promise<string> {
 /* ------------------------------------------------------------------ */
 
 /**
- * Buy and assign a dedicated Vapi number for `orgId`. Idempotent:
- *   - if the org already has an ACTIVE OrgVapiNumber → return it
- *   - if it has a RELEASED row → buy a new one and overwrite
+ * Buy and assign a dedicated number for `orgId`. Idempotent:
+ *   - an ACTIVE OrgVapiNumber → that one
+ *   - one that an earlier try bought → goes on with it
+ *   - none, or a RELEASED one → buys a new one
  */
 export async function provisionDedicated(
   orgId: string,
@@ -122,140 +189,129 @@ export async function provisionDedicated(
   e164: string;
   alreadyProvisioned: boolean;
 }> {
-  const existing = await prisma.orgVapiNumber.findUnique({
-    where: { organizationId: orgId },
-  });
-  if (existing && existing.status === "ACTIVE") {
-    return {
-      vapiPhoneNumberId: existing.vapiPhoneNumberId,
-      e164: existing.e164,
-      alreadyProvisioned: true,
-    };
-  }
-
-  const org = await prisma.organization.findUnique({
-    where: { id: orgId },
-    select: { name: true, gdprDeletedAt: true },
-  });
-  if (!org) throw new Error(`org ${orgId} not found`);
-  if (org.gdprDeletedAt) throw new Error(`org ${orgId} is closed`); // CAL-070
-  // Unrecoverable, so the queue doesn't retry into a later payment (CAL-124).
-  if (await isOrgBlocked(orgId)) throw new UnrecoverableError(`org ${orgId} is blocked`);
-
-  const mode = getProvisioningMode();
-  if (mode === "byo") {
+  const active = async () => {
+    const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
+    if (row?.status !== "ACTIVE") return null;
+    return { vapiPhoneNumberId: row.vapiPhoneNumberId, e164: row.e164, alreadyProvisioned: true };
+  };
+  const existing = await active();
+  if (existing) return existing;
+  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  if (getProvisioningMode() === "byo") {
     throw new Error(`BYO number not configured for org ${orgId}`);
   }
 
-  // Determine area code:
-  //   - explicit override (signup-supplied) wins
-  //   - then the most-common code among recent leads (pool/legacy heuristic)
-  //   - else default
-  const areaCode =
-    (areaCodeOverride && /^\d{3}$/.test(areaCodeOverride)
-      ? areaCodeOverride
-      : null) ?? (await pickAreaCodeForOrg(orgId));
+  return oneAtATime(orgId, async () => {
+    const meanwhile = await active();
+    if (meanwhile) return meanwhile;
 
-  // Both `vapi-managed` and `pool` modes ultimately call vapiClient.purchaseNumber
-  // with provider:"vapi" + numberDesiredAreaCode. The pool branch differs only
-  // in where the resulting row lives (handled by addPoolNumber, not here).
-  const bought: PurchasedNumber = await purchaseNumber({
-    orgName: org.name,
-    areaCode,
-    provider: "vapi",
-  });
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { gdprDeletedAt: true },
+    });
+    if (!org) throw new Error(`org ${orgId} not found`);
+    if (org.gdprDeletedAt) throw new Error(`org ${orgId} is closed`); // CAL-070
+    // Unrecoverable, so the queue doesn't retry into a later payment (CAL-124).
+    if (await isOrgBlocked(orgId)) throw new UnrecoverableError(`org ${orgId} is blocked`);
 
-  await prisma.orgVapiNumber.upsert({
-    where: { organizationId: orgId },
-    create: {
-      organizationId: orgId,
+    // The signup's area code, or the most common one among recent leads, or the default.
+    const bought = await acquireNumber(orgId, areaCodeOverride ?? (await pickAreaCodeForOrg(orgId)));
+    const data = {
       vapiPhoneNumberId: bought.id,
       e164: bought.number,
-      provider: "vapi",
-      status: "ACTIVE",
+      provider: "twilio",
+      status: "ACTIVE" as const,
       monthlyCostCents: DEFAULT_NUMBER_COST_CENTS,
       provisionedAt: new Date(),
-      areaCode,
-    },
-    update: {
-      vapiPhoneNumberId: bought.id,
-      e164: bought.number,
-      provider: "vapi",
-      status: "ACTIVE",
-      monthlyCostCents: DEFAULT_NUMBER_COST_CENTS,
-      provisionedAt: new Date(),
-      releasedAt: null,
-      areaCode,
-    },
+      areaCode: bought.areaCode,
+    };
+    // Together: calls also read the organisation's own columns.
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
+      await tx.orgVapiNumber.upsert({
+        where: { organizationId: orgId },
+        create: { organizationId: orgId, ...data },
+        update: { ...data, releasedAt: null },
+      });
+      await tx.organization.update({
+        where: { id: orgId },
+        data: { vapiPhoneNumberId: bought.id, vapiPhoneNumber: bought.number },
+      });
+      await tx.auditLog.create({
+        data: { actorType: "SYSTEM", actorId: "calling-service", organizationId: orgId, action: "number.bought", target: bought.id },
+      });
+    });
+    return { vapiPhoneNumberId: bought.id, e164: bought.number, alreadyProvisioned: false };
   });
-
-  // Mirror the new number on the legacy Organization columns so existing
-  // call paths that read Organization.vapiPhoneNumberId continue to work.
-  await prisma.organization.update({
-    where: { id: orgId },
-    data: { vapiPhoneNumberId: bought.id, vapiPhoneNumber: bought.number },
-  });
-
-  return {
-    vapiPhoneNumberId: bought.id,
-    e164: bought.number,
-    alreadyProvisioned: false,
-  };
 }
 
 /**
- * Release the dedicated number for `orgId`. Idempotent:
- *   - no row → no-op
- *   - row already RELEASED → no-op
+ * Release the dedicated number of `orgId`, also one that was bought but never saved.
+ * Idempotent: without a number it does nothing.
  */
 export async function releaseForOrg(orgId: string): Promise<{ released: boolean }> {
-  const row = await prisma.orgVapiNumber.findUnique({
-    where: { organizationId: orgId },
+  return oneAtATime(orgId, async () => {
+    const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
+    const twilio = await twilioKeys();
+    const live = row && row.status !== "RELEASED";
+    if (live && row.provider === "twilio" && !twilio) throw new Error("No Twilio account is set");
+
+    if (live) await vapiReleaseNumber(row.vapiPhoneNumberId);
+    if (twilio) {
+      await giveBackByName(twilio, orgId);
+      // Still there under another name: we would go on paying for it.
+      if (live && row.provider === "twilio" && (await findNumbers(twilio, { e164: row.e164 })).length) {
+        throw new Error(`the number of org ${orgId} has another name at Twilio`);
+      }
+    }
+    if (!live) return { released: false };
+
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
+      await tx.orgVapiNumber.update({
+        where: { organizationId: orgId },
+        data: { status: "RELEASED", releasedAt: new Date() },
+      });
+      await tx.organization.update({
+        where: { id: orgId },
+        data: { vapiPhoneNumberId: null, vapiPhoneNumber: null },
+      });
+      await tx.auditLog.create({
+        data: { actorType: "SYSTEM", actorId: "calling-service", organizationId: orgId, action: "number.released", target: row.vapiPhoneNumberId },
+      });
+    });
+    return { released: true };
   });
-  if (!row || row.status === "RELEASED") return { released: false };
-
-  await vapiReleaseNumber(row.vapiPhoneNumberId);
-
-  await prisma.orgVapiNumber.update({
-    where: { organizationId: orgId },
-    data: { status: "RELEASED", releasedAt: new Date() },
-  });
-
-  // Clear legacy mirror columns.
-  await prisma.organization.update({
-    where: { id: orgId },
-    data: { vapiPhoneNumberId: null, vapiPhoneNumber: null },
-  });
-
-  return { released: true };
 }
 
 /**
- * Rotate a single POOL number. Releases the old SID, buys a new one with
- * the same area code, and updates the row in place. Idempotent in the
- * sense that if the underlying Vapi number is already gone (404) we still
- * proceed to buy a replacement.
+ * Replaces a POOL number: buys the new one, gives the old one back, then saves. The
+ * new one's name holds the date of the last change, so a retry finds it.
  */
 export async function rotatePoolNumber(poolRowId: string): Promise<void> {
-  const row = await prisma.orgVapiNumber.findUnique({ where: { id: poolRowId } });
-  if (!row) return;
-  if (row.status !== "POOL") return;
+  // Before anything is given back.
+  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  await oneAtATime(`pool:${poolRowId}`, async () => {
+    const row = await prisma.orgVapiNumber.findUnique({ where: { id: poolRowId } });
+    if (row?.status !== "POOL") return;
 
-  await vapiReleaseNumber(row.vapiPhoneNumberId);
+    const since = (row.lastRotatedAt ?? row.provisionedAt).getTime();
+    const bought = await acquireNumber(`pool:${row.id}:${since}`, row.areaCode ?? DEFAULT_AREA_CODE);
+    await vapiReleaseNumber(row.vapiPhoneNumberId);
+    const twilio = row.provider === "twilio" ? await twilioKeys() : null;
+    if (twilio) {
+      for (const old of await findNumbers(twilio, { e164: row.e164 })) await giveNumberBack(twilio, old.sid);
+    }
 
-  const bought = await purchaseNumber({
-    orgName: "pool",
-    areaCode: row.areaCode ?? DEFAULT_AREA_CODE,
-  });
-
-  await prisma.orgVapiNumber.update({
-    where: { id: row.id },
-    data: {
-      vapiPhoneNumberId: bought.id,
-      e164: bought.number,
-      lastRotatedAt: new Date(),
-      spamScore: 0,
-    },
+    await prisma.orgVapiNumber.update({
+      where: { id: row.id },
+      data: {
+        vapiPhoneNumberId: bought.id,
+        e164: bought.number,
+        provider: "twilio",
+        areaCode: bought.areaCode,
+        lastRotatedAt: new Date(),
+        spamScore: 0,
+      },
+    });
   });
 }
 
@@ -265,21 +321,22 @@ export async function rotatePoolNumber(poolRowId: string): Promise<void> {
  * satisfy the @unique constraint until the schema is relaxed.
  */
 export async function addPoolNumber(areaCode = DEFAULT_AREA_CODE): Promise<string> {
-  const sentinelSuffix = `${areaCode}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  const sentinelSuffix = `${countryOf(areaCode) ? areaCode : DEFAULT_AREA_CODE}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const sentinelOrgId = await ensurePoolSentinelOrg(sentinelSuffix);
 
-  const bought = await purchaseNumber({ orgName: "pool", areaCode });
+  const bought = await acquireNumber(sentinelOrgId, areaCode);
 
   const row = await prisma.orgVapiNumber.create({
     data: {
       organizationId: sentinelOrgId,
       vapiPhoneNumberId: bought.id,
       e164: bought.number,
-      provider: "vapi",
+      provider: "twilio",
       status: "POOL",
       monthlyCostCents: DEFAULT_NUMBER_COST_CENTS,
       provisionedAt: new Date(),
-      areaCode,
+      areaCode: bought.areaCode,
     },
   });
   return row.id;

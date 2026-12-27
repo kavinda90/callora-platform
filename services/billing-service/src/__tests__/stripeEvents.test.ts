@@ -179,7 +179,7 @@ describe.each(MATRIX)("%s, Stripe says %s", (event, stripeStatus, send, expected
     expect(await send()).toBe(200);
     expect(orgStatus()).toBe(to);
 
-    const provisions = sent.filter((s) => s === "provision-number");
+    const provisions = sent.filter((s) => s === "numbers/provision");
     const pays = stripeStatus === "active" || stripeStatus === "trialing";
     // A number is bought only by a checkout that is paid for, or an event that says active.
     const buys =
@@ -330,7 +330,7 @@ describe("the order of events doesn't matter", () => {
     seed({ org: "TRIAL", status: "TRIALING", storedId: null, stripeStatus: "canceled" });
     for (const kind of order) expect(await send[kind]()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["CANCELED", "CANCELED"]);
-    expect(sent).not.toContain("provision-number");
+    expect(sent).not.toContain("numbers/provision");
   });
 
   it("a state that changes during the first read is written by the second round", async () => {
@@ -652,10 +652,10 @@ describe("two subscriptions", () => {
 
 describe("a read from Stripe that fails: 500, no claim, and the redelivery does everything once", () => {
   const cases: [string, string, number, () => Promise<number>, Seed, string, string[]][] = [
-    ["updated, first read", "sub sub_1", 1, () => subEvent("updated", "active", "evt_f"), { org: "PAST_DUE" }, "ACTIVE", ["provision-number"]],
-    ["updated, second read", "sub sub_1", 2, () => subEvent("updated", "active", "evt_f"), { org: "PAST_DUE" }, "ACTIVE", ["provision-number"]],
-    ["checkout, first read", "sub sub_1", 1, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["provision-number"]],
-    ["checkout, second read", "sub sub_1", 2, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["provision-number"]],
+    ["updated, first read", "sub sub_1", 1, () => subEvent("updated", "active", "evt_f"), { org: "PAST_DUE" }, "ACTIVE", ["numbers/provision"]],
+    ["updated, second read", "sub sub_1", 2, () => subEvent("updated", "active", "evt_f"), { org: "PAST_DUE" }, "ACTIVE", ["numbers/provision"]],
+    ["checkout, first read", "sub sub_1", 1, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["numbers/provision"]],
+    ["checkout, second read", "sub sub_1", 2, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["numbers/provision"]],
     ["deleted, second read", "sub sub_1", 2, () => subEvent("deleted", "canceled", "evt_f"), { stripeStatus: "canceled" }, "CANCELED", ["release-number"]],
     ["payment_failed, first look", "invoice in_1", 1, () => paymentFailed("evt_f"), {}, "PAST_DUE", ["paymentFailed"]],
     ["payment_failed, second look", "invoice in_1", 2, () => paymentFailed("evt_f"), {}, "PAST_DUE", ["paymentFailed"]],

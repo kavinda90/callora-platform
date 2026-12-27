@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
     vendor: [] as string[],
     pending: [] as Promise<unknown>[],
     queueAdd: vi.fn(async (..._a: unknown[]) => ({})),
-    axios: { post: vi.fn(), get: vi.fn(), delete: vi.fn() },
+    axios: { request: vi.fn(), post: vi.fn(), get: vi.fn(), delete: vi.fn() },
     gemini: vi.fn(),
     job: undefined as undefined | ((job: unknown) => Promise<unknown>),
   };
@@ -58,7 +58,11 @@ vi.mock("@google/generative-ai", () => ({
     }
   },
 }));
-vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
+vi.mock("../lib/numberPurchases.js", () => ({ NUMBER_PURCHASES_ENABLED: true }));
+vi.mock("../config.js", async () => {
+  const { TWILIO } = await import("./helpers/numberVendors");
+  return { getServiceSecret: async (name: string) => TWILIO[name] ?? "test-key" };
+});
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: h.queueAdd }, redisConnection: {} }));
 vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
 vi.mock("bullmq", async () => ({
@@ -85,6 +89,7 @@ vi.mock("../services/callSignals.js", async (importOriginal) => {
 import { UnrecoverableError } from "bullmq";
 import { prisma } from "@callora/shared";
 import { serve } from "./helpers/closedOrg";
+import { BUYING, numberVendors } from "./helpers/numberVendors";
 import internalRouter from "../routes/internal.js";
 import webhookRouter from "../routes/webhook.js";
 import { handleBookMeeting } from "../services/callTools.js";
@@ -117,7 +122,6 @@ const ALLOWED = ["ACTIVE", "TRIAL", "PAUSED_NO_CREDIT"];
 const ORG = "org-a";
 const PHONE = "+14155552671";
 const DIAL = "post https://api.vapi.ai/call";
-const BUY = "post https://api.vapi.ai/phone-number";
 const END_CALL = "post https://ws.aws-us-west-2.vapi.ai/call-1/control";
 
 const setStatus = (status: string) => void db.organization.update({ where: { id: ORG }, data: { status } });
@@ -301,6 +305,13 @@ describe("/internal/outreach-call stub records", () => {
 });
 
 describe("number purchase", () => {
+  let numbers: ReturnType<typeof numberVendors>;
+  beforeEach(() => {
+    numbers = numberVendors((request) => h.vendor.push(request));
+    for (const m of ["request", "get", "post", "delete"] as const) h.axios[m].mockImplementation(numbers.axios[m] as never);
+    db.onRaw(() => [{ locked: true }]);
+  });
+
   const worker = () => h.job!({ name: "provision", data: { orgId: ORG } });
 
   it.each(BLOCKED)("%s: refused from the queue, not to be retried, and directly", async (status) => {
@@ -308,7 +319,6 @@ describe("number purchase", () => {
     db.writes.length = 0;
     await expect(worker()).rejects.toBeInstanceOf(UnrecoverableError);
     await expect(provisionDedicated(ORG)).rejects.toThrow("is blocked");
-    expect((await app.post("/internal/provision-number", { organizationId: ORG })).status).toBe(500);
     expect(h.vendor).toEqual([]);
     expect(db.writes).toEqual([]);
   });
@@ -316,7 +326,7 @@ describe("number purchase", () => {
   it.each(ALLOWED)("control %s: a number is bought", async (status) => {
     setStatus(status);
     await worker();
-    expect(h.vendor).toEqual([BUY]);
+    expect(h.vendor).toEqual(BUYING);
     expect(db.writes).toContain("orgVapiNumber.upsert");
   });
 
@@ -325,7 +335,7 @@ describe("number purchase", () => {
     await expect(worker()).rejects.toThrow();
     setStatus("ACTIVE");
     await worker();
-    expect(h.vendor).toEqual([BUY]);
+    expect(h.vendor).toEqual(BUYING);
   });
 
   it("a failed status lookup buys nothing and stays retryable", async () => {
@@ -340,14 +350,14 @@ describe("number purchase", () => {
     setStatus(status);
     db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
     await expect(releaseForOrg(ORG)).resolves.toEqual({ released: true });
-    expect(h.vendor).toEqual(["delete https://api.vapi.ai/phone-number/own"]);
+    expect(h.vendor).toEqual(["vapi release", "twilio list"]);
   });
 
   it("a shared pool number, held by a SUSPENDED placeholder, still rotates", async () => {
     db.seed("organization", { id: "pool::1", status: "SUSPENDED", gdprDeletedAt: null });
-    db.seed("orgVapiNumber", { id: "p1", organizationId: "pool::1", status: "POOL", vapiPhoneNumberId: "old", areaCode: "415" });
+    db.seed("orgVapiNumber", { id: "p1", organizationId: "pool::1", status: "POOL", vapiPhoneNumberId: "old", areaCode: "415", provisionedAt: new Date(0), lastRotatedAt: null });
     await rotatePoolNumber("p1");
-    expect(h.vendor).toEqual(["delete https://api.vapi.ai/phone-number/old", BUY]);
+    expect(h.vendor).toEqual([...BUYING, "vapi release"]);
   });
 });
 

@@ -17,7 +17,7 @@ const ROOT = resolve(__dirname, "..");
  * crm's publicPost.ts and lead's publicPage.ts, and their callers are listed.
  */
 const CONTACT =
-  /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\.sendMail\(|(?<!function )\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
+  /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\.sendMail\(|(?<!function )\b(sendResendEmail|sendResendBatch|buyNumber|importNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
@@ -42,6 +42,7 @@ const FILES: Record<string, Entry> = {
   "calling-service/src/services/numberReputation.ts": by("isOrgBlocked"),
   "calling-service/src/services/promptShadow.ts": by("isOrgBlocked"),
   "calling-service/src/services/transcriptRag.ts": AFTER_CALL,
+  "calling-service/src/services/twilioClient.ts": CLIENT,
   "calling-service/src/services/vapi.ts": by("isOrgBlocked"),
   "calling-service/src/services/vapiClient.ts": CLIENT,
   "campaign-service/src/services/callScorecard.ts": goesOn("scorecardWorker checks first; otherwise signed-in routes"),
@@ -76,9 +77,9 @@ const FILES: Record<string, Entry> = {
 /** How many places contact someone, where it is more than one. */
 const PLACES: Record<string, number> = {
   "calling-service/src/services/calendarSync.ts": 9,
-  "calling-service/src/services/numberProvisioner.ts": 3,
+  "calling-service/src/services/numberProvisioner.ts": 2,
   "calling-service/src/services/numberReputation.ts": 2,
-  "calling-service/src/services/vapiClient.ts": 4,
+  "calling-service/src/services/vapiClient.ts": 5,
   "crm-service/src/services/ghlClient.ts": 3,
   "notification-service/src/lib/email.ts": 2,
   "notification-service/src/lib/postmaster.ts": 2,

@@ -36,7 +36,7 @@ export default async function NumbersPage() {
           Add Pool Number
         </Button>
         <p className="text-xs text-ink-400 ml-3">
-          Buys a new Vapi number and adds it to the rotation pool.
+          Buys a number at Twilio and adds it to the rotation pool. Buying is switched off for now.
         </p>
       </form>
 

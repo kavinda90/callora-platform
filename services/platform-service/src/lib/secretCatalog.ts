@@ -4,7 +4,7 @@
 // SECRETS_ENCRYPTION_KEY, REDIS_URL) are intentionally excluded — they must
 // stay in the host environment.
 
-export type SecretGroup = "vapi" | "google" | "stripe" | "smtp" | "limits";
+export type SecretGroup = "vapi" | "twilio" | "google" | "stripe" | "smtp" | "limits";
 
 export interface SecretMeta {
   key: string;
@@ -21,6 +21,11 @@ export const SECRET_CATALOG: SecretMeta[] = [
   { key: "VAPI_PRIVATE_KEY", group: "vapi", label: "Vapi Private Key", description: "Server-side API key from Vapi dashboard.", required: true },
   { key: "VAPI_PHONE_NUMBER_ID", group: "vapi", label: "Vapi Trial Number ID", description: "Shared trial-pool number ID (used during 14-day trial).", required: true, cleartext: true },
   { key: "VAPI_WEBHOOK_SECRET", group: "vapi", label: "Vapi Webhook Secret", description: "Used to verify inbound webhooks from Vapi.", required: true },
+
+  // ---- Twilio (CAL-228) -------------------------------------------------
+  { key: "TWILIO_ACCOUNT_SID", group: "twilio", label: "Twilio Account SID", description: "AC… from the Twilio Console. Numbers for calling are bought in this account.", required: false, cleartext: true },
+  { key: "TWILIO_API_KEY", group: "twilio", label: "Twilio API Key SID", description: "SK… of a standard API key. Also given to Vapi, which places the calls.", required: false },
+  { key: "TWILIO_API_SECRET", group: "twilio", label: "Twilio API Key Secret", description: "Shown once, when the key is made.", required: false },
 
   // ---- Google ----------------------------------------------------------
   { key: "GOOGLE_MAPS_API_KEY", group: "google", label: "Google Maps API Key", description: "For Places API lead discovery.", required: true },

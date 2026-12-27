@@ -18,14 +18,6 @@ const FOR_GOOD = [
   "services/calling-service/src/workers/numbersWorker.ts reputation-scan:daily",
 ];
 
-/** Known, and fixed by a later part of CAL-037, which has to take them off this list. */
-const CAL_037 = [
-  "services/calling-service/src/routes/internal.ts provision:${}",
-  "services/calling-service/src/routes/internal.ts release:${}:${}",
-  "services/calling-service/src/routes/internal.ts rotate-one:${}:${}",
-  "services/calling-service/src/workers/numbersWorker.ts rotate-one:${}:${}",
-];
-
 function walk(node: ts.Node, visit: (n: ts.Node) => void): void {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -120,7 +112,7 @@ describe("job ids", () => {
       idsWithColon(readFileSync(file, "utf8")).map((id) => `${relative(ROOT, file)} ${id}`),
     );
     // Use "-" between the parts. Listed but no longer found? Take it off the list.
-    expect(found.sort()).toEqual([...FOR_GOOD, ...CAL_037].sort());
+    expect(found.sort()).toEqual([...FOR_GOOD].sort());
   });
 
   it.each([

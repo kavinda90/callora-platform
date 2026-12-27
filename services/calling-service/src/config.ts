@@ -8,6 +8,10 @@ export const SERVICE_NAME = "calling-service";
 export const ALLOWED_SECRETS = [
   "VAPI_PRIVATE_KEY",
   "VAPI_PHONE_NUMBER_ID",
+  // CAL-228 — the account that numbers for calling are bought in.
+  "TWILIO_ACCOUNT_SID",
+  "TWILIO_API_KEY",
+  "TWILIO_API_SECRET",
   // Wave F3 — calendar provider OAuth client credentials.
   "GOOGLE_CALENDAR_CLIENT_ID",
   "GOOGLE_CALENDAR_CLIENT_SECRET",

@@ -1127,7 +1127,7 @@ describe("phone numbers", () => {
     await send(o);
     await settle();
     expect(orgStatus(o)).toBe("ACTIVE");
-    expect(numberCalls().map((c) => c.url)).toEqual(["http://calling.test/internal/provision-number"]);
+    expect(numberCalls().map((c) => c.url)).toEqual(["http://calling.test/internal/numbers/provision"]);
   });
 
   it.each(ways)("%s buys none for a suspended organisation", async (_name, send) => {
