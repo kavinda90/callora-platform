@@ -70,8 +70,11 @@ describe("verifying the address", () => {
     const reset = new URL(sentEmails.at(-1)!.data.resetUrl).searchParams.get("token");
     expect((await post("reset-password", { token: reset, newPassword: "Owners-Own-Pass-7" })).status).toBe(200);
 
-    expect((await post("verify-email", { token: tokenOf(), password: STRONG_PASSWORD })).status).toBe(401);
-    expect((await post("verify-email", { token: tokenOf(), password: "Owners-Own-Pass-7" })).status).toBe(200);
+    // The reset came by email, so it verifies the address, and the old link only says so.
+    expect(db.tables.user.rows[0].emailVerified).toBe(true);
+    expect((await post("verify-email", { token: tokenOf(), password: "Owners-Own-Pass-7" })).body).toMatchObject({ alreadyVerified: true });
+    await settled();
+    expect(templates()).toEqual(["verifyEmail", "passwordReset", "welcome"]);
     expect((await post("login", { email: VICTIM, password: STRONG_PASSWORD })).status).toBe(401);
     expect((await post("login", { email: VICTIM, password: "Owners-Own-Pass-7" })).status).toBe(200);
   });

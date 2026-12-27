@@ -31,6 +31,9 @@ function sha256(input: string): string {
   return crypto.createHash("sha256").update(input).digest("hex");
 }
 
+/** Compared for an address without an account, so that login takes as long as for one with. */
+const NO_ACCOUNT_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+
 function newVerifyToken(): { raw: string; hashed: string; exp: Date } {
   const raw = crypto.randomBytes(32).toString("hex");
   return {
@@ -181,10 +184,8 @@ router.post("/login", async (req: Request, res: Response) => {
       return res.status(429).json({ error: "Too many attempts to sign in. Try again in an hour, or reset your password." });
     }
     const user = await findAccount(email);
-    if (!user) return res.status(401).json({ error: "Invalid credentials" });
-
-    const isValid = await bcrypt.compare(password, user.password);
-    if (!isValid) return res.status(401).json({ error: "Invalid credentials" });
+    const isValid = await bcrypt.compare(password, user?.password ?? NO_ACCOUNT_HASH);
+    if (!user || !isValid) return res.status(401).json({ error: "Invalid credentials" });
     loginGuard.succeeded(account, req.ip);
 
     if (!user.emailVerified) {
@@ -255,7 +256,7 @@ async function handleVerify(rawToken: string, password: string, res: Response) {
   if (!(await bcrypt.compare(password, user.password))) {
     return res.status(401).json({
       error: "WRONG_PASSWORD",
-      message: "That isn't the password of this account. If you didn't choose one, reset it first and then open this link again.",
+      message: "That isn't the password of this account. If you didn't choose one, set a new one with \"Forgot password\": that verifies your address too.",
     });
   }
   const { count } = await prisma.user.updateMany({
@@ -354,7 +355,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     const expiresAt = new Date(Date.now() + 3600_000);
 
     await prisma.passwordResetToken.create({
-      data: { userId: user.id, token, expiresAt, used: false },
+      data: { userId: user.id, token: sha256(token), expiresAt, used: false },
     });
 
     const resetUrl = `${APP_URL}/reset-password?token=${token}`;
@@ -372,7 +373,11 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   }
 });
 
-// RESET PASSWORD
+/** The link was used, or cancelled by another reset, since it was read. */
+class ResetLinkUsed extends Error {}
+
+// RESET PASSWORD. It cancels the user's other links. The link came by email and its
+// holder has now chosen the password, so the address is verified as well (CAL-162).
 const resetSchema = z.object({
   token: z.string().min(1),
   newPassword: z.string(),
@@ -388,7 +393,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
   try {
     const record = await prisma.passwordResetToken.findFirst({
-      where: { token, used: false, expiresAt: { gt: new Date() } },
+      where: { token: sha256(token), used: false, expiresAt: { gt: new Date() } },
     });
     if (!record) {
       return res.status(400).json({ error: "Invalid or expired reset link" });
@@ -396,21 +401,39 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
     const hashed = await bcrypt.hash(newPassword, 10);
 
-    const [user] = await prisma.$transaction([
-      prisma.user.update({
-        where: { id: record.userId },
-        data: { password: hashed, tokenVersion: { increment: 1 } as any },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { used: true },
-      }),
-    ]);
+    const { user, verified } = await prisma.$transaction(
+      async (tx: Pick<typeof prisma, "user" | "passwordResetToken">) => {
+        // First, because it locks the user: of two resets at once, the second then
+        // finds its link cancelled.
+        const user = await tx.user.update({
+          where: { id: record.userId },
+          data: { password: hashed, tokenVersion: { increment: 1 } },
+        });
+        const link = await tx.passwordResetToken.updateMany({
+          where: { id: record.id, used: false },
+          data: { used: true },
+        });
+        if (link.count === 0) throw new ResetLinkUsed();
+        await tx.passwordResetToken.updateMany({
+          where: { userId: record.userId, used: false },
+          data: { used: true },
+        });
+        const { count } = await tx.user.updateMany({
+          where: { id: record.userId, emailVerified: false },
+          data: { emailVerified: true },
+        });
+        return { user, verified: count === 1 };
+      },
+    );
     loginGuard.ownerReset(user.email, req.ip);
+    if (verified) void sendWelcomeEmail(user);
 
     res.json({ success: true });
-  } catch (error: any) {
-    console.error("reset-password error:", error);
+  } catch (error) {
+    if (error instanceof ResetLinkUsed) {
+      return res.status(400).json({ error: "Invalid or expired reset link" });
+    }
+    console.error("reset-password error:", (error as Error)?.name, (error as { code?: string })?.code);
     res.status(500).json({ error: "Failed to reset password" });
   }
 });
