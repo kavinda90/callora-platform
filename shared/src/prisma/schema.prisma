@@ -83,6 +83,8 @@ model User {
   verifyTokenExp DateTime?
   // Bumped on password reset to invalidate every JWT signed with the old value.
   tokenVersion   Int          @default(0)
+  // Unsubscribed from Callora's own optional emails: tips, reminders, summaries (CAL-217).
+  optionalEmailsOffAt DateTime?
   // 2FA (TOTP) — Phase 1 Agent 3. See backend/prisma/schema.prisma for notes.
   twoFASecret         String?
   twoFAEnabled        Boolean  @default(false)
