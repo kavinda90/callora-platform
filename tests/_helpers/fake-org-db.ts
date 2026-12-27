@@ -14,7 +14,7 @@ const one = (model: string, local: string): Rel => ({ model, many: false, local,
 const back = (model: string, foreign: string, many = true): Rel => ({ model, many, local: "id", foreign });
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
-  organization: { users: back("user", "organizationId"), subscription: back("subscription", "organizationId", false) },
+  organization: { users: back("user", "organizationId"), leads: back("lead", "organizationId"), subscription: back("subscription", "organizationId", false) },
   user: { organization: one("organization", "organizationId") },
   subscription: { organization: one("organization", "organizationId"), plan: one("plan", "planId") },
   lead: {

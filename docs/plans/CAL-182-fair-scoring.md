@@ -6,6 +6,9 @@
 3. A digest's email is claimed (`emailedAt`) before it is sent. Two runs at once send one. If it certainly wasn't sent the claim is given back; if the process stops in between, it isn't sent again and can still be opened.
 
 ## Not changed
+- Shares are worked out once: what a customer at its AI limit can't use is not handed on that night.
+- With more than 500 customers with calls in a night, some get none, and it may be the same ones each night. Change it before there are that many.
+- A digest whose claim was given back is sent only if the job runs again in the same week, as before.
 - 500 in all: campaign calls wait on the same queue while the job runs.
 - Two runs at once may still both ask Gemini for the same digest. The job is scheduled once.
 

@@ -60,7 +60,12 @@ export async function scorecardWorker(_job: Job): Promise<{ scored: number; flag
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const orgs = await prisma.organization.findMany({
     // No Gemini for an organisation being deleted (CAL-070) or blocked (CAL-124).
-    where: { gdprDeletedAt: null, status: { in: ["TRIAL", "ACTIVE", "PAUSED_NO_CREDIT"] } },
+    where: {
+      gdprDeletedAt: null,
+      status: { in: ["TRIAL", "ACTIVE", "PAUSED_NO_CREDIT"] },
+      // Only customers with calls: each costs a query below.
+      leads: { some: { calls: { some: { createdAt: { gte: since }, transcript: { not: null } } } } },
+    },
     select: { id: true },
   });
   const waiting: Array<[string, string[]]> = [];

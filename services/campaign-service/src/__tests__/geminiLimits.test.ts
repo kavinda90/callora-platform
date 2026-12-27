@@ -240,6 +240,18 @@ describe("daily scorecards", () => {
     expect(reserved().map((r: Row) => r.orgId)).toEqual(["a", "b", "c"]);
   });
 
+  it("the newest calls come first", async () => {
+    seedOrg("a");
+    seedCalls("a", 505);
+    for (let n = 1; n <= 5; n++) db.seed("callLog", { id: `new-${n}`, leadId: "lead-a", status: "COMPLETED", transcript: TRANSCRIPT, duration: 90, createdAt: new Date() });
+
+    await runScorecards();
+
+    const scored = db.rows("callScorecard").map((r) => r.callLogId);
+    expect(scored).toHaveLength(500);
+    expect(scored.filter((id) => id.startsWith("new-"))).toHaveLength(5);
+  });
+
   it("calls scored before take no place of the ones that wait", async () => {
     seedOrg("a");
     seedCalls("a", 510);
@@ -421,6 +433,39 @@ describe("weekly coaching digest", () => {
     await runDigests();
 
     expect(emails).toEqual([]);
+  });
+
+  it.each<[string, Row]>([
+    ["the customer is blocked meanwhile", { status: "SUSPENDED" }],
+    ["the customer is deleted meanwhile", { gdprDeletedAt: new Date() }],
+  ])("isn't emailed or claimed when %s", async (_why, data) => {
+    seedCoaching("a");
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      await prisma.organization.update({ where: { id: "a" }, data });
+      return goodAnswer(input);
+    });
+    await runDigests();
+    expect(emails).toEqual([]);
+    expect(digests("a").every((d) => !d.emailedAt)).toBe(true);
+  });
+
+  it("isn't sent when it was made anew by the other run", async () => {
+    seedCoaching("a");
+    db.after("coachingDigest", "findUnique", () => void prisma.coachingDigest.updateMany({ where: { userId: "u-a" }, data: { status: "PENDING" } }));
+    onlyTheUsers();
+    await runDigests();
+    expect(emails).toEqual([]);
+  });
+
+  it("gives the claim back even if saving that fails once", async () => {
+    seedCoaching("a");
+    h.mail = () => {
+      db.failOnce("coachingDigest", "update");
+      return new Response("{}", { status: 503 });
+    };
+    onlyTheUsers();
+    await runDigests();
+    expect(digests("a").find((d) => d.userId === "u-a")).toMatchObject({ status: "READY", emailedAt: null });
   });
 
   it("is claimed before the email leaves", async () => {

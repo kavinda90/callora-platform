@@ -77,6 +77,9 @@ async function emailDigest(digestId: string): Promise<void> {
   }
   if (!to) return;
 
+  // Blocked or marked while Gemini was answering (CAL-070, CAL-124).
+  if (await isOrgBlocked(digest.organizationId)) return;
+
   // Claimed before sending: of two runs at once only one sends, and one that stops
   // here isn't sent again (CAL-182).
   const { count } = await prisma.coachingDigest.updateMany({
@@ -85,6 +88,7 @@ async function emailDigest(digestId: string): Promise<void> {
   });
   if (!count) return;
 
+  let refused = false;
   try {
     const r = await fetch(`${NOTIF_URL}/internal/send-email`, {
       method: "POST",
@@ -118,7 +122,8 @@ async function emailDigest(digestId: string): Promise<void> {
     });
     if (!r.ok) {
       // 502: it may have been sent (CAL-163).
-      await notSent(digestId, `email_${r.status}`, r.status === 502);
+      refused = r.status !== 502;
+      await notSent(digestId, `email_${r.status}`, !refused);
       return;
     }
     await prisma.coachingDigest.update({
@@ -129,7 +134,7 @@ async function emailDigest(digestId: string): Promise<void> {
     reportError("job", "campaign-service", err);
     // No answer: it may have been sent, unless there was no connection at all.
     const code = (err as { cause?: { code?: string } })?.cause?.code;
-    await notSent(digestId, "email_failed", code !== "ECONNREFUSED" && code !== "ENOTFOUND");
+    await notSent(digestId, "email_failed", !refused && code !== "ECONNREFUSED" && code !== "ENOTFOUND");
   }
 }
 
