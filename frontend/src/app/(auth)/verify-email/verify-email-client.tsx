@@ -122,8 +122,8 @@ export default function VerifyEmailClient({
             Forgot it, or didn&apos;t sign up yourself?{" "}
             <Link href="/forgot-password" className="font-medium underline">
               Set a new password
-            </Link>{" "}
-            and then open this link again.
+            </Link>
+            . That verifies your address too, so you can sign in afterwards.
           </p>
         </form>
       )}

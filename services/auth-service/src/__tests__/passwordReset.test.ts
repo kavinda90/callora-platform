@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import bcrypt from "bcryptjs";
 import { buildApp, call } from "./helpers/http";
 import { seedUser, tokenFor, STRONG_PASSWORD } from "./helpers/fixtures";
@@ -139,11 +139,7 @@ describe("POST /api/auth/reset-password", () => {
     expect(newLogin.status).toBe(200);
   });
 
-  // ---- Known weaknesses (documented, not fixed here — see CAL-020) ---------------------------
-  // `it.fails` passes while the weakness exists. When the fix lands, this test starts failing:
-  // switch it to a normal `it` at that point.
-
-  it.fails("KNOWN GAP: other outstanding reset tokens stop working once the password is reset", async () => {
+  it("other outstanding reset tokens stop working once the password is reset", async () => {
     const { user } = await seedUser();
     const first = await requestReset(user.email);
     const second = await requestReset(user.email);
@@ -156,7 +152,48 @@ describe("POST /api/auth/reset-password", () => {
     expect(replay.status).toBe(400);
   });
 
-  it.fails("KNOWN GAP: reset tokens are stored hashed, not in plain text", async () => {
+  it.each(["the same link", "two links"])("of two resets at the same moment with %s, one counts", async (which) => {
+    const { user } = await seedUser();
+    const first = await requestReset(user.email);
+    const second = which === "two links" ? await requestReset(user.email) : first;
+    const passwords = [NEW_PASSWORD, "Attacker-Pass-77"];
+    const answers = await Promise.all(
+      [first, second].map((token, i) => call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: passwords[i] } })),
+    );
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 400]);
+    const stored = db.tables.user.rows.find((u) => u.id === user.id)!;
+    expect(await bcrypt.compare(passwords[answers.findIndex((a) => a.status === 200)], stored.password)).toBe(true);
+    expect(stored.tokenVersion).toBe(1);
+  });
+
+  it("changes the user before any link: two resets would block each other the other way round", async () => {
+    const { user } = await seedUser();
+    const token = await requestReset(user.email);
+    const lock = vi.spyOn(db.prisma.user, "update");
+    const claim = vi.spyOn(db.prisma.passwordResetToken, "updateMany");
+    await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: NEW_PASSWORD } });
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(claim.mock.invocationCallOrder[0]);
+    lock.mockRestore();
+    claim.mockRestore();
+  });
+
+  it("leaves the links of other users alone", async () => {
+    const { user } = await seedUser();
+    const other = await seedUser({ email: "other@acme.test" });
+    const theirs = await requestReset(other.user.email);
+    const mine = await requestReset(user.email);
+    await call(app, "POST", "/api/auth/reset-password", { body: { token: mine, newPassword: NEW_PASSWORD } });
+    expect((await call(app, "POST", "/api/auth/reset-password", { body: { token: theirs, newPassword: NEW_PASSWORD } })).status).toBe(200);
+  });
+
+  it("the stored value is no link", async () => {
+    const { user } = await seedUser();
+    await requestReset(user.email);
+    const { token } = db.tables.passwordResetToken.rows[0];
+    expect((await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: NEW_PASSWORD } })).status).toBe(400);
+  });
+
+  it("reset tokens are stored hashed, not in plain text", async () => {
     const { user } = await seedUser();
     const token = await requestReset(user.email);
     expect(db.tables.passwordResetToken.rows[0].token).not.toBe(token);

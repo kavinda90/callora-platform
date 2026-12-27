@@ -134,11 +134,23 @@ export function createFakeDb() {
     publicApiKey: new Table(() => ({ revokedAt: null, lastUsedAt: null })),
     auditLog: new Table(),
   };
+  let queue: Promise<unknown> = Promise.resolve();
   const prisma: any = {
     ...tables,
+    /** One after the other, as if each locked its rows; one that throws is taken back. */
     async $transaction(arg: any) {
-      if (typeof arg === "function") return arg(prisma);
-      return Promise.all(arg);
+      if (typeof arg !== "function") return Promise.all(arg);
+      const run = queue.then(async () => {
+        const before = Object.values(tables).map((t) => [t, t.rows.map((r) => ({ ...r }))] as const);
+        try {
+          return await arg(prisma);
+        } catch (err) {
+          for (const [t, rows] of before) t.rows = rows;
+          throw err;
+        }
+      });
+      queue = run.catch(() => undefined);
+      return run;
     },
   };
   function reset() {

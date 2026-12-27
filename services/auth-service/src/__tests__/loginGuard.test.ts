@@ -1,14 +1,17 @@
 /** CAL-154 — wrong passwords are limited per account, without locking its owner out. */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import bcrypt from "bcryptjs";
 import { LoginGuard } from "@callora/shared";
 import { buildApp, call } from "./helpers/http";
 import { seedUser } from "./helpers/fixtures";
-import { db } from "./helpers/fakeDb";
+import { sentEmails } from "./helpers/setup";
 
 const app = buildApp();
 app.set("trust proxy", 1);
 const login = (email: string, password: string, ip: string) =>
   call(app, "POST", "/api/auth/login", { body: { email, password }, headers: { "x-forwarded-for": ip } });
+const resetToken = () =>
+  new URL(sentEmails.filter((e) => e.template === "passwordReset").at(-1)!.data.resetUrl as string).searchParams.get("token");
 const flood = async (email: string, n = 20) =>
   (await Promise.all(Array.from({ length: n }, (_, i) => login(email, "Wrong-Password-1", `198.51.100.${i}`)))).map((r) => r.status);
 
@@ -29,6 +32,19 @@ describe("login", () => {
     expect((await flood(user.email, 22)).sort()).toEqual((await flood("nobody@acme.test", 22)).sort());
   });
 
+  it("compares a password for an address without an account too, so the time doesn't tell", async () => {
+    const { user } = await seedUser();
+    const compare = vi.spyOn(bcrypt, "compare");
+    for (const email of [user.email, "nobody@acme.test"]) {
+      compare.mockClear();
+      expect((await login(email, "Wrong-Password-1", "192.0.2.9")).status).toBe(401);
+      expect(compare).toHaveBeenCalledTimes(1);
+    }
+    // As slow as the hash of a real sign-up; the test users have a quicker one.
+    expect(bcrypt.getRounds(compare.mock.calls[0][1])).toBe(10);
+    compare.mockRestore();
+  });
+
   it("an address that signed in before still gets in, with a limit of its own", async () => {
     const { user, password } = await seedUser();
     expect((await login(user.email, password, "203.0.113.1")).status).toBe(200);
@@ -42,7 +58,7 @@ describe("login", () => {
     const { user } = await seedUser();
     await flood(user.email);
     await call(app, "POST", "/api/auth/forgot-password", { body: { email: user.email } });
-    const { token } = await (db.prisma as any).passwordResetToken.findFirst({ where: { userId: user.id } });
+    const token = resetToken();
     const reset = await call(app, "POST", "/api/auth/reset-password", {
       body: { token, newPassword: "New-Password-9" },
       headers: { "x-forwarded-for": "203.0.113.7" },
@@ -58,7 +74,7 @@ describe("login", () => {
     await flood(user.email);
     for (let i = 0; i < 21; i++) await login(user.email, "Wrong-Password-1", "203.0.113.1");
     await call(app, "POST", "/api/auth/forgot-password", { body: { email: user.email } });
-    const { token } = await (db.prisma as any).passwordResetToken.findFirst({ where: { userId: user.id } });
+    const token = resetToken();
     await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: "New-Password-9" }, headers: { "x-forwarded-for": "203.0.113.1" } });
     expect((await login(user.email, "New-Password-9", "203.0.113.1")).status).toBe(200);
     expect((await login(user.email, "New-Password-9", "203.0.113.2")).status).toBe(429);
