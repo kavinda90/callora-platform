@@ -625,10 +625,20 @@ describe("waits and branches", () => {
 
   it("the validator takes only later steps", () => {
     const check = (...steps: unknown[]) => validateAutomationSequence(steps);
-    expect(check(branch(1, 2), SEND, SEND)).toBeNull();
-    expect(check(SEND, branch(0, 2), SEND)).toMatch(/^Step 2: choose a later step/);
-    expect(check(branch(1, 0), SEND)).toMatch(/^Step 1: choose a later step/);
-    expect(check(SEND, branch(2, 1), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 2, "tag"), SEND, SEND)).toBeNull();
+    expect(check(SEND, branch(0, 2, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 2), SEND, SEND)).toMatch(/^Step 1: a condition can only use/);
+    expect(check({ ...branch(1, 2, "tag"), condition: { field: "tag", op: "=", value: " " } }, SEND, SEND)).toMatch(/^Step 1: the condition needs a value/);
+    expect(check(branch(1, 0, "tag"), SEND)).toMatch(/^Step 1: choose a later step/);
+    expect(check(SEND, branch(2, 1, "tag"), SEND)).toMatch(/^Step 2: choose a later step/);
+  });
+
+  it.each([["pro", 2], ["PRO ", 2], ["free", 1]])("the contact's tag %j goes to step %i (CAL-200)", async (tag, step) => {
+    seed([branch(2, 1, "tag"), SEND, SEND]);
+    db.seed("contact", { id: "tagged", organizationId: db.row("emailAutomationRun", "run")!.organizationId, businessName: "Shop", tags: [tag] });
+    await prisma.emailAutomationRun.updateMany({ where: { id: "run" }, data: { contactId: "tagged" } });
+    await tick();
+    expect(state()).toEqual(["RUNNING", step]);
   });
 });
 

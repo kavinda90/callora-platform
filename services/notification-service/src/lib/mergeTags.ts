@@ -35,7 +35,7 @@ export const MAX_EMAIL = 1_000_000;
 export const MAX_SUBJECT = 998;
 
 /** A contact's fields and a trigger's data have no limit of their own. */
-const MAX_FIELD = 500;
+export const MAX_FIELD = 500;
 
 /**
  * At most `max` characters, and only what the database stores: a null character or

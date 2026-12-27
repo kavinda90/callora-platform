@@ -18,6 +18,7 @@ import type { Job } from "bullmq";
 import { prisma, logger, isOrgBlocked, reportError, stopping } from "@callora/shared";
 import { sendTenantEmail, sendCheck, SpendCapWaitError, type RunChange } from "../lib/email.js";
 import { automationStepKey, findEmailAttempt, type Tx } from "../lib/emailClaim.js";
+import { branchMatches } from "../lib/branchFields.js";
 import { nextStepOf, plainAddress, publicContext, type NextStep } from "../lib/automationContext.js";
 import {
   renderMergeTags,
@@ -178,8 +179,7 @@ async function runStep(
     const forward = (v: number) => Number.isInteger(v) && v > step && v < sequence.length;
     // Saved before the validator refused it: it could send without end.
     if (!forward(s.ifTrue) || !forward(s.ifFalse)) return fail(seen, "a branch that doesn't point forward");
-    const value = String(context[s.condition.field] ?? "");
-    const matched = s.condition.op === "=" && value === s.condition.value;
+    const matched = branchMatches(s.condition, contact, context);
     await changeRun(prisma, seen, { step: matched ? s.ifTrue : s.ifFalse, next: now() });
     return;
   }

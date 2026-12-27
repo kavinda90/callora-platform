@@ -3,6 +3,7 @@
  * backend/src/routes/emailMarketing/automationSchema.ts.
  */
 
+import { conditionProblem } from "../../lib/branchFields.js";
 import { MAX_SUBJECT } from "../../lib/mergeTags.js";
 
 /** The whole sequence as JSON: it is read for every run, and the page lists them all. */
@@ -45,9 +46,9 @@ export function validateAutomationSequence(seq: unknown): string | null {
       }
     } else if (s.kind === "BRANCH") {
       if (!s.condition || typeof s.condition !== "object") return `${step}: the condition is missing.`;
-      if (typeof s.condition.field !== "string") return `${step}: the condition needs a field.`;
       if (s.condition.op !== "=") return `${step}: a condition can only use "=".`;
-      if (typeof s.condition.value !== "string") return `${step}: the condition needs a value.`;
+      const problem = conditionProblem(s.condition);
+      if (problem) return `${step}: ${problem}`;
       for (const k of ["ifTrue", "ifFalse"] as const) {
         const v = s[k];
         if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= seq.length) {

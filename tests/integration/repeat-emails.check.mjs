@@ -3303,7 +3303,7 @@ automationTest("another organisation's template, opt-out and requests change and
   assert.equal((await patch(two, one.sequence.id, { name: "mine" })).status, 404);
   const own = await ctx.db.emailAutomation.findUnique({ where: { id: one.sequence.id } });
   assert.deepEqual([own.active, own.name], [true, "follow up"]);
-  const back = await patch(two, two.sequence.id, { sequence: [send(two.sequence.templates[0].id), branch(0, 0)] });
+  const back = await patch(two, two.sequence.id, { sequence: [send(two.sequence.templates[0].id), { ...branch(0, 0), condition: { field: "tag", op: "=", value: "pro" } }] });
   assert.equal(back.status, 400, "a branch pointing back was saved");
 });
 
