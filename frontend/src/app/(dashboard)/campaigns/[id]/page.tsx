@@ -42,7 +42,7 @@ export default async function CampaignDetailPage({
  <div className="space-y-3">
  <Link href="/campaigns" className="text-xs text-ink-400 hover:text-ink-700">Campaigns</Link>
  <p className="text-sm text-ink-700">This campaign can&apos;t be loaded right now. The page keeps trying.</p>
- <CampaignRefresher status="RUNNING" />
+ <CampaignRefresher status="RUNNING" seconds={60} />
  </div>
  );
  }

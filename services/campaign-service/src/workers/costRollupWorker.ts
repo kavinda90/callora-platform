@@ -82,8 +82,12 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
           geminiTokensOut: Number(r.geminiTokensOut),
         };
         // No upsert: Prisma refuses one whose key has a null, as most rows have (CAL-231).
-        const { count } = await prisma.campaignCostRollup.updateMany({ where: key, data });
-        if (count === 0) await prisma.campaignCostRollup.create({ data: { ...key, ...data } });
+        // The lock keeps two runs at once from both creating the row.
+        await prisma.$transaction(async (tx: Pick<typeof prisma, "campaignCostRollup" | "$executeRaw">) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cost-rollup:${org.id}`}))`;
+          const { count } = await tx.campaignCostRollup.updateMany({ where: key, data });
+          if (count === 0) await tx.campaignCostRollup.create({ data: { ...key, ...data } });
+        });
         totalRows++;
       }
     } catch (err) {
