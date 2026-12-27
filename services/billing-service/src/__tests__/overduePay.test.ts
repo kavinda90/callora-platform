@@ -1231,10 +1231,17 @@ const CLOSED: [string, unknown][] = [
   ["POST /credits/payment-method", { paymentMethodId: "pm_2" }],
   ["POST /credits/topup", { amountCents: 500 }],
 ];
+// Work for an ACTIVE admin in planChange.test.ts (CAL-205).
+const PLAN: [string, unknown][] = [
+  ["GET /plan", undefined],
+  ["POST /plan/preview", { planTier: "PRO" }],
+  ["POST /plan/change", { planTier: "PRO", kind: "downgrade" }],
+  ["POST /plan/keep", {}],
+];
 
 describe("the other billing routes", () => {
   it("are the ones listed here: a new route needs a decision", () => {
-    expect(routerRoutes.sort()).toEqual([...PAYING, ...CLOSED.map(([r]) => r)].sort());
+    expect(routerRoutes.sort()).toEqual([...PAYING, ...[...CLOSED, ...PLAN].map(([r]) => r)].sort());
   });
 
   const request = (route: string, body: unknown, o: Org) => {
@@ -1242,7 +1249,7 @@ describe("the other billing routes", () => {
     return send(method, `/api/billing${path}`, o.token, { body });
   };
 
-  it.each(CLOSED)("%s answers a PAST_DUE admin 402 without a Stripe request", async (route, body) => {
+  it.each([...CLOSED, ...PLAN])("%s answers a PAST_DUE admin 402 without a Stripe request", async (route, body) => {
     db.seed("plan", { id: "plan_pro", tier: "PRO", stripePriceId: "price_pro" });
     const o = org();
     const before = db.snapshot();

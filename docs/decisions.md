@@ -2,6 +2,10 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-019 — 2026-12-26 — Customers change plan in Callora
+Callora gets its own "change plan" button (CAL-205), because Stripe's portal can't change a subscription that has usage
+prices. It shows the price difference first, and an upgrade charges that difference straight away. — Kavinda
+
 ## D-018 — 2026-12-26 — Production settings
 The production compose files get the settings of CAL-069, and are merged after checks and security review. After the
 next deploy campaign calls and lead searches work and cost money, within plan limits, spend caps and the do-not-call

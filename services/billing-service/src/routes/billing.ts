@@ -16,14 +16,32 @@ import {
   clearMeterItemCacheForOrg,
   cancelSubscription,
   retrieveInvoice,
+  retrieveSubscription,
   listUnpaidInvoices,
 } from "../services/stripe.js";
+import {
+  PAID_TIERS,
+  PlanChangeRefused,
+  changePlan,
+  getPlanStatus,
+  keepPlan,
+  previewPlanChange,
+} from "../services/planChange.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
 
 const router = express.Router();
 
-const checkoutSchema = z.object({ planTier: z.enum(["STARTER", "PRO", "ENTERPRISE"]) });
+const checkoutSchema = z.object({ planTier: z.enum(PAID_TIERS) });
+const planChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("downgrade"), planTier: z.enum(PAID_TIERS) }),
+  z.object({
+    kind: z.literal("upgrade"),
+    planTier: z.enum(PAID_TIERS),
+    prorationDate: z.number().int().positive(),
+    amountDue: z.number().int().min(0),
+  }),
+]);
 
 // JSON parser for non-webhook endpoints; webhook uses raw body (mounted in index.ts).
 const jsonParser = express.json();
@@ -138,6 +156,86 @@ router.post(
     );
     res.json({ url: session.url });
   }
+);
+
+// ===========================================================================
+// A subscriber changes plan (CAL-205, D-019).
+// ===========================================================================
+
+/** Runs `work` for the caller's organisation; a refusal carries its own text. */
+const planRoute =
+  (work: (req: Request, user: NonNullable<AuthRequest["user"]>) => Promise<object>) =>
+  async (req: Request, res: Response) => {
+    const user = (req as AuthRequest).user!;
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await work(req, user));
+    } catch (err) {
+      if (err instanceof PlanChangeRefused) {
+        return res.status(err.status).json({ error: err.code, message: err.message });
+      }
+      console.error("[billing] plan change failed:", { organizationId: user.organizationId, ...stripeErrorForLog(err) });
+      res.status(502).json({
+        error: "BILLING_PROVIDER_UNAVAILABLE",
+        message: "We couldn't reach our payment provider. Please check your plan before you try again.",
+      });
+    }
+  };
+const planAdmin = [jsonParser, authenticate, requireRole("ADMIN")];
+const invalidPlan = () => new PlanChangeRefused(400, "invalid_request", "Please choose a plan.");
+
+router.get(
+  "/plan",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan", points: 60, duration: 60 }),
+  planRoute((_req, user) => getPlanStatus(user.organizationId))
+);
+
+router.post(
+  "/plan/preview",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-preview", points: 20, duration: 60 }),
+  planRoute(async (req, user) => {
+    const parsed = checkoutSchema.safeParse(req.body);
+    if (!parsed.success) throw invalidPlan();
+    return previewPlanChange(user.organizationId, parsed.data.planTier);
+  })
+);
+
+router.post(
+  "/plan/change",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
+  planRoute(async (req, user) => {
+    const parsed = planChangeSchema.safeParse(req.body);
+    if (!parsed.success) throw invalidPlan();
+    const { planTier, ...confirmed } = parsed.data;
+    const result = await changePlan(user.organizationId, planTier, confirmed);
+    await writeAudit({
+      actorType: "TENANT",
+      actorId: user.userId,
+      organizationId: user.organizationId,
+      action: "billing.plan.change_requested",
+      metadata: { planTier, ...confirmed },
+    });
+    return result;
+  })
+);
+
+router.post(
+  "/plan/keep",
+  ...planAdmin,
+  orgRateLimit({ name: "billing-plan-change", points: 5, duration: 60 }),
+  planRoute(async (_req, user) => {
+    await keepPlan(user.organizationId);
+    await writeAudit({
+      actorType: "TENANT",
+      actorId: user.userId,
+      organizationId: user.organizationId,
+      action: "billing.plan.change_undone",
+    });
+    return { ok: true };
+  })
 );
 
 // ===========================================================================
@@ -677,6 +775,11 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
       await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
     }
     return;
+  }
+
+  // An upgrade that wasn't paid (CAL-205): the plan paid for goes on, nothing is overdue.
+  if (ofStored && invoice.billing_reason === "subscription_update" && sub.stripeSubscriptionId) {
+    if ((await retrieveSubscription(sub.stripeSubscriptionId)).status === "active") return;
   }
 
   if (ofStored) {
