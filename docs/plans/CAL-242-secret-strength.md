@@ -4,7 +4,7 @@
 - A weak `DNC_HASH_PEPPER` is only reported in the log. Saved opt-outs match only with the pepper they were made with; refusing to start would push someone into changing it, and people who opted out could then be called.
 - `docs/deployment/RUNBOOK.md` described an old deploy whose commands would do harm now. It points to `docs/ops/DEPLOY_PROD.md`. Server addresses and login names are out of the current docs; Git's history still has them.
 
-**Left, needs a human's yes:** the health check in `deploy.yml` asks only `edge`.
+- Approved in D-023 (4): `deploy.yml` waits until `edge`, `core` and `io` are healthy twice, 20 seconds apart, and fails unless its script ran to the end. The migration step no longer reads the rest of the script as its input, which could end a deploy early and green.
 
 Tests: `tests/signing-secrets.test.ts`. No migration. Deploy: all bundles, after checking the two secrets on the server.
 
