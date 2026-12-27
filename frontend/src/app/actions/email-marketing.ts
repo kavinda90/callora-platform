@@ -338,6 +338,8 @@ export async function activateAutomation(id: string, active: boolean) {
   const result = await explained(fetchWithAuth(`${BASE}/automations/${id}/activate`, {
     method: "PATCH",
     body: JSON.stringify({ active }),
+    // Turning off stops everyone partway through, which may take the server 30 seconds.
+    timeoutMs: 35_000,
   }));
   if (result.explanation) return result;
   revalidatePath("/email-marketing/automations");

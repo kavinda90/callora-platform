@@ -1,0 +1,111 @@
+/**
+ * CAL-214 — an email larger than the parser's 100 KB gets through edge and the
+ * gateway, unchanged and only with a login. Every other route keeps its limit.
+ */
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import jwt from "jsonwebtoken";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { serve } from "./_helpers/crash-guard";
+import { loadApp } from "./_helpers/load-app";
+import { answers } from "./_helpers/recording-prisma";
+
+const SECRET = vi.hoisted(() => {
+  const secret = "test-nextauth-secret-0123456789abcdef";
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    NEXTAUTH_SECRET: secret,
+    PLATFORM_JWT_SECRET: "test-platform-secret-0123456789abcdef",
+    REDIS_URL: "redis://127.0.0.1:1",
+  });
+  delete process.env.SENTRY_DSN;
+  return secret;
+});
+vi.mock("bullmq", () => import("./_helpers/fake-bullmq"));
+vi.mock("ioredis", () => import("./_helpers/fake-ioredis"));
+vi.mock("@callora/shared", async () => {
+  const actual = await vi.importActual<Record<string, unknown>>("@callora/shared");
+  const { prisma } = await import("./_helpers/recording-prisma");
+  const { isStrongPassword, passwordChecks } = await vi.importActual<typeof import("../shared/src/auth/index")>("../shared/src/auth/index");
+  return { ...actual, isStrongPassword, passwordChecks, prisma, default: prisma };
+});
+
+const seen: { method?: string; url?: string; body: string }[] = [];
+const upstream = http.createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    seen.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString() });
+    res.end("upstream");
+  });
+});
+beforeAll(async () => {
+  await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
+  const url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+  for (const name of ["IO_BUNDLE_URL", "CORE_BUNDLE_URL", "NOTIFICATION_SERVICE_URL", "CRM_SERVICE_URL"]) process.env[name] = url;
+  answers["user.findUnique"] = () => ({
+    tokenVersion: 0, organizationId: "org-a", role: "OWNER", emailVerified: true, organization: { status: "ACTIVE" },
+  });
+});
+afterAll(() => {
+  delete answers["user.findUnique"];
+  upstream.close();
+});
+
+const token = jwt.sign({ userId: "u", organizationId: "org-a", role: "OWNER", tokenVersion: 0 }, SECRET);
+/** As large as a template may be: both bodies full, with characters of three bytes. */
+const LARGE = JSON.stringify({ htmlBody: "€".repeat(500_000), textBody: "x".repeat(500_000) });
+
+describe.each(["bundles/edge/src/index.ts", "services/api-gateway/src/index.ts"])("%s", (entry) => {
+  let server: Awaited<ReturnType<typeof serve>>;
+  beforeAll(async () => {
+    vi.resetModules();
+    server = await serve((await loadApp(entry)) as never);
+  }, 30_000);
+  afterAll(() => server?.close());
+
+  const send = (method: string, path: string, body: string, login = true) => {
+    seen.length = 0;
+    return fetch(`http://127.0.0.1:${server.port}${path}`, {
+      method,
+      headers: { "content-type": "application/json", ...(login ? { authorization: `Bearer ${token}` } : {}) },
+      body,
+    });
+  };
+
+  it.each([["POST", "/api/email-marketing/templates"], ["PATCH", "/api/email-marketing/automations/a?x=1"]])(
+    "%s %s: the largest email arrives unchanged, and is counted once",
+    async (method, path) => {
+      const res = await send(method, path, LARGE);
+      expect(res.status).toBe(200);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].body === LARGE).toBe(true);
+      const before = Number(/remaining=(\d+)/.exec(res.headers.get("ratelimit") ?? "")?.[1]);
+      const again = await send(method, path, "{}");
+      expect(Number(/remaining=(\d+)/.exec(again.headers.get("ratelimit") ?? "")?.[1])).toBe(before - 1);
+    },
+  );
+
+  it("without a login nothing is passed on", async () => {
+    expect((await send("POST", "/api/email-marketing/templates", "{}", false)).status).toBe(401);
+    expect(seen).toEqual([]);
+  });
+
+  it("another route still takes no more than 100 KB", async () => {
+    expect((await send("POST", "/api/contacts", LARGE)).status).toBe(413);
+    expect(seen).toEqual([]);
+  });
+});
+
+it("edge passes the whole address on", async () => {
+  vi.resetModules();
+  const server = await serve((await loadApp("bundles/edge/src/index.ts")) as never);
+  seen.length = 0;
+  await fetch(`http://127.0.0.1:${server.port}/api/email-marketing/lists/l1/import?a=b`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "multipart/form-data; boundary=x" },
+    body: "--x--",
+  });
+  expect(seen).toEqual([{ method: "POST", url: "/api/email-marketing/lists/l1/import?a=b", body: "--x--" }]);
+  await server.close();
+}, 30_000);

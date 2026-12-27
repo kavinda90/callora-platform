@@ -18,43 +18,46 @@ export type AutomationStep =
       ifFalse: number;
     };
 
+/** Null, or what is wrong, in words the page shows to the customer. */
 export function validateAutomationSequence(seq: unknown): string | null {
-  if (!Array.isArray(seq) || seq.length === 0) return "sequence must be a non-empty array";
-  if (seq.length > 50) return "sequence too long (max 50 steps)";
-  if (JSON.stringify(seq).length > MAX_SEQUENCE) return `sequence too large (max ${MAX_SEQUENCE} characters)`;
+  if (!Array.isArray(seq) || seq.length === 0) return "Add at least one step.";
+  if (seq.length > 50) return "An automation can have at most 50 steps.";
+  if (JSON.stringify(seq).length > MAX_SEQUENCE) return "The steps are too long together. Shorten the subjects or remove some steps.";
 
   for (let i = 0; i < seq.length; i++) {
     const s = seq[i] as any;
-    if (!s || typeof s !== "object") return `step ${i}: not an object`;
+    // As the page counts them.
+    const step = `Step ${i + 1}`;
+    if (!s || typeof s !== "object") return `${step}: this step is not valid.`;
     if (s.kind === "WAIT") {
       if (typeof s.days !== "number" || !Number.isFinite(s.days) || s.days < 0 || s.days > 365) {
-        return `step ${i}: WAIT.days must be 0-365`;
+        return `${step}: days must be between 0 and 365.`;
       }
     } else if (s.kind === "SEND_EMAIL") {
       if (typeof s.templateId !== "string" || !s.templateId.length) {
-        return `step ${i}: SEND_EMAIL.templateId required`;
+        return `${step}: pick a template.`;
       }
       if (s.subjectOverride !== undefined && typeof s.subjectOverride !== "string") {
-        return `step ${i}: SEND_EMAIL.subjectOverride must be a string`;
+        return `${step}: the subject must be text.`;
       }
       if (s.subjectOverride && s.subjectOverride.length > MAX_SUBJECT) {
-        return `step ${i}: SEND_EMAIL.subjectOverride is too long (max ${MAX_SUBJECT} characters)`;
+        return `${step}: the subject is too long. Use ${MAX_SUBJECT} characters or fewer.`;
       }
     } else if (s.kind === "BRANCH") {
-      if (!s.condition || typeof s.condition !== "object") return `step ${i}: BRANCH.condition required`;
-      if (typeof s.condition.field !== "string") return `step ${i}: BRANCH.condition.field`;
-      if (s.condition.op !== "=") return `step ${i}: BRANCH.condition.op only "=" supported`;
-      if (typeof s.condition.value !== "string") return `step ${i}: BRANCH.condition.value`;
+      if (!s.condition || typeof s.condition !== "object") return `${step}: the condition is missing.`;
+      if (typeof s.condition.field !== "string") return `${step}: the condition needs a field.`;
+      if (s.condition.op !== "=") return `${step}: a condition can only use "=".`;
+      if (typeof s.condition.value !== "string") return `${step}: the condition needs a value.`;
       for (const k of ["ifTrue", "ifFalse"] as const) {
         const v = s[k];
         if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= seq.length) {
-          return `step ${i}: BRANCH.${k} must be a valid step index`;
+          return `${step}: choose a later step for both "If true" and "If false".`;
         }
         // Forwards only, so that each step happens once per run (CAL-169).
-        if (v <= i) return `step ${i}: BRANCH.${k} must point to a later step`;
+        if (v <= i) return `${step}: choose a later step for both "If true" and "If false".`;
       }
     } else {
-      return `step ${i}: unknown kind "${s.kind}"`;
+      return `${step}: this kind of step is not known.`;
     }
   }
 

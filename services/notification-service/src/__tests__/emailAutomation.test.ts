@@ -536,9 +536,9 @@ describe("waits and branches", () => {
   it("the validator takes only later steps", () => {
     const check = (...steps: unknown[]) => validateAutomationSequence(steps);
     expect(check(branch(1, 2), SEND, SEND)).toBeNull();
-    expect(check(SEND, branch(0, 2), SEND)).toMatch(/ifTrue must point to a later step/);
-    expect(check(branch(1, 0), SEND)).toMatch(/ifFalse must point to a later step/);
-    expect(check(SEND, branch(2, 1), SEND)).toMatch(/ifFalse must point to a later step/);
+    expect(check(SEND, branch(0, 2), SEND)).toMatch(/^Step 2: choose a later step/);
+    expect(check(branch(1, 0), SEND)).toMatch(/^Step 1: choose a later step/);
+    expect(check(SEND, branch(2, 1), SEND)).toMatch(/^Step 2: choose a later step/);
   });
 });
 
