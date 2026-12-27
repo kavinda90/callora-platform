@@ -113,14 +113,14 @@ function seedOrg(org: string, { limit = 1000 as number | null, used = 0, subscri
   });
 }
 
-function seedLead(org: string, status = "CALLED") {
+function seedLead(org: string, status = "CALLED", interestScore = 0) {
   db.seed("lead", {
     id: `lead-${org}`,
     organizationId: org,
     businessName: BUSINESS,
     phone: PHONE,
     status,
-    interestScore: 0,
+    interestScore,
     notes: "the customer's own",
   });
 }
@@ -308,14 +308,14 @@ describe("before and after the request", () => {
   });
 
   it("a failed write of the result is not a 503: the request was made", async () => {
-    db.failOnce("lead", "update");
+    db.failOnce("lead", "updateMany");
     expect((await qualify()).status).toBe(500);
     expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(tokens()).toBe(TOKENS);
   });
 
   it("a failed write's text is not logged", async () => {
-    db.failOnce("lead", "update", new Error('invalid value: notes "PRIVATE-WORDS"'));
+    db.failOnce("lead", "updateMany", new Error('invalid value: notes "PRIVATE-WORDS"'));
     h.gemini.mockResolvedValue({
       response: { text: () => '{"interestScore":9,"summary":"PRIVATE-WORDS","isQualified":true}' },
     });
@@ -401,5 +401,50 @@ describe("lead status", () => {
     expect((await qualify()).status).toBe(200);
 
     expect(lead()?.status).toBe("DO_NOT_CALL");
+  });
+});
+
+describe("a call older than another talk (CAL-224)", () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 10, minutes));
+  const seedCall = (id: string, minutes: number, extra: Row = {}) =>
+    db.seed("callLog", { id, leadId: "lead-a", status: "COMPLETED", transcript: "Customer: hello", createdAt: at(minutes), ...extra });
+
+  beforeEach(() => {
+    seedOrg("a");
+    seedLead("a", "QUALIFIED", 8);
+    seedCall("old", 0);
+    h.gemini.mockResolvedValue(answer(2, false));
+  });
+
+  it("leaves the lead's score and status, and still answers with its own summary", async () => {
+    seedCall("new", 5);
+    expect(await qualify({ callLogId: "old" })).toMatchObject({ status: 200, body: { interestScore: 2, summary: "keen", status: "CALLED" } });
+    expect(db.rows("lead")[0]).toMatchObject({ interestScore: 8, status: "QUALIFIED" });
+  });
+
+  it.each([
+    ["nobody answered", { status: "NO_ANSWER", transcript: null }],
+    ["still running", { status: "IN_PROGRESS", transcript: null }],
+    ["without words", { transcript: "" }],
+    ["of another lead", { leadId: "lead-b" }],
+  ])("writes when the newer call was %s", async (_what, extra) => {
+    seedCall("new", 5, extra);
+    await qualify({ callLogId: "old" });
+    expect(db.rows("lead")[0].interestScore).toBe(2);
+  });
+
+  it.each(["new", "unknown", undefined, { gt: "" }])("writes for the newest call, or when the call isn't known (%j)", async (callLogId) => {
+    seedCall("new", 5);
+    await qualify({ callLogId });
+    expect(db.rows("lead")[0].interestScore).toBe(2);
+  });
+
+  it("a newer talk that ends while Gemini answers wins", async () => {
+    h.gemini.mockImplementation(async () => {
+      seedCall("new", 5);
+      return answer(2, false);
+    });
+    await qualify({ callLogId: "old" });
+    expect(db.rows("lead")[0].interestScore).toBe(8);
   });
 });
