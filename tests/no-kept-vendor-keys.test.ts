@@ -151,12 +151,10 @@ const ALLOWED: Record<string, string> = {
  * is removed, and a new one fails it too.
  */
 const STILL_KEPT: string[] = [
-  // CAL-074: read once from process.env.
+  // From the environment on purpose: `io` checks it before it starts (CAL-074, CAL-242).
   "services/calling-service/src/routes/webhook.ts: WEBHOOK_SECRET",
-  // A class that holds the key it is given. Nothing constructs it today.
   // A Google access token kept until it expires. The daily warm-up job uses it.
   "services/notification-service/src/lib/postmaster.ts: cachedToken",
-  // CAL-074.
 ];
 
 describe("the check", () => {
@@ -209,4 +207,18 @@ it("no service keeps a vendor key or client", () => {
   // An entry that matches nothing any more must go.
   expect(Object.keys(ALLOWED).filter((entry) => !found.includes(entry))).toEqual([]);
   expect(found.filter((entry) => !(entry in ALLOWED)).sort()).toEqual(STILL_KEPT);
+});
+
+it("no hidden key of the admin page's list is read from the environment (CAL-074)", () => {
+  const root = resolve(__dirname, "..");
+  const catalog = readFileSync(resolve(root, "services/platform-service/src/lib/secretCatalog.ts"), "utf8");
+  const hidden = [...catalog.matchAll(/key: "([A-Z0-9_]+)"[^\n]*/g)].filter(([line]) => !line.includes("cleartext: true")).map(([, key]) => key);
+  expect(hidden).toEqual(expect.arrayContaining(["SMTP_PASS", "STRIPE_SECRET_KEY", "VAPI_PRIVATE_KEY", "GEMINI_API_KEY"]));
+  const read = new RegExp(`process\\.env(?:\\.|\\[["'])(${hidden.join("|")})\\b|\\b(?:requireEnv|optionalEnv)\\(["'](${hidden.join("|")})["']`, "g");
+  const found: string[] = [];
+  for (const file of execFileSync("git", ["ls-files", "services/*/src/*.ts", "bundles/*/src/*.ts", "shared/src/*.ts"], { cwd: root, encoding: "utf8" }).split("\n")) {
+    if (!file || file.includes("__tests__") || file.includes("/generated/")) continue;
+    for (const [, a, b] of readFileSync(resolve(root, file), "utf8").matchAll(read)) found.push(`${file}: ${a ?? b}`);
+  }
+  expect(found).toEqual(["services/calling-service/src/routes/webhook.ts: VAPI_WEBHOOK_SECRET"]);
 });

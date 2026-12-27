@@ -48,6 +48,17 @@ describe("mailServer", () => {
     expect(await sendEmail({ to: "x@y.test", subject: "s", html: "h" })).toBe(false);
   });
 
+  it.each([["SMTP_PORT", "99999"], ["SMTP_PORT", "0"], ["SMTP_PORT", "smtp"], ["SMTP_FROM", "Callora"]])(
+    "%s %s: certainly not sent, before a connection is made",
+    async (name, value) => {
+      vi.spyOn(console, "error").mockReturnValue();
+      h.stored[name] = value;
+      const err = await sendEmail({ to: "x@y.test", subject: "s", html: "h" }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ name: "MailSettingsError" });
+      expect(outcomeOf(err)).toEqual({ kind: "refused", retry: true });
+    },
+  );
+
   it.each(["SMTP_HOST", "SMTP_PASS"])("%s can't be read: certainly not sent, and the reason isn't logged", async (name) => {
     const log = vi.spyOn(console, "error").mockReturnValue();
     h.broken = name;

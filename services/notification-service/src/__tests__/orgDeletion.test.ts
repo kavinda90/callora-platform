@@ -82,7 +82,7 @@ vi.mock("@google/generative-ai", () => ({
 }));
 vi.mock("../config.js", () => ({
   getServiceSecret: async (name: string) =>
-    name === "RESEND_INBOUND_SECRET" ? `whsec_${Buffer.from("inbound-route-signing-key-987654321").toString("base64")}` : "dummy",
+    name.startsWith("SMTP_") ? process.env[name] ?? "" : name === "RESEND_INBOUND_SECRET" ? `whsec_${Buffer.from("inbound-route-signing-key-987654321").toString("base64")}` : "dummy",
 }));
 // Marketing email is off (CAL-037); these tests are about the code behind the switches.
 vi.mock("../lib/marketingSwitches.js", () => ({
