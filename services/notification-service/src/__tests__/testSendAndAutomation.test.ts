@@ -93,12 +93,17 @@ const db = prisma as unknown as FakeDb;
 
 const realFetch = globalThis.fetch;
 const capChecks: Row[] = [];
+const given: Row[] = [];
 let capAnswer: () => Response | Promise<Response>;
 vi.stubGlobal("fetch", async (input: any, init?: any) => {
   const url = String(input);
   if (url === "http://billing.test/internal/spend-cap/check") {
     capChecks.push(JSON.parse(init.body));
     return capAnswer();
+  }
+  if (url === "http://billing.test/internal/spend-cap/release") {
+    given.push(JSON.parse(init.body));
+    return new Response("{}", { status: 200 });
   }
   return realFetch(input, init);
 });
@@ -128,6 +133,7 @@ afterAll(() => {
 beforeEach(() => {
   db.reset();
   capChecks.length = 0;
+  given.length = 0;
   printed.length = 0;
   capAnswer = () => new Response("{}", { status: 200 });
   h.smtp.mockReset().mockResolvedValue({ messageId: "smtp-1" });
@@ -207,6 +213,26 @@ describe("test send", () => {
       expect(logs()).toEqual([]);
     },
   );
+
+  it.each([
+    ["refused by the mail server", () => h.smtp.mockRejectedValueOnce(Object.assign(new Error("no"), { responseCode: 550, command: "RCPT TO" })), 1],
+    ["no connection to it", () => h.smtp.mockRejectedValueOnce(Object.assign(new Error("no"), { syscall: "connect" })), 1],
+    ["no mail server is set up", () => void (h.noSmtp = true), 1],
+    ["perhaps sent", () => h.smtp.mockRejectedValueOnce(new Error("connection lost")), 0],
+    ["sent", () => undefined, 0],
+  ])("the reservation when %s: given back %#", async (_what, arrange, times) => {
+    seedTestSend();
+    arrange();
+    await testSend();
+    expect(given).toHaveLength(times);
+    for (const g of given) expect(g).toMatchObject({ orgId: "a", costCents: 1 });
+  });
+
+  it("the reservation is given back when the allowance is used up", async () => {
+    seedTestSend({ maxEmails: 0 });
+    expect(await testSend()).toMatchObject({ body: { error: "email_quota_exceeded" } });
+    expect(given).toHaveLength(1);
+  });
 
   it("a team member who never confirmed the address: refused", async () => {
     seedTestSend();

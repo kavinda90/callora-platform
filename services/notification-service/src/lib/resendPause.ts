@@ -50,6 +50,21 @@ export function noteResendFailure(err: unknown, now = Date.now()): void {
   pausedUntil = now + RESEND_PAUSE_MS;
 }
 
+/**
+ * Resend refused the sender domain, and it is this organisation's own: everyone in
+ * the sequence would be refused, so only that sequence is paused (CAL-222). A
+ * refused domain of the shared pool is ours to repair.
+ */
+export function ownDomainRefused(err: unknown, domain: { organizationId: string | null }, organizationId: string): boolean {
+  const e = (err ?? {}) as { name?: unknown; status?: unknown; body?: { name?: unknown } | null };
+  return (
+    e.name === "ResendError" &&
+    e.status === 403 &&
+    e.body?.name === "validation_error" &&
+    domain.organizationId === organizationId
+  );
+}
+
 /** For tests. */
 export function clearResendPause(): void {
   pausedUntil = 0;

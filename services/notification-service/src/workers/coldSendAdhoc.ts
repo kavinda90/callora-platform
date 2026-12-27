@@ -42,7 +42,8 @@ import {
   reportColdEmailSend,
   type CapResult,
 } from "../lib/coldEmailBilling.js";
-import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
+import { onlySpamStops } from "../lib/spamStops.js";
+import { noteResendFailure, ownDomainRefused, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
 import { SHADOW_NAME, type PauseAction } from "../lib/pauseBlockedOrgs.js";
@@ -133,8 +134,8 @@ export type AdhocSendResult =
   | { kind: "suppressed" }
   /** Replied, or the sequence was paused, since the tick read them. */
   | { kind: "gone" }
-  /** Everyone else in the sequence would be refused too. */
-  | { kind: "pause"; action: PauseAction }
+  /** Everyone else in the sequence would be refused too. `stop`: this person is done all the same. */
+  | { kind: "pause"; action: PauseAction; stop?: true }
   | { kind: "refused"; retry: "soon" | "later" | "never"; error: string };
 
 const soon = (error: string): AdhocSendResult => ({ kind: "refused", retry: "soon", error });
@@ -209,7 +210,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
   // tenant's chosen persona without us needing to pass it through).
   const outreachSeq = await prisma.outreachSequence.findFirst({
     where: { id: input.outreachSequenceId, organizationId },
-    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true },
+    select: { personaFromName: true, personaReplyTo: true, personaSignatureHtml: true, updatedAt: true },
   });
   if (!outreachSeq) return soon("sequence_missing");
   const fromName = input.fromNamePersona || outreachSeq.personaFromName || "Callora";
@@ -379,8 +380,9 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
     });
     // Harmless without this person's own data: stop only them.
     const withoutData = lintColdEmail({ ...renderColdEmail({ ...renderArgs, vars: {} }), isFirstStep });
-    return withoutData.shouldBlock
-      ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" }
+    if (withoutData.shouldBlock) return { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK" };
+    return (await onlySpamStops(organizationId, shadowSeqId, outreachSeq.updatedAt))
+      ? { kind: "pause", action: "WORK_PAUSED_SPAM_CHECK", stop: true }
       : { kind: "refused", retry: "never", error: "spam_check" };
   }
 
@@ -444,6 +446,9 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
     logger.warn({ recipientId: input.outreachRecipientId, outcome: outcome.kind }, "[outreach] email not confirmed as sent");
     if (outcome.kind === "refused") {
       reached.unspent = cap;
+      if (ownDomainRefused(failure, allocated.domain, organizationId)) {
+        return { kind: "pause", action: "WORK_PAUSED_SENDER_DOMAIN" };
+      }
       return { kind: "refused", retry: outcome.retry ? "later" : "never", error: "vendor_refused" };
     }
   }

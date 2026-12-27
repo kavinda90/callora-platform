@@ -341,6 +341,7 @@ export async function outreachTick(_job: Job): Promise<void> {
         } else if (result.kind === "gone") {
           logger.info({ recipientId: r.id }, "[outreach] recipient or sequence changed; not emailed");
         } else if (result.kind === "pause") {
+          if (result.stop) await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
           await pauseOutreachSequence(r.organizationId, seq.id, result.action);
         } else if (result.kind === "suppressed") {
           // As cold email does. Left ACTIVE, they would be looked at again for good.
