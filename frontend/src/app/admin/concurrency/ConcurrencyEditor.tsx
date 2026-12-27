@@ -9,7 +9,6 @@ interface Row {
   organizationId: string;
   orgName: string;
   callConcurrency: number;
-  emailConcurrency: number;
   throttledUntil: string | null;
   throttledReason: string | null;
 }
@@ -40,7 +39,6 @@ export default function ConcurrencyEditor({ initial }: { initial: Row[] }) {
             <tr>
               <th className="text-left px-3 py-2 font-medium">Org</th>
               <th className="text-right px-3 py-2 font-medium">Call slots</th>
-              <th className="text-right px-3 py-2 font-medium">Email slots</th>
               <th className="text-left px-3 py-2 font-medium">Throttle</th>
               <th className="text-left px-3 py-2 font-medium">Reason</th>
               <th></th>
@@ -55,12 +53,6 @@ export default function ConcurrencyEditor({ initial }: { initial: Row[] }) {
                   <td className="px-3 py-2 text-right">
                     <input type="number" defaultValue={r.callConcurrency} min={1} max={50}
                       onBlur={(e) => { const v = Number(e.target.value); if (v !== r.callConcurrency) save(r.organizationId, { callConcurrency: v }); }}
-                      disabled={pending}
-                      className="w-16 text-right rounded border border-ink-300 bg-transparent px-2 py-1" />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <input type="number" defaultValue={r.emailConcurrency} min={1} max={200}
-                      onBlur={(e) => { const v = Number(e.target.value); if (v !== r.emailConcurrency) save(r.organizationId, { emailConcurrency: v }); }}
                       disabled={pending}
                       className="w-16 text-right rounded border border-ink-300 bg-transparent px-2 py-1" />
                   </td>

@@ -1260,6 +1260,19 @@ it.each([
   expect(resendCalls).toEqual([]);
 });
 
+it.each<[string, () => Response, number | undefined]>([
+  ["Resend refuses", () => json({ message: CANARY }, 422), 422],
+  ["Resend can't be reached", () => {
+    throw new Error(CANARY);
+  }, undefined],
+])("the operator registers a domain and %s: a fixed answer", async (_name, answer, status) => {
+  resendDomains = answer;
+  const res = await request("POST", "/admin/domains", { domain: "pool.test" }, operator);
+  expect(res).toMatchObject({ status: 502, body: { error: "resend_create_failed" } });
+  expect(res.body.status).toBe(status);
+  expect(res.text).not.toContain(CANARY);
+});
+
 it.each(STATUSES)("the answer for %s says verified only with all flags on a sending status", (status) => {
   const row = { id: "d", domain: "d.test", organizationId: "a", status };
   const other = status === "SUSPENDED" ? "suspended" : status === "COOLDOWN" ? "cooldown" : "waiting";

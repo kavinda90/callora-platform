@@ -23,6 +23,7 @@ import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
 import { isOwnDomain } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
+import { describeVendorError } from "../lib/vendorError.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
@@ -80,14 +81,10 @@ router.post(
         region: body.region,
       });
     } catch (err) {
-      if (err instanceof ResendError) {
-        return res.status(502).json({
-          error: "resend_create_failed",
-          status: err.status,
-          body: err.body,
-        });
-      }
-      throw err;
+      // Resend's own text stays out of the answer and the log (CAL-126).
+      const reason = describeVendorError(err);
+      logger.warn({ domain: lowered, err: reason }, "[cold-domains] register failed");
+      return res.status(502).json({ error: "resend_create_failed", status: reason.status });
     }
 
     const created = await prisma.coldEmailDomain.create({

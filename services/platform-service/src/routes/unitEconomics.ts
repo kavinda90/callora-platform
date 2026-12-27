@@ -96,9 +96,8 @@ router.get("/concurrency", async (_req: Request, res: Response) => {
 
 const patchSchema = z.object({
   callConcurrency: z.number().int().min(1).max(50).optional(),
-  emailConcurrency: z.number().int().min(1).max(200).optional(),
   clearThrottle: z.boolean().optional(),
-}).refine((d) => d.callConcurrency !== undefined || d.emailConcurrency !== undefined || d.clearThrottle, {
+}).refine((d) => d.callConcurrency !== undefined || d.clearThrottle, {
   message: "Nothing to change",
 });
 
@@ -107,7 +106,6 @@ router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const data: Record<string, unknown> = {};
   if (parsed.data.callConcurrency !== undefined) data.callConcurrency = parsed.data.callConcurrency;
-  if (parsed.data.emailConcurrency !== undefined) data.emailConcurrency = parsed.data.emailConcurrency;
   if (parsed.data.clearThrottle) {
     data.throttledUntil = null;
     data.throttledReason = null;
@@ -120,14 +118,13 @@ router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
   const r = await prisma.$transaction(async (tx: Pick<typeof prisma, "tenantConcurrency" | "auditLog">) => {
     const before = await tx.tenantConcurrency.findUnique({
       where: { organizationId },
-      select: { callConcurrency: true, emailConcurrency: true, throttledUntil: true, throttledReason: true },
+      select: { callConcurrency: true, throttledUntil: true, throttledReason: true },
     });
     const row = await tx.tenantConcurrency.upsert({
       where: { organizationId },
       create: {
         organizationId,
         callConcurrency: parsed.data.callConcurrency ?? 2,
-        emailConcurrency: parsed.data.emailConcurrency ?? 5,
       },
       update: data,
     });

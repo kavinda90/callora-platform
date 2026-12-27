@@ -19,12 +19,13 @@ vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 vi.mock("../middleware/orgRateLimit.js", () => ({ orgRateLimit: () => (_q: unknown, _s: unknown, next: () => void) => next() }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: "u", organizationId: req.headers["x-org"], role: "ADMIN" };
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role };
     next();
   },
 }));
 
 type Row = Record<string, any>;
+let role = "ADMIN";
 const db = prisma as unknown as {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
@@ -67,6 +68,7 @@ afterAll(async () => {
   await new Promise((ok) => server.close(ok));
 });
 beforeEach(() => {
+  role = "ADMIN";
   db.reset();
   db.onRaw(() => []);
   db.seed("organization", { id: "a", gdprDeletedAt: null }, { id: "b", gdprDeletedAt: null });
@@ -88,6 +90,16 @@ const call = async (method: string, path: string, body?: object, org = "a") => {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 };
 const register = (name: string, org?: string) => call("POST", "/", { domain: name }, org);
+
+it("only an admin registers or deletes a domain", async () => {
+  domain("mine");
+  role = "MEMBER";
+  for (const refused of [await register("new.test"), await call("DELETE", "/mine")]) {
+    expect(refused).toEqual({ status: 403, body: { error: "forbidden", explanation: "Only an admin of your organisation can do this." } });
+  }
+  expect(ids()).toEqual(["mine"]);
+  expect(asked).toEqual([]);
+});
 
 describe("registering", () => {
   it.each(["callora.io", "mail.callora.ai", "A.B.Callora.com", "x.redot.global", "redotglobal.agency", "mail.redotglobal.agency"])("%s is ours", async (name) => {
