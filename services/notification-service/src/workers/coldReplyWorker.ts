@@ -174,10 +174,15 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     );
     classification = judged.classification;
     summary = judged.summary || null;
-    await prisma.coldReply.update({
-      where: { id: reply.id },
-      data: { classification, summary, classifiedAt: new Date() },
-    });
+    try {
+      await prisma.coldReply.update({
+        where: { id: reply.id },
+        data: { classification, summary, classifiedAt: new Date() },
+      });
+    } catch (err) {
+      // An opt-out goes on: a second try could be judged differently.
+      if (classification !== "UNSUBSCRIBE") throw err;
+    }
   }
 
   // Whatever stops a message comes first and is never swallowed: the job runs
@@ -271,5 +276,8 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     return;
   }
 
-  await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
+  await prisma.coldReply.update({
+    where: { id: reply.id },
+    data: { classification, summary, classifiedAt: reply.classifiedAt ?? new Date(), handled: true },
+  });
 }

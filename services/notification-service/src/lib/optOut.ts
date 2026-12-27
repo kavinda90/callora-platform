@@ -128,7 +128,7 @@ const FR_LIST = "(?:de|des) (?:votre|vos|cette|ta|tes|la) (?:\\w+ ){0,2}?(?:list
 const FR_WANT = "(?:veux|voulons|voudrais|souhaite|souhaitons|desire|desirons|aimerais|demande)";
 const FR_END = `(?=[.!,;]| ?$| ${FR_PLEASE})`;
 const CLEAR_FR = [
-  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:stop|arret|arrete[zr]?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
+  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:stop|stoppez|arret|arrete[zr]?(?: (?:ca|cela))?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
   "\\b(?:desabonne[zr]?|desinscri(?:s|vez))[- ](?:moi|nous)\\b",
   "\\b(?:veuillez|merci de|pouvez[- ]vous|pourriez[- ]vous|souhaite|veux|voudrais|aimerais) (?:me|nous) (?:desabonner|desinscrire)\\b",
   `\\b${FR_REMOVE}[- ](?:moi|nous)(?:${FR_END}| ${FR_LIST})`,
@@ -138,13 +138,15 @@ const CLEAR_FR = [
   `\\b(?:arrete|cesse)[zr]? de (?:me |nous |m')${FR_WRITE}`,
   "\\b(?:arrete[zr]?|cesse[zr]?|ne plus) (?:de )?communiquer avec (?:moi|nous)\\b",
   "\\bne communiquez (?:plus|jamais) avec (?:moi|nous)\\b",
-  `\\b(?:arrete|cesse)z (?:(?:tous |toutes )?(?:vos|ces|les)|toutes?|tout|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
+  `\\b(?:arrete|cesse|stoppe)z (?:(?:tous |toutes )?(?:vos|ces|les)|toutes?|tout|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
   `\\b(?:arrete|cesse)r? (?:tous |toutes )?vos ${FR_MAIL}`,
   `(?<!\\bvous )\\bne (?:me |nous |m')${FR_ORDER} (?:plus|jamais)\\b`,
   `\\bn'envoyez plus (?:rien|(?:de |d')${FR_MAIL})`,
   `\\bne pas (?:me |nous |m')${FR_WRITE}${FR_END}`,
   `\\b(?:veux|voulons|souhaite|souhaitons|desire|desirons) (?:plus|pas) (?:recevoir (?:de |d'|vos |ces |aucun )?(?:\\w+ )?${FR_MAIL}|etre (?:contacte|sollicite|derange))`,
-  `\\b(?:veux|voulons) plus de (?:vos |ces )?${FR_MAIL}`,
+  `\\bne (?:veux|voulons) plus de (?:vos |ces )?${FR_MAIL}`,
+  "\\bplus rien recevoir\\b",
+  "\\blache[zr]?[- ](?:moi|nous)\\b",
   `(?<!\\bpour )\\bne plus (?:recevoir (?:de |d'|vos |ces )?${FR_MAIL}|(?:me |nous |m')${FR_WRITE})`,
   "\\blaisse[zr]?[- ](?:moi|nous) tranquilles?\\b",
 ];
@@ -241,7 +243,13 @@ export function ownSubject(subject: string, sent: string | null | undefined): st
   }
   parts.push(text.slice(from));
   return parts
-    .map((part) => part.replace(/^[\s\-–—:|,;>()[\]]+/, "").replace(/(?<![\s\-–—:|,;>()[\]])[\s\-–—:|,;>()[\]]+$/, ""))
+    .map((part) =>
+      part
+        .replace(/^ ?[[(](?:ext|external|externe)[\])]/, "")
+        .replace(/\((?:was|etait|était) ?:? ?$/, "")
+        .replace(/^[^\p{L}\p{N}]+/u, "")
+        .replace(/(?<=[\p{L}\p{N}])[^\p{L}\p{N}]+$/u, ""),
+    )
     .filter(Boolean)
     .join("\n");
 }

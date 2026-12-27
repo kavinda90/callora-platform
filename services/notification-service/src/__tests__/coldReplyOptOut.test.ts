@@ -96,7 +96,6 @@ describe("an opt-out", () => {
     ["coldRecipient", "updateMany"],
     ["outreachRecipient", "findMany"],
     ["outreachRecipient", "updateMany"],
-    ["coldReply", "update"],
   ] as const)("survives a failed %s.%s: the job runs again, and all of it counts once", async (model, method) => {
     seed({ bodyText: "remove me" });
     fakeDb.seed("outreachRecipient", { id: "o1", organizationId: "org-1", sequenceId: "os", email: US, status: "ACTIVE" });
@@ -120,6 +119,15 @@ describe("an opt-out", () => {
     await run(false);
     expect(suppressed()).toEqual(BOTH);
     expect(gemini.asked).toHaveLength(1);
+  });
+
+  it("is carried out even when Gemini's answer can't be saved first", async () => {
+    gemini.answer = "UNSUBSCRIBE";
+    seed({ bodyText: "Enough now." });
+    fakeDb.failOnce("coldReply", "update");
+    await run(false);
+    expect(suppressed()).toEqual(BOTH);
+    expect(fakeDb.rows("coldReply")[0]).toMatchObject({ classification: "UNSUBSCRIBE", handled: true, classifiedAt: expect.any(Date) });
   });
 
   it("written next to our subject counts, and Gemini sees the sender's part", async () => {

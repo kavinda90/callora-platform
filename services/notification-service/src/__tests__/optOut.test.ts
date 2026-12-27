@@ -156,6 +156,10 @@ describe("French (CAL-181)", () => {
     "Cessez toute communication",
     "Stop svp",
     "Stop merci",
+    "Stoppez vos envois",
+    "Arrêtez ça",
+    "Je ne veux plus rien recevoir de vous",
+    "Lâchez-moi",
   ])("%j is a clear request", (body) => {
     expect(asksToOptOut(body)).toBe(true);
     expect(asksToOptOut(body.normalize("NFD"))).toBe(true);
@@ -167,6 +171,7 @@ describe("French (CAL-181)", () => {
     "Oui.\n\nPour ne plus recevoir nos courriels, cliquez ici.",
     "Plus de courriels svp",
     "Envoyez-moi plus de courriels svp",
+    "Je veux plus de messages comme celui-ci",
     "Personne ne me contacte jamais",
     "Je n'ai pas de courriel, merci d'appeler",
     "Comment arrêter les emails indésirables avec votre outil?",
@@ -203,6 +208,12 @@ describe("the subject counts when the sender wrote it", () => {
     ["Re: Hello - please remove me from your list", "Hello", "please remove me from your list"],
     ["no Re: Hello (stop)", "Hello", "no\nstop"],
     ["Unsubscribe", "s", "unsubscribe"],
+    ["[External] STOP", "Hello", "stop"],
+    ["[EXT] Re: Hello", "Hello", ""],
+    ["STOP / Hello", "Hello", "stop"],
+    ["Hello? STOP!", "Hello", "stop"],
+    ["STOP (was: Hello)", "Hello", "stop"],
+    ["\u{1F6D1} STOP", "Hello", "stop"],
     ["remove me", null, "remove me"],
     ["remove me", "", "remove me"],
     ["", "Hello", ""],

@@ -121,3 +121,58 @@ can be merged. The French list should grow in the same change, and the limit per
 - **7 fixed.** Only a reply that itself paused the person resumes them, and not after a click in a sequence that stops on it.
 - **8 fixed.** Gemini sees the sender's part of the subject.
 - **9** is filed as CAL-216.
+
+## Re-review
+
+Commit 139ba8a, 2026-12-26, same reviewer and method: the real functions and the real worker, fake database, fake Gemini.
+
+**Verdict:** PASS WITH NOTES. Findings 1, 2 and 4 to 8 are fixed, 2 except for one rare case (R1). Finding 3 is fixed for all the harmless sentences
+and nearly all the missed requests I listed. Finding 9 is filed as CAL-216. Nothing below has to be done before merging.
+
+- **1 fixed.** *Run:* all my cases now block, also our subject repeated, with "Re:" inside, or only one letter long. Our own words still don't count.
+- **2 fixed.** *Run:* a failed block is tried again with the first answer, and Gemini is asked once. A reply that was already judged but not finished is
+  acted on.
+- **3 fixed as far as needed.** *Run:* the four harmless sentences are now only loose requests, and "retiré de votre liste" matches. See R3.
+- **4 fixed.** *Run:* the sixth reply in 24 hours asks no Gemini and blocks only the address we wrote to; older replies don't count. A clear opt-out above
+  the limit still blocks that address and stops the person's emails.
+- **5 fixed.** *Run:* if the deal fails after the task, nothing is marked as handled, the next try finishes, and a third does nothing. *Read:* nothing
+  can make this transaction fail for good: the contact and the lead are looked up again on each try, and without a contact only the deal is left out.
+- **6 fixed.** *Read:* the reply's fields and the summary are cleaned before they are saved, so the new first save can't fail for good because of them.
+- **7 fixed.** *Run:* a reply that didn't pause the person never resumes them; the branch's test covers the click. Jobs queued by the older version don't
+  resume anyone, which is the safe side.
+- **8 fixed.** *Run:* the branch's test shows the sender's part of the subject in the prompt.
+
+### Notes
+
+**R1. Low: if the first save fails, the answer is still lost.** `services/notification-service/src/workers/coldReplyWorker.ts:177-180`. *Run:* Gemini says
+"unsubscribe", saving that answer fails, and the next try gets "other": no block. This needs a database failure within the seconds of the Gemini request and
+a second, different answer. Clear words aren't affected (*run*), and without a text Gemini isn't asked, so it can't happen before CAL-031.
+*Fix, with CAL-031:* when the answer is an opt-out and this save fails, carry on with the block, and save the answer at the end together with `handled`.
+
+**R2. Low: "STOP" alone next to other signs is missed.** `services/notification-service/src/lib/optOut.ts:244`. *Run:* "[External] STOP", "STOP / (our subject)",
+"(our subject)? STOP", "STOP (was: (our subject))" and "STOP" after an emoji match neither list; "unsubscribe" in those places does count. *Fix:* at both ends of each
+part remove everything that isn't a letter or digit, a leading "[External]" or "[EXT]", and a trailing "(was". *Run:* all of them are then found, and our own
+subject still isn't. Best done before cold email is switched on, as the subject is all we read until CAL-031.
+
+**R3. Low: French, what is left.** `services/notification-service/src/lib/optOut.ts:120-158`. *Run:*
+
+- "Je veux plus de messages comme celui-ci" (asks for more) is now a clear request (`:147`). Ask for "ne" before "veux" there; without it the loose list already
+  has it.
+- Still missed by both lists: "Stoppez vos envois", "Arrêtez ça", "Je ne veux plus rien recevoir de vous", "Lâchez-moi".
+
+### Checked, no finding
+
+- **Odd subjects.** *Run:* only the first 2,000 characters are read, so a request after that is missed; no real subject is that long. If a mail program has changed
+  our subject (cut it, or changed a quote mark), it counts as the sender's words, as before. That blocks someone only if our own subject reads like an opt-out.
+- **English.** *Run:* the new patterns change no answer for the English texts in the branch's tests.
+- **Time.** *Run:* 50,000 characters of 42 repeated pieces, each with 15 beginnings and ends: at most 36 ms for both lists. Subjects of 2 million
+  characters: under 1 ms.
+- **Costs and logs.** *Read:* the budget check still comes before each request; the change adds no log line.
+
+*Run:* all 2,204 tests of notification-service pass, and it typechecks. No off-limits files, secrets, migrations or dependencies.
+
+**Summary:** the two ways to lose an opt-out that blocked this branch are closed, and someone with a reply address can no longer cause unlimited Gemini
+requests or blocks. It can be merged. R2 is worth a small change before cold email is switched on, and R1 belongs to CAL-031.
+
+## After the re-review (main session)
+R1, R2 and R3 are fixed as proposed, with the reviewer's cases as tests. The reviewer hasn't looked at these three again.
