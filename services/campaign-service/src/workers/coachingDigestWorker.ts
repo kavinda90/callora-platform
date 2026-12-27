@@ -38,13 +38,13 @@ function lastWeekMondayUtc(): Date {
 }
 
 /**
- * The digest itself is fine, so it stays READY and can be opened. If its email may
- * have been sent, `emailedAt` keeps it from being sent a second time.
+ * The digest itself is fine, so it stays READY and can be opened. Unless its email may
+ * have been sent, the claim is given back so that a later run can send it.
  */
 async function notSent(digestId: string, errorMessage: string, maybeSent: boolean): Promise<void> {
   await prisma.coachingDigest.update({
     where: { id: digestId },
-    data: { errorMessage, ...(maybeSent && { emailedAt: new Date() }) },
+    data: { errorMessage, ...(!maybeSent && { emailedAt: null }) },
   });
 }
 
@@ -54,7 +54,7 @@ async function emailDigest(digestId: string): Promise<void> {
     include: { insights: { orderBy: { rank: "asc" } } },
   });
   if (!digest || digest.status !== "READY") return;
-  if (digest.emailedAt && digest.emailedAt.getTime() > digest.weekStartUtc.getTime()) return;
+  if (digest.emailedAt) return;
 
   let to: string | null = null;
   let recipientName: string | null = null;
@@ -76,6 +76,14 @@ async function emailDigest(digestId: string): Promise<void> {
     recipientName = admin?.name ?? null;
   }
   if (!to) return;
+
+  // Claimed before sending: of two runs at once only one sends, and one that stops
+  // here isn't sent again (CAL-182).
+  const { count } = await prisma.coachingDigest.updateMany({
+    where: { id: digestId, status: "READY", emailedAt: null },
+    data: { emailedAt: new Date() },
+  });
+  if (!count) return;
 
   try {
     const r = await fetch(`${NOTIF_URL}/internal/send-email`, {

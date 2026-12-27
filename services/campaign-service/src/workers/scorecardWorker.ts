@@ -13,45 +13,73 @@ import { scoreCall, recomputeFlags } from "../services/callScorecard.js";
 const errorCode = (err: unknown): unknown =>
   refusalAnswer(err)?.error ?? (err as { code?: unknown } | null)?.code;
 
-export async function scorecardWorker(_job: Job): Promise<{ scored: number; flagged: number }> {
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  // Find calls with a transcript that don't have a scorecard yet.
-  const calls = await prisma.callLog.findMany({
+/** For all customers together: campaign calls wait on the same queue meanwhile. */
+const CALLS_PER_NIGHT = 500;
+
+/** What each may take of `total`, one at a time in turn, so that a small customer isn't left out (CAL-182). */
+export function fairShares(wanted: number[], total: number): number[] {
+  const shares = wanted.map(() => 0);
+  let left = total;
+  while (left > 0) {
+    const open = wanted.flatMap((n, i) => (shares[i] < n ? [i] : []));
+    if (!open.length) break;
+    const each = Math.max(1, Math.floor(left / open.length));
+    for (const i of open.slice(0, left)) {
+      const take = Math.min(each, wanted[i] - shares[i]);
+      shares[i] += take;
+      left -= take;
+    }
+  }
+  return shares;
+}
+
+/** The customer's newest calls with a transcript and no scorecard. */
+async function unscoredCalls(organizationId: string, since: Date): Promise<string[]> {
+  const calls: Array<{ id: string }> = await prisma.callLog.findMany({
     where: {
       createdAt: { gte: since },
       transcript: { not: null },
       // Nothing to ask about, so nothing to reserve.
       NOT: { transcript: "" },
-      // No Gemini for an organisation being deleted (CAL-070) or blocked
-      // (CAL-124). Filtered here so their calls don't fill the 500.
-      lead: {
-        organization: {
-          gdprDeletedAt: null,
-          status: { in: ["TRIAL", "ACTIVE", "PAUSED_NO_CREDIT"] },
-        },
-      },
+      lead: { organizationId },
     },
-    select: { id: true, lead: { select: { organizationId: true } } },
-    take: 500,
+    select: { id: true },
+    orderBy: { createdAt: "desc" },
+    take: 2 * CALLS_PER_NIGHT,
   });
-  const callsByOrg = new Map<string, string[]>();
-  for (const c of calls) {
-    if (!c.lead) continue;
-    const ids = callsByOrg.get(c.lead.organizationId);
-    if (ids) ids.push(c.id);
-    else callsByOrg.set(c.lead.organizationId, [c.id]);
+  if (!calls.length) return [];
+  const scored: Array<{ callLogId: string }> = await prisma.callScorecard.findMany({
+    where: { organizationId, callLogId: { in: calls.map((c) => c.id) } },
+    select: { callLogId: true },
+  });
+  const done = new Set(scored.map((s) => s.callLogId));
+  return calls.map((c) => c.id).filter((id) => !done.has(id));
+}
+
+export async function scorecardWorker(_job: Job): Promise<{ scored: number; flagged: number }> {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const orgs = await prisma.organization.findMany({
+    // No Gemini for an organisation being deleted (CAL-070) or blocked (CAL-124).
+    where: { gdprDeletedAt: null, status: { in: ["TRIAL", "ACTIVE", "PAUSED_NO_CREDIT"] } },
+    select: { id: true },
+  });
+  const waiting: Array<[string, string[]]> = [];
+  for (const { id } of orgs) {
+    try {
+      const ids = await unscoredCalls(id, since);
+      if (ids.length) waiting.push([id, ids]);
+    } catch (err) {
+      logger.warn({ organizationId: id, code: errorCode(err) }, "[scorecardWorker] calls not read");
+    }
   }
+  const shares = fairShares(waiting.map(([, ids]) => ids.length), CALLS_PER_NIGHT);
 
   let scored = 0;
   let flaggedTotal = 0;
-  for (const [organizationId, ids] of callsByOrg) {
+  for (const [i, [organizationId, ids]] of waiting.entries()) {
     let scoredForOrg = 0;
     try {
-      const unscored: string[] = [];
-      for (const id of ids) {
-        const has = await prisma.callScorecard.findUnique({ where: { callLogId: id }, select: { id: true } });
-        if (!has) unscored.push(id);
-      }
+      const unscored = ids.slice(0, shares[i]);
       if (unscored.length === 0 || (await isOrgBlocked(organizationId))) continue;
 
       // One reservation for all of the customer's calls tonight (CAL-174).
