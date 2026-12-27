@@ -92,7 +92,8 @@ export const coldReplyQueue = new Queue("cold-reply", {
   defaultJobOptions: {
     removeOnComplete: { age: 60 * 60 * 24 * 7, count: 1000 },
     removeOnFail: false,
-    attempts: 3,
+    // About four hours: a reply may ask us to stop, and must outlast an outage.
+    attempts: 10,
     backoff: { type: "exponential", delay: 30_000 },
   },
 });

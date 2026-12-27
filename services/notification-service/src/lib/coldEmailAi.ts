@@ -127,17 +127,20 @@ Output ONLY the JSON. No prose.`;
 export async function classifyReply(
   bodyText: string,
   organizationId: string,
+  /** Only when the sender wrote it: see ownSubject. */
+  subject = "",
 ): Promise<ClassifiedReply> {
-  // Nothing to classify (inbound events carry no body), so incur no Gemini cost.
-  if (!bodyText.trim()) return { classification: "OTHER", summary: "" };
-  const summary = bodyText.slice(0, 200);
+  const summary = (bodyText.trim() ? bodyText : subject).slice(0, 200);
   // Such a request must not depend on a model, a limit or billing, and Gemini can't overrule it.
-  if (asksToOptOut(bodyText)) return { classification: "UNSUBSCRIBE", summary };
+  if (asksToOptOut(bodyText) || asksToOptOut(subject)) return { classification: "UNSUBSCRIBE", summary };
   // Without an answer from Gemini, looser words count too.
   const byWords = (): ClassifiedReply => ({
-    classification: mayAskToOptOut(bodyText) ? "UNSUBSCRIBE" : "OTHER",
+    classification: mayAskToOptOut(bodyText) || mayAskToOptOut(subject) ? "UNSUBSCRIBE" : "OTHER",
     summary,
   });
+
+  // Nothing for Gemini to read (inbound events carry no body), so no cost.
+  if (!bodyText.trim()) return byWords();
 
   const model = await getModel();
   if (!model) return byWords();

@@ -3,7 +3,7 @@
  * two lists. A clear request stands whatever Gemini says. A loose phrase, which
  * an interested reply may hold too, counts only when Gemini gave no answer. Only
  * the sender's own text counts: what they quote holds our unsubscribe footer.
- * Requests in English only; quote headers also in French and German.
+ * Requests in English and French (Canada); quote headers also in German.
  *
  * The text is a stranger's: it is capped, and every pattern takes linear time.
  */
@@ -117,6 +117,35 @@ const CLEAR = [
   "\\bleave (?:me|us) alone\\b",
 ];
 
+// French, matched without its accents. "Vous ne me contactez plus" complains.
+const FR_PLEASE = "(?:s'il (?:vous|te) plait|svp|stp|merci)";
+const FR_MAIL = "(?:e-?mails?|mails?|courriels?|messages?|sollicitations?)";
+const FR_WRITE = "(?:ecri|contact|recontact|envoy|sollicit|relanc|derang|spamm)\\w*";
+const FR_REMOVE = "(?:retire|enleve|supprime|efface|raye)[zr]?";
+const FR_LIST = "(?:de|des) (?:votre|vos|cette|ta|tes|la) (?:\\w+ ){0,2}?(?:listes?|base|fichiers?)\\b";
+const CLEAR_FR = [
+  `^ ?(?:(?:non|bonjour)[,.!]? )?(?:(?:${FR_PLEASE}|veuillez|merci de)[,.]? )?(?:me |nous )?(?:arret|arrete[zr]?|desabonne[zr]?|desabonnement|desinscrire|desinscrivez|desinscription)(?:[- ](?:moi|nous))?(?:[,.!]? ${FR_PLEASE})?[.!,]* ?$`,
+  "\\b(?:desabonne[zr]?|desinscri(?:s|vez))[- ](?:moi|nous)\\b",
+  "\\b(?:veuillez|merci de|pouvez[- ]vous|pourriez[- ]vous|souhaite|veux|voudrais|aimerais) (?:me|nous) (?:desabonner|desinscrire)\\b",
+  `\\b${FR_REMOVE}[- ](?:moi|nous)(?=[.!,;]| ?$| ${FR_PLEASE}| ${FR_LIST})`,
+  `\\b(?:me|nous) (?:retirer|enlever|supprimer|effacer|rayer) ${FR_LIST}`,
+  `\\b${FR_REMOVE} (?:mon|mes|notre|nos) (?:adresse|e-?mail|mail|courriel|coordonnees|donnees|nom|numero)`,
+  `\\b(?:arrete|cesse)[zr]? de (?:me |nous |m')${FR_WRITE}`,
+  `\\b(?:arrete|cesse)[zr]? (?:tous |toutes )?(?:vos|ces|les|d'envoyer des|de m'envoyer des) ${FR_MAIL}`,
+  `(?<!\\bvous )\\bne (?:me |nous |m')${FR_WRITE} (?:plus|jamais)\\b`,
+  `\\b(?:veux|voulons|souhaite|souhaitons|desire|desirons) (?:plus|pas) (?:recevoir (?:de |d'|vos |ces |aucun )?(?:\\w+ )?${FR_MAIL}|etre (?:contacte|sollicite|derange))`,
+  `(?<!\\bpour )\\bne plus (?:recevoir (?:de |d'|vos |ces )?${FR_MAIL}|(?:me |nous |m')${FR_WRITE})`,
+  `\\b(?:plus|pas) (?:de |d')${FR_MAIL},? ${FR_PLEASE}`,
+  "\\blaisse[zr]?[- ](?:moi|nous) tranquilles?\\b",
+];
+const LOOSE_FR = [
+  "\\b(?:desabonn|desinscri)",
+  `\\bne (?:me |nous |m')${FR_WRITE} pas\\b`,
+  `\\b(?:plus|pas) (?:de |d')${FR_MAIL}\\b`,
+  `\\bplus recevoir\\b`,
+  `\\b${FR_REMOVE} [^\\n!?]{0,80}? ${FR_LIST}`,
+];
+
 const LOOSE = [
   "\\bun-?(?:subscri|suscri|subcri)",
   "[,.] ?stop[.!]* ?$",
@@ -139,15 +168,17 @@ const LOOSE = [
 
 // "If you no longer wish to get these, unsubscribe": a condition or a footer. Up to
 // the end of its sentence or paragraph.
-const IF_SENTENCE = /(?<=^|[.!?] |\n)if\b(?:(?!\n\n)[^.!?])*/g;
+const IF_SENTENCE = /(?<=^|[.!?] |\n)(?:if|si)\b(?:(?!\n\n)[^.!?])*/g;
 
-const CLEAR_RE = new RegExp(CLEAR.join("|"), "m");
-const LOOSE_RE = new RegExp(LOOSE.join("|"), "m");
+const CLEAR_RE = new RegExp([...CLEAR, ...CLEAR_FR].join("|"), "m");
+const LOOSE_RE = new RegExp([...LOOSE, ...LOOSE_FR].join("|"), "m");
 
 /** The own text as written, and with wrapped lines joined: plain-text mail wraps mid-sentence. */
 function forms(body: string): string[] {
   const lines = ownText(body)
     .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[*_]/g, "")
     .replace(/[ \t]+/g, " ")
     .replace(/ ?\n ?/g, "\n");
@@ -162,4 +193,15 @@ export function asksToOptOut(body: string): boolean {
 /** A clear request or a loose phrase: for when nothing better can judge the reply. */
 export function mayAskToOptOut(body: string): boolean {
   return forms(body).some((text) => CLEAR_RE.test(text) || LOOSE_RE.test(text));
+}
+
+const bare = (subject: string) => subject.trim().replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * The reply's subject when its sender wrote it, "" when it is still ours ("Re: ..."):
+ * our own words can't ask us to stop.
+ */
+export function ownSubject(subject: string, sent: string | null | undefined): string {
+  const ours = bare(sent ?? "").replace(/^(?:(?:re|fwd?|tr|aw) ?: ?)+/, "");
+  return ours && bare(subject).includes(ours) ? "" : subject.replace(/^\s*(?:(?:re|fwd?|tr|aw) ?: ?){1,5}/i, "");
 }
