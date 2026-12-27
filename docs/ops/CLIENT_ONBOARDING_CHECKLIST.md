@@ -17,7 +17,7 @@ These must be done before the next live customer attempt to sign up.
 - [ ] **Stripe — webhook endpoint**
   Settings → Developers → Webhooks → Add endpoint:
     - URL: `https://coldcalling.redotglobal.agency/api/billing/webhook`
-    - Events: `customer.subscription.*`, `invoice.payment_*`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `customer.updated`
+    - Events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `refund.failed`, `charge.dispute.created`
   Copy the `whsec_…` signing secret.
 
 - [ ] **Populate prod `/srv/callora/.env`** (SSH `ubuntu@54.254.167.197`):
@@ -36,9 +36,7 @@ These must be done before the next live customer attempt to sign up.
   `sudo docker exec callora-core npm run seed:plans`
   (One-shot; idempotent on re-run.)
 
-- [ ] **Implement `/billing/credits/{setup-intent,payment-method,topup}` endpoints**
-  Onboarding wizard POSTs these but they don't exist yet → paid sign-up dies.
-  Owner: backend. Effort: ~30 min in `services/billing-service/src/routes/billing.ts`.
+- [x] `/billing/credits/{setup-intent,payment-method,topup}` exist (CAL-091). Onboarding still stops after paying until CAL-107 is done.
 
 - [ ] **SMTP credentials for transactional email**
   Pick a provider (SES / SendGrid / Postmark). Set in `/srv/callora/.env`:

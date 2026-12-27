@@ -30,6 +30,8 @@ import {
 } from "../services/planChange.js";
 import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib/webhookEvents.js";
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
+import { declineTopup, grantTopup, recordTopupEvent } from "../lib/credits.js";
+import { topUp } from "../services/topup.js";
 
 const router = express.Router();
 
@@ -342,9 +344,9 @@ router.post(
 //       SetupIntent, returning a paymentMethodId>
 //   4. POST /credits/payment-method   { paymentMethodId } → attach + set
 //                                       default + persist on TenantProvisioning
-//   5. POST /credits/topup            { amountCents }     → PaymentIntent
-//                                       off_session, increment CreditLedger
-//                                       balance on success
+//   5. POST /credits/topup            { amountCents, key, firstTopUp? }
+//                                       → PaymentIntent off_session, charged
+//                                       once per key (services/topup.ts)
 // ===========================================================================
 
 /**
@@ -468,6 +470,10 @@ router.post(
 const topupSchema = z.object({
   amountCents: z.number().int().min(100).max(100_000),
 });
+const topupAttemptSchema = z.object({
+  key: z.string().uuid(),
+  firstTopUp: z.boolean().optional(),
+});
 
 router.post(
   "/credits/topup",
@@ -479,66 +485,20 @@ router.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid amountCents (100–100000)" });
     }
-    const { amountCents } = parsed.data;
-    const { organizationId } = (req as AuthRequest).user!;
-
-    try {
-      const stripe = await ensureStripe();
-      const provisioning = await prisma.tenantProvisioning.findUnique({
-        where: { organizationId },
-      });
-      if (!provisioning?.stripeCustomerId || !provisioning.defaultPaymentMethodId) {
-        return res.status(400).json({
-          error: "No payment method on file. Run /credits/payment-method first.",
-        });
-      }
-
-      const intent = await stripe.paymentIntents.create({
-        amount: amountCents,
-        currency: "usd",
-        customer: provisioning.stripeCustomerId,
-        payment_method: provisioning.defaultPaymentMethodId,
-        off_session: true,
-        confirm: true,
-        metadata: { organizationId, kind: "credits-topup" },
-      });
-
-      if (intent.status === "succeeded") {
-        await prisma.creditLedger.upsert({
-          where: { organizationId },
-          create: {
-            organizationId,
-            balanceCents: amountCents,
-            lifetimeAddedCents: amountCents,
-          },
-          update: {
-            balanceCents: { increment: amountCents },
-            lifetimeAddedCents: { increment: amountCents },
-          },
-        });
-
-        await writeAudit({
-          actorType: "TENANT",
-          actorId: (req as AuthRequest).user!.userId,
-          organizationId,
-          action: "credits.topup",
-          metadata: { amountCents, paymentIntentId: intent.id },
-        });
-      }
-
-      res.json({ paymentIntentId: intent.id, status: intent.status });
-    } catch (err: any) {
-      console.error("[billing] topup failed:", stripeErrorForLog(err));
-      // Only a card error proves that nothing was charged. After any other failure
-      // the charge may have gone through, so never invite another try (CAL-091).
-      const declined = err?.type === "StripeCardError";
-      res.status(500).json({
-        error: declined
-          ? publicStripeMessage(err)
-          : "We couldn't confirm this payment, and your card may have been charged. Contact support before you try again.",
-        code: declined ? err.code : undefined,
-      });
+    const attempt = topupAttemptSchema.safeParse(req.body);
+    // A page loaded before the key was introduced sends none.
+    if (!attempt.success) {
+      return res.status(400).json({ error: "topup_key_required", explanation: "Reload the page and try again." });
     }
+    const { organizationId, userId } = (req as AuthRequest).user!;
+    const { http, body } = await topUp({
+      organizationId,
+      userId,
+      amountCents: parsed.data.amountCents,
+      key: attempt.data.key,
+      firstTopUp: attempt.data.firstTopUp ?? false,
+    });
+    res.status(http).json(body);
   }
 );
 
@@ -594,6 +554,11 @@ const HANDLED_EVENTS = new Set<string>([
   "customer.subscription.updated",
   "customer.subscription.deleted",
   "invoice.payment_failed",
+  "payment_intent.succeeded",
+  "payment_intent.payment_failed",
+  "charge.refunded",
+  "refund.failed",
+  "charge.dispute.created",
 ]);
 
 async function handleStripeEvent(event: Stripe.Event) {
@@ -750,6 +715,41 @@ async function handleStripeEvent(event: Stripe.Event) {
     }
     case "invoice.payment_failed": {
       await handlePaymentFailed(event.data.object);
+      break;
+    }
+    // Success is final, so the event's own content can be trusted. A closed
+    // organisation is credited too, with an audit row for an operator.
+    case "payment_intent.succeeded": {
+      await grantTopup(event.data.object);
+      break;
+    }
+    case "payment_intent.payment_failed": {
+      const { metadata, last_payment_error: error } = event.data.object;
+      const { kind, organizationId, topupId } = metadata ?? {};
+      if (kind !== "credits-topup" || !organizationId || !topupId) break;
+      const message = error?.type === "card_error" ? error.message : undefined;
+      await declineTopup(organizationId, topupId, { message, code: message ? error?.code : undefined });
+      break;
+    }
+    // These change no balance: an operator decides.
+    case "charge.refunded": {
+      const charge = event.data.object;
+      await recordTopupEvent(
+        "credits.topup.refunded",
+        charge.payment_intent,
+        { amountRefundedCents: charge.amount_refunded },
+        charge.metadata
+      );
+      break;
+    }
+    case "refund.failed": {
+      const refund = event.data.object;
+      await recordTopupEvent("credits.topup.refund_failed", refund.payment_intent, { amountCents: refund.amount });
+      break;
+    }
+    case "charge.dispute.created": {
+      const dispute = event.data.object;
+      await recordTopupEvent("credits.topup.disputed", dispute.payment_intent, { amountCents: dispute.amount });
       break;
     }
   }
