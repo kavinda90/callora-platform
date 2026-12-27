@@ -20,6 +20,7 @@
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
+import { releaseUnusedDomains } from "../lib/domainRelease.js";
 import type { Job } from "bullmq";
 import { prisma, logger, reportError } from "@callora/shared";
 import {
@@ -297,6 +298,9 @@ export async function coldWarmupTick(_job: Job): Promise<void> {
       });
     }
   }
+
+  // Last, so that a failure here leaves the rest done.
+  await releaseUnusedDomains(now, CHECK_PAUSE_MS);
 
   if (
     ramped ||

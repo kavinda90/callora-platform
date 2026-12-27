@@ -70,6 +70,7 @@ vi.mock("@callora/shared", async () => {
     findUnique: async ({ include, ...args }: any) => withSenders(include, await fake.coldEmailDomain.findUnique(args)),
     findMany: async ({ include, ...args }: any = {}) =>
       (await fake.coldEmailDomain.findMany(args)).map((r: any) => withSenders(include, r)),
+    count: (args: any) => fake.coldEmailDomain.count(args),
     create: (args: any) => fake.coldEmailDomain.create(args),
     update: ({ data, ...args }: any) => fake.coldEmailDomain.update({ ...args, data: plain(data) }),
     updateMany: (args: any) => fake.coldEmailDomain.updateMany(args),
