@@ -42,14 +42,14 @@ export default async function AuditPage({ searchParams }: Props) {
       if (v) next.set(k, v);
       else next.delete(k);
     }
-    return `/audit?${next.toString()}`;
+    return `/admin/audit?${next.toString()}`;
   };
 
   return (
     <div>
       <h1 className="text-3xl font-bold mb-6">Audit Log</h1>
 
-      <form className="mb-4 flex gap-2 items-end flex-wrap" action="/audit" method="get">
+      <form className="mb-4 flex gap-2 items-end flex-wrap" action="/admin/audit" method="get">
         <label className="text-sm">
           <span className="block text-ink-500 mb-1">Organization ID</span>
           <input
@@ -67,8 +67,8 @@ export default async function AuditPage({ searchParams }: Props) {
             className="bg-white border border-ink-200 rounded px-2 py-1 text-sm"
           >
             <option value="">Any</option>
-            <option value="PLATFORM_USER">Platform user</option>
-            <option value="TENANT_USER">Tenant user</option>
+            <option value="PLATFORM">Platform user</option>
+            <option value="TENANT">Tenant user</option>
             <option value="SYSTEM">System</option>
           </select>
         </label>
@@ -85,7 +85,7 @@ export default async function AuditPage({ searchParams }: Props) {
           Filter
         </Button>
         {(params.organizationId || params.actorType || params.action) && (
-          <Link href="/audit" className="text-ink-500 hover:text-ink-900 text-sm">
+          <Link href="/admin/audit" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear
           </Link>
         )}
