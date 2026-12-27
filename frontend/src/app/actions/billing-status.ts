@@ -68,6 +68,7 @@ export async function getBillingStatus(): Promise<BillingStatus | null> {
     const res = await fetch(`${API_URL}/me/status`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
     await endSessionIfDead(res);
     if (!res.ok) return null;

@@ -21,13 +21,14 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
-import { isOwnDomain } from "../lib/domainRelease.js";
+import { isOwnDomain, undoRegistration } from "../lib/domainRelease.js";
 import { validateBody } from "../lib/validate.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
 import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
+import { auditOperator, auditSavedChange, changedFields } from "../lib/operatorAudit.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -86,15 +87,30 @@ router.post(
       return res.status(502).json({ error: "resend_create_failed", status: reason.status });
     }
 
-    const created = await prisma.coldEmailDomain.create({
-      data: {
-        domain: lowered,
-        resendDomainId: resendDomain.id,
-        region: resendDomain.region ?? body.region ?? null,
-        status: "PENDING_DNS",
-        warmupRampPerDay: body.warmupRampPerDay ?? 20,
-        dailyCapTarget: body.dailyCapTarget ?? 200,
-      },
+    let created;
+    try {
+      created = await prisma.coldEmailDomain.create({
+        data: {
+          domain: lowered,
+          resendDomainId: resendDomain.id,
+          region: resendDomain.region ?? body.region ?? null,
+          status: "PENDING_DNS",
+          warmupRampPerDay: body.warmupRampPerDay ?? 20,
+          dailyCapTarget: body.dailyCapTarget ?? 200,
+        },
+      });
+    } catch (err) {
+      await undoRegistration(resendDomain.id);
+      logger.error({ err: (err as Error)?.name }, "[cold-admin] registered domain not stored");
+      return res.status(500).json({ error: "internal_error" });
+    }
+
+    await auditSavedChange({
+      action: "COLD_DOMAIN_CREATE",
+      entity: "ColdEmailDomain",
+      entityId: created.id,
+      organizationId: null,
+      metadata: { domain: lowered },
     });
 
     return res.status(201).json({
@@ -241,6 +257,18 @@ router.patch(
           where: needsVerified ? VERIFIED : undefined,
         });
         if (changed) {
+          const { notes, ...shown } = fields;
+          // A customer reads the rows of their own domain, and never our notes.
+          const changes = changedFields(row, { ...shown, ...(!row.organizationId && { notes }), cooldownUntil: end });
+          if (Object.keys(changes).length) {
+            await auditSavedChange({
+              action: "COLD_DOMAIN_SETTINGS_CHANGE",
+              entity: "ColdEmailDomain",
+              entityId: row.id,
+              organizationId: row.organizationId,
+              metadata: { domain: row.domain, changes },
+            });
+          }
           return res.json(await prisma.coldEmailDomain.findUnique({ where: { id: row.id } }));
         }
         if (status !== undefined && status !== "SUSPENDED") break;
@@ -287,15 +315,25 @@ router.post(
     }
 
     try {
-      const created = await prisma.coldEmailSender.create({
-        data: {
-          domainId: domain.id,
-          fromEmail: fromEmailLower,
-          fromName: body.fromName,
-          replyToEmail: body.replyToEmail ?? null,
-          signatureHtml: body.signatureHtml ?? null,
-          dailyCap: body.dailyCap ?? 50,
-        },
+      const created = await prisma.$transaction(async (tx: Pick<typeof prisma, "coldEmailSender" | "auditLog">) => {
+        const sender = await tx.coldEmailSender.create({
+          data: {
+            domainId: domain.id,
+            fromEmail: fromEmailLower,
+            fromName: body.fromName,
+            replyToEmail: body.replyToEmail ?? null,
+            signatureHtml: body.signatureHtml ?? null,
+            dailyCap: body.dailyCap ?? 50,
+          },
+        });
+        await auditOperator(tx, {
+          action: "COLD_SENDER_CREATE",
+          entity: "ColdEmailSender",
+          entityId: sender.id,
+          organizationId: domain.organizationId,
+          metadata: { domain: domain.domain, dailyCap: sender.dailyCap },
+        });
+        return sender;
       });
       res.status(201).json(created);
     } catch (err: unknown) {
@@ -304,7 +342,8 @@ router.post(
       if (code === "P2002") {
         return res.status(409).json({ error: "sender_exists" });
       }
-      throw err;
+      logger.error({ domainId: domain.id, err: (err as Error)?.name }, "[cold-admin] mailbox not stored");
+      return res.status(500).json({ error: "internal_error" });
     }
   },
 );
