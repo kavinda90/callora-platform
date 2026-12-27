@@ -373,7 +373,7 @@ describe("test send", () => {
 
   it("SMTP fails: FAILED row, the unit stays used, no vendor text or address answered or printed", async () => {
     seedTestSend();
-    h.smtp.mockRejectedValue(new Error(`550 mailbox ${OWNER} rejected`));
+    h.smtp.mockRejectedValue(Object.assign(new Error(`550 mailbox ${OWNER} rejected`), { responseCode: 550, command: "RCPT TO" }));
 
     expect(await testSend()).toEqual({ status: 500, body: { error: "internal_error" } });
 
@@ -381,6 +381,20 @@ describe("test send", () => {
     expect(used()).toBe(1);
     expect(db.rows("auditLog")).toEqual([]);
     expect(printedText()).not.toContain(OWNER);
+  });
+
+  it("no answer from the mail server: may have been sent, UNKNOWN row (CAL-163)", async () => {
+    seedTestSend();
+    h.smtp.mockRejectedValue(Object.assign(new Error(`Timeout ${OWNER}`), { code: "ETIMEDOUT" }));
+
+    expect(await testSend()).toEqual({
+      status: 502,
+      body: { error: "result_unknown", explanation: expect.stringContaining("may have been sent") },
+    });
+
+    expect(logs()).toEqual([["a", OWNER, "UNKNOWN"]]);
+    expect(used()).toBe(1);
+    expect(db.rows("auditLog")).toEqual([]);
   });
 
   it("SMTP isn't configured: not reported or logged as sent", async () => {

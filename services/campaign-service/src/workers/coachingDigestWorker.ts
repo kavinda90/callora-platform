@@ -37,6 +37,17 @@ function lastWeekMondayUtc(): Date {
   return new Date(monThis.getTime() - 7 * 24 * 60 * 60 * 1000);
 }
 
+/**
+ * The digest itself is fine, so it stays READY and can be opened. If its email may
+ * have been sent, `emailedAt` keeps it from being sent a second time.
+ */
+async function notSent(digestId: string, errorMessage: string, maybeSent: boolean): Promise<void> {
+  await prisma.coachingDigest.update({
+    where: { id: digestId },
+    data: { errorMessage, ...(maybeSent && { emailedAt: new Date() }) },
+  });
+}
+
 async function emailDigest(digestId: string): Promise<void> {
   const digest = await prisma.coachingDigest.findUnique({
     where: { id: digestId },
@@ -98,10 +109,8 @@ async function emailDigest(digestId: string): Promise<void> {
       }),
     });
     if (!r.ok) {
-      await prisma.coachingDigest.update({
-        where: { id: digestId },
-        data: { status: "FAILED", errorMessage: `email_${r.status}` },
-      });
+      // 502: it may have been sent (CAL-163).
+      await notSent(digestId, `email_${r.status}`, r.status === 502);
       return;
     }
     await prisma.coachingDigest.update({
@@ -110,10 +119,8 @@ async function emailDigest(digestId: string): Promise<void> {
     });
   } catch (err) {
     reportError("job", "campaign-service", err);
-    await prisma.coachingDigest.update({
-      where: { id: digestId },
-      data: { status: "FAILED", errorMessage: "email_failed" },
-    });
+    // No answer: it may have been sent.
+    await notSent(digestId, "email_failed", true);
   }
 }
 
