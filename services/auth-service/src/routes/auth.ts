@@ -406,7 +406,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
         data: { used: true },
       }),
     ]);
-    loginGuard.remember(user.email, req.ip);
+    loginGuard.ownerReset(user.email, req.ip);
 
     res.json({ success: true });
   } catch (error: any) {

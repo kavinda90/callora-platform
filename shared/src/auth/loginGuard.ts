@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isIPv6 } from "node:net";
 
 /**
@@ -17,6 +18,9 @@ const KNOWN_MS = 30 * 24 * 60 * 60 * 1000;
 const KNOWN_PER_ACCOUNT = 20;
 /** Bounds the memory that invented account names can take. */
 const MAX_COUNTS = 50_000;
+
+/** A hash, because a caller chooses how long the name is, and we keep it. */
+const nameOf = (account: string): string => createHash("sha256").update(account.trim().toLowerCase()).digest("base64");
 
 /** An IPv6 network counts as one address: a household or phone changes the rest. */
 function network(ip: string | undefined): string {
@@ -57,14 +61,23 @@ export class LoginGuard {
   succeeded(account: string, ip: string | undefined): void {
     const entry = this.counts.get(this.key(account, ip, Date.now()));
     if (entry && entry.count > 0) entry.count--;
-    this.remember(account, ip);
+    this.remember(nameOf(account), network(ip));
   }
 
-  /** Someone proved in another way that the account is theirs, such as by a password reset. */
-  remember(account: string, ip: string | undefined): void {
+  /**
+   * The owner reset the password: this address starts afresh, and those known before
+   * may be someone else's who had the old password.
+   */
+  ownerReset(account: string, ip: string | undefined): void {
+    const name = nameOf(account);
     const address = network(ip);
+    this.known.delete(name);
+    this.counts.delete(JSON.stringify([name, address]));
+    this.remember(name, address);
+  }
+
+  private remember(name: string, address: string): void {
     if (!address) return;
-    const name = account.trim().toLowerCase();
     const addresses = this.known.get(name) ?? new Map<string, number>();
     addresses.delete(address);
     addresses.set(address, Date.now() + KNOWN_MS);
@@ -78,7 +91,7 @@ export class LoginGuard {
   }
 
   private key(account: string, ip: string | undefined, now: number): string {
-    const name = account.trim().toLowerCase();
+    const name = nameOf(account);
     const address = network(ip);
     const until = this.known.get(name)?.get(address);
     return JSON.stringify(until !== undefined && until > now ? [name, address] : [name]);

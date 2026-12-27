@@ -52,6 +52,18 @@ describe("login", () => {
     expect((await login(user.email, "New-Password-9", "192.0.2.9")).status).toBe(429);
   });
 
+  it("a reset gives a known address its tries back, and forgets the others", async () => {
+    const { user, password } = await seedUser();
+    for (const ip of ["203.0.113.1", "203.0.113.2"]) expect((await login(user.email, password, ip)).status).toBe(200);
+    await flood(user.email);
+    for (let i = 0; i < 21; i++) await login(user.email, "Wrong-Password-1", "203.0.113.1");
+    await call(app, "POST", "/api/auth/forgot-password", { body: { email: user.email } });
+    const { token } = await (db.prisma as any).passwordResetToken.findFirst({ where: { userId: user.id } });
+    await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: "New-Password-9" }, headers: { "x-forwarded-for": "203.0.113.1" } });
+    expect((await login(user.email, "New-Password-9", "203.0.113.1")).status).toBe(200);
+    expect((await login(user.email, "New-Password-9", "203.0.113.2")).status).toBe(429);
+  });
+
   it("right passwords don't use up the allowance", async () => {
     const { user, password } = await seedUser();
     for (let i = 0; i < 25; i++) expect((await login(user.email, password, `203.0.113.${i}`)).status).toBe(200);
@@ -67,7 +79,7 @@ describe("LoginGuard", () => {
   it("starts again after an hour, and forgets an address after 30 days", () => {
     vi.useFakeTimers();
     const g = new LoginGuard();
-    g.remember("a@x.test", "203.0.113.1");
+    g.succeeded("a@x.test", "203.0.113.1");
     useUp(g);
     vi.advanceTimersByTime(60 * 60 * 1000);
     useUp(g);
@@ -85,9 +97,18 @@ describe("LoginGuard", () => {
     ["203.0.113.1", "203.0.113.2", false],
   ])("known %s, then %s: %s", (known, ip, same) => {
     const g = new LoginGuard();
-    g.remember("a@x.test", known);
+    g.succeeded("a@x.test", known);
     useUp(g);
     expect(g.take("a@x.test", ip)).toBe(same);
+  });
+
+  it("keeps no name as it was typed, however long", () => {
+    const g = new LoginGuard();
+    const long = "x".repeat(10_000);
+    g.take(long, "203.0.113.1");
+    g.succeeded(long, "203.0.113.1");
+    const { counts, known } = g as unknown as Record<"counts" | "known", Map<string, unknown>>;
+    for (const key of [...counts.keys(), ...known.keys()]) expect(key.length).toBeLessThan(100);
   });
 
   it("invented names can't push out an account that reached its limit", () => {
