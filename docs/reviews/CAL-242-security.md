@@ -118,3 +118,27 @@ The new check does what was asked and no longer publishes the containers' logs. 
 - 4. Fixed: healthy twice, 20 seconds apart.
 - 6. Fixed.
 - 2, 3 and 5 are older and go beyond what D-023 allows in this file. Asked.
+
+### Recheck
+
+Commit 5c74fba, 2026-12-27. Reviewer: security-reviewer.
+
+**Verdict:** PASS WITH NOTES. Findings 1 and 4 are fixed well enough to merge, and finding 6 but for one line. Findings 2, 3 and 5 are open. Settle 2 before the first deploy and 3 before go-live.
+
+*Run* means the whole "Roll the stack" step, taken from the parsed workflow file and run with `bash -e` and stand-ins for `ssh`, `git`, `docker` and `sleep`. *Read* means by reading only.
+
+- **Input.** With `</dev/null` the script runs to its end. Without it, the same stand-in stops after the migration, and the final `grep` now fails the step (*run*). Of the other commands only `docker login` reads input, and that comes from its own pipe. `up` can ask a question in some cases, see note 1.
+- **`tee` and `grep`.** A dropped connection, a failed migration, a failed `up` and an unhealthy container all fail the step; a good deploy passes (*run*). `pipefail` is needed there, since GitHub's default shell doesn't set it, and it is set. No earlier command prints a line that starts with "Deploy complete" (*read*).
+- **Healthy twice.** A container that stops after 10 seconds, or keeps switching, fails; one that is healthy only after 140 seconds passes (*run*).
+- **Public output.** Nothing new. `tee` prints what was printed before, through GitHub's masking, and its file stays on the temporary runner: no step uploads it.
+
+Notes, all low:
+
+1. `.github/workflows/deploy.yml:175`: `docker compose up` has prompts (its help offers `--y` to answer them), and an answer would be read from the script. One line taken there does no harm today, because the next one is blank (*run*). *Fix:* `</dev/null` there too. Don't use `--y`: it would agree to everything.
+2. `.github/workflows/deploy.yml:182-197`: a container that crashes and is healthy again within the 20 seconds passes (*read*). *Fix:* compare `RestartCount` between the two checks. My earlier advice, to require 0, was wrong: a container that `up` left alone may have restarted long ago.
+3. `.github/workflows/deploy.yml:182-199`: if all three are healthy for the first time in the last round, about 174 seconds in, there is no second check, and a good deploy fails with "one of them kept stopping" (*run*). It fails on the safe side, and running it again helps. *Fix:* count only the waiting rounds, or say "not healthy twice in time".
+4. `docs/ops/DEPLOY_PROD.md:7`: the drawing still starts with a push to `main`. I missed it the first time.
+
+Not checked: the same as above. In particular, the real `docker compose run` and `up` were not tried.
+
+**After the recheck (main session):** all four notes are fixed: `up` gets no input, a restart between the two checks starts the wait again, only waiting rounds count, and the drawing in the guide no longer starts with a push.

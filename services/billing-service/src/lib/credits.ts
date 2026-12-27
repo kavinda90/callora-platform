@@ -165,13 +165,17 @@ export async function applyRefund(charge: Stripe.Charge): Promise<void> {
   const paymentIntentId = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
   if (!paymentIntentId) return;
   let paid = await paidTopup(paymentIntentId);
-  if (!paid && charge.metadata?.kind === "credits-topup") {
+  let about = charge.metadata;
+  if (!paid) {
+    // The payment decides whether it is a top-up: the charge's copy can be edited alone.
+    const payment = await readPayment(paymentIntentId);
+    about = payment.metadata;
     // The refund came before the credit: the credit first, or it would be added later.
-    await grantTopup(await readPayment(paymentIntentId));
+    await grantTopup(payment);
     paid = await paidTopup(paymentIntentId);
   }
   const details = { amountRefundedCents: charge.amount_refunded };
-  if (!paid) return recordTopupEvent("credits.topup.refunded", paymentIntentId, details, charge.metadata);
+  if (!paid) return recordTopupEvent("credits.topup.refunded", paymentIntentId, details, about);
 
   const { organizationId } = paid;
   await prisma.$transaction(

@@ -4,7 +4,7 @@ End-to-end runbook for the AWS EC2 + GitHub Actions + GHCR + Caddy + Docker
 Compose deploy. Topology:
 
 ```
-GitHub push to main ─▶ Actions builds 4 images (edge/core/io/frontend)
+Run workflow (Deploy) ─▶ Actions builds 4 images (edge/core/io/frontend)
                        ─▶ pushes to GHCR (private, repo-scoped)
                        ─▶ SSHes to VPS
                        ─▶ pulls images, retags, runs prisma migrate deploy
@@ -160,7 +160,9 @@ signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH
 `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`; without `payment_intent.succeeded`, a payment whose answer was lost is credited only when the
 customer presses the button again. A refund made in Stripe takes its
 part of the credit off, below zero if it has to (CAL-235); Stripe must send `charge.refunded` for that. A dispute or a refund that fails
-later only leaves an audit row, and there is no tool yet to give the credit back. To find paid top-ups without credit, refunds that don't match the
+later only leaves an audit row, and there is no tool yet to give the credit back (a tool must write a positive
+`REFUND` row with the payment's id in `ref`, or the next refund takes too little). In Stripe's **test mode**, let a refund fail and check that
+`amount_refunded` goes down again: if it doesn't, repeating that refund takes the credit twice. To find paid top-ups without credit, refunds that don't match the
 balance, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
 `node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. An unfinished attempt whose payment has another
 amount or currency than we asked for blocks that customer's next top-up and has no tool yet: a developer has to close it. In Stripe's **test mode** try: a double click, a
