@@ -11,9 +11,10 @@ export interface DispatchJobData {
   scheduledAt?: number;
   /**
    * Where the next turn of this run goes on (CAL-192). `failed`: whole batches in
-   * a row not sent. `sent`: the turn ended with a good batch.
+   * a row not sent. `sent`: the turn ended with a good batch. `owed`: someone
+   * refused in an earlier run is waiting; `again`: it is their turn (CAL-190).
    */
-  next?: { after: string; underWay: boolean; failed: number; sent: boolean };
+  next?: { after: string; underWay: boolean; failed: number; sent: boolean; owed: boolean; again: boolean };
 }
 
 export const dispatchJobId = (data: DispatchJobData) => `dispatch-${data.campaignId}-${data.run}`;

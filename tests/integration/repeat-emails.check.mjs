@@ -1972,7 +1972,6 @@ for (const [what, { code, outcome, env }] of Object.entries({
   "a cut connection": { code: "cut", outcome: "unknown" },
   "a 2xx without a list": { code: "noid", outcome: "unknown" },
   "a 2xx with one id too few": { code: "short", outcome: "unknown" },
-  "a 422": { code: 422, outcome: "refused" },
   "no answer within the time limit": { outcome: "unknown", env: { REPEAT_VENDOR_TIMEOUT_MS: "800" } },
 })) {
   campaignTest(`${what} for one chunk: asked once, the others are sent`, async (ctx, c) => {
@@ -1987,6 +1986,20 @@ for (const [what, { code, outcome, env }] of Object.entries({
     assert.equal(ctx.vendor.calls.length, 3);
   });
 }
+
+campaignTest("a bad address: only that person is refused (CAL-190)", async (ctx, c) => {
+  const t = await c.seed(250);
+  const bad = t.emails[136];
+  // Longer than is read: the query that cuts contacts runs on the real database.
+  await ctx.db.contact.create({ data: { organizationId: t.orgId, email: t.emails[0], businessName: "x".repeat(2_000_000), phone: "" } });
+  ctx.vendor.status = (e) => (e.all.some((m) => m.to === bad) ? 422 : 200);
+  await c.start();
+  await c.act(t, "send");
+  await c.hasStatus(t, "SENT");
+  await c.idle();
+  await c.check(t, spans([136, "sent"], [1, "refused"], [113, "sent"]));
+  assert.ok(ctx.vendor.calls.length < 20, `${ctx.vendor.calls.length} requests`);
+});
 
 campaignTest("a list with one id missing: only that person is unknown", async (ctx, c) => {
   const t = await c.seed(150);
