@@ -220,7 +220,7 @@ export async function serve(mount: (app: express.Express) => void) {
   return {
     post: (path: string, payload: unknown, headers?: Record<string, string>) =>
       request("POST", path, JSON.stringify(payload), headers),
-    get: (path: string) => request("GET", path),
+    get: (path: string, headers?: Record<string, string>) => request("GET", path, undefined, headers),
     /** A Vapi event signed with the real HMAC scheme. */
     webhook(message: unknown) {
       const body = JSON.stringify({ message });

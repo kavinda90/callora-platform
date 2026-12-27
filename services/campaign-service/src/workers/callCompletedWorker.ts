@@ -12,6 +12,9 @@ import { publishCampaignProgress } from "../lib/queue.js";
  *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
  *
+ * A demo's lead (CAL-208) is only qualified, and then marked as called: no
+ * milestone, email or retry.
+ *
  * Safe to repeat (CAL-037): the qualification and its email happen once per call,
  * however often the job runs. Only a request that was certainly not made is tried
  * again.
@@ -251,6 +254,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   if (lead.organization?.gdprDeletedAt) return { skipped: true };
 
   const isCompleted = callLog.status === "COMPLETED";
+  const isDemo = lead.campaign?.name === "__DEMO__";
 
   let interestScore = 0;
   let isQualified = false;
@@ -264,7 +268,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
       isQualified = q.status === "QUALIFIED";
 
       // Wave O2 — onboarding milestone: first qualified lead.
-      if (isQualified) {
+      if (isQualified && !isDemo) {
         await prisma.organization
           .updateMany({
             where: { id: lead.organizationId, obFirstQualifiedAt: null },
@@ -279,7 +283,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
       }
 
-      if (isQualified && interestScore >= 60) {
+      if (!isDemo && isQualified && interestScore >= 60) {
         try {
           const adminUser = await prisma.user.findFirst({
             where: { organizationId: lead.organizationId, role: "ADMIN" },
@@ -312,7 +316,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         }
       }
     }
-  } else if (!isCompleted) {
+  } else if (!isCompleted && !isDemo) {
     // For NO_ANSWER / VOICEMAIL / FAILED outcomes set retry/called state here
     // since lead-service is not invoked.
     if (callLog.status === "NO_ANSWER" || callLog.status === "VOICEMAIL") {
@@ -332,6 +336,17 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
         })
         .catch(() => {});
     }
+  }
+
+  // After the qualification: lead-service makes only a CALLED lead QUALIFIED, and
+  // a demo counts as no qualified lead. NEW only, so an opt-out stays.
+  if (isDemo) {
+    await prisma.lead
+      .updateMany({
+        where: { id: lead.id, organizationId: lead.organizationId, status: "NEW" },
+        data: { status: "CALLED" },
+      })
+      .catch(report);
   }
 
   if (lead.campaignId) {

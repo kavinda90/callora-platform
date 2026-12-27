@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
     organization: { findUnique: vi.fn() },
     callLog: { count: vi.fn() },
     contactAttempt: { count: vi.fn().mockResolvedValue(0) },
+    callLogUpsert: vi.fn(async () => ({ id: "log_1" })),
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
     dNCEntry: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -16,8 +17,11 @@ const mocks = vi.hoisted(() => {
       update: vi.fn().mockResolvedValue(undefined),
     },
   };
+  // The claim's transaction: the same mocks, plus the call log it writes.
+  const $transaction = async (fn: (tx: unknown) => unknown) =>
+    fn({ ...prisma, callLog: { ...prisma.callLog, upsert: prisma.callLogUpsert } });
   return {
-    prisma,
+    prisma: { ...prisma, $transaction },
     meterAndCharge: vi.fn().mockResolvedValue(undefined),
     complianceCheck: vi.fn().mockResolvedValue({ allowed: true }),
     pickPoolNumber: vi.fn().mockResolvedValue({
@@ -34,6 +38,11 @@ vi.mock("@callora/shared", async () => ({
   reserveSpend: async () => undefined,
   refusalAnswer: () => null,
   meterAndCharge: mocks.meterAndCharge,
+  claimStep: async () => "attempt-1",
+  chargeInTx: async () => undefined,
+  markAccepted: async () => true,
+  markUnknown: async () => true,
+  releaseStep: async () => true,
   isOrgClosed: async () => false,
   isOrgBlocked: async () => false,
   QuotaExceededError: class QuotaExceededError extends Error {
@@ -86,6 +95,9 @@ const orgConfig = {
   aiSystemPrompt: "Be helpful.",
 };
 
+const dial = (svc: VapiService, organizationId: string) =>
+  svc.placeCall("+14155552222", "Biz", orgConfig, organizationId, "lead_1", { kind: "demo", attempt: 0 });
+
 beforeEach(() => {
   mocks.prisma.organization.findUnique.mockReset();
   mocks.prisma.callLog.count.mockReset();
@@ -111,7 +123,7 @@ describe("trial-org call cap", () => {
 
     const svc = new VapiService();
     await expect(
-      svc.initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
+      dial(svc, "org_trial")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
     expect(mocks.createCall).not.toHaveBeenCalled();
   });
@@ -122,7 +134,7 @@ describe("trial-org call cap", () => {
     mocks.prisma.contactAttempt.count.mockResolvedValueOnce(1);
 
     await expect(
-      new VapiService().initiateCall("+14155552222", "Biz", orgConfig, "org_trial", "lead_1")
+      dial(new VapiService(), "org_trial")
     ).rejects.toBeInstanceOf(TrialCallCapExceededError);
     expect(mocks.prisma.contactAttempt.count).toHaveBeenCalledWith({
       where: { organizationId: "org_trial", channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
@@ -135,13 +147,7 @@ describe("trial-org call cap", () => {
     mocks.prisma.callLog.count.mockResolvedValue(5);
 
     const svc = new VapiService();
-    const out = await svc.initiateCall(
-      "+14155552222",
-      "Biz",
-      orgConfig,
-      "org_trial2",
-      "lead_1"
-    );
+    const out = await dial(svc, "org_trial2");
     expect(out.vapiCallId).toBe("vapi_call_123");
   });
 
@@ -150,13 +156,7 @@ describe("trial-org call cap", () => {
     mocks.prisma.callLog.count.mockResolvedValue(9999);
 
     const svc = new VapiService();
-    const out = await svc.initiateCall(
-      "+14155552222",
-      "Biz",
-      orgConfig,
-      "org_paid",
-      "lead_1"
-    );
+    const out = await dial(svc, "org_paid");
     expect(out.vapiCallId).toBe("vapi_call_123");
   });
 });

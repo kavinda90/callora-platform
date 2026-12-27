@@ -625,12 +625,12 @@ describe("a demo call", () => {
   const end = () =>
     app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, transcript: "AI: Hi", summary: "S", endedReason: "customer-did-not-answer" });
 
-  it("ends without a follow-up job, a push or an embedding", async () => {
+  it("ends with one follow-up job, and no push or embedding", async () => {
     asDemo();
     expect((await end()).status).toBe(200);
     await settle();
     expect(db.table("callLog")[0]).toMatchObject({ status: "NO_ANSWER", transcript: "AI: Hi" });
-    expect(queueAdd).not.toHaveBeenCalled();
+    expect(queueAdd).toHaveBeenCalledOnce();
     expect(vendor).toEqual([]);
   });
 

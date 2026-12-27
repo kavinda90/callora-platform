@@ -83,6 +83,7 @@ export function spendCap(opts: SpendCapOptions): RequestHandler {
         }
         res.status(402).json({
           error: "spend_cap_exceeded",
+          explanation: "Nothing was started: the spending cap is reached.",
           scope: body.scope ?? "org",
           capCents: body.capCents ?? null,
           action,

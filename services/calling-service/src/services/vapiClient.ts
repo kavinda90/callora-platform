@@ -21,6 +21,11 @@ const breaker = new CircuitBreaker({
   cooldownMs: 30_000,
 });
 
+// Reading a call must never stop calls, and asking for a demo's result must never
+// stop the reads that act on an opt-out (CAL-208).
+const readBreaker = new CircuitBreaker({ name: "vapi-read", failureThreshold: 5, cooldownMs: 30_000 });
+const pollBreaker = new CircuitBreaker({ name: "vapi-poll", failureThreshold: 5, cooldownMs: 30_000 });
+
 // Not kept here: getServiceSecret caches for 60 seconds, so a rotation takes effect (CAL-073).
 function getKey(): Promise<string> {
   return getServiceSecret("VAPI_PRIVATE_KEY");
@@ -283,9 +288,9 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
   return { id };
 }
 
-export async function getCall(callId: string): Promise<any> {
+export async function getCall(callId: string, { poll = false } = {}): Promise<any> {
   const key = await getKey();
-  return breaker.exec(() => timeVendorCall("vapi", "getCall", async () => {
+  return (poll ? pollBreaker : readBreaker).exec(() => timeVendorCall("vapi", "getCall", async () => {
     try {
       const res = await axios.get(`${BASE_URL}/call/${callId}`, {
         headers: authHeaders(key),

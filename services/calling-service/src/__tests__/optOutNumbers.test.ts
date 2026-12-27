@@ -13,11 +13,13 @@ const m = vi.hoisted(() => ({
     dNCEntry: { findFirst: vi.fn() },
     dncEntry: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
     callSignal: { create: vi.fn() },
+    contactAttempt: { count: vi.fn(async () => 0) },
+    $transaction: vi.fn(),
     $queryRaw: vi.fn(),
   },
   createCall: vi.fn(),
   endCall: vi.fn(),
-  meterAndCharge: vi.fn(),
+  chargeInTx: vi.fn(),
 }));
 
 vi.mock("@callora/shared", async () => ({
@@ -25,7 +27,12 @@ vi.mock("@callora/shared", async () => ({
   prisma: m.prisma,
   reserveSpend: async () => undefined,
   refusalAnswer: () => null,
-  meterAndCharge: m.meterAndCharge,
+  // The claim around a dial (CAL-081); its own tests are in callClaim.test.ts.
+  claimStep: async () => "attempt-1",
+  chargeInTx: m.chargeInTx,
+  markAccepted: async () => true,
+  markUnknown: async () => true,
+  releaseStep: async () => true,
   isOrgClosed: async () => false,
   isOrgBlocked: async () => false,
   QuotaExceededError: class extends Error {},
@@ -63,7 +70,7 @@ import { handleTranscriptTurn } from "../services/callSignals.js";
 
 const cfg = { aiCallerName: "A", aiCallerCompany: "B", aiCallerPhone: "", aiSystemPrompt: "p" };
 const dial = (phone = "(415) 555-0101", leadId = "lead_1") =>
-  new VapiService().initiateCall(phone, "Biz", cfg, "org_1", leadId);
+  new VapiService().placeCall(phone, "Biz", cfg, "org_1", leadId, { kind: "demo", attempt: 0 });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -74,6 +81,9 @@ beforeEach(() => {
   m.prisma.dNCEntry.findFirst.mockResolvedValue(null);
   m.prisma.dncEntry.findMany.mockResolvedValue([]);
   m.prisma.$queryRaw.mockResolvedValue([]);
+  m.prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+    fn({ ...m.prisma, callLog: { upsert: async () => ({ id: "log_1" }) } }),
+  );
   m.prisma.lead.findFirst.mockResolvedValue({ id: "lead_1", phone: "4155550101", consentGiven: true, doNotCall: false });
   m.createCall.mockResolvedValue({ id: "vapi_1" });
 });
@@ -81,12 +91,12 @@ beforeEach(() => {
 const refused = async (p: Promise<unknown>, reason: string) => {
   await expect(p).rejects.toMatchObject({ name: "ConsentRequiredError", reason });
   expect(m.createCall).not.toHaveBeenCalled();
-  expect(m.meterAndCharge).not.toHaveBeenCalled();
+  expect(m.chargeInTx).not.toHaveBeenCalled();
 };
 
 describe("consent and opt-out before a call", () => {
   it("control: dials a lead with consent and no opt-out", async () => {
-    await expect(dial()).resolves.toEqual({ vapiCallId: "vapi_1" });
+    await expect(dial()).resolves.toEqual({ vapiCallId: "vapi_1", callLogId: "log_1" });
     expect(m.createCall).toHaveBeenCalledOnce();
   });
 
@@ -109,7 +119,7 @@ describe("consent and opt-out before a call", () => {
   });
 
   it("refuses without a lead id, and never queries with an undefined one", async () => {
-    await refused(new VapiService().initiateCall("4155550101", "Biz", cfg, "org_1", undefined as never), "NO_CONSENT");
+    await refused(new VapiService().placeCall("4155550101", "Biz", cfg, "org_1", undefined as never, { kind: "demo", attempt: 0 }), "NO_CONSENT");
     await refused(dial("(415) 555-0101", ""), "NO_CONSENT");
     expect(m.prisma.lead.findFirst).not.toHaveBeenCalled();
   });

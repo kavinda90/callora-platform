@@ -58,6 +58,11 @@ export type CallTarget =
       recipientId?: string;
       /** Stored on the call log, where the webhook looks for the recipient. */
       callLogSummary?: string;
+    }
+  | {
+      kind: "demo";
+      /** `latestDemo().attempt`, read before the claim and never counted again. */
+      attempt: number;
     };
 
 export interface ClaimInput {
@@ -201,13 +206,14 @@ async function claimLead(
   };
 }
 
-async function claimOutreach(
+/** A call outside a campaign: the claim and the unit, and the lead stays as it is. */
+async function claimSingle(
   tx: Tx,
   input: ClaimInput,
-  target: Extract<CallTarget, { kind: "outreach" }>,
+  stepKey: string,
+  extra: { recipientId?: string; callLogSummary?: string } = {},
 ): Promise<CallClaim> {
   const { organizationId, leadId, destination, units } = input;
-  const stepKey = `outreach:${target.sequenceId}:${target.step}:${destination}`;
   const id = await claimStep(tx, {
     organizationId,
     channel: "CALL",
@@ -215,12 +221,11 @@ async function claimOutreach(
     destination,
     units,
     leadId,
-    recipientId: target.recipientId,
+    recipientId: extra.recipientId,
   });
   if (!id) return refuseTaken(tx, organizationId, stepKey);
   await chargeInTx(tx, organizationId, "VAPI_CALL", units);
   await assertWithinTrialCap(organizationId, tx, 1);
-  // Outreach leaves the lead as it is: it is not that lead's campaign call.
   return {
     id,
     organizationId,
@@ -228,8 +233,76 @@ async function claimOutreach(
     campaignId: null,
     leadAttempt: null,
     previousStatus: null,
-    callLogSummary: target.callLogSummary,
+    callLogSummary: extra.callLogSummary,
   };
+}
+
+const claimOutreach = (tx: Tx, input: ClaimInput, target: Extract<CallTarget, { kind: "outreach" }>) =>
+  claimSingle(tx, input, `outreach:${target.sequenceId}:${target.step}:${input.destination}`, target);
+
+/** A demo key holds a phone number (never log it) and is unique across all organisations. */
+const demoKeys = (organizationId: string) => `demo:${organizationId}:`;
+
+const claimDemo = (tx: Tx, input: ClaimInput, target: Extract<CallTarget, { kind: "demo" }>) =>
+  claimSingle(tx, input, `${demoKeys(input.organizationId)}${input.destination}:${target.attempt}`);
+
+export interface OpenCall {
+  id: string;
+  leadId: string;
+  vapiCallId: string;
+  createdAt: Date;
+}
+
+/** Longer than a call can last: Vapi ends one after 600 seconds. */
+export const DEMO_RUNNING_MS = 15 * 60_000;
+
+/**
+ * The organisation's demo calls to this number. `attempt` numbers the next claim.
+ * `running` is the lead of a call that may still be going on. `uncertain`: we never
+ * learned whether Vapi took the last one, so the number isn't called again (D-012).
+ * `lost`: Vapi took the last one long ago, and its end was never reported.
+ */
+export async function latestDemo(
+  organizationId: string,
+  destination: string,
+): Promise<{ attempt: number; running: string | null; uncertain: boolean; lost: OpenCall | null }> {
+  try {
+    const attempts = await prisma.contactAttempt.findMany({
+      where: {
+        organizationId,
+        channel: "CALL",
+        campaignId: null,
+        destination,
+        stepKey: { startsWith: demoKeys(organizationId) },
+        state: { not: "RELEASED" },
+      },
+      orderBy: { claimedAt: "desc" },
+      select: { state: true, claimedAt: true, leadId: true, vendorId: true },
+    });
+    const newest = attempts[0];
+    const none = { attempt: attempts.length, running: null, uncertain: false, lost: null };
+    if (!newest) return none;
+    const over = Date.now() - newest.claimedAt.getTime() >= DEMO_RUNNING_MS;
+    if (newest.state === "CLAIMED" || newest.state === "UNKNOWN") {
+      if (over) return { ...none, uncertain: true };
+    } else {
+      const log = newest.vendorId
+        ? await prisma.callLog.findFirst({
+            where: { vapiCallId: newest.vendorId, lead: { organizationId } },
+            select: { id: true, leadId: true, status: true, createdAt: true },
+          })
+        : null;
+      if (log && log.status !== "IN_PROGRESS") return none;
+      if (over) {
+        if (!log || !newest.vendorId) return none;
+        const { id, leadId, createdAt } = log;
+        return { ...none, lost: { id, leadId, createdAt, vapiCallId: newest.vendorId } };
+      }
+    }
+    return { ...none, running: newest.leadId };
+  } catch (err) {
+    return withoutDetails("demo lookup")(err);
+  }
 }
 
 /**
@@ -240,7 +313,11 @@ export async function claimCall(input: ClaimInput): Promise<CallClaim> {
   const { target } = input;
   const claim = await prisma
     .$transaction(async (tx: Tx) => {
-      const made = await (target.kind === "lead" ? claimLead(tx, input, target) : claimOutreach(tx, input, target));
+      const made = await (target.kind === "lead"
+        ? claimLead(tx, input, target)
+        : target.kind === "demo"
+          ? claimDemo(tx, input, target)
+          : claimOutreach(tx, input, target));
       // Last, after any wait for the campaign's lock: an opt-out saved since the
       // preflight rolls back the claim and the charge (CAL-097).
       if (made) await assertNotOptedOut(tx, input.destination, input.organizationId, input.leadId);

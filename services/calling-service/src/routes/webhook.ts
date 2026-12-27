@@ -3,10 +3,9 @@ import { callOutcome } from "../lib/callOutcome.js";
 import crypto from "crypto";
 import { prisma, isOrgClosed, internalHeaders } from "@callora/shared";
 import { requireEnv } from "../lib/env.js";
-import { within } from "../lib/within.js";
 import { signedBody } from "../lib/webhookBody.js";
 import { callSeconds, controlUrl, eventType } from "../lib/vapiEvent.js";
-import { callQueue } from "../lib/queue.js";
+import { queueCallCompleted } from "../services/callCompleted.js";
 import {
   handleCheckAvailability,
   handleBookMeeting,
@@ -293,9 +292,12 @@ router.post(
         return res.json({ ok: true });
       }
 
-      // The demo route handles its own result: no push, embedding or follow-up
-      // job, which would qualify it twice and schedule a retry (CAL-093).
-      if (owner?.campaign?.name === "__DEMO__") return res.json({ ok: true });
+      // A demo gets the follow-up job only, which qualifies it once: no push,
+      // embedding, prompt result or outreach (CAL-093, CAL-208).
+      if (owner?.campaign?.name === "__DEMO__") {
+        await queueCallCompleted(callId, existing.id, existing.leadId);
+        return res.json({ ok: true });
+      }
 
       // Wave G1 — push the call summary to GHL as a contact note +
       // status field bump if the org has an ACTIVE GhlConnection.
@@ -348,24 +350,7 @@ router.post(
         console.warn("[promptOutcome] attribution failed:", (err as Error).message);
       }
 
-      // Enqueue follow-up work (Gemini qualification, lead status flip,
-      // qualified-lead email). campaign-service consumes "callCompleted" jobs
-      // off the shared "campaign-calls" BullMQ queue.
-      // With Redis away the job is queued once it is back; Vapi isn't kept waiting.
-      await within(
-        callQueue.add(
-          "callCompleted",
-          { vapiCallId: callId, callLogId: existing.id, leadId: existing.leadId },
-          {
-            jobId: `callCompleted-${callId}`,
-            attempts: 3,
-            backoff: { type: "exponential", delay: 60_000 },
-          }
-        ),
-        3_000
-      ).catch((err: unknown) => {
-        console.error(`[calling-service] callCompleted not queued for ${callId}:`, (err as Error)?.message);
-      });
+      await queueCallCompleted(callId, existing.id, existing.leadId);
 
       // Wave D — outreach orchestrator callback. The /internal/outreach-call
       // entrypoint stamps the recipient id into CallLog.summary as
