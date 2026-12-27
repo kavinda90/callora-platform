@@ -105,9 +105,12 @@ async function emailDigest(digestId: string): Promise<void> {
       });
       return;
     }
+    // Not sent to someone who unsubscribed (CAL-217). `emailedAt` still says that
+    // this week is done, so that it isn't written, and paid for, again.
+    const skipped = ((await r.json().catch(() => null)) as { skipped?: unknown } | null)?.skipped === true;
     await prisma.coachingDigest.update({
       where: { id: digestId },
-      data: { status: "EMAILED", emailedAt: new Date() },
+      data: { ...(!skipped && { status: "EMAILED" as const }), emailedAt: new Date() },
     });
   } catch (err) {
     await prisma.coachingDigest.update({

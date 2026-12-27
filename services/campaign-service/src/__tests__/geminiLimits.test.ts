@@ -75,6 +75,8 @@ const goodAnswer = async (input: unknown) =>
 
 const realFetch = globalThis.fetch;
 const emails: string[] = [];
+/** So many of the first emails are skipped. */
+let unsubscribed = 0;
 let server: Server;
 let url = "";
 
@@ -83,7 +85,7 @@ beforeAll(async () => {
     if (input.endsWith("/internal/spend-cap/check")) return h.billing(JSON.parse(String(init?.body)));
     if (input.endsWith("/internal/send-email")) {
       emails.push(JSON.parse(String(init?.body)).to);
-      return Response.json({ ok: true });
+      return Response.json(emails.length <= unsubscribed ? { ok: true, skipped: true } : { ok: true });
     }
     return realFetch(input, init);
   });
@@ -105,6 +107,7 @@ afterAll(() => {
 
 beforeEach(() => {
   db.reset();
+  unsubscribed = 0;
   emails.length = 0;
   h.lines.length = 0;
   h.gemini.mockReset().mockImplementation(goodAnswer);
@@ -338,6 +341,20 @@ describe("weekly coaching digest", () => {
     await runDigests();
 
     expect(emails).toEqual(["owner@customer-a.test"]);
+  });
+
+  it("one that wasn't sent, as the person unsubscribed, stays READY and is done for the week (CAL-217)", async () => {
+    seedCoaching("a");
+    db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "READY", emailedAt: null });
+    noOrgWideDigest();
+    unsubscribed = 1;
+
+    await runDigests();
+    await runDigests();
+
+    expect(emails).toHaveLength(1);
+    expect(h.gemini).not.toHaveBeenCalled();
+    expect(digests("a")).toEqual([expect.objectContaining({ status: "READY", emailedAt: expect.any(Date) })]);
   });
 
   it("doesn't generate or send an emailed digest again", async () => {

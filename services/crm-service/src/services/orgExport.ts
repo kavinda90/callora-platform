@@ -32,6 +32,7 @@ const ENTITIES: Record<string, ReadPage> = {
         name: true,
         role: true,
         emailVerified: true,
+        optionalEmailsOffAt: true,
         createdAt: true,
         updatedAt: true,
       },

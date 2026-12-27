@@ -697,6 +697,11 @@ describe("unsubscribing from Callora's own emails (CAL-217)", () => {
 
   it("isn't sent when that can't be checked, or to someone who has no account", async () => {
     expect((await send("welcome", "nobody@customer.test")).body).toMatchObject({ skipped: true });
+    // Whoever needs to know is told, such as our operators' own send.
+    expect(await request("POST", "/internal/send-email", { template: "welcome", to: "nobody@customer.test", required: true, data: {} })).toEqual({
+      status: 409,
+      body: { error: "UNSUBSCRIBED" },
+    });
     db.failOnce("user", "findUnique");
     expect((await send("welcome")).status).toBe(500);
     expect(mailedTo()).toEqual([]);

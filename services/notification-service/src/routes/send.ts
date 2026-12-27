@@ -90,7 +90,7 @@ router.get("/templates", (_req, res) => {
  * 409 ORG_CLOSED when `required`, else 200 ok:true,skipped:true. No EmailLog row.
  *
  * CAL-217: optional emails aren't sent to someone who unsubscribed from them:
- * 200 ok:true,skipped:true.
+ * 409 UNSUBSCRIBED when `required`, else 200 ok:true,skipped:true.
  *
  * CAL-158: 503 EMAIL_NOT_CONFIGURED when SMTP isn't set up, so nobody takes the
  * email for sent.
@@ -131,7 +131,10 @@ router.post("/send-email", async (req, res) => {
   if (OPTIONAL_TEMPLATES.has(template)) {
     try {
       const optional = await optionalEmail(String(to), html);
-      if (!optional) return res.json({ ok: true, skipped: true, reason: "UNSUBSCRIBED" });
+      if (!optional) {
+        if (required) return res.status(409).json({ error: "UNSUBSCRIBED" });
+        return res.json({ ok: true, skipped: true, reason: "UNSUBSCRIBED" });
+      }
       email = optional;
     } catch (err) {
       console.error("[notification-service] unsubscribe check failed:", (err as Error)?.name);
