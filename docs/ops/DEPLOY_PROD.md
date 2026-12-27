@@ -235,7 +235,7 @@ If DNS is already pointing here (it was when we tested), skip this step.
 ### 6. First deploy
 
 Trigger the workflow manually from the GitHub Actions tab (Deploy → Run
-workflow → branch: main). Or push a commit to `main` — same trigger.
+workflow → branch: main). A push to `main` deploys nothing (D-001).
 
 Watch the **build-and-push** job (4 parallel matrix entries: edge / core /
 io / frontend) and then the **deploy** job. The deploy job will:
@@ -245,7 +245,7 @@ io / frontend) and then the **deploy** job. The deploy job will:
 3. Retag locally to `callora/<svc>:latest`
 4. Run `prisma migrate deploy` against the live DB
 5. `docker compose up -d --remove-orphans` with the compact + prod compose files
-6. Health-check `http://127.0.0.1:4000/health`
+6. Wait until `edge`, `core` and `io` are healthy, twice in a row
 7. Prune dangling images
 
 First deploy is slower (~6–8 min: cold caches, full build). Subsequent
@@ -269,7 +269,7 @@ Let's Encrypt. Subsequent requests are instant.
 
 ### Re-deploy
 
-Just push to `main`. Or manually: Actions tab → Deploy → Run workflow.
+Actions tab → Deploy → Run workflow. A push to `main` deploys nothing (D-001).
 
 ### Check status on VPS
 
