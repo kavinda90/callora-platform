@@ -220,21 +220,3 @@ export async function recordSenderUse(senderId: string): Promise<void> {
     }),
   ]);
 }
-
-export const SENDER_HAS_SENT = {
-  error: "sender_has_sent",
-  explanation: "This mailbox has sent email, so it can't be deleted. Pause it instead.",
-};
-
-/**
- * False for a mailbox that has sent, and then nothing is deleted: later bounces and
- * complaints about its emails couldn't be counted for its domain any more (CAL-150).
- */
-export async function deleteUnusedSender(id: string): Promise<boolean> {
-  return prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
-    // Waits for an email that is being written.
-    await tx.$queryRaw`SELECT 1 FROM "ColdEmailSender" WHERE "id" = ${id} FOR UPDATE`;
-    const { count } = await tx.coldEmailSender.deleteMany({ where: { id, sends: { none: {} } } });
-    return count === 1;
-  });
-}
