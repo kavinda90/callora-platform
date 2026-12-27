@@ -193,7 +193,7 @@ router.post("/:id/import", async (req: Request, res: Response) => {
     const refused: { row: number; reason: string }[] = [];
     let refusedCount = 0;
 
-    const count = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
+    const { count, running } = await prisma.$transaction(async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
       const rows: { businessName: string; phone: string; notes: string | null }[] = [];
       // Compared as numbers, not as text (CAL-198).
       const saved: { phone: string | null }[] = await tx.lead.findMany({
@@ -233,18 +233,17 @@ router.post("/:id/import", async (req: Request, res: Response) => {
         });
       }
 
-      // Nothing saved, nothing changed: this would stop a running campaign.
-      if (rows.length > 0) {
-        await tx.campaign.update({
-          where: { id: campaignId },
-          data: { status: "READY" },
-        });
-      }
-
-      return rows.length;
+      if (rows.length === 0) return { count: 0, running: false };
+      // A running campaign goes on with the leads it was started with. The new ones
+      // aren't among them: they wait for the next Start (CAL-184).
+      const ready = await tx.campaign.updateMany({
+        where: { id: campaignId, organizationId, status: { notIn: ["RUNNING", "CALLING"] } },
+        data: { status: "READY" },
+      });
+      return { count: rows.length, running: ready.count === 0 };
     });
 
-    res.json({ success: true, count, refused, refusedCount });
+    res.json({ success: true, count, running, refused, refusedCount });
   } catch (error: any) {
     // Not the error's text: it can quote the query.
     console.error("[campaigns] import failed:", error?.name, error?.code);
