@@ -3,10 +3,12 @@ import { useState, useTransition } from "react";
 import { useRouter, unstable_rethrow } from "next/navigation";
 import {
  verifyColdDomain,
+ deleteColdDomain,
  addColdSender,
  type ColdDomainVerifyResult,
 } from "@/app/actions/cold-email";
 import { Button } from "@/components/ui/button";
+import { ConfirmationModal } from "@/components/confirmation-modal";
 
 type Outcome = Extract<ColdDomainVerifyResult, { outcome: string }>["outcome"];
 
@@ -18,13 +20,31 @@ const OUTCOME_MESSAGES: Record<Outcome, string> = {
  suspended: "We checked your DNS records. This domain is still suspended.",
 };
 
+const DELETE_FAILED = "We couldn't delete this domain. Please try again in a few minutes.";
 const VERIFY_FAILED = "We couldn't check this domain. Please try again in a few minutes.";
 
-export default function DomainActions({ domainId }: { domainId: string }) {
+export default function DomainActions({ domainId, domain }: { domainId: string; domain: string }) {
  const router = useRouter();
  const [pending, start] = useTransition();
  const [msg, setMsg] = useState<{ text: string; failed?: boolean } | null>(null);
  const [show, setShow] = useState(false);
+ const [confirming, setConfirming] = useState(false);
+
+ function onDelete() {
+ setMsg(null);
+ start(async () => {
+ try {
+ const { explanation } = await deleteColdDomain(domainId);
+ setConfirming(false);
+ if (explanation) setMsg({ text: explanation, failed: true });
+ else router.push("/cold-email/domains");
+ } catch (err) {
+ unstable_rethrow(err);
+ setConfirming(false);
+ setMsg({ text: DELETE_FAILED, failed: true });
+ }
+ });
+ }
 
  function onVerify() {
  setMsg(null);
@@ -62,7 +82,20 @@ export default function DomainActions({ domainId }: { domainId: string }) {
  >
  {show ? "Cancel" : "Add Sender"}
  </Button>
+ <Button onClick={() => setConfirming(true)} disabled={pending} variant="outline" size="sm">
+ Delete domain
+ </Button>
  </div>
+ <ConfirmationModal
+ isOpen={confirming}
+ onClose={() => setConfirming(false)}
+ onConfirm={onDelete}
+ title={`Delete ${domain}?`}
+ message="Its mailboxes are deleted too. To use it again, you have to register it and publish new DNS records."
+ confirmText="Delete domain"
+ isLoading={pending}
+ danger
+ />
  {msg && (
  <div role="status" className={`text-xs ${msg.failed ? "text-red-600" : "text-zinc-500"}`}>
  {msg.text}
