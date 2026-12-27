@@ -1260,6 +1260,28 @@ it.each([
   expect(resendCalls).toEqual([]);
 });
 
+it.each<[string, () => Response, number | undefined]>([
+  ["Resend refuses", () => json({ message: CANARY }, 422), 422],
+  ["Resend can't be reached", () => {
+    throw new Error(CANARY);
+  }, undefined],
+])("the operator registers or opens a domain and %s: neither answer nor log holds its text", async (_name, answer, status) => {
+  seedDomain("d");
+  resendDomains = answer;
+  const logs = spyLogs();
+  try {
+    const res = await request("POST", "/admin/domains", { domain: "pool.test" }, operator);
+    expect(res).toMatchObject({ status: 502, body: { error: "resend_create_failed" } });
+    expect(res.body.status).toBe(status);
+    const page = await request("GET", "/admin/domains/d", undefined, operator);
+    expect(page).toMatchObject({ status: 200, body: { dnsRecords: null } });
+    expect(res.text + page.text + logs.text()).not.toContain(CANARY);
+    expect(logs.text()).toContain("register failed");
+  } finally {
+    logs.restore();
+  }
+});
+
 it.each(STATUSES)("the answer for %s says verified only with all flags on a sending status", (status) => {
   const row = { id: "d", domain: "d.test", organizationId: "a", status };
   const other = status === "SUSPENDED" ? "suspended" : status === "COOLDOWN" ? "cooldown" : "waiting";

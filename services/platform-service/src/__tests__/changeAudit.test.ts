@@ -113,7 +113,7 @@ const send = (method: string, path: string, body: Row, signal?: AbortSignal) =>
 
 it("a change of limits says who changed what for whom", async () => {
   expect((await send("PATCH", "/concurrency/a", { callConcurrency: 7 })).status).toBe(200);
-  expect(db.rows("tenantConcurrency")).toMatchObject([{ organizationId: "a", callConcurrency: 7, emailConcurrency: 5 }]);
+  expect(db.rows("tenantConcurrency")).toMatchObject([{ organizationId: "a", callConcurrency: 7 }]);
   expect(db.rows("auditLog")).toMatchObject([
     { actorType: "PLATFORM", actorId: "p1", organizationId: "a", action: "concurrency_updated", metadata: { before: null, after: { callConcurrency: 7 } } },
   ]);
@@ -122,6 +122,7 @@ it("a change of limits says who changed what for whom", async () => {
 it.each([
   ["an unknown organisation", "/concurrency/nobody", { callConcurrency: 7 }, 404],
   ["nothing to change", "/concurrency/a", {}, 400],
+  ["the email limit, which nothing applied", "/concurrency/a", { emailConcurrency: 7 }, 400],
   ["too many", "/concurrency/a", { callConcurrency: 51 }, 400],
 ])("%s: nothing is saved", async (_name, path, body, status) => {
   expect((await send("PATCH", path, body)).status).toBe(status);

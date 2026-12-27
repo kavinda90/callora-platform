@@ -398,6 +398,7 @@ export async function adoptVendorCall(name: string, vapiCallId: string): Promise
       campaignId: true,
       leadId: true,
       recipientId: true,
+      claimedAt: true,
     },
   });
   const { leadId } = attempt ?? {};
@@ -415,6 +416,8 @@ export async function adoptVendorCall(name: string, vapiCallId: string): Promise
         duration: 0,
         status: "IN_PROGRESS",
         vapiCallId,
+        // When it was dialled, or it could look newer than a later talk (CAL-225).
+        createdAt: attempt.claimedAt,
         summary: attempt.recipientId ? `__outreach_recipient__:${attempt.recipientId}\n` : undefined,
       },
     });

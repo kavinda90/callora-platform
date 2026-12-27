@@ -15,7 +15,7 @@
  * NULL) live behind the existing admin routes.
  */
 
-import express, { type Request, type Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, logger } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
@@ -33,6 +33,12 @@ import {
 
 const router = express.Router();
 router.use(authenticate);
+
+/** Registering and deleting a domain is for admins, like other settings (CAL-237). */
+function adminOnly(req: Request, res: Response, next: NextFunction) {
+  if ((req as AuthRequest).user?.role === "ADMIN") return next();
+  res.status(403).json({ error: "forbidden", explanation: "Only an admin of your organisation can do this." });
+}
 
 // ---------------------------------------------------------------------
 // Domains
@@ -67,6 +73,7 @@ const detailLimiter = orgRateLimit({ name: "cold-domain-detail", points: 30, dur
 
 router.post(
   "/",
+  adminOnly,
   createLimiter,
   validateBody(domainCreateSchema),
   async (req: Request, res: Response) => {
@@ -151,7 +158,7 @@ router.get("/:id", detailLimiter, async (req: Request, res: Response) => {
   res.json({ domain: forCustomer(domain), dnsRecords });
 });
 
-router.delete("/:id", verifyLimiter, async (req: Request, res: Response) => {
+router.delete("/:id", adminOnly, verifyLimiter, async (req: Request, res: Response) => {
   const { organizationId, userId } = (req as AuthRequest).user!;
   const own = await prisma.coldEmailDomain.findFirst({ where: { id: req.params.id, organizationId }, select: { id: true } });
   if (!own) return res.status(404).json({ error: "not_found" });

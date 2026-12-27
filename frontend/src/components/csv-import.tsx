@@ -140,7 +140,14 @@ export function CsvImport({ campaignId }: { campaignId: string }) {
  notSaved,
  unlisted: refusedCount - refused.length,
  });
- if (result.count > 0) toast.success(`${result.count} lead(s) imported.`);
+ if (result.count > 0) {
+ toast.success(
+ `${result.count} lead(s) imported.` +
+ (result.running
+ ? " This campaign is still calling its other leads. Press Start again when it has finished to call the new ones."
+ : " New leads are called the next time you press Start.")
+ );
+ }
  setPreview([]);
  setLeftOut([]);
  if (fileRef.current) fileRef.current.value = "";
