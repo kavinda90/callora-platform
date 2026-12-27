@@ -109,7 +109,7 @@ export function errorCode(err: unknown): string {
 }
 
 /** For the customer. */
-const RECONNECT = "GoHighLevel no longer lets Callora in. Disconnect it and connect it again.";
+const RECONNECT = "GoHighLevel no longer lets Callora in. Disconnect it and connect it again, then set up the field mapping once more.";
 
 async function refreshAccessToken(connectionId: string): Promise<string | null> {
   const conn = await prisma.ghlConnection.findUnique({ where: { id: connectionId } });
@@ -129,10 +129,13 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
     });
     if (!r.ok) {
       logger.warn({ conn: connectionId, status: r.status }, "[ghl] refresh refused");
-      await prisma.ghlConnection.update({
-        where: { id: connectionId },
-        data: { status: "ERROR", errorMessage: RECONNECT },
-      });
+      // Only a refused grant: an outage ends by itself.
+      if (r.status === 400 || r.status === 401) {
+        await prisma.ghlConnection.update({
+          where: { id: connectionId },
+          data: { status: "ERROR", errorMessage: RECONNECT },
+        });
+      }
       return null;
     }
     const j = (await r.json()) as { access_token: string; refresh_token?: string; expires_in: number };

@@ -194,10 +194,13 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
     }
     if (!r.ok) {
       logger.warn({ conn: connectionId, status: r.status }, "[calendarSync] refresh refused");
-      await prisma.calendarConnection.update({
-        where: { id: connectionId },
-        data: { status: "ERROR", errorMessage: RECONNECT },
-      });
+      // Only a refused grant: an outage ends by itself.
+      if (r.status === 400 || r.status === 401) {
+        await prisma.calendarConnection.update({
+          where: { id: connectionId },
+          data: { status: "ERROR", errorMessage: RECONNECT },
+        });
+      }
       return null;
     }
     const json = await r.json() as { access_token: string; expires_in: number; refresh_token?: string };

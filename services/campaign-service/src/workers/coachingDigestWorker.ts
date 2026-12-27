@@ -17,7 +17,7 @@
  */
 
 import { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked, refusalAnswer, internalHeaders } from "@callora/shared";
+import { prisma, logger, isOrgBlocked, refusalAnswer, internalHeaders, reportError } from "@callora/shared";
 import { generateDigest } from "../services/coachingAnalyzer.js";
 
 const NOTIF_URL =
@@ -108,7 +108,8 @@ async function emailDigest(digestId: string): Promise<void> {
       where: { id: digestId },
       data: { status: "EMAILED", emailedAt: new Date() },
     });
-  } catch {
+  } catch (err) {
+    reportError("job", "campaign-service", err);
     await prisma.coachingDigest.update({
       where: { id: digestId },
       data: { status: "FAILED", errorMessage: "email_failed" },

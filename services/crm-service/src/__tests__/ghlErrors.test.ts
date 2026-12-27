@@ -33,6 +33,16 @@ describe("GoHighLevel errors", () => {
     await expect(exchangeCodeForTokens("code")).rejects.toThrow(/^ghl_token_exchange_403$/);
   });
 
+  it("an outage while renewing the token doesn't ask for that", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      new Response(MARKER, { status: String(url).includes("token") ? 503 : 401 }),
+    );
+    await getContact("c1", "p1").catch(() => undefined);
+    vi.stubGlobal("fetch", async () => new Response(MARKER, { status }));
+    expect(h.warn).toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it("a refused token asks the customer to connect again", async () => {
     status = 401;
     await getContact("c1", "p1").catch(() => undefined);

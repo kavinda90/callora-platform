@@ -40,6 +40,16 @@ describe.each(["GOOGLE", "OUTLOOK"])("%s", (provider) => {
     expect(written()).not.toContain(MARKER);
   });
 
+  it("an outage while renewing the token doesn't ask for that", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      new Response(MARKER, { status: String(url).includes("token") ? 503 : 401 }),
+    );
+    await listBusyForOrg("a", new Date(0), new Date(1));
+    vi.stubGlobal("fetch", async () => new Response(MARKER, { status }));
+    expect(h.warn).toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it("a refused token asks the customer to connect again", async () => {
     status = 401;
     await listBusyForOrg("a", new Date(0), new Date(1));
