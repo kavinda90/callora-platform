@@ -26,7 +26,7 @@ Do these steps in order. Most of the work is automated by
 
 ### 1. VPS bootstrap
 
-SSH to the VPS as the `ubuntu` user:
+SSH to the VPS:
 
 ```bash
 ssh <VPS_USER>@<VPS_HOST>
@@ -115,18 +115,19 @@ nano /srv/callora/.env       # fill in real values
 - `POSTGRES_PASSWORD`, `DATABASE_URL`
 - `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `SECRETS_ENCRYPTION_KEY`
 - `DNC_HASH_PEPPER`, `INTERNAL_SERVICE_TOKEN` (new with CAL-069)
+- `VAPI_WEBHOOK_SECRET`, also before you have a Vapi account: `io` (billing, email, calls) doesn't start without it
 
 Generate the secrets with:
 ```bash
 openssl rand -hex 48      # for NEXTAUTH_SECRET, PLATFORM_JWT_SECRET
 openssl rand -base64 32   # for SECRETS_ENCRYPTION_KEY (64 hex characters work too)
-openssl rand -hex 32      # for DNC_HASH_PEPPER and INTERNAL_SERVICE_TOKEN: a separate value for each
+openssl rand -hex 32      # for DNC_HASH_PEPPER, INTERNAL_SERVICE_TOKEN and VAPI_WEBHOOK_SECRET: a separate value for each
 openssl rand -hex 32      # for COLD_EMAIL_TRACK_SECRET (separate value; or leave it empty until cold email is used)
 openssl rand -base64 24   # for POSTGRES_PASSWORD
 ```
 
-The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN` or a filled-in
-`COLD_EMAIL_TRACK_SECRET` or `VAPI_WEBHOOK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
+The app refuses to start when `NEXTAUTH_SECRET`, `PLATFORM_JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `VAPI_WEBHOOK_SECRET` or a
+filled-in `COLD_EMAIL_TRACK_SECRET` is shorter than 32 characters, repeats the same few characters or is still a placeholder, or when the first two are the same
 (CAL-058, CAL-242); the container's log names the setting. Check them before the deploy, and empty `COLD_EMAIL_TRACK_SECRET` if it still
 holds the template's text. **The deploy's health check asks only `edge`**, so look at `docker compose ... ps` afterwards: `core` and
 `io` must be running, not restarting. A new `NEXTAUTH_SECRET` signs every customer out and ends the unsubscribe links in emails
@@ -135,7 +136,14 @@ email goes out.
 
 Back up `SECRETS_ENCRYPTION_KEY` and `DNC_HASH_PEPPER` somewhere safe. **Never change `DNC_HASH_PEPPER`**: saved do-not-call
 numbers and customers' API keys would stop matching. A weak one is only reported in the log for that reason: replace it only
-while no do-not-call number and no API key is saved. Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
+while no do-not-call number and no API key is saved. To check, run this in the `db` container's `psql`; it only counts. If either
+number isn't 0, the pepper stays, weak or not:
+
+```sql
+SELECT (SELECT count(*) FROM "DNCEntry") AS do_not_call, (SELECT count(*) FROM "PublicApiKey") AS api_keys;
+```
+
+ Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored). 
@@ -179,7 +187,7 @@ real call. In the Vapi dashboard:
    do-not-call list.
 
 **Optional now (features short-circuit gracefully without them):** Stripe,
-Vapi, Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
+Vapi (but see `VAPI_WEBHOOK_SECRET` above), Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
 acquire each vendor account.
 
 ### 4. GitHub repo secrets

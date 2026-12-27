@@ -25,6 +25,11 @@ describe.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s", (
     expect(settings(file, "io").LEAD_SERVICE_URL).toBe("http://core:4002");
   });
 
+  // calling-service, which io loads, doesn't start without it.
+  it("the deploy stops without the secret that Vapi's reports are checked with", () => {
+    expect(settings(file, "io").VAPI_WEBHOOK_SECRET).toMatch(/^\$\{VAPI_WEBHOOK_SECRET:\?/);
+  });
+
   it("only edge has the platform secret", () => {
     expect(BUNDLES.filter((b) => "PLATFORM_JWT_SECRET" in settings(file, b))).toEqual(["edge"]);
   });

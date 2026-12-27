@@ -11,7 +11,11 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
 
-/** Requests to our own services are left out, except for sending an email. */
+/**
+ * Requests to our own services are left out, except for sending an email. A request
+ * function under another name isn't seen (`const send = https.request`): two files do that,
+ * crm's publicPost.ts and lead's publicPage.ts, and their callers are listed.
+ */
 const CONTACT =
   /\baxios(?:\.\w+)?\(|\bhttps?\.(?:request|get)\(|(?<!function )\b(?:sendEmail|createCall)\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|(?<!function )\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/g;
 
