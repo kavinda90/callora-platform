@@ -9,7 +9,8 @@
  */
 import express, { Request, Response } from "express";
 import jwt from "jsonwebtoken";
-import { prisma } from "@callora/shared";
+import { prisma, reportError } from "@callora/shared";
+import { upsertSuppression } from "../lib/suppression.js";
 
 const router = express.Router();
 
@@ -36,17 +37,12 @@ function verifyToken(token: string): UnsubPayload | null {
 }
 
 async function applyUnsubscribe(payload: UnsubPayload): Promise<void> {
-  const email = payload.recipient.toLowerCase();
-  const orgId = payload.orgId ?? null;
-  await prisma.emailSuppression.upsert({
-    where: { email_organizationId: { email, organizationId: orgId as string } },
-    update: { reason: "UNSUBSCRIBED", source: "ONE_CLICK" },
-    create: {
-      email,
-      organizationId: orgId,
-      reason: "UNSUBSCRIBED",
-      source: "ONE_CLICK",
-    },
+  // Also when the organisation has been deleted, and never over a complaint.
+  await upsertSuppression({
+    email: payload.recipient,
+    organizationId: payload.orgId ?? null,
+    reason: "UNSUBSCRIBED",
+    source: "ONE_CLICK",
   });
   if (payload.emailLogId) {
     await prisma.emailLog
@@ -90,7 +86,8 @@ router.get("/unsubscribe", async (req: Request, res: Response) => {
   try {
     await applyUnsubscribe(payload);
     return res.redirect(`${TENANT_ORIGIN}/unsubscribe/success`);
-  } catch {
+  } catch (err) {
+    reportError("request", "notification-service", err);
     return res.redirect(`${TENANT_ORIGIN}/unsubscribe/error`);
   }
 });
@@ -102,8 +99,9 @@ router.post("/unsubscribe", async (req: Request, res: Response) => {
   try {
     await applyUnsubscribe(payload);
     return res.status(204).end();
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+  } catch (err) {
+    reportError("request", "notification-service", err);
+    return res.status(500).json({ error: "internal_error" });
   }
 });
 

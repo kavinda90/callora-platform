@@ -70,6 +70,16 @@ const vapiWebhookLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Rate limit exceeded." },
 });
+// An unsubscribe must never be refused (CASL, CAN-SPAM). Mail providers send opens,
+// clicks and unsubscribes of many people from a few addresses, so it shares no limit
+// with them. This only stops a flood (CAL-206).
+const unsubscribeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Rate limit exceeded." },
+});
 const platformLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 60,
@@ -100,6 +110,29 @@ const TENANT_APP_ORIGIN =
   process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
 const ADMIN_APP_ORIGIN =
   process.env.ADMIN_APP_ORIGIN || "http://localhost:3001";
+
+// ---- Unsubscribe links ---------------------------------------------------
+// Above CORS, every other limit and every parser: nothing may refuse one (CAL-206).
+// The link carries its own signed token.
+const unsubscribe: RequestHandler[] = [
+  unsubscribeLimiter,
+  createProxyMiddleware({
+    target: NOTIFICATION_SERVICE_URL,
+    changeOrigin: true,
+    on: {
+      proxyRes: closeWithUpstream,
+      // Not the default answer, which names our own address and repeats the link.
+      error: (_err, req, res) => {
+        if (!("writeHead" in res)) return void res.destroy();
+        if (res.headersSent) return void res.end();
+        if (req.method === "POST") res.writeHead(503).end();
+        else res.writeHead(302, { location: `${TENANT_APP_ORIGIN}/unsubscribe/error` }).end();
+      },
+    },
+  }) as unknown as RequestHandler,
+];
+app.get("/api/email/unsubscribe", unsubscribe);
+app.post("/api/email/unsubscribe", unsubscribe);
 
 // CORS — allow tenant + admin origins with credentials
 const allowedOrigins = new Set([TENANT_APP_ORIGIN, ADMIN_APP_ORIGIN]);
@@ -363,10 +396,7 @@ app.use("/api/analytics", apiLimiter, tenantAuth, tenantProxy(ANALYTICS_SERVICE_
 app.use("/api/settings", apiLimiter, tenantAuth, tenantProxy(CAMPAIGN_SERVICE_URL));
 app.use("/api/blacklist", apiLimiter, tenantAuth, tenantProxy(LEAD_SERVICE_URL));
 
-// Email compliance lives on notification-service: /api/email/unsubscribe (GET/POST).
-// `/api/email/webhook/resend` is already proxied above (raw body).
-// The unsubscribe endpoints carry their own JWT (no bearer auth), so we
-// proxy without tenantAuth.
+// `/api/email/webhook/resend` (raw body) and the unsubscribe links are further up.
 app.use("/api/email", apiLimiter, tenantProxy(NOTIFICATION_SERVICE_URL));
 
 // Cold email — Wave A.

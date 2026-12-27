@@ -34,7 +34,10 @@ import {
   mountStripeWebhook,
   mountBillingRoutes,
 } from "@callora/billing-service/dist/app.js";
-import { createApp as createNotificationApp } from "@callora/notification-service/dist/app.js";
+import {
+  createApp as createNotificationApp,
+  emailComplianceRouter,
+} from "@callora/notification-service/dist/app.js";
 
 const app = express();
 const SERVICE = "callora-io";
@@ -58,6 +61,9 @@ app.use(
 // ---- 1. RAW-BODY webhooks first (Stripe signature + Vapi HMAC) ----------
 mountStripeWebhook(app); // POST /api/billing/webhook (raw)
 mountVapiWebhook(app);   // POST /api/vapi/webhook   (raw, set inside router)
+
+// Unsubscribe links: public, and read no body, so before the parser.
+app.use("/api/email", emailComplianceRouter as unknown as RequestHandler);
 
 // ---- 2. JSON parser for all other routes --------------------------------
 app.use(express.json({ limit: "5mb" }));

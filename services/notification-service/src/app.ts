@@ -31,6 +31,9 @@ export function createApp(): Express {
   // Resend webhooks FIRST (raw body for signature verification).
   mountResendWebhooks(app);
 
+  // Public, and reads no body: before the parser, which would take one of 5 MB.
+  app.use("/api/email", emailComplianceRouter);
+
   // JSON parser for everything else.
   app.use(express.json({ limit: "5mb" }));
 
@@ -45,7 +48,6 @@ export function createApp(): Express {
   app.use("/internal", sendRouter);
   // Cross-channel call-result signal — Wave D. Internal-only.
   app.use("/internal/outreach", outreachInternalRouter);
-  app.use("/api/email", emailComplianceRouter);
   app.use("/api/email-marketing", emailMarketingRouter);
 
   // Cold email — Wave A. Admin (pool ops) is gated by COLD_EMAIL_ADMIN_TOKEN
