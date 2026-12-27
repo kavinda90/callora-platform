@@ -17,7 +17,7 @@
  * the end-of-call webhook can attribute the outcome.
  */
 
-import { prisma, logger, type claimStep } from "@callora/shared";
+import { prisma, logger, type claimStep, describeVendorError } from "@callora/shared";
 
 type Tx = Parameters<typeof claimStep>[0];
 
@@ -159,7 +159,7 @@ export async function recordPromptTrial(args: {
     const code = (err as { code?: string }).code;
     if (code !== "P2002") {
       logger.warn(
-        { err: (err as Error).message },
+        { err: describeVendorError(err) },
         "[promptResolver] failed to record trial",
       );
     }

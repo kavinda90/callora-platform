@@ -84,7 +84,7 @@ async function refreshDomainReputation(
     })
     .catch((err: unknown) =>
       logger.warn(
-        { err: (err as Error).message, domainId },
+        { err: describeVendorError(err), domainId },
         "[cold-warmup] reputation upsert failed",
       ),
     );

@@ -19,7 +19,7 @@
  * the warmup worker treats that as "no SNDS data available".
  */
 
-import { logger } from "@callora/shared";
+import { logger, describeVendorError } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const SNDS_URL = "https://sendersupport.olc.protection.outlook.com/snds/data.aspx";
@@ -50,7 +50,7 @@ export async function fetchSnds(): Promise<SndsRow[]> {
     const csv = await res.text();
     return parseSndsCsv(csv);
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[snds] fetch errored");
+    logger.warn({ err: describeVendorError(err) }, "[snds] fetch errored");
     return [];
   }
 }

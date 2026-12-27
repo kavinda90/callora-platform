@@ -57,6 +57,7 @@ function report(r: ErrorReport): void {
 
 /** Call before the routes; call the result after the last one. */
 export function guardApp(app: Express, name: string): () => void {
+  names.set(app, name);
   const finish = guardExpressApp(app, name, report, sentryErrorHandler);
   const target = app as unknown as { listen: (...args: unknown[]) => Parameters<typeof trackServer>[0] };
   const listen = target.listen;
@@ -77,16 +78,34 @@ export function reportError(kind: ErrorKind, name: string, err: unknown, route?:
   report({ kind, app: name, route, ...describeError(err) });
 }
 
+/** The name an app was given to guardApp. */
+const names = new WeakMap<object, string>();
+function appName(app: unknown): string {
+  return (app ? names.get(app as object) : undefined) ?? "route";
+}
+
 /**
  * Answers a request that failed: 500 with a fixed text, as the final handler of
  * guardApp does. The error is logged and counted without its own text, which can
  * quote the query, a customer's data or a vendor (CAL-221).
  */
 export function serverError(res: Response, err: unknown): void {
-  const req = res.req as Request | undefined;
+  const req = res.req as (Request & { requestId?: unknown }) | undefined;
+  const started = res.headersSent;
   const path: unknown = req?.route?.path;
-  reportError("request", "route", err, typeof path === "string" ? `${req?.baseUrl.toLowerCase()}${path}` : undefined);
-  if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+  const id = req?.requestId;
+  report({
+    kind: "request",
+    app: appName(req?.app),
+    requestId: typeof id === "string" && /^[\w-]{1,128}$/.test(id) ? id : undefined,
+    method: req?.method,
+    route: typeof path === "string" ? `${req?.baseUrl.toLowerCase()}${path}` : req?.baseUrl ? `${req.baseUrl.toLowerCase()}/*` : "unmatched",
+    status: started ? res.statusCode : 500,
+    ...describeError(err),
+  });
+  // Part of an answer is out: close, so it can't be taken for a whole one.
+  if (started) res.destroy();
+  else res.status(500).json({ error: "Internal server error" });
 }
 
 /** The part of a BullMQ Worker that watchWorker needs. */

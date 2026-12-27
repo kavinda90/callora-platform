@@ -13,7 +13,9 @@ export interface SafeVendorError {
 
 interface ErrorShape {
   name?: unknown;
+  message?: unknown;
   status?: unknown;
+  httpStatus?: unknown;
   code?: unknown;
   responseCode?: unknown;
   response?: { status?: unknown; data?: { error?: { status?: unknown; details?: unknown } } };
@@ -25,6 +27,11 @@ const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 function token(value: unknown, pattern: RegExp): string | undefined {
   return typeof value === "string" && pattern.test(value) ? value : undefined;
+}
+
+/** Redis puts its code, such as OOM or READONLY, before the text. */
+function redisCode(name: string, message: unknown): string | undefined {
+  return name === "ReplyError" && typeof message === "string" ? /^[A-Z]{2,20}(?= )/.exec(message)?.[0] : undefined;
 }
 
 function reasonFor(name: string, status: number | undefined): string {
@@ -39,12 +46,12 @@ function reasonFor(name: string, status: number | undefined): string {
 export function describeVendorError(err: unknown): SafeVendorError {
   const e = (err ?? {}) as ErrorShape;
   const name = token(e.name, NAME) ?? "Error";
-  const rawStatus = e.status ?? e.response?.status;
+  const rawStatus = e.status ?? e.httpStatus ?? e.response?.status;
   const status = typeof rawStatus === "number" && Number.isInteger(rawStatus) ? rawStatus : undefined;
   const details = e.response?.data?.error?.details;
   // Google answers 400 for a wrong key too; only this reason tells it from a bad request.
   const wrongKey = Array.isArray(details) && details.some((d) => d?.reason === WRONG_KEY);
-  const code = (wrongKey ? WRONG_KEY : undefined) ?? token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE);
+  const code = (wrongKey ? WRONG_KEY : undefined) ?? token(e.response?.data?.error?.status, CODE) ?? token(e.code, CODE) ?? redisCode(name, e.message);
   const { responseCode: r } = e;
   const smtp = typeof r === "number" && Number.isInteger(r) && r >= 200 && r < 600 ? r : undefined;
   return { name, status, code, ...(smtp === undefined ? {} : { smtp }), reason: reasonFor(name, status) };

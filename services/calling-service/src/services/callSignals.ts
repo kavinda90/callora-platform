@@ -22,7 +22,7 @@
  * detection without a model call per turn.
  */
 
-import { prisma, logger, isOrgClosed, phonesToBlock, reportError } from "@callora/shared";
+import { prisma, logger, isOrgClosed, phonesToBlock, reportError, describeVendorError } from "@callora/shared";
 import axios from "axios";
 import { getCall } from "./vapiClient.js";
 import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
@@ -82,7 +82,7 @@ async function endVapiCall(vapiCallId: string, eventUrl: string | null | undefin
     await axios.post(url, { type: "end-call" }, { timeout: 5000, maxRedirects: 0 });
   } catch (err) {
     logger.warn(
-      { err: (err as Error).message, vapiCallId },
+      { err: describeVendorError(err), vapiCallId },
       "[callSignals] endVapiCall failed",
     );
   }

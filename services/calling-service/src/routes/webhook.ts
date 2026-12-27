@@ -15,6 +15,7 @@ import {
 } from "../services/callTools.js";
 import { handleTranscriptTurn } from "../services/callSignals.js";
 import { adoptVendorCall } from "../services/callClaim.js";
+import { describeVendorError } from "@callora/shared";
 
 const router = express.Router();
 
@@ -100,7 +101,7 @@ router.post(
         event?.text ||
         "";
       handleTranscriptTurn({ vapiCallId, role, text, eventPhone, controlUrl: controlUrl(event?.call) }).catch((err) =>
-        console.warn("[callSignals] turn failed:", (err as Error).message),
+        console.warn("[callSignals] turn failed:", describeVendorError(err)),
       );
       return res.status(200).json({ ok: true });
     }

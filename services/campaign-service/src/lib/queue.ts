@@ -38,7 +38,7 @@ export async function publishCampaignProgress(
   } catch (err) {
     console.error(
       `[publishCampaignProgress] failed for ${campaignId}:`,
-      err
+      describeVendorError(err)
     );
   }
 }

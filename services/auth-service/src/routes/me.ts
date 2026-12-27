@@ -238,8 +238,7 @@ async function enqueueProvisioningViaCalling(
     body: JSON.stringify({ orgId: organizationId }),
   });
   if (!r.ok) {
-    const body = await r.text().catch(() => "");
-    throw new Error(`calling-service /numbers/provision ${r.status}: ${body}`);
+    throw Object.assign(new Error("calling-service refused to provision a number"), { status: r.status });
   }
   const data = (await r.json().catch(() => ({}))) as { jobId?: string };
   return { jobId: data.jobId ?? null };

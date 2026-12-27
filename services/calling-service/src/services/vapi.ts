@@ -8,6 +8,7 @@ import {
   logger,
   parsePhone,
   reserveSpend,
+  describeVendorError,
 } from "@callora/shared";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
@@ -263,7 +264,7 @@ function sandboxCallId(organizationId: string): string {
 function scheduleSandboxEndOfCall(fakeId: string, organizationId: string): void {
   setTimeout(() => {
     simulateSandboxEndOfCall(fakeId, organizationId).catch((err) =>
-      logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator failed"),
+      logger.warn({ err: describeVendorError(err) }, "[vapi] sandbox simulator failed"),
     );
   }, 30_000);
 }
@@ -414,6 +415,6 @@ async function simulateSandboxEndOfCall(fakeId: string, organizationId: string):
     }
     logger.info({ orgId: organizationId, fakeId, booked: sample.booked }, "[vapi] sandbox call completed");
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, "[vapi] sandbox simulator update failed");
+    logger.warn({ err: describeVendorError(err) }, "[vapi] sandbox simulator update failed");
   }
 }

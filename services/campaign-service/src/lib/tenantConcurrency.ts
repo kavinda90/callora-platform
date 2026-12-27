@@ -13,7 +13,7 @@
  */
 
 import { redisConnection } from "./queue.js";
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, describeVendorError } from "@callora/shared";
 
 const SLOT_KEY_PREFIX = "callora:slots:";
 const SLOT_TTL_MS = 180_000;
@@ -82,7 +82,7 @@ export async function releaseSlot(organizationId: string, jobId: string): Promis
   try {
     await redisConnection.zrem(SLOT_KEY_PREFIX + organizationId, jobId);
   } catch (err) {
-    logger.warn({ err: (err as Error).message, organizationId }, "[concurrency] release failed");
+    logger.warn({ err: describeVendorError(err), organizationId }, "[concurrency] release failed");
   }
 }
 

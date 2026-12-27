@@ -1,5 +1,5 @@
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
+import { prisma, logger, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "../services/stripe.js";
 import {
   decideTransition,
@@ -132,7 +132,7 @@ export async function processOneDunningRow(
   if (decision.emailKey) {
     await sendDunningEmail(row.organizationId, decision.emailKey).catch((err) => {
       logger.error(
-        { err, orgId: row.organizationId, emailKey: decision.emailKey },
+        { err: describeVendorError(err), orgId: row.organizationId, emailKey: decision.emailKey },
         "[dunning] email send failed (non-fatal)"
       );
     });
@@ -158,7 +158,7 @@ export async function processOneDunningRow(
       },
     });
   } catch (err) {
-    logger.error({ err }, "[dunning] auditLog write failed");
+    logger.error({ err: describeVendorError(err) }, "[dunning] auditLog write failed");
   }
 }
 
@@ -210,6 +210,6 @@ export async function sendDunningEmail(
       );
     }
   } catch (err) {
-    logger.error({ err, key }, "[dunning] failed to call notification-service");
+    logger.error({ err: describeVendorError(err), key }, "[dunning] failed to call notification-service");
   }
 }
