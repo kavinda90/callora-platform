@@ -137,6 +137,19 @@ and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
 
+**Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
+plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
+Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Set no `STRIPE_METER_*` price before CAL-209 is
+fixed. Try these in Stripe's **test mode**
+before go-live, once with the `STRIPE_METER_*` prices set:
+1. An upgrade: the amount charged is the amount shown, and the plan changes.
+2. An upgrade with a card that is declined (`4000 0000 0000 0341`): the plan stays, the invoice is void, and the account
+   isn't overdue.
+3. A lower plan: nothing is charged, "Keep" undoes it, and with a test clock the lower price starts with the next period.
+4. A customer who paid through Checkout still has their card on the subscription after 3 and after the switch, and the next
+   invoice is paid.
+5. While a lower plan is scheduled: cancel in the portal, and delete the organisation. Stripe doesn't document either.
+
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:
 1. Create a custom credential of the type HMAC: SHA-256, hex, the secret from `VAPI_WEBHOOK_SECRET`, signature header

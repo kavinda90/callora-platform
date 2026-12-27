@@ -8,7 +8,7 @@
  *
  * Every step can be repeated, so the same admin can retry after any failure.
  * Work that was already running can write after the erase, so it is repeated:
- * at once, again later, and whenever `eraseLateRows` is called.
+ * at once, 15 minutes later, and daily for a month (`eraseRecentlyDeleted`).
  * Opt-out and consent records, blacklist, invoices and logs are kept (D-011).
  * Every statement is limited to the one organisation; `organizationId` must come
  * from the verified login token.
@@ -65,7 +65,7 @@ export async function deleteOrganization(request: DeletionRequest): Promise<Dele
   const result = await at("erase", () => erase(request));
 
   // Rows committed while the erase was running, then those from slower work.
-  // The delayed pass is lost if the process restarts.
+  // The delayed pass is lost if the process restarts; the daily job makes up for it.
   await tryEraseLateRows(request.organizationId);
   setTimeout(() => void tryEraseLateRows(request.organizationId), LATE_PASS_DELAY_MS).unref();
   return result;
@@ -92,13 +92,35 @@ export async function eraseLateRows(organizationId: string): Promise<boolean> {
   }, TRANSACTION_OPTIONS);
 }
 
-/** The deletion itself has succeeded by now, so a failed pass doesn't fail it. */
-async function tryEraseLateRows(organizationId: string): Promise<void> {
+const DAILY_PASS_DAYS = 30;
+
+/**
+ * The daily pass (CAL-106), over every organisation whose deletion was completed
+ * in the last month. One that fails doesn't stop the others, but fails the job.
+ */
+export async function eraseRecentlyDeleted(now = new Date()): Promise<number> {
+  const deletions = await rawPrisma.auditLog.findMany({
+    where: { action: "GDPR_DELETE", createdAt: { gte: new Date(now.getTime() - DAILY_PASS_DAYS * 86_400_000) } },
+    select: { organizationId: true },
+    distinct: ["organizationId"],
+  });
+  let failed = 0;
+  for (const { organizationId } of deletions) {
+    if (organizationId && !(await tryEraseLateRows(organizationId))) failed++;
+  }
+  if (failed > 0) throw new Error(`late erase failed for ${failed} of ${deletions.length} deleted organisations`);
+  return deletions.length;
+}
+
+/** The deletion itself has succeeded by now, so a failed pass doesn't fail it. Returns whether it worked. */
+async function tryEraseLateRows(organizationId: string): Promise<boolean> {
   try {
     await eraseLateRows(organizationId);
+    return true;
   } catch (err) {
     const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
     console.error("[crm] GDPR delete: second erase pass failed", { organizationId, name, code });
+    return false;
   }
 }
 

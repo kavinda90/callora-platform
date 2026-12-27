@@ -149,6 +149,8 @@ export function createDb() {
     }
   }
 
+  /** Run once, after the next "model.op". */
+  const after = new Map<string, () => void>();
   const models: Record<string, any> = {};
   const prisma: any = new Proxy(
     {},
@@ -181,7 +183,15 @@ export function createDb() {
         }
         return (models[name] ??= new Proxy(
           {},
-          { get: (_m, op: string) => async (args: unknown) => run(name, op, args) }
+          {
+            get: (_m, op: string) => async (args: unknown) => {
+              const result = await run(name, op, args);
+              const hook = after.get(`${name}.${op}`);
+              after.delete(`${name}.${op}`);
+              hook?.();
+              return result;
+            },
+          }
         ));
       },
     }
@@ -192,6 +202,7 @@ export function createDb() {
     writes,
     reads,
     failures,
+    after,
     table,
     seed(model: string, ...items: Row[]) {
       table(model).push(...items.map((i) => ({ ...i })));
@@ -202,6 +213,7 @@ export function createDb() {
     reset() {
       for (const k of Object.keys(rows)) delete rows[k];
       writes.length = 0;
+      after.clear();
       reads.length = 0;
       failures.clear();
     },

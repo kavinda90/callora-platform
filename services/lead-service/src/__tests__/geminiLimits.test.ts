@@ -208,6 +208,30 @@ describe("a lead search", () => {
     expect(db.rows("lead").every((l) => l.score === 77)).toBe(true);
   });
 
+  it("the organisation is deleted while Google searches: no lead is stored (CAL-106)", async () => {
+    seedOrg("a");
+    h.places.mockImplementation(async () => {
+      await (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+      return places(3);
+    });
+    expect(await scrape()).toMatchObject({ status: 200, body: { created: 0 } });
+    expect(db.rows("lead")).toEqual([]);
+    expect(h.gemini).not.toHaveBeenCalled();
+  });
+
+  it("the organisation is deleted while its leads are scored: no score is stored (CAL-106)", async () => {
+    seedOrg("a");
+    h.places.mockResolvedValue(places(1));
+    h.gemini.mockImplementation(async () => {
+      await (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+      return answer();
+    });
+    expect((await scrape()).body.created).toBe(1);
+    await vi.waitFor(() => expect(h.gemini).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(db.rows("lead").filter((l) => l.scoredAt || l.enrichmentJson)).toEqual([]);
+  });
+
   it("Places limit used up: 429 with an explanation, Google isn't asked, nothing reserved", async () => {
     seedOrg("a", { placesLimit: 5, places: 5 });
     const res = await expectNoSearch(429, "quota_exceeded");

@@ -243,6 +243,9 @@ router.post("/scrape", async (req: Request, res: Response) => {
       );
       if (known) { skipped++; continue; }
 
+      // Deleted while Google was searching (CAL-106). The daily erase catches the rest.
+      if (await isOrgClosed(organizationId)) break;
+
       const lead = await prisma.lead.create({
         data: {
           organizationId,
@@ -287,6 +290,8 @@ router.post("/scrape", async (req: Request, res: Response) => {
             industry: enrichment.industry ?? null,
             state: null,
           });
+          // Nothing about the lead may come back after a deletion (CAL-106).
+          if (await isOrgClosed(organizationId)) return;
           await prisma.lead.update({
             where: { id: lead.id },
             data: {

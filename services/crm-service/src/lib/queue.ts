@@ -11,6 +11,17 @@ redisConnection.on("error", (err: Error) => {
   console.error("[crm-service] Redis connection error:", err);
 });
 
+/** Daily second erase of deleted organisations (CAL-106). */
+export const lateEraseQueue = new Queue("gdpr-late-erase", {
+  connection: redisConnection,
+  defaultJobOptions: {
+    removeOnComplete: true,
+    removeOnFail: { age: 60 * 60 * 24 * 30 },
+    attempts: 3,
+    backoff: { type: "exponential", delay: 10 * 60_000 },
+  },
+});
+
 /**
  * Outbound tenant-webhook delivery queue. Mirrors backend/src/lib/queue.ts so
  * the webhookDeliveryWorker (Agent 5E) can pick jobs off the same queue
