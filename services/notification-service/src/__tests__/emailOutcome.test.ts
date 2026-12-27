@@ -7,6 +7,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import nodemailer from "nodemailer";
+import { resetResendRate } from "../lib/resendRate.js";
 import { outcomeOf } from "../lib/emailClaim.js";
 import { sendResendBatch, sendResendEmail } from "../lib/resendClient.js";
 
@@ -100,6 +101,7 @@ describe("Resend", () => {
   });
 
   it("no answer in 30 s: the request is cut, unknown", async () => {
+    resetResendRate();
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
     vi.stubGlobal("fetch", (_url: string, init: { signal: AbortSignal }) => {

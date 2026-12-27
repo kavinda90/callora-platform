@@ -9,6 +9,8 @@ export interface DispatchJobData {
   run: number;
   /** A scheduled start, in ms. The job does nothing once the row's date differs. */
   scheduledAt?: number;
+  /** Where the next turn of this run goes on (CAL-192). */
+  next?: { after: string; underWay: boolean };
 }
 
 export const dispatchJobId = (data: DispatchJobData) => `dispatch-${data.campaignId}-${data.run}`;

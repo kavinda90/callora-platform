@@ -15,7 +15,8 @@
  * again in a moment first: Resend may refuse it, and then they are owed it. A
  * paused campaign's job ends; nothing queues itself. PAUSED, so that it can be
  * resumed: the allowance is used up, an email is too large, or two whole batches
- * in a row weren't sent. A shutdown puts the job back.
+ * in a row weren't sent. A shutdown puts the job back, and so do ten good batches,
+ * so that other campaigns have a turn (CAL-192).
  */
 import { DelayedError, type Job } from "bullmq";
 import {
@@ -27,7 +28,7 @@ import {
   stopping,
 } from "@callora/shared";
 import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError, MAX_EMAIL } from "../lib/mergeTags.js";
-import { sendResendBatch, ResendError, type SendEmailInput } from "../lib/resendClient.js";
+import { sendResendBatch, isResendBusy, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 import { isReservedReplyAddress } from "../lib/replyToken.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
@@ -45,8 +46,10 @@ import {
 } from "../lib/emailClaim.js";
 
 const CHUNK_SIZE = 100;
-// Characters.
+/** Bytes of HTML as sent: a control character takes six. */
 const MAX_BATCH = 4_000_000;
+/** Requests before other campaigns have a turn. */
+const TURN_CHUNKS = 10;
 /** Whole batches in a row with no email sent, before the rest is kept back. */
 const MAX_FAILED = 2;
 const HAND_BACK_MS = 1_000;
@@ -114,17 +117,21 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
   }
 
   /** The same job, so that no attempt or stall is spent. */
-  const putBack = async (ms: number): Promise<never> => {
+  const putBack = async (ms: number, next?: DispatchJobData["next"]): Promise<never> => {
+    if (next || job.data.next) await job.updateData({ ...job.data, next });
     await job.moveToDelayed(Date.now() + ms, token);
     throw new DelayedError();
   };
 
-  let after: string | undefined;
-  let underWay = false;
+  // Everybody up to here is done, but for someone whose email was under way.
+  let after = job.data.next?.after;
+  let underWay = job.data.next?.underWay ?? false;
+  let requests = 0;
+  const here = () => (after === undefined ? undefined : { after, underWay });
   let sentAny = false;
   let failed = 0;
   for (;;) {
-    if (stopping.aborted) await putBack(HAND_BACK_MS);
+    if (stopping.aborted) await putBack(HAND_BACK_MS, here());
     const current = await prisma.emailCampaign.findFirst({ where: { ...own, status: "SENDING" } });
     if (!current) return;
     if (await isOrgBlocked(organizationId)) {
@@ -150,10 +157,11 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     if (!members.length) break;
     const chunk = await sendChunk(current, run, listIds, members);
     if (chunk.result === "stop") return;
+    if (chunk.result === "busy") await putBack(LOOK_AGAIN_MS, here());
     if (chunk.result === "later") {
       // Only tries that send nothing count towards the queue's 3; after those
       // the timer pauses the campaign.
-      if (sentAny) await putBack(LOOK_AGAIN_MS);
+      if (sentAny) await putBack(LOOK_AGAIN_MS, here());
       throw new Error("campaign batch not sent, try later");
     }
     if (chunk.result === "sent") {
@@ -167,7 +175,10 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
     }
     if (chunk.underWay) underWay = true;
     after = chunk.upTo;
+    // Only after a good batch, so that the count of failed ones isn't lost.
+    if (chunk.result === "sent" && ++requests >= TURN_CHUNKS) await putBack(HAND_BACK_MS, here());
   }
+  // From the beginning.
   if (underWay) await putBack(LOOK_AGAIN_MS);
 
   await finish(campaignId, organizationId);
@@ -177,8 +188,9 @@ interface ChunkResult {
   /**
    * `stop`: the run ends here. `later`: certainly not sent, try again. `failed`:
    * a request, but not one email is known to be sent. `none`: no request.
+   * `busy`: not sent only because all customers' emails reached Resend's limit.
    */
-  result: "stop" | "later" | "sent" | "failed" | "none";
+  result: "stop" | "busy" | "later" | "sent" | "failed" | "none";
   /** Another run has someone's email under way. */
   underWay?: boolean;
   /** Done up to this member: not all, if their emails are large. */
@@ -258,7 +270,7 @@ async function sendChunk(
       await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_EMAIL_TOO_LARGE");
       return ended("stop");
     }
-    size += html.length;
+    size += Buffer.byteLength(JSON.stringify(html));
     if (mails.size && size > MAX_BATCH) break;
     mails.set(to, { from, to, subject: renderSubject(campaign.subject, ctx), html, reply_to: replyTo });
   }
@@ -386,7 +398,7 @@ async function sendChunk(
     logger.warn({ campaignId, count: unconfirmed }, "[email-campaign] not confirmed as sent");
   }
   if (unsaved) throw unsaved;
-  if (notSent?.kind === "refused" && notSent.retry) return ended("later");
+  if (notSent?.kind === "refused" && notSent.retry) return ended(isResendBusy(failure) ? "busy" : "later");
   return ended(unconfirmed === kept.length ? "failed" : "sent");
 }
 

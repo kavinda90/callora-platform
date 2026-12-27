@@ -20,14 +20,19 @@
 
 import { giveUp } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
+import { holdRequests, takeTurn } from "./resendRate.js";
 
 const RESEND_BASE = "https://api.resend.com";
-/** Must stay below the claim expiry of workers/emailSweep.ts. */
+/** Together they must stay below the claim expiry of workers/emailSweep.ts. */
 const TIMEOUT_MS = 30_000;
+const MAX_WAIT_MS = 15_000;
+/** Of one email request that Resend refuses because there were too many. */
+const MAX_TRIES = 3;
 
 /** The request certainly never reached Resend. */
 class ResendNotSentError extends Error {
-  constructor() {
+  /** `busy`: only because too many requests were waiting. */
+  constructor(readonly busy = false) {
     super("Resend was not asked");
     this.name = "ResendNotSentError";
   }
@@ -66,6 +71,31 @@ class ResendError extends Error {
     this.name = "ResendError";
     this.status = status;
     this.body = body;
+  }
+}
+
+/** More requests than Resend takes in a second. Refused as a whole, so it can be repeated. */
+function tooMany(err: unknown): boolean {
+  const e = err as { name?: unknown; status?: unknown; body?: { name?: unknown } | null } | null;
+  return e?.name === "ResendError" && e.status === 429 && e.body?.name === "rate_limit_exceeded";
+}
+
+/** Not sent only because the limit all customers share was reached. */
+export function isResendBusy(err: unknown): boolean {
+  const e = err as { name?: unknown; busy?: unknown } | null;
+  return tooMany(err) || (e?.name === "ResendNotSentError" && e.busy === true);
+}
+
+/** An email request, at its turn. */
+async function sendInTurn<T>(path: string, body: unknown): Promise<T> {
+  const deadline = Date.now() + MAX_WAIT_MS;
+  for (let tries = 1; ; tries++) {
+    if (!(await takeTurn(deadline, giveUp))) throw new ResendNotSentError(true);
+    try {
+      return await resendFetch<T>(path, { method: "POST", body });
+    } catch (err) {
+      if (!tooMany(err) || tries >= MAX_TRIES) throw err;
+    }
   }
 }
 
@@ -123,7 +153,11 @@ async function resendFetch<T>(
       }
     }
 
-    if (!res.ok) throw new ResendError(res.status, json);
+    if (!res.ok) {
+      const err = new ResendError(res.status, json);
+      if (tooMany(err)) holdRequests(res.headers.get("retry-after"));
+      throw err;
+    }
     return json as T;
   } finally {
     clearTimeout(timer);
@@ -226,10 +260,7 @@ function emailBody(input: SendEmailInput) {
 export async function sendResendEmail(
   input: SendEmailInput,
 ): Promise<SendEmailResponse> {
-  const sent = await resendFetch<SendEmailResponse | null>("/emails", {
-    method: "POST",
-    body: emailBody(input),
-  });
+  const sent = await sendInTurn<SendEmailResponse | null>("/emails", emailBody(input));
   // A 2xx without an id can't be told from a send: the status makes it unknown.
   if (typeof sent?.id !== "string" || !sent.id) throw new ResendError(200, null);
   return sent;
@@ -240,10 +271,7 @@ export async function sendResendEmail(
  * The id of each, in order; null where the answer doesn't say (result unknown).
  */
 export async function sendResendBatch(inputs: SendEmailInput[]): Promise<Array<string | null>> {
-  const sent = await resendFetch<{ data?: unknown } | null>("/emails/batch", {
-    method: "POST",
-    body: inputs.map(emailBody),
-  });
+  const sent = await sendInTurn<{ data?: unknown } | null>("/emails/batch", inputs.map(emailBody));
   // Ids are matched by position, so a list of another length says nothing.
   const data = Array.isArray(sent?.data) && sent.data.length === inputs.length ? sent.data : [];
   return inputs.map((_, i) => {
