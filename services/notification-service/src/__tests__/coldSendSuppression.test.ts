@@ -24,6 +24,7 @@ vi.mock("../lib/email.js", () => ({ isSuppressed: h.isSuppressed }));
 vi.mock("../lib/senderPool.js", () => ({ allocateSender: h.allocateSender, recordSenderUse: vi.fn(async () => undefined) }));
 vi.mock("../lib/coldEmailBilling.js", () => ({
   assertColdEmailSpendCap: vi.fn(async () => ({ ok: true })),
+  releaseColdEmailSpend: vi.fn(async () => undefined),
   reportColdEmailSend: vi.fn(async () => undefined),
 }));
 vi.mock("../lib/resendClient.js", () => ({

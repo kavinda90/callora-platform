@@ -46,6 +46,7 @@ vi.mock("@callora/shared", async () => {
 vi.mock("../lib/resendClient.js", () => ({
   sendResendBatch: h.batch,
   sendResendEmail: vi.fn(),
+  isResendBusy: (err: { busy?: boolean }) => err?.busy === true,
   ResendError: class extends Error {
     status = 0;
   },
@@ -115,18 +116,20 @@ function seedCampaign(people = 2, over: Row = {}) {
 
 const RUN = () => Date.now();
 function job(data: Row = {}) {
-  return {
-    data: { campaignId: "c", organizationId: "a", run: RUN(), ...data },
-    moveToDelayed: vi.fn(async () => undefined),
+  const made = {
+    data: { campaignId: "c", organizationId: "a", run: RUN(), ...data } as Row,
+    moveToDelayed: vi.fn(async (_at: number, _token?: string) => undefined),
+    updateData: vi.fn(async (next: Row) => void (made.data = next)),
   };
+  return made;
 }
 const dispatch = (data: Row = {}) => emailCampaignDispatch(job(data) as never);
 /** As BullMQ does: a job that was put back runs again. */
 async function dispatchToTheEnd(data: Row = {}): Promise<void> {
-  const same = { run: RUN(), ...data };
+  const same = job(data);
   for (let tries = 0; tries < 20; tries++) {
     try {
-      return await dispatch(same);
+      return await emailCampaignDispatch(same as never);
     } catch (err) {
       if ((err as Error).name !== "DelayedError") throw err;
       await new Promise((r) => setTimeout(r, 5));
@@ -326,8 +329,85 @@ describe("the dispatch job", () => {
     await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     expect(run.moveToDelayed).toHaveBeenCalledTimes(1);
     expect([sends().length, units(), campaign().status]).toEqual([100, 100, "SENDING"]);
+    // Its place was kept, so it looks once more from the beginning.
+    await expect(emailCampaignDispatch(run as never)).rejects.toMatchObject({ name: "DelayedError" });
     await emailCampaignDispatch(run as never);
     expect([campaign().status, campaign().totalSent]).toEqual(["SENT", 150]);
+  });
+
+  it("ten good batches: put back, and the next turn goes on after them", async () => {
+    seedCampaign(1_250);
+    const queued = job();
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch).toHaveBeenCalledTimes(10);
+    expect(queued.data.next).toEqual({ after: address(1_000), underWay: false, failed: 0, sent: true });
+    expect(campaign().status).toBe("SENDING");
+
+    // Added before the place where the next turn goes on.
+    db.seed("emailRecipientListMember", { id: "early", listId: "list", email: "early@prospect.test", unsubscribedAt: null });
+    await expect(emailCampaignDispatch(queued as never, "token")).rejects.toMatchObject({ name: "DelayedError" });
+    expect(h.batch).toHaveBeenCalledTimes(13);
+    expect(campaign().status).toBe("SENDING");
+    await emailCampaignDispatch(queued as never, "token");
+    expect(h.batch).toHaveBeenCalledTimes(14);
+    expect(new Set(mailed()).size).toBe(1_251);
+    expect(mailed()).toHaveLength(1_251);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 1_251 });
+  });
+
+  it("someone under way in an earlier turn is looked at again from the beginning", async () => {
+    seedCampaign(150);
+    db.seed("contactAttempt", { id: "x", organizationId: "a", stepKey: keyOf(address(1)), state: "CLAIMED", channel: "EMAIL", claimedAt: new Date() });
+    db.seed("emailSend", { id: "s", campaignId: "c", organizationId: "a", email: address(1), status: "QUEUED" });
+    const queued = job({ next: { after: address(100), underWay: true, failed: 0, sent: true } });
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    expect(mailed()).toHaveLength(50);
+    expect(queued.data.next).toBeUndefined();
+    expect(campaign().status).toBe("SENDING");
+  });
+
+  it("Resend is busy again and again: put back each time, no try used, then each once", async () => {
+    seedCampaign(250);
+    const busy = Object.assign(resendError(429), { busy: true });
+    const ok = async (mails: unknown[]) => mails.map(() => `re-${++ids}`);
+    h.batch.mockImplementationOnce(ok);
+    for (let i = 0; i < 6; i++) h.batch.mockRejectedValueOnce(busy);
+    await dispatchToTheEnd();
+    expect(h.batch).toHaveBeenCalledTimes(9);
+    expect(units()).toBe(250);
+    expect(sends()).toHaveLength(250);
+    expect(campaign()).toMatchObject({ status: "SENT", totalSent: 250 });
+    expect(audits()).not.toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("busy between two failed batches: paused all the same", async () => {
+    seedCampaign(1_000);
+    h.batch
+      .mockRejectedValueOnce(resendError(500))
+      .mockRejectedValueOnce(Object.assign(resendError(429), { busy: true }))
+      .mockRejectedValueOnce(resendError(500));
+    await dispatchToTheEnd();
+    expect(h.batch).toHaveBeenCalledTimes(3);
+    expect(campaign().status).toBe("PAUSED");
+    expect(audits()).toContain("WORK_PAUSED_EMAIL_SEND_FAILED");
+  });
+
+  it("refused at the start of a turn after a good one: put back, no try used", async () => {
+    seedCampaign(200);
+    h.batch.mockRejectedValueOnce(resendError(401));
+    const queued = job({ next: { after: address(100), underWay: false, failed: 0, sent: true } });
+    await expect(emailCampaignDispatch(queued as never)).rejects.toMatchObject({ name: "DelayedError" });
+    // Not for ever: the next refusal does use one.
+    h.batch.mockRejectedValueOnce(resendError(401));
+    await expect(emailCampaignDispatch(queued as never)).rejects.toThrow("try later");
+  });
+
+  it("a batch is measured as it is sent", async () => {
+    seedCampaign(100, { htmlBody: "\u0001".repeat(100_000) });
+    await dispatchToTheEnd();
+    const bytes = h.batch.mock.calls.map((c) => Buffer.byteLength(JSON.stringify(c[0].map((m: Row) => m.html))));
+    expect(Math.max(...bytes)).toBeLessThan(4_100_000);
+    expect(mailed()).toHaveLength(100);
   });
 
   it("large emails go out in smaller batches, each person once, also with opt-outs", async () => {

@@ -195,7 +195,7 @@ describe("a valid email.received delivery", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ received: true, matched: true, replyId: REPLY_ID });
-    expect(fakeDb.client.coldReply.create).toHaveBeenCalledTimes(1);
+    expect(fakeDb.tx.coldReply.create).toHaveBeenCalledTimes(1);
     expect(replies()).toEqual([
       expect.objectContaining({
         id: REPLY_ID,
@@ -698,7 +698,7 @@ describe("idempotency on svix-id", () => {
     expect(retry.status).toBe(200);
     expect(retry.body).toMatchObject({ idempotent: true });
     expect(replies()).toHaveLength(1);
-    expect(fakeDb.client.coldReply.create).toHaveBeenCalledTimes(1);
+    expect(fakeDb.tx.coldReply.create).toHaveBeenCalledTimes(1);
     expect(queueAdd).toHaveBeenCalledTimes(1);
   });
 
@@ -724,8 +724,115 @@ describe("idempotency on svix-id", () => {
   it("stores a separate reply for a different svix-id", async () => {
     seedSequence(false);
     await send(payload(), "msg_in_1");
-    await send(payload(), "msg_in_2");
+    await send(payload({ message_id: "<def@mail.prospect.test>" }), "msg_in_2");
     expect(replies().map((r) => r.id)).toEqual(["inbound:msg_in_1", "inbound:msg_in_2"]);
+  });
+});
+
+describe("several events for one email (CAL-041)", () => {
+  const DUPLICATE = { received: true, matched: true, duplicate: true };
+
+  it("one after the other: one reply, one job, both closed", async () => {
+    seedSequence();
+    await send(payload(), "msg_in_1");
+    const second = await send(payload(), "msg_in_2");
+
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual(DUPLICATE);
+    expect(replies()).toHaveLength(1);
+    expect(totalReplied()).toBe(1);
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(processedAt("inbound:msg_in_2")).toBeInstanceOf(Date);
+  });
+
+  it("at the same time: one reply, one job", async () => {
+    seedSequence();
+    const answers = await Promise.all(["msg_in_1", "msg_in_2", "msg_in_3"].map((id) => send(payload(), id)));
+
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200]);
+    expect(answers.filter((a) => a.body?.duplicate)).toHaveLength(2);
+    expect(replies()).toHaveLength(1);
+    expect(totalReplied()).toBe(1);
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("the storing event fails to queue: its own retry does, whatever the other one did", async () => {
+    seedSequence();
+    queueAdd.mockRejectedValueOnce(new Error("redis down"));
+    expect((await send(payload(), "msg_in_1")).status).toBe(500);
+    expect((await send(payload(), "msg_in_2")).body).toEqual(DUPLICATE);
+    expect((await send(payload(), "msg_in_1")).status).toBe(200);
+    expect(queueAdd).toHaveBeenCalledTimes(2);
+    expect(replies()).toHaveLength(1);
+  });
+
+  it("a failed store gives the claim back", async () => {
+    seedSequence();
+    fakeDb.failOnce("coldReply", "create");
+    expect((await send(payload(), "msg_in_1")).status).toBe(500);
+    expect((await send(payload(), "msg_in_2")).body).toMatchObject({ replyId: "inbound:msg_in_2" });
+    expect(replies()).toHaveLength(1);
+  });
+
+  it.each([
+    ["another subject", { subject: "remove me" }],
+    ["another text", { text: "remove me" }],
+    ["another From address", { from: "other@prospect.test" }],
+    ["another Message-ID", { message_id: "<def@mail.prospect.test>" }],
+  ])("%s is another reply", async (_label, change) => {
+    seedSequence(false);
+    await send(payload(), "msg_in_1");
+    await send(payload(change), "msg_in_2");
+    expect(replies()).toHaveLength(2);
+    expect(queueAdd).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, "", "  ", 7])("a Message-ID of %j is never taken for the same email", async (message_id) => {
+    seedSequence(false);
+    await send(payload({ message_id }), "msg_in_1");
+    await send(payload({ message_id }), "msg_in_2");
+    expect(replies()).toHaveLength(2);
+  });
+
+  it("the same Message-ID in answer to another organisation's email is another reply", async () => {
+    seedTwoOrgs();
+    await send(payload({ to: [tokenFor(SEND_A)] }), "msg_in_1");
+    await send(payload({ to: [tokenFor(SEND_B)] }), "msg_in_2");
+    expect(replies().map((r) => r.organizationId)).toEqual(["org-a", "org-b"]);
+  });
+
+  it("two different replies at the same time pause and count the person once", async () => {
+    seedSequence();
+    // Both have read the person as active before either one stores anything.
+    let waiting = 0;
+    let go!: () => void;
+    const both = new Promise<void>((resolve) => (go = resolve));
+    const readSequence = async () => {
+      if (++waiting === 2) go();
+      await both;
+      return { stopOnReply: true, organizationId: "org-1" };
+    };
+    fakeDb.client.coldSequence.findUnique.mockImplementationOnce(readSequence).mockImplementationOnce(readSequence);
+    await Promise.all([
+      send(payload(), "msg_in_1"),
+      send(payload({ message_id: "<def@mail.prospect.test>" }), "msg_in_2"),
+    ]);
+    expect(replies()).toHaveLength(2);
+    expect(totalReplied()).toBe(1);
+    const jobs = queueAdd.mock.calls.map((c) => c[1] as { paused?: boolean; late?: boolean });
+    expect(jobs.map((j) => [j.paused, j.late]).sort()).toEqual([[false, false], [true, false]]);
+  });
+
+  it("a person resumed since we looked is paused again", async () => {
+    seedSequence();
+    row("coldRecipient", "rcpt-1").status = "REPLIED";
+    fakeDb.client.coldSequence.findUnique.mockImplementationOnce(async () => {
+      row("coldRecipient", "rcpt-1").status = "ACTIVE";
+      return { stopOnReply: true, organizationId: "org-1" };
+    });
+    await send();
+    expect(row("coldRecipient", "rcpt-1")).toMatchObject({ status: "REPLIED", nextSendAt: null });
+    expect(queueAdd.mock.calls[0][1]).toMatchObject({ late: false, paused: true });
   });
 });
 
@@ -842,10 +949,10 @@ describe("retry after a partial failure", () => {
       // The stored reply short-circuits attribution (the recipient may already be REPLIED).
       expect(fakeDb.client.coldSend.findUnique).not.toHaveBeenCalled();
       expect(fakeDb.client.coldRecipient.findUnique).not.toHaveBeenCalled();
-      expect(fakeDb.client.coldReply.create).toHaveBeenCalledTimes(1);
+      expect(fakeDb.tx.coldReply.create).toHaveBeenCalledTimes(1);
       expect(replies()).toHaveLength(1);
       expect(totalReplied()).toBe(expectedCount);
-      expect(fakeDb.client.coldSequence.update).toHaveBeenCalledTimes(expectedCount);
+      expect(fakeDb.tx.coldSequence.update).toHaveBeenCalledTimes(expectedCount);
       expect(queueAdd).toHaveBeenCalledTimes(2);
       // Whether it was late can no longer be told.
       expect(queueAdd.mock.calls[1].slice(0, 2)).toEqual(["classify", { replyId: REPLY_ID }]);
@@ -882,11 +989,14 @@ describe("retry after a partial failure", () => {
     expect(processedAt()).toBeInstanceOf(Date);
   });
 
-  it.each(["coldRecipient", "coldSequence"] as const)(
+  it.each([
+    ["coldRecipient", "updateMany"],
+    ["coldSequence", "update"],
+  ] as const)(
     "a failed %s write rolls the reply back, so the retry applies everything exactly once",
-    async (model) => {
+    async (model, method) => {
       seedSequence();
-      fakeDb.failOnce(model, "update");
+      fakeDb.failOnce(model, method);
 
       const first = await send();
 

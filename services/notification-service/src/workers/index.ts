@@ -36,7 +36,7 @@ export const emailCampaignWorker = new Worker(
   },
   {
     connection: redisConnection,
-    // Resend rate limit is 100/sec — keep concurrency modest.
+    // Resend's limit is kept in lib/resendRate.ts.
     concurrency: 4,
     limiter: { max: 50, duration: 1000 },
   }
@@ -96,8 +96,7 @@ export const coldSendWorker = new Worker(
   },
   {
     connection: redisConnection,
-    // Resend's global limit is 100/sec; cold pool is shared with marketing
-    // batch sends, so be conservative here.
+    // Resend's limit is kept in lib/resendRate.ts.
     concurrency: 4,
     limiter: { max: 30, duration: 1000 },
   },

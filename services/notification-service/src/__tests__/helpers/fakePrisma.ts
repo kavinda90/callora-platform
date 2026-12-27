@@ -23,6 +23,7 @@ export type Row = Record<string, unknown>;
 interface Args {
   where?: Row;
   data?: Row;
+  skipDuplicates?: boolean;
   create?: Row;
   update?: Row;
   orderBy?: Record<string, "asc" | "desc">;
@@ -48,9 +49,9 @@ const MODELS = [
 
 export type Model = (typeof MODELS)[number];
 
-const METHODS = ["findUnique", "findFirst", "findMany", "create", "update", "updateMany", "upsert"] as const;
+const METHODS = ["findUnique", "findFirst", "findMany", "create", "createMany", "update", "updateMany", "upsert"] as const;
 type Method = (typeof METHODS)[number];
-const WRITES: readonly Method[] = ["create", "update", "updateMany", "upsert"];
+const WRITES: readonly Method[] = ["create", "createMany", "update", "updateMany", "upsert"];
 
 const tables = new Map<Model, Row[]>();
 let sequence = 0;
@@ -155,6 +156,12 @@ function execute(model: Model, method: Method, args: Args): unknown {
       return select(model, args).map((r) => ({ ...r }));
     case "create":
       return insert(model, args.data);
+    case "createMany": {
+      const given = args.data as unknown as Row[];
+      const fresh = args.skipDuplicates ? given.filter((d) => !table(model).some((r) => r.id === d.id)) : given;
+      fresh.forEach((d) => insert(model, d));
+      return { count: fresh.length };
+    }
     case "update": {
       const row = select(model, args)[0];
       if (!row) throw new Error(`PrismaClientKnownRequestError: ${model} record to update not found`);

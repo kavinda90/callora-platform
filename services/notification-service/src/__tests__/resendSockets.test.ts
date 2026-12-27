@@ -7,7 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { outcomeOf } from "../lib/emailClaim.js";
-import { sendResendEmail } from "../lib/resendClient.js";
+import { isResendBusy, sendResendBatch, sendResendEmail } from "../lib/resendClient.js";
+import { holdRequests, resetResendRate, takeTurn } from "../lib/resendRate.js";
 
 const h = vi.hoisted(() => ({
   key: vi.fn(),
@@ -31,6 +32,7 @@ let arrived: () => void;
 let received: Promise<void>;
 
 beforeEach(async () => {
+  resetResendRate();
   h.key.mockImplementation(async () => "re_test");
   h.giveUp.current = new AbortController();
   requests = 0;
@@ -148,9 +150,9 @@ describe("Resend over a real socket", () => {
     expect(requests).toBe(1);
   });
 
-  it("asked after the shutdown gave up: nothing leaves, and it counts as unknown (D-012)", async () => {
+  it("asked after the shutdown gave up: nothing leaves, and it certainly wasn't sent", async () => {
     h.giveUp.current.abort();
-    expect(await outcomeOfSend()).toEqual(UNKNOWN);
+    expect(await outcomeOfSend()).toEqual(LATER);
     expect(requests).toBe(0);
   });
 });
@@ -172,3 +174,88 @@ it.each(["re_SECRET\nx", "re_SECRET x", "re_SECRET\u200b", ""])(
     expect(requests).toBe(0);
   },
 );
+
+describe("the limit all customers share (CAL-192)", () => {
+  const TOO_MANY = { name: "rate_limit_exceeded", message: "no" };
+  const mail = { from: "a@b.test", to: "c@d.test", subject: "s", html: "h" };
+  const tooMany = (retryAfter?: string): Handler => (_req, res) => {
+    res.writeHead(429, { "content-type": "application/json", connection: "close", ...(retryAfter && { "retry-after": retryAfter }) });
+    res.end(JSON.stringify(TOO_MANY));
+  };
+  const ok = answer(200, { id: "re-1" });
+  /** Answers each request with the next handler; the last one stays. */
+  const inOrder = (...handlers: Handler[]): Handler => (req, res) =>
+    (handlers.length > 1 ? handlers.shift()! : handlers[0])(req, res);
+
+  it("waits as long as Resend asks for, then sends once more", async () => {
+    handler = inOrder(tooMany("1"), ok);
+    const from = Date.now();
+    await expect(sendResendEmail(mail)).resolves.toEqual({ id: "re-1" });
+    expect(Date.now() - from).toBeGreaterThanOrEqual(990);
+    expect(requests).toBe(2);
+  });
+
+  it("a batch too, and three tries at most", async () => {
+    handler = tooMany("0");
+    const err = await sendResendBatch([mail, mail]).catch((e: unknown) => e);
+    expect(requests).toBe(3);
+    expect(isResendBusy(err)).toBe(true);
+    expect(outcomeOf(err)).toEqual(LATER);
+  });
+
+  it("asked to wait longer than a claim lasts: not sent, and nobody else asks meanwhile", async () => {
+    handler = tooMany("50");
+    const err = await sendResendEmail(mail).catch((e: unknown) => e);
+    expect([isResendBusy(err), outcomeOf(err)]).toEqual([true, LATER]);
+    await expect(sendResendEmail(mail)).rejects.toMatchObject({ busy: true });
+    expect(requests).toBe(1);
+  });
+
+  it.each(["daily_quota_exceeded", "monthly_quota_exceeded", undefined])("a 429 %s isn't repeated", async (name) => {
+    handler = answer(429, { name, message: "no" });
+    const err = await sendResendEmail(mail).catch((e: unknown) => e);
+    expect(requests).toBe(1);
+    expect([isResendBusy(err), outcomeOf(err)]).toEqual([false, LATER]);
+  });
+
+  it("another failure on the second try is that failure", async () => {
+    handler = inOrder(tooMany("0"), answer(500));
+    const err = await sendResendEmail(mail).catch((e: unknown) => e);
+    expect(requests).toBe(2);
+    expect(outcomeOf(err)).toEqual(UNKNOWN);
+  });
+
+  it("many at once are spread out", async () => {
+    const at: number[] = [];
+    handler = (req, res) => {
+      at.push(Date.now());
+      ok(req, res);
+    };
+    const from = Date.now();
+    await Promise.all(Array.from({ length: 9 }, () => sendResendEmail(mail)));
+    expect(at).toHaveLength(9);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(990);
+  });
+
+  it("a shutdown ends the wait without a request", async () => {
+    holdRequests("5");
+    const sending = sendResendEmail(mail).catch((e: unknown) => e);
+    h.giveUp.current.abort();
+    expect(outcomeOf(await sending)).toEqual(LATER);
+    expect(requests).toBe(0);
+  });
+
+  it.each([[null, 1_000], ["", 1_000], ["soon", 1_000], ["-4", 1_000], ["0", 125], ["2.5", 2_500], ["9999", 60_000]])(
+    "retry-after %j holds for %i ms",
+    async (header, ms) => {
+      const never = new AbortController().signal;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const now = performance.now();
+      holdRequests(header, now);
+      expect(await takeTurn(now + ms - 60, never)).toBe(false);
+      const turn = takeTurn(now + ms, never);
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(await turn).toBe(true);
+    },
+  );
+});

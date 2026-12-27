@@ -25,6 +25,7 @@ import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
+import { resendPaused } from "../lib/resendPause.js";
 
 const SCAN_BATCH = 250;
 
@@ -37,6 +38,9 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
     await pauseColdWork();
     return;
   }
+
+  // Everyone stays due and goes on where they were (CAL-188).
+  if (resendPaused()) return;
 
   const now = new Date();
 

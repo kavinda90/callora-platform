@@ -36,8 +36,11 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
+  type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { coldSendingEnabled } from "../lib/coldSending.js";
 import { SHADOW_NAME, type PauseAction } from "../lib/pauseBlockedOrgs.js";
@@ -181,9 +184,21 @@ async function earlierResult(input: AdhocSendInput, stepKey: string): Promise<Ad
   return { kind: "unknown" };
 }
 
-export async function dispatchAdhocColdSend(
-  input: AdhocSendInput,
-): Promise<AdhocSendResult> {
+interface Reached {
+  /** Reserved for an email that certainly hasn't gone out: given back at the end (CAL-188). */
+  unspent?: CapResult;
+}
+
+export async function dispatchAdhocColdSend(input: AdhocSendInput): Promise<AdhocSendResult> {
+  const reached: Reached = {};
+  try {
+    return await dispatchStep(input, reached);
+  } finally {
+    if (reached.unspent) await releaseColdEmailSpend(input.organizationId, reached.unspent);
+  }
+}
+
+async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<AdhocSendResult> {
   // First, so nothing is reserved, metered or generated (CAL-126).
   if (!coldSendingEnabled()) return soon("cold_email_off");
   const { organizationId } = input;
@@ -206,6 +221,9 @@ export async function dispatchAdhocColdSend(
   const earlier = await earlierResult(input, stepKey);
   if (earlier) return earlier;
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) return { kind: "refused", retry: "later", error: "resend_paused" };
+
   // Allocate sender (prefer tenant-owned)
   const allocated = await allocateSender(null, organizationId);
   if (!allocated) return soon("no_sender_capacity");
@@ -222,6 +240,7 @@ export async function dispatchAdhocColdSend(
   if (!cap) return { kind: "refused", retry: "later", error: "spend_cap_check_failed" };
   // Paused: looked at again and again, they would hold up other customers' people.
   if (!cap.ok) return { kind: "pause", action: "WORK_PAUSED_SPEND_CAP" };
+  reached.unspent = cap;
 
   // AI opener, kept on the recipient so that another try doesn't pay again.
   let vars = input.vars;
@@ -364,6 +383,8 @@ export async function dispatchAdhocColdSend(
   }
 
   // Send
+  // From here it may go out.
+  reached.unspent = undefined;
   let outcome: Outcome;
   let failure: unknown;
   try {
@@ -384,6 +405,7 @@ export async function dispatchAdhocColdSend(
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -419,6 +441,7 @@ export async function dispatchAdhocColdSend(
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId: input.outreachRecipientId, outcome: outcome.kind }, "[outreach] email not confirmed as sent");
     if (outcome.kind === "refused") {
+      reached.unspent = cap;
       return { kind: "refused", retry: outcome.retry ? "later" : "never", error: "vendor_refused" };
     }
   }

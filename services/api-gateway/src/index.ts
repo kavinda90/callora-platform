@@ -345,13 +345,13 @@ app.use(
   tenantProxy(CALLING_SERVICE_URL)
 );
 
-// One-shot demo call flow lives in calling-service.
+// One-shot demo call flow lives in calling-service, which reserves the spend cap
+// when it really places a call (CAL-188).
 app.use(
   "/api/demo",
   apiLimiter,
   tenantAuth,
   callsMinuteLimiter,
-  spendCap({ action: "call-trigger" }),
   tenantProxy(CALLING_SERVICE_URL)
 );
 
