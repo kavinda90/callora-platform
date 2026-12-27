@@ -199,7 +199,6 @@ router.post("/call", async (req: Request, res: Response) => {
         .status(202)
         .json({ id: latest.running, ...(latest.running !== id && { alreadyRunning: true }) });
     }
-    if (latest.uncertain) return refuse(res, 409, "call_result_unknown", UNCERTAIN);
     if (latest.lost && !isSandbox(latest.lost.vapiCallId)) {
       // The person may have opted out in it: read it first. The dial's own check then refuses.
       try {

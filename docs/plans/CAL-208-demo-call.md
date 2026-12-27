@@ -186,6 +186,8 @@ B and C can run beside A: the shapes above are the contract. D follows A and B. 
 
 No new legal question. That a demo assumes consent is unchanged and belongs to CAL-095.
 
+**Answered 2026-12-27: yes (D-021).**
+
 ## Log
 - 2026-12-26 architect: technical plan, by reading the code; nothing was run.
 - 2026-12-26 main session: plan approved for building. Uncertain calls stay refused until the owner answers question 1;
