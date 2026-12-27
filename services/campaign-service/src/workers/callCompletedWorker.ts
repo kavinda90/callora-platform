@@ -290,13 +290,14 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
           const adminUser = await prisma.user.findFirst({
             where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
           });
-          // Read again: an opt-out may have come in while the request ran.
+          // Read again: an opt-out or a deletion request may have come in while the request ran.
           const mayMention = await prisma.lead.findFirst({
             where: {
               id: lead.id,
               organizationId: lead.organizationId,
               doNotCall: false,
               status: { not: "DO_NOT_CALL" },
+              organization: { gdprDeletedAt: null },
             },
             select: { id: true },
           });

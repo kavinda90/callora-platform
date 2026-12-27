@@ -94,7 +94,7 @@ beforeEach(() => {
   emails.length = 0;
   h.progress.mockClear();
   qualifyStatus = 200;
-  // The email needs 60, more than Gemini's scale gives; used here to show the demo check.
+  // A verdict that sends the email for any other lead.
   answer = { status: "QUALIFIED", interestScore: 9 };
 });
 

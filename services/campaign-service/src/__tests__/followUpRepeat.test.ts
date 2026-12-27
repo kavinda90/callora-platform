@@ -176,6 +176,16 @@ describe("once per call", () => {
     if (sent) expect(emails[0].data).toMatchObject({ lead: { interestScore }, leadUrl: expect.stringMatching(/\/campaigns\/camp-a$/) });
   });
 
+  it("the organisation asks to be deleted while the AI answers: no email", async () => {
+    lead = async () => {
+      await prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+      return qualified();
+    };
+    await run();
+    expect(qualifies).toHaveLength(1);
+    expect(emails).toEqual([]);
+  });
+
   it("nobody has confirmed their address: no email", async () => {
     await prisma.user.updateMany({ where: { id: "u-a" }, data: { emailVerified: false } });
     await run();
