@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import express from "express";
+import jwt from "jsonwebtoken";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { prisma } from "@callora/shared";
@@ -17,6 +18,7 @@ import { validateAutomationSequence } from "../routes/emailMarketing/automationS
 
 const h = vi.hoisted(() => {
   process.env.SMTP_HOST = "smtp.test";
+  process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   return {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
     verify: vi.fn(async () => true),
@@ -182,7 +184,7 @@ describe("a send step", () => {
     seed([SEND], { context: { _secret: "s", city: "Kandy" } });
     await prisma.emailTemplate.updateMany({ where: { id: "tpl" }, data: { htmlBody: "[{{_next.at}}{{_next}}{{_secret}}]{{city}}" } });
     await tick();
-    expect((h.smtp.mock.calls[0][0] as { html: string }).html).toBe("[]Kandy");
+    expect((h.smtp.mock.calls[0][0] as { html: string }).html).toMatch(/^\[\]Kandy\n/);
   });
 
   it("two copies at once: one takes the run, one email", async () => {
@@ -237,6 +239,16 @@ describe("a send step", () => {
     expect(logs()).toEqual(["SENT"]);
     expect(attempts()).toEqual([["automation:run:0", "ACCEPTED"]]);
   });
+});
+
+it("the email has an unsubscribe link and the one-click header (CAL-127)", async () => {
+  seed();
+  await tick();
+  const mail = h.smtp.mock.calls[0][0] as { html: string; headers: Record<string, string> };
+  const url = /href="([^"]+)"/.exec(mail.html)![1];
+  expect(mail.headers).toEqual({ "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+  const token = decodeURIComponent(url.split("/api/email/unsubscribe?t=")[1]);
+  expect(jwt.verify(token, process.env.NEXTAUTH_SECRET!)).toMatchObject({ recipient: TO, orgId: "a" });
 });
 
 describe("the spend cap (CAL-128)", () => {
@@ -638,7 +650,7 @@ describe("another organisation", () => {
     await prisma.emailTemplate.updateMany({ where: { id: "tpl" }, data: { htmlBody: "[{{company}}]" } });
 
     await tick();
-    expect((h.smtp.mock.calls[0][0] as { html: string }).html).toBe("[]");
+    expect((h.smtp.mock.calls[0][0] as { html: string }).html).toMatch(/^\[\]\n/);
 
     await prisma.emailAutomation.updateMany({ where: { id: "au" }, data: { sequence: [SEND, { kind: "SEND_EMAIL", templateId: "tpl-b" }] } });
     await tick();

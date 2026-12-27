@@ -355,6 +355,8 @@ async function makeContext(slot, index, admin) {
         HOME: process.env.HOME,
         ...(process.env.TZ && { TZ: process.env.TZ }),
         NODE_ENV: "production",
+        // For the unsubscribe links, which are never opened here.
+        APP_URL: "http://app.invalid",
         LOG_LEVEL: "info",
         SECRETS_BACKEND: "env",
         COLD_EMAIL_SENDING_ENABLED: "true",

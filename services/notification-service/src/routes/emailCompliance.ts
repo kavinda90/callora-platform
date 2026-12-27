@@ -52,11 +52,12 @@ async function applyUnsubscribe(payload: UnsubPayload): Promise<void> {
   if (payload.sendId) {
     try {
       const send = await prisma.emailSend.findUnique({ where: { id: payload.sendId } });
-      if (send && !send.unsubscribedAt) {
-        await prisma.emailSend.update({
-          where: { id: send.id },
-          data: { unsubscribedAt: new Date(), status: "UNSUBSCRIBED" },
-        });
+      // Counted once, also when the link is opened twice at the same time.
+      const { count } = await prisma.emailSend.updateMany({
+        where: { id: payload.sendId, unsubscribedAt: null },
+        data: { unsubscribedAt: new Date(), status: "UNSUBSCRIBED" },
+      });
+      if (send && count) {
         await prisma.emailCampaign
           .update({
             where: { id: send.campaignId },

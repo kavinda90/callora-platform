@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { prisma, giveUp, stopping } from "@callora/shared";
+import { marketingFooter, unsubscribeFor } from "./unsubscribe.js";
 import { describeVendorError } from "./vendorError.js";
 import { assertColdEmailSpendCap, releaseColdEmailSpend } from "./coldEmailBilling.js";
 import {
@@ -206,6 +207,9 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
     return;
   }
 
+  const unsubscribe = unsubscribeFor({ recipient: to, orgId: organizationId });
+  const mail = { subject: content.subject, html: content.html + marketingFooter(unsubscribe), headers: unsubscribe.headers };
+
   // Before the claim: a mail server that is down must not make people unknown.
   const transporter = getTransporter();
   if (!transporter) throw new SendCheckError("SMTP_HOST is not set");
@@ -259,7 +263,7 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
     try {
       // As an object, nodemailer doesn't parse the address: one recipient.
       const info = await unlessGivenUp(() =>
-        transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...content }),
+        transporter.sendMail({ from: FROM, to: { name: "", address: to }, ...mail }),
       );
       outcome = { kind: "sent", vendorId: info.messageId ?? "" };
     } catch (err) {

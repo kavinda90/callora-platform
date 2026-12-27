@@ -416,6 +416,9 @@ function Step2Content({
 
  return (
  <div className="space-y-4">
+ <p className="text-sm text-ink-500">
+ We add an unsubscribe link to the end of every campaign email. Test emails don&apos;t have it.
+ </p>
  {/* Toolbar */}
  <div className="flex flex-wrap items-center gap-2 bg-white border border-ink-200 rounded-xl p-3">
  <select

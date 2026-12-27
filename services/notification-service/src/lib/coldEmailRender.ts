@@ -17,29 +17,17 @@
  */
 
 import crypto from "node:crypto";
-import jwt from "jsonwebtoken";
 import { renderMergeTags, renderSubject } from "./mergeTags.js";
+import { CLOSE_OPEN_TAGS, unsubscribeFor, UNSUB_BASE } from "./unsubscribe.js";
 
 const PUBLIC_BASE =
   process.env.PUBLIC_GATEWAY_URL || process.env.APP_URL || "http://localhost:4000";
 const TRACK_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/cold-email/track`;
-const UNSUB_BASE = `${PUBLIC_BASE.replace(/\/$/, "")}/api/email/unsubscribe`;
 
 /** Tracking-URL HMAC key. Never defaulted: a public key would let anyone forge opens/clicks. (CAL-019) */
 export function trackSecret(): string {
   const s = process.env.COLD_EMAIL_TRACK_SECRET || process.env.NEXTAUTH_SECRET;
   if (!s) throw new Error("COLD_EMAIL_TRACK_SECRET / NEXTAUTH_SECRET is not configured");
-  return s;
-}
-
-/**
- * Unsubscribe tokens are verified by routes/emailCompliance.ts with NEXTAUTH_SECRET,
- * so they must be signed with exactly that key. Signing them with the tracking key
- * broke every cold-email unsubscribe link whenever COLD_EMAIL_TRACK_SECRET was set. (CAL-019)
- */
-function unsubSecret(): string {
-  const s = process.env.NEXTAUTH_SECRET;
-  if (!s) throw new Error("NEXTAUTH_SECRET is not configured");
   return s;
 }
 
@@ -64,25 +52,6 @@ export function verifyTrackingHash(sendId: string, hash: string): boolean {
   } catch {
     return false;
   }
-}
-
-function signUnsubToken(args: {
-  recipient: string;
-  orgId: string;
-  recipientId: string;
-}): string {
-  return jwt.sign(
-    {
-      recipient: args.recipient,
-      orgId: args.orgId,
-      sendId: undefined,
-      // We pass the cold ColdRecipient id as `cri` so the public endpoint can
-      // mark the recipient UNSUBSCRIBED (the existing endpoint also handles
-      // the suppression upsert generically).
-      cri: args.recipientId,
-    },
-    unsubSecret(),
-  );
 }
 
 const HREF_RE = /href\s*=\s*"([^"]+)"/gi;
@@ -111,10 +80,9 @@ function trackingPixel(sendId: string): string {
   return `<img src="${url}" alt="" width="1" height="1" style="display:block;border:0;width:1px;height:1px" />`;
 }
 
-function unsubFooter(token: string, fromName: string): string {
-  const link = `${UNSUB_BASE}?t=${encodeURIComponent(token)}`;
+function unsubFooter(link: string, fromName: string): string {
   return `
-<div style="margin-top:24px;padding-top:16px;border-top:1px solid #eee;font-family:Arial,sans-serif;font-size:12px;color:#888;">
+${CLOSE_OPEN_TAGS}<div style="margin-top:24px;padding-top:16px;border-top:1px solid #eee;font-family:Arial,sans-serif;font-size:12px;color:#888;">
   <p style="margin:0 0 6px 0;">Sent by ${fromName}.</p>
   <p style="margin:0;">Don't want these? <a href="${link}" style="color:#888;">Unsubscribe</a>.</p>
   <p style="margin:6px 0 0 0;">Callora — Redot Global, 25 Outreach Way, Wilmington, DE 19801</p>
@@ -155,21 +123,16 @@ export function renderColdEmail(args: RenderArgs): RenderedEmail {
     body += `\n${args.signatureHtml}`;
   }
 
-  const unsubToken = signUnsubToken({
+  const { url, headers } = unsubscribeFor({
     recipient: args.recipientEmail,
     orgId: args.organizationId,
-    recipientId: args.recipientId,
+    cri: args.recipientId,
   });
-  body += unsubFooter(unsubToken, args.fromName);
+  body += unsubFooter(url, args.fromName);
   body = rewriteLinks(body, args.sendId);
   if (!args.isFirstStep) {
     body += trackingPixel(args.sendId);
   }
-
-  const headers: Record<string, string> = {
-    "List-Unsubscribe": `<${UNSUB_BASE}?t=${encodeURIComponent(unsubToken)}>`,
-    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-  };
 
   const text = args.textBodyTemplate
     ? renderMergeTags(args.textBodyTemplate, ctx)
