@@ -22,8 +22,7 @@ import { orgRateLimit } from "../middleware/orgRateLimit.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
-import { deleteUnusedSender, SENDER_HAS_SENT } from "../lib/senderPool.js";
-import { patchOwnSender, senderHeld, SENDER_HELD } from "../lib/senderHold.js";
+import { deleteSender, patchOwnSender, SENDER_HELD } from "../lib/senderHold.js";
 import { describeVendorError } from "../lib/vendorError.js";
 import {
   createResendDomain,
@@ -281,8 +280,8 @@ senderRouter.delete("/:id", async (req: Request, res: Response) => {
     where: { id: req.params.id, domain: { organizationId } },
   });
   if (!sender) return res.status(404).json({ error: "not_found" });
-  if (await senderHeld(sender.id)) return res.status(409).json(SENDER_HELD);
-  if (!(await deleteUnusedSender(sender.id))) return res.status(409).json(SENDER_HAS_SENT);
+  const refusal = await deleteSender(sender.id, "customer");
+  if (refusal) return res.status(409).json(refusal);
   res.status(204).end();
 });
 

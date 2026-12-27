@@ -22,6 +22,7 @@ import { coldWarmupTick } from "../workers/coldWarmupWorker.js";
 import { coldSendDispatch } from "../workers/coldSendWorker.js";
 import { outreachTick } from "../workers/outreachOrchestratorWorker.js";
 import { allocateSender } from "../lib/senderPool.js";
+import { patchSenderAsOperator } from "../lib/senderHold.js";
 import { nothingLeftToSendFrom } from "../lib/poolUse.js";
 import { ownsSenderAddress } from "../lib/senderAddress.js";
 import { verifyOutcome } from "../lib/domainCheck.js";
@@ -145,6 +146,7 @@ interface FakeDb {
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string): void;
   after(model: string, op: string, fn: () => void): void;
+  onRaw(fn: (sql: string) => unknown): void;
 }
 const db = prisma as unknown as FakeDb;
 
@@ -1637,6 +1639,21 @@ describe("pausing a mailbox", () => {
       expect((await own({ status: to })).status).toBe(200);
       expect(status()).toBe(to);
     }
+  });
+
+  it("the lock comes before anything is read or written", async () => {
+    const steps: string[] = [];
+    db.onRaw((sql) => { steps.push(/FOR UPDATE/.test(sql) ? "lock" : sql); return []; });
+    db.after("auditLog", "findFirst", () => void steps.push("read"));
+    db.after("coldEmailSender", "update", () => void steps.push("write"));
+    await own({ status: "ACTIVE" });
+    expect(steps).toEqual(["lock", "read", "write"]);
+  });
+
+  it("no pause without its record", async () => {
+    db.failOnce("auditLog", "create");
+    await expect(patchSenderAsOperator("box", { status: "PAUSED" })).rejects.toThrow();
+    expect(status()).toBe("ACTIVE");
   });
 
   it("the operator's change is audited for the customer; one of another field isn't a pause", async () => {

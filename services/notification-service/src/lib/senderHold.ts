@@ -1,4 +1,6 @@
 /**
+ * Pausing and deleting a mailbox.
+ *
  * CAL-151 — a mailbox that an operator paused stays paused until an operator
  * switches it on. Who paused it is in the audit log, written with the pause.
  */
@@ -15,14 +17,19 @@ export const SENDER_HELD = {
   explanation: "Callora paused this mailbox. Contact us to switch it on again.",
 };
 
-/** One change of a mailbox's status at a time. */
+const SENDER_HAS_SENT = {
+  error: "sender_has_sent",
+  explanation: "This mailbox has sent email, so it can't be deleted. Pause it instead.",
+};
+
+/** One change of a mailbox at a time. Waits for an email that is being written, too. */
 const lock = (tx: Tx, id: string) =>
   tx.$queryRaw`SELECT 1 FROM "ColdEmailSender" WHERE "id" = ${id} FOR UPDATE`;
 
 async function heldByOperator(tx: Tx, id: string): Promise<boolean> {
   const last = await tx.auditLog.findFirst({
     where: { entity: "ColdEmailSender", entityId: id, action: { in: [PAUSED, RESUMED] } },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { action: true },
   });
   return last?.action === PAUSED;
@@ -37,8 +44,19 @@ export async function patchOwnSender(id: string, data: SenderData & { status?: s
   });
 }
 
-/** For a customer's delete: a new mailbox with the same address would be active. */
-export const senderHeld = (id: string) => heldByOperator(prisma, id);
+/**
+ * Null, or why nothing was deleted. One that has sent stays: later bounces and
+ * complaints about its emails couldn't be counted for its domain any more (CAL-150).
+ * A customer can't delete one that is held: a new one with its address would be active.
+ */
+export async function deleteSender(id: string, by: "customer" | "operator") {
+  return prisma.$transaction(async (tx: Tx) => {
+    await lock(tx, id);
+    if (by === "customer" && (await heldByOperator(tx, id))) return SENDER_HELD;
+    const { count } = await tx.coldEmailSender.deleteMany({ where: { id, sends: { none: {} } } });
+    return count ? null : SENDER_HAS_SENT;
+  });
+}
 
 /** Null if there is no such mailbox. */
 export async function patchSenderAsOperator(id: string, data: SenderData & { status?: string }) {
