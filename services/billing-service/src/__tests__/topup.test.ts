@@ -566,14 +566,24 @@ describe("a retry lists before it creates", () => {
     expect(kinds(o)).toEqual(["TOPUP_PENDING"]);
   });
 
-  it("a minute under 23 hours, a payment never made is sent again with the same key", async () => {
+  it("a minute under 22 hours, a payment never made is sent again with the same key", async () => {
     const o = org();
     const key = await unfinished(o);
-    await age(o, 23 * HOUR - MINUTE);
+    await age(o, 22 * HOUR - MINUTE);
 
     expect((await topup(o, { key })).status).toBe(200);
     expect(creates().map((r) => r.key)).toEqual([`topup:${o.id}:${key}`]);
     expect(balance(o)).toBe(2500);
+  });
+
+  it("in the hour before it expires nothing is sent any more", async () => {
+    const o = org();
+    const key = await unfinished(o);
+    await age(o, 22 * HOUR + MINUTE);
+
+    expect((await topup(o, { key })).status).toBe(202);
+    expect(creates()).toEqual([]);
+    expect(kinds(o)).toEqual(["TOPUP_PENDING"]);
   });
 
   it("a minute over 23 hours it expires instead, stays expired, and a new key works", async () => {
@@ -658,6 +668,21 @@ describe("declines and unknown outcomes", () => {
     expect((await topup(o, { key })).status).toBe(422);
     expect(stripe.intents).toHaveLength(1);
     expect(stripe.intents[0].status).toBe("canceled");
+  });
+
+  it("a retry that finds a payment without a method cancels it before saying that nothing was charged", async () => {
+    const o = org();
+    const key = randomUUID();
+    stripe.post = "500-after";
+    await topup(o, { key });
+    stripe.intents[0].status = "requires_payment_method";
+    stripe.cancelFails = true;
+    expect((await topup(o, { key })).status).toBe(202);
+    expect(kinds(o)).toEqual(["TOPUP_PENDING"]);
+
+    stripe.cancelFails = false;
+    expect((await topup(o, { key })).status).toBe(422);
+    expect(stripe.intents.map((i) => i.status)).toEqual(["canceled"]);
   });
 
   it("a payment left without a method is declined; one still processing is pending", async () => {

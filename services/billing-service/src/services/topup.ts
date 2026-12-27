@@ -20,6 +20,8 @@ const CHARGE = { timeout: 25_000, maxNetworkRetries: 1 };
 const WRITE = { timeout: 10_000, maxNetworkRetries: 0 };
 /** Stripe may forget a key after 24 hours, and would then charge again. */
 const KEY_MAX_AGE_MS = 23 * 60 * 60 * 1000;
+/** Nothing is sent in the last hour, so no request is still running when a key expires. */
+const SEND_MAX_AGE_MS = 22 * 60 * 60 * 1000;
 /** Between our clock and Stripe's. */
 const CLOCK_SLACK_S = 60 * 60;
 
@@ -191,6 +193,11 @@ async function findPayment(stripe: Stripe, attempt: Attempt): Promise<Stripe.Pay
   } catch (err) {
     // A customer that Stripe doesn't have has no payments, and can't be charged.
     if ((err as { code?: unknown })?.code !== "resource_missing") throw err;
+    // Or it was deleted after paying, or this is another Stripe account.
+    console.error("[billing] topup: Stripe doesn't have this customer:", {
+      organizationId: attempt.organizationId,
+      topupId: attempt.id,
+    });
   }
   return found;
 }
@@ -201,13 +208,15 @@ async function charge(stripe: Stripe, attempt: Attempt): Promise<TopupAnswer> {
   if (existed) {
     const earlier = await findPayment(stripe, attempt);
     if (earlier) return settle(stripe, attempt, earlier);
-    if (Date.now() - attempt.createdAt.getTime() > KEY_MAX_AGE_MS) {
+    const age = Date.now() - attempt.createdAt.getTime();
+    if (age > KEY_MAX_AGE_MS) {
       await prisma.creditTransaction.updateMany({
         where: { id, organizationId, kind: TOPUP_KIND.pending },
         data: { kind: TOPUP_KIND.expired },
       });
       return current(attempt);
     }
+    if (age > SEND_MAX_AGE_MS) return pending();
   }
 
   let intent: Stripe.PaymentIntent;
@@ -261,6 +270,8 @@ async function settle(stripe: Stripe, attempt: Attempt, intent: Stripe.PaymentIn
       });
     case "requires_payment_method":
     case "canceled": {
+      // As above: the request that made it may still be running.
+      if (intent.status !== "canceled") await stripe.paymentIntents.cancel(intent.id, {}, WRITE);
       const error = intent.last_payment_error;
       const message = error?.type === "card_error" ? error.message : undefined;
       return decline(attempt, { message, code: message ? error?.code : undefined });

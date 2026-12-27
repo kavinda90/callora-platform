@@ -141,7 +141,8 @@ signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH
 `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`; without `payment_intent.succeeded`, a payment whose answer was lost is credited only when the
 customer presses the button again. Refunds and disputes made in Stripe only leave an audit row: the balance doesn't change. To find paid
 top-ups without credit, double charges and unfinished attempts, run this in the `io` container. It changes nothing:
-`node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. In Stripe's **test mode** try: a double click, a
+`node services/billing-service/dist/scripts/topupReport.js`. Run it once before go-live. An unfinished attempt whose payment has another
+amount or currency than we asked for blocks that customer's next top-up and has no tool yet: a developer has to close it. In Stripe's **test mode** try: a double click, a
 reload while paying, a card that is declined, a card that asks for confirmation (must be declined), and sending an event again.
 
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch

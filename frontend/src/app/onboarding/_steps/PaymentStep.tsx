@@ -217,7 +217,8 @@ function PaymentForm({
  startTransition(async () => {
  let charged = paid;
  try {
- if (!charged && !(await saveCard())) return;
+ // An earlier payment comes first: it has its own card.
+ if (!charged && !unfinished && !(await saveCard())) return;
  charged = await charge();
  if (!charged) return;
  setStage("provisioning");
@@ -276,6 +277,10 @@ function PaymentForm({
  </Button>
  ) : null}
  </div>
+ ) : unfinished ? (
+ <div className="rounded-md border border-ink-200 bg-white p-4 text-[14px] text-ink-600">
+ We don&apos;t know yet whether your last payment went through. Check it first.
+ </div>
  ) : (
  <div className="rounded-md border border-ink-200 bg-white p-4">
  <PaymentElement />
@@ -290,7 +295,7 @@ function PaymentForm({
 
  <Button
  type="submit"
- disabled={(!stripe && !cardSaved) || busy}
+ disabled={(!stripe && !cardSaved && !unfinished) || busy}
  size="lg"
  className="w-full"
  >
