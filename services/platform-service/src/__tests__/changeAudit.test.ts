@@ -276,6 +276,31 @@ describe("an action outside the database", () => {
     },
   );
 
+  it("an email links to our app only, and the row says where (CAL-166)", async () => {
+    seedAll();
+    vi.stubEnv("TENANT_APP_ORIGIN", "https://app.test");
+    try {
+      const email = (data: unknown) => send("POST", "/emails/send", { ...MAIL, data });
+      expect((await email({ name: "Kim", billingUrl: "https://app.test/billing?token=SECRET" })).status).toBe(200);
+      expect(db.rows("auditLog")).toMatchObject([{ metadata: { links: ["/billing"] } }]);
+      expect(JSON.stringify(db.rows("auditLog"))).not.toContain("SECRET");
+
+      for (const data of [
+        { billingUrl: "https://other.test/billing" }, { billingUrl: "https://app.test.other.test/" },
+        { billingUrl: "https://app.test@other.test/" }, { billingUrl: "http://app.test/" }, { billingUrl: "//other.test" },
+        { billingUrl: "/billing" }, { billingUrl: "javascript:alert(1)" }, { billingUrl: 5 }, { billingUrl: ["https://other.test/"] },
+        { name: "Kim, see https://other.test" }, { name: "www.other.test" }, { insights: [{ title: "x", body: "http://other.test" }] },
+      ]) {
+        const res = await email(data);
+        expect([data, res.status]).toEqual([data, 400]);
+      }
+      expect(done()).toHaveLength(1);
+      expect(db.rows("auditLog")).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("a refusal by the other service is recorded too", async () => {
     seedAll();
     upstream.status = 409;
