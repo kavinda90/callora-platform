@@ -393,7 +393,10 @@ export function closeWithUpstream(proxyRes: IncomingMessage, _req: unknown, res:
  * Proxy `error` listener. The library's own answer names our internal address and
  * repeats the path, which can hold a token (CAL-215).
  */
-export function plainProxyError(_err: unknown, _req: unknown, res: ServerResponse | Socket): void {
+export function plainProxyError(err: unknown, _req: unknown, res: ServerResponse | Socket): void {
+  // The code only: the message holds our address.
+  const { code } = (err ?? {}) as { code?: unknown };
+  console.error(`[proxy] upstream failed: ${typeof code === "string" ? code : "unknown"}`);
   if (!("writeHead" in res)) return void res.destroy();
   if (res.headersSent) return void res.destroy();
   res.writeHead(504, { "content-type": "application/json" });
