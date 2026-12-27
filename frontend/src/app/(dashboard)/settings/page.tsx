@@ -1,4 +1,6 @@
 import { unstable_rethrow } from "next/navigation";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { getAiCallerSettings } from "@/app/actions/ai-caller";
 import { AiCallerForm } from "@/components/ai-caller-form";
 import { Card } from "@/components/ui/card";
@@ -7,6 +9,7 @@ import SpendCapCard from "@/components/spend-cap-card";
 import DataSettingsCard from "./data/data-settings-card";
 
 export default async function SettingsPage() {
+ const session = await getServerSession(authOptions);
  const aiCaller = await getAiCallerSettings().catch((err) => {
    unstable_rethrow(err);
    return {
@@ -43,7 +46,7 @@ export default async function SettingsPage() {
  </p>
  </div>
  <div className="space-y-5 px-6 py-5">
- <AiCallerForm initial={aiCaller} />
+ <AiCallerForm initial={aiCaller} canEdit={session?.user?.role === "ADMIN"} />
  </div>
  </Card>
 

@@ -32,7 +32,7 @@ const STATUS_BADGE: Record<string, string> = {
  ARCHIVED: "bg-zinc-100 text-zinc-500",
 };
 
-export default function PromptLabTab({ initial }: { initial: Variant[] }) {
+export default function PromptLabTab({ initial, canEdit }: { initial: Variant[]; canEdit: boolean }) {
  const router = useRouter();
  const [pending, start] = useTransition();
  const [name, setName] = useState("");
@@ -118,7 +118,7 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  </div>
  </div>
  <pre className="mt-1 text-xs text-zinc-500 whitespace-pre-wrap line-clamp-3">{v.body.slice(0, 300)}{v.body.length > 300 ? "…" : ""}</pre>
- <div className="mt-2 flex gap-2 text-xs">
+ {canEdit && <div className="mt-2 flex gap-2 text-xs">
  {v.status !== "ACTIVE" && (
  <Button onClick={() => bumpStatus(v, "ACTIVE")} disabled={pending} variant="outline" size="sm" className="border-emerald-400 text-emerald-600 hover:bg-emerald-50">Activate</Button>
  )}
@@ -129,7 +129,7 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  <Button onClick={() => bumpStatus(v, "ARCHIVED")} disabled={pending} variant="outline" size="sm">Archive</Button>
  )}
  <Button onClick={() => start(async () => { await deletePromptVariant(v.id); router.refresh(); })} disabled={pending} variant="link" size="sm" className="ml-auto h-auto p-0 text-red-500">Delete</Button>
- </div>
+ </div>}
  </li>
  ))}
  </ul>
@@ -139,7 +139,8 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  </div>
  )}
 
- <form onSubmit={onAdd} className="rounded-lg border border-zinc-200 p-3 space-y-2">
+ {!canEdit && <p className="text-sm text-zinc-700">Only an admin can add or change variants.</p>}
+ {canEdit && <form onSubmit={onAdd} className="rounded-lg border border-zinc-200 p-3 space-y-2">
  <div className="grid grid-cols-4 gap-2">
  <label className="text-sm col-span-2"><span>Variant name</span><input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Friendly opener v1" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
  <label className="text-sm"><span>Industry</span><input value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="saas (optional)" className="mt-1 block w-full rounded border border-zinc-300 bg-transparent px-2 py-1" /></label>
@@ -155,7 +156,7 @@ export default function PromptLabTab({ initial }: { initial: Variant[] }) {
  </Button>
  </div>
  {error && <div className="text-xs text-red-500">{error}</div>}
- </form>
+ </form>}
  </div>
  );
 }

@@ -1,5 +1,5 @@
 // CAL-097: for tests that replace @callora/shared with their own object, which
-// must hold the REAL phone parser and Blacklist comparison, never fakes.
+// must hold the REAL phone parser, Blacklist comparison and list pages, never fakes.
 import { vi } from "vitest";
 
 export async function realPhone(): Promise<object> {
@@ -7,5 +7,6 @@ export async function realPhone(): Promise<object> {
   const blacklist = await vi.importActual<object>("../../../../../shared/src/blacklist");
   const hours = await vi.importActual<object>("../../../../../shared/src/callWindow");
   const countries = await vi.importActual<object>("../../../../../shared/src/callCountries");
-  return { ...phone, ...blacklist, ...hours, ...countries };
+  const page = await vi.importActual<object>("../../../../../shared/src/page");
+  return { ...phone, ...blacklist, ...hours, ...countries, ...page };
 }

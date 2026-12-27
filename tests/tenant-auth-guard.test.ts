@@ -487,7 +487,7 @@ describe("where the CAL-071 gates are used (source scan)", () => {
       "requireAuthNotBlocked",
       "services/auth-service/src/middleware/requireAuth.ts",
       "services/auth-service/src/routes/me.ts",
-      ["POST /provisioning/retry", "POST /provisioning/start"],
+      ["PATCH /business-profile", "POST /provisioning/retry", "POST /provisioning/start"],
     ],
   ])("%s guards only its own routes", (gate, definedIn, usedIn, routes) => {
     const users = productionSources().filter(({ source }) => new RegExp(`\\b${gate}\\b`).test(source));

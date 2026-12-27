@@ -19,7 +19,7 @@
 import express, { Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { pageQuery, prisma, readPage } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -328,20 +328,7 @@ router.get("/:id/deliveries", async (req: Request, res: Response) => {
     select: { id: true },
   });
   if (!wh) return res.status(404).json({ error: "not_found" });
-  const limit = Math.min(Number(req.query.limit) || 50, 200);
-  const cursor = req.query.cursor ? String(req.query.cursor) : null;
-  const rows = await prisma.webhookDelivery.findMany({
-    where: { webhookId: wh.id },
-    orderBy: { createdAt: "desc" },
-    take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
-  const hasMore = rows.length > limit;
-  const items = rows.slice(0, limit);
-  res.json({
-    items,
-    nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
-  });
+  res.json(await readPage(prisma.webhookDelivery, { scope: { webhookId: wh.id }, ...pageQuery(req.query) }));
 });
 
 router.post(
