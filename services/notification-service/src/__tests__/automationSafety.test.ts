@@ -46,6 +46,10 @@ vi.mock("@callora/shared", async () => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp, verify: h.verify }) } }));
+vi.mock("../lib/coldEmailBilling.js", () => ({
+  assertColdEmailSpendCap: async () => ({ ok: true, reservedAt: new Date() }),
+  releaseColdEmailSpend: async () => undefined,
+}));
 vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_CAMPAIGNS_ENABLED: true,
   get EMAIL_AUTOMATIONS_ENABLED() {

@@ -19,6 +19,8 @@ const h = vi.hoisted(() => {
   return {
     smtp: vi.fn(async (_mail: unknown) => ({ messageId: "smtp-1" })),
     verify: vi.fn(async () => true),
+    cap: vi.fn(),
+    release: vi.fn(async () => undefined),
     queueAdd: vi.fn(async (..._a: unknown[]) => undefined),
     reportError: vi.fn(),
     /** Stand-ins for the two signals of a shutdown. */
@@ -47,6 +49,7 @@ vi.mock("@callora/shared", async () => {
   };
 });
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.smtp, verify: h.verify }) } }));
+vi.mock("../lib/coldEmailBilling.js", () => ({ assertColdEmailSpendCap: h.cap, releaseColdEmailSpend: h.release }));
 vi.mock("../lib/marketingSwitches.js", () => ({ EMAIL_CAMPAIGNS_ENABLED: true, EMAIL_AUTOMATIONS_ENABLED: true }));
 vi.mock("../lib/queue.js", () => ({
   emailAutomationQueue: { add: h.queueAdd },
@@ -138,6 +141,8 @@ beforeEach(() => {
   h.smtp.mockReset().mockResolvedValue({ messageId: "smtp-1" });
   h.verify.mockReset().mockResolvedValue(true);
   h.queueAdd.mockClear();
+  h.cap.mockReset().mockResolvedValue({ ok: true, reservedAt: new Date() });
+  h.release.mockClear();
   h.reportError.mockClear();
   h.shutdown = { stopping: new AbortController(), giveUp: new AbortController() };
 });
@@ -230,6 +235,54 @@ describe("a send step", () => {
     expect(state()).toEqual(["PAUSED", 0]);
     expect(logs()).toEqual(["SENT"]);
     expect(attempts()).toEqual([["automation:run:0", "ACCEPTED"]]);
+  });
+});
+
+describe("the spend cap (CAL-128)", () => {
+  it("reserved before the claim, and kept for a sent email", async () => {
+    seed();
+    h.cap.mockImplementation(async () => {
+      expect(attempts()).toEqual([]);
+      return { ok: true, reservedAt: new Date() };
+    });
+    await tick();
+    expect([h.cap.mock.calls.length, h.release.mock.calls.length, requests()]).toEqual([1, 0, 1]);
+  });
+
+  it("the day's is used up: nothing sent, no try counted, sent the next day", async () => {
+    seed();
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await tick();
+    expect([requests(), attempts(), units(), logs(), state()]).toEqual([0, [], 0, [], ["RUNNING", 0]]);
+    expect(next()).toEqual({ at: new Date().setUTCHours(24, 0, 0, 0), tries: 0 });
+    await again();
+    expect([requests(), state()]).toEqual([1, ["COMPLETED", 1]]);
+  });
+
+  it("the month's is used up: logged, and the run goes on", async () => {
+    seed(TWO);
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "monthly" });
+    await tick();
+    expect([requests(), attempts(), logs(), state()]).toEqual([0, [], ["SPEND_CAP"], ["RUNNING", 1]]);
+  });
+
+  it("can't be checked: nothing claimed, tried again later", async () => {
+    seed();
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await tick();
+    expect([requests(), attempts(), state(), next().tries]).toEqual([0, [], ["RUNNING", 0], 1]);
+  });
+
+  it.each([
+    ["opted out", () => db.seed("emailSuppression", { email: TO.toLowerCase(), organizationId: "a", reason: "UNSUBSCRIBED" }), 1],
+    ["refused for good", () => h.smtp.mockRejectedValueOnce(smtpError(550)), 1],
+    ["refused for now", () => h.smtp.mockRejectedValueOnce(smtpError(450)), 1],
+    ["result unknown", () => h.smtp.mockRejectedValueOnce(new Error("connection lost")), 0],
+  ])("%s: given back %#", async (_what, arrange, times) => {
+    seed();
+    arrange();
+    await tick();
+    expect(h.release).toHaveBeenCalledTimes(times);
   });
 });
 

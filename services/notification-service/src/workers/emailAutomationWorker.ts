@@ -16,7 +16,7 @@
  */
 import type { Job } from "bullmq";
 import { prisma, logger, isOrgBlocked, reportError, stopping } from "@callora/shared";
-import { sendTenantEmail, sendCheck, type RunChange } from "../lib/email.js";
+import { sendTenantEmail, sendCheck, SpendCapWaitError, type RunChange } from "../lib/email.js";
 import { automationStepKey, findEmailAttempt, type Tx } from "../lib/emailClaim.js";
 import { nextStepOf, plainAddress, publicContext, type NextStep } from "../lib/automationContext.js";
 import {
@@ -120,6 +120,11 @@ export async function emailAutomationTick(job: Job<{ runId: string }>): Promise<
   try {
     await runStep(mine, run);
   } catch (err) {
+    if (err instanceof SpendCapWaitError) {
+      // Not a failed try: the email goes out once the cap allows it.
+      await changeRun(prisma, mine, { next: { at: err.until, tries: 0 } });
+      return;
+    }
     // Blocked since the check above: the run stays at this step (CAL-124).
     if ((err as { blocked?: boolean })?.blocked || (await isOrgBlocked(organizationId).catch(() => false))) {
       await pauseAutomationRuns(organizationId);

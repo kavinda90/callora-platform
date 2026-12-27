@@ -7,7 +7,9 @@
  *   1. Leave out who has an `EmailSend` row. Those refused in an earlier run are
  *      asked again after everybody else, or they could stop each run before it
  *      reaches new people (CAL-190).
- *   2. In one transaction: opt-outs, claim, EMAIL units and the rows in QUEUED.
+ *   2. Reserve the cost against the spend cap (CAL-128). What isn't sent is given
+ *      back after the chunk.
+ *      In one transaction: opt-outs, claim, EMAIL units and the rows in QUEUED.
  *   3. One request to Resend. Refused for good, it is split, so that one bad
  *      address doesn't cost 99 others their email (CAL-190).
  *   4. Each result: SENT; FAILED (refused for good); row removed and the job
@@ -16,7 +18,7 @@
  * Nobody left: SENT. If another run still had someone's email under way, look
  * again in a moment first: Resend may refuse it, and then they are owed it. A
  * paused campaign's job ends; nothing queues itself. PAUSED, so that it can be
- * resumed: the allowance is used up, an email is too large, or two whole batches
+ * resumed: the allowance or the spend cap is used up, an email is too large, or two whole batches
  * in a row weren't sent. A shutdown puts the job back, and so do ten good batches,
  * so that other campaigns have a turn (CAL-192).
  */
@@ -33,6 +35,7 @@ import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError, MAX_E
 import { sendResendBatch, isResendBusy, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
 import { isReservedReplyAddress } from "../lib/replyToken.js";
+import { assertColdEmailSpendCap, releaseColdEmailSpend, type CapResult } from "../lib/coldEmailBilling.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { EMAIL_CAMPAIGNS_ENABLED } from "../lib/marketingSwitches.js";
 import type { DispatchJobData } from "../lib/campaignJob.js";
@@ -175,7 +178,13 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
       after = undefined;
       continue;
     }
-    const chunk = await sendChunk(current, run, listIds, members, again);
+    const spend: Spend = { cap: null, unspent: 0 };
+    let chunk: ChunkResult;
+    try {
+      chunk = await sendChunk(current, run, listIds, members, again, spend);
+    } finally {
+      if (spend.cap) await releaseColdEmailSpend(organizationId, spend.cap, spend.unspent);
+    }
     if (chunk.result === "stop") return;
     if (chunk.owed) owed = true;
     if (chunk.sent) {
@@ -207,6 +216,12 @@ export async function emailCampaignDispatch(job: Job<DispatchJobData>, token?: s
   if (job.data.next) await putBack(HAND_BACK_MS);
 
   await finish(campaignId, organizationId);
+}
+
+/** What a chunk reserved, and for how many emails that certainly didn't go out. */
+interface Spend {
+  cap: CapResult | null;
+  unspent: number;
 }
 
 interface ChunkResult {
@@ -298,6 +313,7 @@ async function sendChunk(
   members: Array<{ email: string }>,
   /** The turn of those refused in an earlier run. */
   again: boolean,
+  spend: Spend,
 ): Promise<ChunkResult> {
   const { id: campaignId, organizationId } = campaign;
   /** Lower-case address → as stored on the lists. */
@@ -385,6 +401,18 @@ async function sendChunk(
   }
   const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: newSendId() }));
 
+  const cap = await assertColdEmailSpendCap(organizationId, items.length).catch(() => null);
+  if (!cap) {
+    logger.warn({ campaignId }, "[email-campaign] spend cap not checked");
+    return ended("later");
+  }
+  if (!cap.ok) {
+    await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_SPEND_CAP");
+    return ended("stop");
+  }
+  spend.cap = cap;
+  spend.unspent = items.length;
+
   let kept: Array<(typeof items)[number] & { attemptId: string }> = [];
   try {
     const { taken } = await claimEmails(organizationId, items, async (tx: Tx, won) => {
@@ -446,8 +474,10 @@ async function sendChunk(
   }
   if (!kept.length) return ended("none");
 
+  spend.unspent -= kept.length;
   const { results, failure, requests: made } = await sendParts(kept, mails);
   requests = made;
+  spend.unspent += [...results.values()].filter(({ outcome }) => outcome.kind === "refused").length;
 
   let unsaved: unknown;
   let unconfirmed = 0;

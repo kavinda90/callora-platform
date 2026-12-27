@@ -18,6 +18,8 @@ const h = vi.hoisted(() => {
   process.env.COLD_EMAIL_REPLY_DOMAIN = "reply.callora-test.example";
   return {
     batch: vi.fn(),
+    cap: vi.fn(),
+    release: vi.fn(async (_org: string, _cap: unknown, _emails: number) => undefined),
     add: vi.fn(),
     getJobs: vi.fn(),
     reportError: vi.fn(),
@@ -53,6 +55,7 @@ vi.mock("../lib/resendClient.js", () => ({
     }
   },
 }));
+vi.mock("../lib/coldEmailBilling.js", () => ({ assertColdEmailSpendCap: h.cap, releaseColdEmailSpend: h.release }));
 vi.mock("../lib/marketingSwitches.js", () => ({
   EMAIL_CAMPAIGNS_ENABLED: true,
   get EMAIL_AUTOMATIONS_ENABLED() {
@@ -172,7 +175,14 @@ async function api(method: string, path: string, body?: unknown, org = "a") {
   return { status: res.status, body: (await res.json().catch(() => null)) as Row };
 }
 
+const CAP = { ok: true, reservedAt: new Date() };
+/** Reserved and not given back. */
+const spent = () =>
+  h.cap.mock.calls.reduce((n, c) => n + c[1], 0) - h.release.mock.calls.reduce((n, c) => n + c[2], 0);
+
 beforeEach(() => {
+  h.cap.mockReset().mockResolvedValue(CAP);
+  h.release.mockClear();
   db.reset();
   db.onRaw((sql, values) => {
     if (!sql.includes('FROM "Contact"')) return [];
@@ -311,6 +321,58 @@ describe("one bad address (CAL-190)", () => {
     expect(all.some((to: string) => Number(to.slice(1, 5)) <= 50)).toBe(false);
     expect(all).toHaveLength(left ? 0 : 50);
     expect(campaign().status).toBe("SENT");
+  });
+});
+
+describe("the spend cap (CAL-128)", () => {
+  it("each chunk is reserved before its claim, and stays reserved when it is sent", async () => {
+    seedCampaign(130);
+    h.cap.mockImplementation(async () => {
+      expect(attempts().filter((a) => a.state === "CLAIMED")).toEqual([]);
+      return CAP;
+    });
+    await dispatchToTheEnd();
+    expect(h.cap.mock.calls).toEqual([["a", 100], ["a", 30]]);
+    expect([mailed().length, spent()]).toEqual([130, 130]);
+  });
+
+  it.each(["daily", "monthly"])("used up (%s): paused with an audit row, nothing claimed; resumed, only the rest", async (scope) => {
+    seedCampaign(130);
+    h.cap.mockResolvedValueOnce(CAP).mockResolvedValueOnce({ ok: false, scope });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, units()]).toEqual(["PAUSED", 100, 100]);
+    expect(audits()).toContain("WORK_PAUSED_SPEND_CAP");
+    await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
+    await dispatchToTheEnd();
+    expect([campaign().status, mailed().length, new Set(mailed()).size]).toEqual(["SENT", 130, 130]);
+  });
+
+  it("can't be checked: nothing claimed or sent, and the job is tried again", async () => {
+    seedCampaign(2);
+    h.cap.mockRejectedValueOnce(new Error("billing is down"));
+    await expect(dispatch()).rejects.toThrow("try later");
+    expect([campaign().status, mailed().length, attempts().length, h.release.mock.calls.length]).toEqual(["SENDING", 0, 0, 0]);
+    await dispatchToTheEnd();
+    expect(mailed()).toHaveLength(2);
+  });
+
+  it("given back for opt-outs and for refused emails, not for unknown ones", async () => {
+    seedCampaign(3);
+    db.seed("emailSuppression", { email: address(1), organizationId: "a", reason: "UNSUBSCRIBED" });
+    h.batch.mockRejectedValueOnce(resendError(429));
+    await expect(dispatch()).rejects.toThrow();
+    expect([h.cap.mock.calls[0][1], spent()]).toEqual([3, 0]);
+    h.batch.mockRejectedValueOnce(new Error("connection lost"));
+    await dispatch().catch(() => undefined);
+    expect(sends().map((s) => s.status)).toEqual(["UNKNOWN", "UNKNOWN"]);
+    expect(spent()).toBe(2);
+  });
+
+  it("given back when the claim is refused", async () => {
+    seedCampaign(3);
+    db.failOnce("emailSuppression", "findMany", new Error("db"));
+    await expect(dispatch()).rejects.toThrow("db");
+    expect(spent()).toBe(0);
   });
 });
 
