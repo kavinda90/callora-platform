@@ -1,6 +1,6 @@
 "use server";
 
-import { fetchWithAuth } from "@/lib/api";
+import { ApiError, fetchWithAuth } from "@/lib/api";
 import { explained } from "@/lib/explained";
 
 export interface DemoCallInput {
@@ -54,7 +54,12 @@ export async function startDemoCall(data: DemoCallInput): Promise<DemoCallStart>
 
 /** The call's state, or why the API refused to tell it. Throws if the request failed. */
 export async function getDemoCall(id: string): Promise<DemoCallState | { explanation: string }> {
-  return explained(fetchWithAuth(`/demo/call/${encodeURIComponent(id)}`));
+  const answer = fetchWithAuth(`/demo/call/${encodeURIComponent(id)}`);
+  // "Too many requests" says nothing about the call: the page has to ask again.
+  await answer.catch((err: unknown) => {
+    if (err instanceof ApiError && err.status === 429) throw err;
+  });
+  return explained(answer);
 }
 
 export async function getDemoHistory(): Promise<DemoCallLog[]> {

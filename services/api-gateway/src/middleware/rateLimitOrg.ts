@@ -10,8 +10,8 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
  * Response shape: { count, limit, remaining, windowSeconds }
  *
  * Buckets used here:
- *   - "campaigns:hour"  → POST /api/campaigns
- *   - "calls:minute"    → call-trigger endpoints (e.g. /api/vapi/* mutating routes)
+ *   - "campaigns_hour"  → POST /api/campaigns, a new campaign
+ *   - "calls_minute"    → call-trigger endpoints (e.g. /api/vapi/* mutating routes)
  *
  * Soft-allow on platform-service failure (logs loudly + flags via header).
  *
@@ -65,17 +65,20 @@ async function incrementCounter(
 }
 
 export interface OrgRateLimitOptions {
-  bucket: string;
+  /** As platform-service names them (`risk/rateLimit.ts`); it refuses any other. */
+  bucket: "campaigns_hour" | "calls_minute";
+  /** Only the path the middleware is mounted on, nothing below it. */
+  exact?: boolean;
   /** Optional: only enforce on these HTTP methods (default: all). */
   methods?: string[];
 }
 
 export function rateLimitOrg(opts: OrgRateLimitOptions): RequestHandler {
-  const { bucket, methods } = opts;
+  const { bucket, methods, exact } = opts;
   const methodSet = methods ? new Set(methods.map((m) => m.toUpperCase())) : null;
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    if (methodSet && !methodSet.has(req.method.toUpperCase())) {
+    if ((methodSet && !methodSet.has(req.method.toUpperCase())) || (exact && req.path !== "/")) {
       next();
       return;
     }
@@ -119,11 +122,12 @@ export function rateLimitOrg(opts: OrgRateLimitOptions): RequestHandler {
 }
 
 export const campaignsHourLimiter = rateLimitOrg({
-  bucket: "campaigns:hour",
+  bucket: "campaigns_hour",
+  exact: true,
   methods: ["POST"],
 });
 
 export const callsMinuteLimiter = rateLimitOrg({
-  bucket: "calls:minute",
+  bucket: "calls_minute",
   methods: ["POST"],
 });
