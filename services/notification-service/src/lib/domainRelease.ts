@@ -16,7 +16,7 @@ export interface Refusal {
   explanation: string;
 }
 
-const OWN_DOMAINS = ["callora.com", "callora.ai", "callora.io", "redot.global"];
+const OWN_DOMAINS = ["callora.com", "callora.ai", "callora.io", "redot.global", "redotglobal.agency"];
 
 /** Ours, or under one of ours. */
 export const isOwnDomain = (domain: string): boolean =>
@@ -96,8 +96,9 @@ async function releaseDomain(
 ): Promise<Refusal | null> {
   return prisma.$transaction(
     async (tx: Tx) => {
-      await tx.$queryRaw`SELECT 1 FROM "ColdEmailDomain" WHERE "id" = ${id} FOR UPDATE`;
+      // Mailboxes first, as `recordSenderUse` does.
       await tx.$queryRaw`SELECT 1 FROM "ColdEmailSender" WHERE "domainId" = ${id} ORDER BY "id" FOR UPDATE`;
+      await tx.$queryRaw`SELECT 1 FROM "ColdEmailDomain" WHERE "id" = ${id} FOR UPDATE`;
       const row = await tx.coldEmailDomain.findUnique({ where: { id } });
       if (!row) return null;
       const refusal = await check(tx, row);
@@ -131,6 +132,12 @@ async function hasSent(tx: Tx, domainId: string): Promise<boolean> {
   return (await tx.coldEmailSender.findFirst({ where: { domainId, sends: { some: {} } }, select: { id: true } })) !== null;
 }
 
+async function hasHeldMailbox(tx: Tx, domainId: string): Promise<boolean> {
+  const senders = await tx.coldEmailSender.findMany({ where: { domainId }, select: { id: true } });
+  for (const sender of senders) if (await heldByOperator(tx, sender.id)) return true;
+  return false;
+}
+
 /**
  * Null, or why nothing was deleted. Not a way out of a stop, and not one that has
  * sent: a new registration would start with a clean score (CAL-126 Q5, CAL-150).
@@ -147,9 +154,7 @@ export async function deleteOwnDomain(id: string, organizationId: string, userId
         explanation: "This domain has sent email, so it can't be deleted. Pause its mailboxes instead, or contact us.",
       };
     }
-    const senders = await tx.coldEmailSender.findMany({ where: { domainId: id }, select: { id: true } });
-    for (const sender of senders) if (await heldByOperator(tx, sender.id)) return SENDER_HELD;
-    return null;
+    return (await hasHeldMailbox(tx, id)) ? SENDER_HELD : null;
   });
 }
 
@@ -173,8 +178,13 @@ async function releaseUnverified(now: Date, pauseMs: number): Promise<void> {
         continue;
       }
       await releaseDomain(row.id, { ...JOB, cause: "never_verified" }, async (tx, now) =>
-        // Verified or stopped meanwhile.
-        now.warmupStartedAt || !["PENDING_DNS", "VERIFYING"].includes(now.status) || (await hasSent(tx, now.id)) ? KEEP : null,
+        // Verified or stopped meanwhile, or with a mailbox that an operator paused.
+        now.warmupStartedAt ||
+        !["PENDING_DNS", "VERIFYING"].includes(now.status) ||
+        (await hasSent(tx, now.id)) ||
+        (await hasHeldMailbox(tx, now.id))
+          ? KEEP
+          : null,
       );
     } catch (err) {
       logger.warn({ domainId: row.id, err: describeVendorError(err) }, "[domain-release] unverified domain not released");

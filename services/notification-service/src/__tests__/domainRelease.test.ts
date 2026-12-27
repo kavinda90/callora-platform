@@ -90,7 +90,7 @@ const call = async (method: string, path: string, body?: object, org = "a") => {
 const register = (name: string, org?: string) => call("POST", "/", { domain: name }, org);
 
 describe("registering", () => {
-  it.each(["callora.io", "mail.callora.ai", "A.B.Callora.com", "x.redot.global"])("%s is ours", async (name) => {
+  it.each(["callora.io", "mail.callora.ai", "A.B.Callora.com", "x.redot.global", "redotglobal.agency", "mail.redotglobal.agency"])("%s is ours", async (name) => {
     expect(await register(name)).toMatchObject({ status: 400, body: { error: "primary_domain_blocked" } });
     expect(asked).toEqual([]);
   });
@@ -184,9 +184,12 @@ describe("the daily job", () => {
     domain("once", { createdAt: daysAgo(99), status: "VERIFYING", warmupStartedAt: daysAgo(80) });
     domain("stopped", { createdAt: daysAgo(99), status: "SUSPENDED" });
     domain("pool", { createdAt: daysAgo(99), organizationId: null });
+    domain("held", { createdAt: daysAgo(99) });
+    sender("held");
+    db.seed("auditLog", { id: "l", entity: "ColdEmailSender", entityId: "s-held", action: "COLD_SENDER_PAUSED_BY_OPERATOR", createdAt: NOW, metadata: {} });
     await run();
-    expect(ids()).toEqual(["once", "pool", "stopped", "young"]);
-    expect(db.rows("auditLog").map((r) => r.metadata.cause)).toEqual(["never_verified", "never_verified"]);
+    expect(ids()).toEqual(["held", "once", "pool", "stopped", "young"]);
+    expect(db.rows("auditLog").map((r) => r.metadata.cause)).toEqual([undefined, "never_verified", "never_verified"]);
   });
 
   it("starts one whose records turn out to be right", async () => {
