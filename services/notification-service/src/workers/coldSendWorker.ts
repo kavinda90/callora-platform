@@ -37,8 +37,11 @@ import { generateOpener } from "../lib/coldEmailAi.js";
 import { lintColdEmail } from "../lib/spamLinter.js";
 import {
   assertColdEmailSpendCap,
+  releaseColdEmailSpend,
   reportColdEmailSend,
+  type CapResult,
 } from "../lib/coldEmailBilling.js";
+import { noteResendFailure, resendPaused } from "../lib/resendPause.js";
 import { formatFrom } from "../lib/senderAddress.js";
 import { pauseColdSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
@@ -185,8 +188,14 @@ async function onQuotaError(err: unknown, at: AtStep): Promise<void> {
   await pauseColdSequence(at.organizationId, at.sequenceId, "WORK_PAUSED_EMAIL_QUOTA");
 }
 
+interface Reached {
+  at?: AtStep;
+  /** Reserved for an email that certainly hasn't gone out: given back at the end (CAL-188). */
+  unspent?: CapResult;
+}
+
 export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
-  const reached: { at?: AtStep } = {};
+  const reached: Reached = {};
   try {
     await dispatchStep(job, reached);
   } catch (err) {
@@ -199,10 +208,12 @@ export async function coldSendDispatch(job: Job<ColdSendJob>): Promise<void> {
       });
     }
     throw err;
+  } finally {
+    if (reached.unspent) await releaseColdEmailSpend(job.data.organizationId, reached.unspent);
   }
 }
 
-async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Promise<void> {
+async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<void> {
   const { recipientId, stepId } = job.data;
 
   const recipient = await prisma.coldRecipient.findUnique({
@@ -303,6 +314,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // Resend refuses everything we send: don't reserve or pay for anything (CAL-188).
+  if (resendPaused()) {
+    await deferRecipient(recipient, new Date(Date.now() + RETRY_AFTER_MS), "resend_paused");
+    return;
+  }
+
   // Sender allocation (sticky; prefer tenant-owned domains).
   const allocated = await allocateSender(recipient.assignedSenderId, organizationId);
   if (!allocated) {
@@ -336,6 +353,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     await pauseColdSequence(organizationId, seq.id);
     return;
   }
+
+  reached.unspent = cap;
 
   const isFirstStep = step.order === 0;
   let vars = (recipient.vars as Record<string, unknown>) ?? {};
@@ -474,6 +493,8 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     return;
   }
 
+  // From here it may go out.
+  reached.unspent = undefined;
   let outcome: Outcome;
   let failure: unknown;
   try {
@@ -497,6 +518,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
   } catch (err) {
     failure = err;
     outcome = outcomeOf(err);
+    noteResendFailure(err);
   }
 
   await settleEmail(attemptId, outcome, async (tx) => {
@@ -536,7 +558,10 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: { at?: AtStep }): Pr
     // Name, code and place only: a vendor's text can quote the address.
     reportError("job", "notification-service", failure);
     logger.warn({ recipientId, outcome: outcome.kind }, "[cold-send] not confirmed as sent");
-    if (outcome.kind === "refused") return;
+    if (outcome.kind === "refused") {
+      reached.unspent = cap;
+      return;
+    }
   }
 
   // Maybe sent counts against the mailbox's daily limit too.
