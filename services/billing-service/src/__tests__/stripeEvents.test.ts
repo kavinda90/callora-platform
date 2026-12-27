@@ -451,12 +451,20 @@ describe("the order of events doesn't matter", () => {
   it.each([
     ["by id", "sub_other"],
     ["expanded", { id: "sub_other" }],
+    ["none, CAL-144", null],
   ])("an invoice of another subscription (%s) changes no status and sends nothing: the app can't show it", async (_n, subscription) => {
     seed();
     stripe.invoices.get("in_1")!.subscription = subscription;
     expect(await paymentFailed()).toBe(200);
     expect([orgStatus(), subRow().status]).toEqual(["ACTIVE", "ACTIVE"]);
     expect(sent).toEqual([]);
+  });
+
+  it("a paid invoice of no subscription doesn't read the stored one again (CAL-144)", async () => {
+    seed({ org: "PAST_DUE", status: "PAST_DUE" });
+    Object.assign(stripe.invoices.get("in_1")!, { subscription: null, status: "paid" });
+    expect(await paymentFailed()).toBe(200);
+    expect([orgStatus(), subRow().status]).toEqual(["PAST_DUE", "PAST_DUE"]);
   });
 });
 
