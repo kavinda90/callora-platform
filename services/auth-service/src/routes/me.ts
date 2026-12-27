@@ -94,7 +94,7 @@ router.get("/status", requireAuthAnyOrgStatus, async (req: Request, res: Respons
   const balanceCents = ledger?.balanceCents ?? 0;
   const isOutOfCredits = (org?.status as string | undefined) === "PAUSED_NO_CREDIT";
   const isLowBalance =
-    !isOutOfCredits && balanceCents > 0 && balanceCents < lowBalanceThresholdCents;
+    !isOutOfCredits && balanceCents !== 0 && balanceCents < lowBalanceThresholdCents;
 
   res.json({
     orgStatus: org?.status ?? null,

@@ -1102,6 +1102,43 @@ describe("a refund made in Stripe takes its part of the credit off once (CAL-235
     expect(audits(o, "credits.topup.refunded")).toEqual([expect.objectContaining({ metadata: { amountRefundedCents: 1000 } })]);
   });
 
+  it("before the credit, with the charge's own metadata gone: still taken off", async () => {
+    const o = org();
+    stripe.post = "500-after";
+    await topup(o);
+    await refund(2500, { ...stripe.intents[0], metadata: {} });
+    await deliver("payment_intent.succeeded", stripe.intents[0]);
+    expect(balance(o)).toBe(0);
+  });
+
+  it("again after one that failed: Stripe's lower total first, then the new one", async () => {
+    const o = org();
+    await topup(o);
+    await refund(1000);
+    await refund(0);
+    await refund(1000);
+    expect(balance(o)).toBe(1500);
+    await refund(1500);
+    expect(balance(o)).toBe(1000);
+  });
+
+  it("of a second payment for one attempt: only an audit row, the first one's credit stays", async () => {
+    const o = org();
+    await topup(o);
+    stripe.intents.push({ ...stripe.intents[0], id: "pi_second" });
+    await refund(2500, stripe.intents[1]);
+    expect(balance(o)).toBe(2500);
+    expect(audits(o, "credits.topup.refunded")).toEqual([expect.objectContaining({ target: "pi_second" })]);
+  });
+
+  it("of a closed organisation is taken off as well", async () => {
+    const o = org();
+    await topup(o);
+    await (prisma as any).organization.update({ where: { id: o.id }, data: { gdprDeletedAt: new Date() } });
+    await refund(2500);
+    expect(balance(o)).toBe(0);
+  });
+
   it.each(["creditLedger.update", "creditTransaction.create", "auditLog.create"])("%s fails: 500, and the next delivery takes it off", async (write) => {
     const o = org();
     await topup(o);

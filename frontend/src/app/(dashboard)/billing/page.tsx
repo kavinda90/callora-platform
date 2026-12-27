@@ -31,7 +31,8 @@ function statusPill(
       </span>
     );
   }
-  if (balanceCents > 0 && balanceCents < thresholdCents) {
+  // Below zero after a refund (CAL-235).
+  if (balanceCents !== 0 && balanceCents < thresholdCents) {
     return (
       <span className="ml-3 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500 text-amber-950">
         LOW BALANCE
