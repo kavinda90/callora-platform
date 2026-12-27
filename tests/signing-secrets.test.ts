@@ -27,6 +27,7 @@ describe("weakSecret", () => {
     ["a placeholder", "replace-with-a-long-random-string-of-48-bytes"],
     ["a placeholder", "<openssl rand -hex 48, 96 characters in total>"],
     ["a placeholder", "your-nextauth-secret-goes-in-this-place-0000"],
+    ["a sample from this repository", "test-nextauth-secret-0123456789abcdef"],
     ["repetitive", "ab".repeat(24)],
   ])("refuses one that is %s", (_why, value) => expect(weakSecret(value)).not.toBeNull());
 });
@@ -79,9 +80,15 @@ it("every bundle and service checks its secrets before it listens", () => {
     const at = source.search(/^requireSigningSecrets\(\[/m);
     expect(at, file).toBeGreaterThan(-1);
     expect(source.indexOf(".listen("), file).toBeGreaterThan(at);
+    // Nothing that starts a worker may come first, unless it is only a definition.
+    const before = source.slice(0, at).replace(/^(?:async )?function [\s\S]*?^\}/gm, "");
+    expect(before, file).not.toMatch(/^\s*(?:void |await )?(?:boot|start)(?!Otel)\w*\(/m);
   }
-  const secrets = (bundle: string) => /^requireSigningSecrets\((.*)\);/m.exec(readFileSync(resolve(root, `bundles/${bundle}/src/index.ts`), "utf8"))?.[1];
-  expect(secrets("edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]');
-  expect(secrets("core")).toBe('["NEXTAUTH_SECRET"]');
-  expect(secrets("io")).toBe('["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]');
+  const secrets = (path: string) => /^requireSigningSecrets\((.*)\);/m.exec(readFileSync(resolve(root, path, "src/index.ts"), "utf8"))?.[1];
+  expect(secrets("bundles/edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]');
+  expect(secrets("bundles/core")).toBe('["NEXTAUTH_SECRET"]');
+  for (const path of ["bundles/io", "services/notification-service"]) {
+    expect(secrets(path)).toBe('["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]');
+  }
+  expect(secrets("services/platform-service")).toBe('["PLATFORM_JWT_SECRET"]');
 });
