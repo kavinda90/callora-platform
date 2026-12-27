@@ -5,6 +5,7 @@
  * switches it on. Who paused it is in the audit log, written with the pause.
  */
 import { prisma } from "@callora/shared";
+import { auditOperator, changedFields } from "./operatorAudit.js";
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type SenderData = Parameters<typeof prisma.coldEmailSender.update>[0]["data"];
@@ -53,8 +54,25 @@ export async function deleteSender(id: string, by: "customer" | "operator") {
   return prisma.$transaction(async (tx: Tx) => {
     await lock(tx, id);
     if (by === "customer" && (await heldByOperator(tx, id))) return SENDER_HELD;
+    const sender =
+      by === "operator"
+        ? await tx.coldEmailSender.findUnique({
+            where: { id },
+            select: { domain: { select: { domain: true, organizationId: true } } },
+          })
+        : null;
     const { count } = await tx.coldEmailSender.deleteMany({ where: { id, sends: { none: {} } } });
-    return count ? null : SENDER_HAS_SENT;
+    if (!count) return SENDER_HAS_SENT;
+    if (sender) {
+      await auditOperator(tx, {
+        action: "COLD_SENDER_DELETE",
+        entity: "ColdEmailSender",
+        entityId: id,
+        organizationId: sender.domain.organizationId,
+        metadata: { domain: sender.domain.domain },
+      });
+    }
+    return null;
   });
 }
 
@@ -64,23 +82,21 @@ export async function patchSenderAsOperator(id: string, data: SenderData & { sta
     await lock(tx, id);
     const sender = await tx.coldEmailSender.findUnique({
       where: { id },
-      select: { status: true, domain: { select: { organizationId: true } } },
+      include: { domain: { select: { organizationId: true } } },
     });
     if (!sender) return null;
-    if (data.status) {
-      const { organizationId } = sender.domain;
-      await tx.auditLog.create({
-        data: {
-          actorType: "PLATFORM_USER",
-          actorId: "cold-email-admin", // The shared token names nobody.
-          organizationId,
-          targetOrganizationId: organizationId,
-          action: data.status === "PAUSED" ? PAUSED : RESUMED,
-          entity: "ColdEmailSender",
-          entityId: id,
-          metadata: { from: sender.status, to: data.status },
-        },
+    const row = { entity: "ColdEmailSender", entityId: id, organizationId: sender.domain.organizationId } as const;
+    const { status, ...settings } = data;
+    if (status) {
+      await auditOperator(tx, {
+        ...row,
+        action: status === "PAUSED" ? PAUSED : RESUMED,
+        metadata: { from: sender.status, to: status },
       });
+    }
+    const changes = changedFields(sender, settings);
+    if (Object.keys(changes).length) {
+      await auditOperator(tx, { ...row, action: "COLD_SENDER_SETTINGS_CHANGE", metadata: { changes } });
     }
     return tx.coldEmailSender.update({ where: { id }, data });
   });

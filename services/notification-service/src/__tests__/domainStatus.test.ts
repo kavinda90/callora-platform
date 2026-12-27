@@ -703,6 +703,53 @@ describe("operator Patch", () => {
   });
 });
 
+describe("every operator change is audited (CAL-148)", () => {
+  const POOL = { actorType: "PLATFORM_USER", actorId: "cold-email-admin", organizationId: null };
+  const audit = () => db.rows("auditLog");
+
+  it("a domain's settings: numbers with their old value, notes only named, nothing when nothing changed", async () => {
+    seedDomain("d", { organizationId: null });
+    const body = { dailyCapTarget: 300, notes: "call Jo on 555" };
+    for (let i = 0; i < 2; i++) expect((await patch(body)).status).toBe(200);
+    expect(audit()).toMatchObject([
+      { ...POOL, action: "COLD_DOMAIN_SETTINGS_CHANGE", entityId: "d", metadata: { domain: "d.test", changes: { dailyCapTarget: { from: 200, to: 300 }, notes: "changed" } } },
+    ]);
+    expect(JSON.stringify(audit())).not.toContain("Jo");
+  });
+
+  it("a new pool domain", async () => {
+    resendDomains = (call) => (call === "POST /domains" ? json({ id: "rd-new", records: [] }) : undefined);
+    const res = await request("POST", "/admin/domains", { domain: "get-pool.test" }, operator);
+    expect(res.status).toBe(201);
+    expect(audit()).toMatchObject([{ ...POOL, action: "COLD_DOMAIN_CREATE", entityId: res.body.domain.id, metadata: { domain: "get-pool.test" } }]);
+  });
+
+  it("a mailbox made and deleted; a customer's own delete isn't an operator's", async () => {
+    seedDomain("d", { organizationId: null });
+    const res = await request("POST", "/admin/domains/d/senders", { fromEmail: "jo@d.test", fromName: "Jo" }, operator);
+    expect(res.status).toBe(201);
+    expect((await request("DELETE", `/admin/senders/${res.body.id}`, undefined, operator)).status).toBe(204);
+    expect(audit()).toMatchObject([
+      { ...POOL, action: "COLD_SENDER_CREATE", entityId: res.body.id },
+      { ...POOL, action: "COLD_SENDER_DELETE", entityId: res.body.id, metadata: { domain: "d.test" } },
+    ]);
+    expect(JSON.stringify(audit())).not.toContain("jo@");
+
+    seedDomain("own");
+    seedSender("box", "own");
+    expect((await request("DELETE", "/senders/box", undefined, as("a"))).status).toBe(204);
+    expect(audit()).toHaveLength(2);
+  });
+
+  it("a refused delete leaves no row", async () => {
+    seedDomain("d");
+    seedSender("box", "d");
+    db.seed("coldSend", { id: "sent", organizationId: "a", senderId: "box" });
+    expect((await request("DELETE", "/admin/senders/box", undefined, operator)).status).toBe(409);
+    expect(audit()).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 13: only a verified domain sends
 // ---------------------------------------------------------------------------
@@ -1680,10 +1727,11 @@ describe("pausing a mailbox", () => {
   });
 
   it("the operator's change is audited for the customer; one of another field isn't a pause", async () => {
+    await admin({ dailyCap: 5, signatureHtml: "<p>private</p>" });
     await admin({ dailyCap: 5 });
-    expect(db.rows("auditLog")).toEqual([]);
     await admin({ status: "PAUSED" });
     expect(db.rows("auditLog")).toMatchObject([
+      { actorType: "PLATFORM_USER", organizationId: "a", entityId: "box", action: "COLD_SENDER_SETTINGS_CHANGE", metadata: { changes: { dailyCap: { from: 100, to: 5 }, signatureHtml: "changed" } } },
       { actorType: "PLATFORM_USER", organizationId: "a", entityId: "box", action: "COLD_SENDER_PAUSED_BY_OPERATOR", metadata: { from: "ACTIVE", to: "PAUSED" } },
     ]);
     expect((await request("PATCH", "/admin/senders/none", { status: "PAUSED" }, operator)).status).toBe(404);

@@ -28,6 +28,7 @@ import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { changeDomain, isVerified, VERIFIED, COOLDOWN_MS } from "../lib/domainStatus.js";
 import { verifyNow, verifyOutcome } from "../lib/domainCheck.js";
 import { deleteSender, patchSenderAsOperator } from "../lib/senderHold.js";
+import { auditOperator, auditSavedChange, changedFields } from "../lib/operatorAudit.js";
 import {
   createResendDomain,
   getResendDomain,
@@ -95,6 +96,14 @@ router.post(
         warmupRampPerDay: body.warmupRampPerDay ?? 20,
         dailyCapTarget: body.dailyCapTarget ?? 200,
       },
+    });
+
+    await auditSavedChange({
+      action: "COLD_DOMAIN_CREATE",
+      entity: "ColdEmailDomain",
+      entityId: created.id,
+      organizationId: null,
+      metadata: { domain: lowered },
     });
 
     return res.status(201).json({
@@ -241,6 +250,16 @@ router.patch(
           where: needsVerified ? VERIFIED : undefined,
         });
         if (changed) {
+          const changes = changedFields(row, { ...fields, cooldownUntil: end });
+          if (Object.keys(changes).length) {
+            await auditSavedChange({
+              action: "COLD_DOMAIN_SETTINGS_CHANGE",
+              entity: "ColdEmailDomain",
+              entityId: row.id,
+              organizationId: row.organizationId,
+              metadata: { domain: row.domain, changes },
+            });
+          }
           return res.json(await prisma.coldEmailDomain.findUnique({ where: { id: row.id } }));
         }
         if (status !== undefined && status !== "SUSPENDED") break;
@@ -287,15 +306,25 @@ router.post(
     }
 
     try {
-      const created = await prisma.coldEmailSender.create({
-        data: {
-          domainId: domain.id,
-          fromEmail: fromEmailLower,
-          fromName: body.fromName,
-          replyToEmail: body.replyToEmail ?? null,
-          signatureHtml: body.signatureHtml ?? null,
-          dailyCap: body.dailyCap ?? 50,
-        },
+      const created = await prisma.$transaction(async (tx: Pick<typeof prisma, "coldEmailSender" | "auditLog">) => {
+        const sender = await tx.coldEmailSender.create({
+          data: {
+            domainId: domain.id,
+            fromEmail: fromEmailLower,
+            fromName: body.fromName,
+            replyToEmail: body.replyToEmail ?? null,
+            signatureHtml: body.signatureHtml ?? null,
+            dailyCap: body.dailyCap ?? 50,
+          },
+        });
+        await auditOperator(tx, {
+          action: "COLD_SENDER_CREATE",
+          entity: "ColdEmailSender",
+          entityId: sender.id,
+          organizationId: domain.organizationId,
+          metadata: { domain: domain.domain, dailyCap: sender.dailyCap },
+        });
+        return sender;
       });
       res.status(201).json(created);
     } catch (err: unknown) {
