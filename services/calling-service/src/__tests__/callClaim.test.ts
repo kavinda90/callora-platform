@@ -724,6 +724,13 @@ describe("webhook: a call whose answer was lost", () => {
     expect(db.rows("callLog")).toHaveLength(1);
   });
 
+  it("dates the call log by the dial, not by the late report (CAL-225)", async () => {
+    const id = await unknownCall();
+    await app.webhook(ended(id));
+    expect(attempts()[0].claimedAt).toBeInstanceOf(Date);
+    expect(db.rows("callLog")[0].createdAt).toEqual(attempts()[0].claimedAt);
+  });
+
   it("leaves a re-armed lead re-armed", async () => {
     const id = await unknownCall();
     await setLead({ status: "PENDING_FOLLOWUP" });
