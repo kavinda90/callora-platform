@@ -52,7 +52,7 @@ const ANALYSIS_WAIT_MS = 10 * 60_000;
 const ASK_VAPI_MS = 15_000;
 const STOP_ASKING_MS = 24 * 60 * 60_000;
 /** When Vapi was last asked, by call log. Exported for the tests. */
-export const askedVapi = new Map<string, number>();
+export const lastAsked = new Map<string, number>();
 
 interface DemoCallBody {
   phone?: string;
@@ -352,11 +352,11 @@ const isSandbox = (vapiCallId: string) => vapiCallId.startsWith("sandbox_");
 /** True at most once per `ASK_VAPI_MS` for a call; the time counts from the question. */
 function mayAskVapi(logId: string): boolean {
   const now = Date.now();
-  if (now - (askedVapi.get(logId) ?? 0) < ASK_VAPI_MS) return false;
-  if (askedVapi.size >= 1_000) {
-    for (const [id, at] of askedVapi) if (now - at >= ASK_VAPI_MS) askedVapi.delete(id);
+  if (now - (lastAsked.get(logId) ?? 0) < ASK_VAPI_MS) return false;
+  if (lastAsked.size >= 1_000) {
+    for (const [id, at] of lastAsked) if (now - at >= ASK_VAPI_MS) lastAsked.delete(id);
   }
-  askedVapi.set(logId, now);
+  lastAsked.set(logId, now);
   return true;
 }
 

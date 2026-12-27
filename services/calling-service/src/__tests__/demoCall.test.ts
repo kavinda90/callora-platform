@@ -82,7 +82,7 @@ vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
 vi.mock("../services/transcriptRag.js", () => ({ indexCallTranscript: vi.fn(async () => undefined) }));
 
 import { prisma } from "@callora/shared";
-import demoRouter, { askedVapi } from "../routes/demo.js";
+import demoRouter, { lastAsked } from "../routes/demo.js";
 import webhookRouter from "../routes/webhook.js";
 import { busy } from "../services/vapiClient.js";
 
@@ -230,7 +230,7 @@ beforeEach(() => {
   h.post.mockReset().mockImplementation(async () => ({ data: { id: `vapi-call-${++n}` } }));
   h.get.mockReset().mockImplementation(async () => ({ data: { status: "in-progress" } }));
   Object.assign(busy, { until: 0, refusals: 0 });
-  askedVapi.clear();
+  lastAsked.clear();
   for (const breaker of h.breakers) Object.assign(breaker, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   for (const level of ["log", "warn", "error", "info", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void h.logs.push(args));
@@ -776,10 +776,10 @@ describe("a lost webhook", () => {
   it("Vapi is asked once in 15 seconds, however many pages wait, and not about an old call", async () => {
     await Promise.all(Array.from({ length: 10 }, () => result(id)));
     expect(h.get).toHaveBeenCalledOnce();
-    askedVapi.clear();
+    lastAsked.clear();
     await result(id);
     expect(h.get).toHaveBeenCalledTimes(2);
-    askedVapi.clear();
+    lastAsked.clear();
     await age(24 * 60 * MIN);
     await result(id);
     expect(h.get).toHaveBeenCalledTimes(2);
@@ -788,7 +788,7 @@ describe("a lost webhook", () => {
   it("failing reads don't stop anyone's calls", async () => {
     h.get.mockRejectedValue(axiosError(500));
     for (let i = 0; i < 8; i++) {
-      askedVapi.clear();
+      lastAsked.clear();
       await result(id);
     }
     expect(h.get).toHaveBeenCalledTimes(5); // then the reads' own breaker is open
@@ -900,7 +900,7 @@ describe("a lost webhook", () => {
     db.failOnce("lead", "updateMany");
     expect((await result(id)).body.state).toBe("IN_PROGRESS");
     expect(logsOfCalls()[0].status).toBe("IN_PROGRESS");
-    askedVapi.clear();
+    lastAsked.clear();
     expect((await result(id)).body.state).toBe("DONE");
     expect(db.row("lead", id)).toMatchObject({ doNotCall: true });
   });
@@ -1035,9 +1035,9 @@ describe("logs hold no claim key, phone number or transcript", () => {
     await result(id);
     vapiEnded();
     db.failOnce("callLog", "updateMany", quoting());
-    askedVapi.clear();
+    lastAsked.clear();
     await result(id);
-    askedVapi.clear();
+    lastAsked.clear();
     h.queue.mockRejectedValueOnce(new Error("redis away"));
     expect((await result(id)).body.state).toBe("DONE");
     clean();
