@@ -39,12 +39,13 @@
  */
 
 import type { Job } from "bullmq";
-import { prisma, logger, stopping, giveUp, internalHeaders } from "@callora/shared";
+import { prisma, logger, stopping, giveUp, internalHeaders, parsePhone } from "@callora/shared";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, pauseOutreachSequence } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork, COLD_EMAIL_OFF_ACTION } from "../lib/coldSending.js";
-import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS } from "../lib/emailClaim.js";
+import { afterDeletedStep } from "../lib/deletedStep.js";
+import { CLAIMED_RECHECK_MS, RETRY_AFTER_MS, outreachStepKey, outreachStepPrefix } from "../lib/emailClaim.js";
 
 const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
@@ -213,11 +214,25 @@ export async function outreachTick(_job: Job): Promise<void> {
       continue;
     }
 
-    // Their step was deleted: the next one runs when it would have (CAL-147).
+    // Their step was deleted (CAL-147). It may have been a call or an email.
     if (step.order !== r.currentStep) {
-      await updateRecipient(r, {
-        currentStep: step.order,
-        nextActionAt: new Date((r.nextActionAt ?? now).getTime() + step.waitDays * 24 * 60 * 60 * 1000),
+      const phone = parsePhone(r.phone ?? "");
+      const then = await afterDeletedStep(
+        r.organizationId,
+        [
+          ...("e164" in phone ? [`${outreachStepPrefix(seq.id)}${r.currentStep}:${phone.e164}`] : []),
+          ...(r.email ? [outreachStepKey(seq.id, r.currentStep, r.email)] : []),
+        ],
+        r.nextActionAt ?? now,
+        step.waitDays,
+      );
+      await prisma.outreachRecipient.updateMany({
+        // The date too: an out-of-office reply may have moved it.
+        where: { id: r.id, organizationId: r.organizationId, status: "ACTIVE", currentStep: r.currentStep, nextActionAt: r.nextActionAt },
+        data:
+          then.next === "hold"
+            ? { status: "UNKNOWN", nextActionAt: null }
+            : { nextActionAt: then.at, ...(then.next === "go on" && { currentStep: step.order }) },
       });
       deferred++;
       continue;

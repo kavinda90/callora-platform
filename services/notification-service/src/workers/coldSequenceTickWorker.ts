@@ -19,13 +19,14 @@
 
 import type { Job } from "bullmq";
 import { prisma, logger } from "@callora/shared";
+import { afterDeletedStep } from "../lib/deletedStep.js";
+import { coldStepKey } from "../lib/emailClaim.js";
 import { coldSendQueue } from "../lib/queue.js";
 import { isWithinWindow, nextWindowStart } from "../lib/coldEmailWindow.js";
 import { pauseBlockedOrgs, SHADOW_NAME } from "../lib/pauseBlockedOrgs.js";
 import { coldSendingEnabled, pauseColdWork } from "../lib/coldSending.js";
 
 const SCAN_BATCH = 250;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function coldSequenceTick(_job: Job): Promise<void> {
   // Before the scan, so nothing is queued for a blocked organisation (CAL-124).
@@ -89,14 +90,18 @@ export async function coldSequenceTick(_job: Job): Promise<void> {
       continue;
     }
 
-    // Their step was deleted: the next one goes out when it would have (CAL-147).
+    // Their step was deleted (CAL-147).
     if (step.order !== r.currentStep) {
+      const then = await afterDeletedStep(
+        r.organizationId, [coldStepKey(r.id, r.currentStep)], r.nextSendAt ?? now, step.waitDays,
+      );
       await prisma.coldRecipient.updateMany({
-        where: { id: r.id, status: "ACTIVE", currentStep: r.currentStep },
-        data: {
-          currentStep: step.order,
-          nextSendAt: new Date((r.nextSendAt ?? now).getTime() + step.waitDays * DAY_MS),
-        },
+        // The date too: an out-of-office reply may have moved it.
+        where: { id: r.id, status: "ACTIVE", currentStep: r.currentStep, nextSendAt: r.nextSendAt },
+        data:
+          then.next === "hold"
+            ? { status: "UNKNOWN", nextSendAt: null }
+            : { nextSendAt: then.at, ...(then.next === "go on" && { currentStep: step.order }) },
       });
       deferred++;
       continue;
