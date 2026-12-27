@@ -28,8 +28,11 @@ export function pageQuery(query: { cursor?: unknown; limit?: unknown }): { curso
 export async function readPage<T extends { id: string } = { id: string }>(
   model: Model,
   query: {
-    /** Whose rows these are. A cursor outside it gives an empty page, whether it exists or not. */
-    scope: Args;
+    /**
+     * Whose rows these are; "everyone" only for operators. A cursor outside it gives an
+     * empty page, whether it exists or not.
+     */
+    scope: Args | "everyone";
     /** What the caller chose to see. A cursor stays good when its row no longer matches. */
     filter?: Args;
     /** The date they are ordered by. */
@@ -40,9 +43,13 @@ export async function readPage<T extends { id: string } = { id: string }>(
     select?: Args;
   },
 ): Promise<Page<T>> {
-  const { scope, filter = {}, by = "createdAt", cursor, limit, select } = query;
+  const { filter = {}, by = "createdAt", cursor, limit, select } = query;
+  const scope = query.scope === "everyone" ? {} : query.scope;
   // Prisma reads `undefined` as "any".
-  if (Object.values(scope).some((v) => v === undefined || v === null)) throw new Error("readPage: incomplete scope");
+  const owners = Object.values(scope);
+  if (query.scope !== "everyone" && (!owners.length || owners.some((v) => typeof v !== "string" || !v))) {
+    throw new Error("readPage: incomplete scope");
+  }
 
   let after: Args | null = null;
   if (cursor) {

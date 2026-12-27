@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 
 interface AiCallerFormProps {
+ canEdit: boolean;
  initial: AiCallerSettings;
 }
 
@@ -30,7 +31,7 @@ function buildPreviewPrompt(values: {
  return `You are ${name} from ${company}. Your goal is to see if the business owner is interested in getting more clients via AI automation. Be professional, concise, and friendly. If they are interested, ask for an email to send details. If they are busy, offer to call back later.${contactLine}`;
 }
 
-export function AiCallerForm({ initial }: AiCallerFormProps) {
+export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  const [aiCallerName, setAiCallerName] = useState(initial.aiCallerName ?? "");
  const [aiCallerCompany, setAiCallerCompany] = useState(
  initial.aiCallerCompany ?? ""
@@ -53,13 +54,14 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  e.preventDefault();
  startTransition(async () => {
  try {
- await updateAiCallerSettings({
+ const result = await updateAiCallerSettings({
  aiCallerName: aiCallerName.trim(),
  aiCallerCompany: aiCallerCompany.trim(),
  aiCallerPhone: aiCallerPhone.trim(),
  aiSystemPrompt: aiSystemPrompt.trim().length > 0 ? aiSystemPrompt.trim() : null,
  });
- toast.success("AI caller settings saved.");
+ if (result.explanation) toast.error(result.explanation);
+ else toast.success("AI caller settings saved.");
  } catch (err: unknown) {
  unstable_rethrow(err);
  toast.error(
@@ -72,6 +74,8 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
 
  return (
  <form onSubmit={handleSubmit} className="space-y-5">
+ {!canEdit && <p className="text-sm text-ink-700">Only an admin can change these settings.</p>}
+ <fieldset disabled={!canEdit} className="space-y-5">
  <Field
  label="Caller Name"
  description="Your AI caller's first name"
@@ -130,6 +134,8 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  </p>
  </Field>
 
+ </fieldset>
+
  <div className="space-y-1.5">
  <div className="flex items-center gap-2">
  <p className="text-xs font-semibold text-ink-500 uppercase tracking-wide">
@@ -151,7 +157,7 @@ export function AiCallerForm({ initial }: AiCallerFormProps) {
  </div>
 
  <div className="pt-1">
- <Button type="submit" disabled={pending}>
+ <Button type="submit" disabled={pending || !canEdit}>
  {pending ? (
  <>
  <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">

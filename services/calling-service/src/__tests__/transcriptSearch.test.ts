@@ -14,7 +14,8 @@ vi.mock("axios", async () => ({ default: (await import("./helpers/closedOrg")).a
 vi.mock("@google/generative-ai", async () => (await import("./helpers/closedOrg")).geminiMock());
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() }, redisConnection: {} }));
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: express.Request, _res: unknown, next: () => void) => {
     Object.assign(req, { user: { organizationId: "org-a" } });
     next();
