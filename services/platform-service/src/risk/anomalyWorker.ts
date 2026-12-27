@@ -13,6 +13,7 @@
 import { Job, Queue, Worker } from "bullmq";
 import { prisma, reportError, watchWorker, internalHeaders } from "@callora/shared";
 import { redisConnection } from "../lib/redis.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const NOTIFICATION_SERVICE_URL =
   process.env.NOTIFICATION_SERVICE_URL ?? "http://notification-service:4008";
@@ -39,25 +40,27 @@ interface OrgWithUsage {
   users: { email: string; name: string | null }[];
 }
 
-async function audit(
-  organizationId: string,
-  action: string,
-  metadata: Record<string, unknown>
-) {
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "SYSTEM",
-        actorId: "anomalyWorker",
-        organizationId,
-        action,
-        target: organizationId,
-        metadata: metadata as any,
-      },
+/**
+ * Suspends it together with its audit row, which holds the status to go back to.
+ * False if its status changed since it was read.
+ */
+async function suspend(org: OrgWithUsage, metrics: Record<string, unknown>): Promise<boolean> {
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "auditLog">) => {
+    const { count } = await tx.organization.updateMany({
+      where: { id: org.id, status: org.status as "ACTIVE", gdprDeletedAt: null },
+      data: { status: "SUSPENDED" },
     });
-  } catch (err) {
-    console.error("[anomaly] audit write failed:", err);
-  }
+    if (count === 0) return false;
+    await writeAuditOrThrow(tx, {
+      actorType: "SYSTEM",
+      actorId: "anomalyWorker",
+      organizationId: org.id,
+      action: "auto_suspend_anomaly",
+      target: org.id,
+      metadata: { previousStatus: org.status, ...metrics },
+    });
+    return true;
+  });
 }
 
 async function notifyAdmin(email: string, orgId: string, metrics: Record<string, number>) {
@@ -102,6 +105,7 @@ export async function anomalyWorker(_job: Job) {
   })) as unknown as OrgWithUsage[];
 
   let flagged = 0;
+  let failed = 0;
 
   for (const org of orgs) {
     // Track past-hour delta in Redis: store [previousMonthlyCount, ts] per org.
@@ -144,20 +148,22 @@ export async function anomalyWorker(_job: Job) {
       baseline >= ANOMALY_MIN_BASELINE &&
       pastHourDelta > ANOMALY_MULTIPLIER * baseline
     ) {
+      try {
+        const suspended = await suspend(org, {
+          pastHourDelta,
+          baselinePerHour: baseline,
+          multiplier: ANOMALY_MULTIPLIER,
+          minBaseline: ANOMALY_MIN_BASELINE,
+        });
+        if (!suspended) continue;
+      } catch (err) {
+        // The next scan compares with the same count again, so it sees the jump too.
+        failed++;
+        console.error("[anomaly] suspension failed:", { organizationId: org.id, name: (err as Error)?.name });
+        if (prevRaw) await redisConnection.setex(trackKey, 25 * 60 * 60, prevRaw);
+        continue;
+      }
       flagged++;
-
-      await prisma.organization.update({
-        where: { id: org.id },
-        data: { status: "SUSPENDED" },
-      });
-
-      await audit(org.id, "auto_suspend_anomaly", {
-        previousStatus: org.status,
-        pastHourDelta,
-        baselinePerHour: baseline,
-        multiplier: ANOMALY_MULTIPLIER,
-        minBaseline: ANOMALY_MIN_BASELINE,
-      });
 
       const admin = org.users[0];
       if (admin?.email) {
@@ -172,6 +178,8 @@ export async function anomalyWorker(_job: Job) {
   console.log(
     `[anomaly] scanned=${orgs.length} flagged=${flagged} multiplier=${ANOMALY_MULTIPLIER} min=${ANOMALY_MIN_BASELINE}`
   );
+  // The others are done by now; a failed job is reported.
+  if (failed > 0) throw new Error(`${failed} suspensions failed`);
   return { scanned: orgs.length, flagged };
 }
 

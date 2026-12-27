@@ -12,8 +12,9 @@ const mocks = vi.hoisted(() => {
       }),
     },
     prisma: {
-      organization: { findMany: vi.fn(), update: vi.fn() },
+      organization: { findMany: vi.fn(), updateMany: vi.fn() },
       auditLog: { create: vi.fn() },
+      $transaction: vi.fn(),
     },
     fetch: vi.fn().mockResolvedValue({ ok: true }),
   };
@@ -43,7 +44,8 @@ beforeEach(() => {
   mocks.redisConnection.get.mockClear();
   mocks.redisConnection.setex.mockClear();
   mocks.prisma.organization.findMany.mockReset();
-  mocks.prisma.organization.update.mockReset();
+  mocks.prisma.organization.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  mocks.prisma.$transaction.mockReset().mockImplementation(async (run: (tx: unknown) => unknown) => run(mocks.prisma));
   mocks.prisma.auditLog.create.mockReset();
   mocks.fetch.mockClear();
   mocks.fetch.mockResolvedValue({ ok: true });
@@ -91,8 +93,8 @@ describe("anomalyWorker", () => {
 
     const out = await anomalyWorker({} as any);
     expect(out).toEqual({ scanned: 1, flagged: 1 });
-    expect(mocks.prisma.organization.update).toHaveBeenCalledWith({
-      where: { id: "org_1" },
+    expect(mocks.prisma.organization.updateMany).toHaveBeenCalledWith({
+      where: { id: "org_1", status: "ACTIVE", gdprDeletedAt: null },
       data: { status: "SUSPENDED" },
     });
     expect(mocks.prisma.auditLog.create).toHaveBeenCalledWith({
@@ -123,7 +125,7 @@ describe("anomalyWorker", () => {
 
     const out = await anomalyWorker({} as any);
     expect(out.flagged).toBe(0);
-    expect(mocks.prisma.organization.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.organization.updateMany).not.toHaveBeenCalled();
     expect(mocks.prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
@@ -137,5 +139,32 @@ describe("anomalyWorker", () => {
     );
     const out = await anomalyWorker({} as any);
     expect(out.flagged).toBe(0);
+  });
+
+  describe("a jump in calls", () => {
+    const jumped = (id: string) => {
+      mocks.redisStore.set(`anomaly:hourly:${id}`, JSON.stringify({ c: 0, t: 1 }));
+      return makeOrg({
+        id,
+        usage: [{ callsMade: 1000, periodStart: new Date(Date.now() - 100 * 60 * 60 * 1000), periodEnd: new Date() }],
+      });
+    };
+
+    it("a status changed meanwhile stays, with no row and no email", async () => {
+      mocks.prisma.organization.findMany.mockResolvedValue([jumped("a")]);
+      mocks.prisma.organization.updateMany.mockResolvedValue({ count: 0 });
+      expect((await anomalyWorker({} as any)).flagged).toBe(0);
+      expect(mocks.prisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    });
+
+    it("one that can't be saved fails the job after the others, and is seen again by the next scan", async () => {
+      mocks.prisma.organization.findMany.mockResolvedValue([jumped("a"), jumped("b")]);
+      mocks.prisma.auditLog.create.mockRejectedValueOnce(new Error("no row"));
+      await expect(anomalyWorker({} as any)).rejects.toThrow("1 suspensions failed");
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mocks.redisStore.get("anomaly:hourly:a")!).c).toBe(0);
+      expect(JSON.parse(mocks.redisStore.get("anomaly:hourly:b")!).c).toBe(1000);
+    });
   });
 });

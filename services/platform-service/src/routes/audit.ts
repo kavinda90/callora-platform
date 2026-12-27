@@ -30,7 +30,8 @@ router.get("/", async (req: Request, res: Response) => {
   const logs = await prisma.auditLog.findMany({
     where: {
       ...(organizationId ? { organizationId } : {}),
-      ...(actorType ? { actorType } : {}),
+      // Some rows say PLATFORM_USER or TENANT_USER instead of PLATFORM or TENANT.
+      ...(actorType ? { actorType: { startsWith: actorType } } : {}),
       ...(action ? { action: { contains: action, mode: "insensitive" } } : {}),
     },
     orderBy: { createdAt: "desc" },

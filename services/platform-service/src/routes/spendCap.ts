@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -46,33 +46,35 @@ router.patch("/:orgId", async (req: Request, res: Response) => {
   if (!org) return res.status(404).json({ error: "Organization not found" });
 
   const now = new Date();
-  const updated = await prisma.spendCap.upsert({
-    where: { organizationId: orgId },
-    update: {
-      ...(parsed.data.dailyCapCents !== undefined
-        ? { dailyCapCents: parsed.data.dailyCapCents }
-        : {}),
-      ...(parsed.data.monthlyCapCents !== undefined
-        ? { monthlyCapCents: parsed.data.monthlyCapCents }
-        : {}),
-    },
-    create: {
-      organizationId: orgId,
-      dailyCapCents: parsed.data.dailyCapCents ?? 0,
-      monthlyCapCents: parsed.data.monthlyCapCents ?? 0,
-      lastDayResetAt: now,
-      lastMonthResetAt: now,
-    },
-  });
-
   const actor = (req as PlatformAuthRequest).platformUser!;
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    organizationId: orgId,
-    action: "spend_cap_updated",
-    target: orgId,
-    metadata: parsed.data as Record<string, unknown>,
+  const updated = await prisma.$transaction(async (tx: Pick<typeof prisma, "spendCap" | "auditLog">) => {
+    const row = await tx.spendCap.upsert({
+      where: { organizationId: orgId },
+      update: {
+        ...(parsed.data.dailyCapCents !== undefined
+          ? { dailyCapCents: parsed.data.dailyCapCents }
+          : {}),
+        ...(parsed.data.monthlyCapCents !== undefined
+          ? { monthlyCapCents: parsed.data.monthlyCapCents }
+          : {}),
+      },
+      create: {
+        organizationId: orgId,
+        dailyCapCents: parsed.data.dailyCapCents ?? 0,
+        monthlyCapCents: parsed.data.monthlyCapCents ?? 0,
+        lastDayResetAt: now,
+        lastMonthResetAt: now,
+      },
+    });
+    await writeAuditOrThrow(tx, {
+      actorType: "PLATFORM",
+      actorId: actor.id,
+      organizationId: orgId,
+      action: "spend_cap_updated",
+      target: orgId,
+      metadata: parsed.data as Record<string, unknown>,
+    });
+    return row;
   });
 
   res.json(updated);

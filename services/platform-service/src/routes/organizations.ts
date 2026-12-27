@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { writeAuditOrThrow } from "../lib/audit.js";
 import { changeOrgStatus, refusal } from "../lib/orgStatus.js";
 
 const router = express.Router();
@@ -52,27 +52,23 @@ router.patch("/:id/status", async (req: Request, res: Response) => {
     return res.status(400).json({ error: "Invalid status" });
 
   const { status, reason, confirm } = parsed.data;
-  const change = await changeOrgStatus(req.params.id, { to: status, confirm });
+  const actor = (req as PlatformAuthRequest).platformUser!;
+  const change = await changeOrgStatus(req.params.id, {
+    to: status,
+    confirm,
+    audit: ({ from, to, subscriptionStatus }) => ({
+      actorType: "PLATFORM",
+      actorId: actor.id,
+      organizationId: req.params.id,
+      action: "org.status.change",
+      target: req.params.id,
+      metadata: { from, to, reason, subscriptionStatus, confirmed: confirm === true },
+    }),
+  });
   if (change.ok !== true) {
     const { status: code, body } = refusal(change);
     return res.status(code).json(body);
   }
-
-  const actor = (req as PlatformAuthRequest).platformUser!;
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    organizationId: req.params.id,
-    action: "org.status.change",
-    target: req.params.id,
-    metadata: {
-      from: change.from,
-      to: change.to,
-      reason,
-      subscriptionStatus: change.subscriptionStatus,
-      confirmed: confirm === true,
-    },
-  });
 
   res.json(await prisma.organization.findUnique({ where: { id: req.params.id } }));
 });
@@ -88,25 +84,27 @@ router.patch("/:id/plan", async (req: Request, res: Response) => {
   const plan = await prisma.plan.findUnique({ where: { id: parsed.data.planId } });
   if (!plan) return res.status(404).json({ error: "Plan not found" });
 
-  const sub = await prisma.subscription.upsert({
-    where: { organizationId: req.params.id },
-    update: { planId: plan.id },
-    create: {
-      organizationId: req.params.id,
-      planId: plan.id,
-      status: "ACTIVE",
-    },
-    include: { plan: true },
-  });
-
   const actor = (req as PlatformAuthRequest).platformUser!;
-  await writeAudit({
-    actorType: "PLATFORM",
-    actorId: actor.id,
-    organizationId: req.params.id,
-    action: "org.plan.change",
-    target: req.params.id,
-    metadata: { planTier: plan.tier },
+  const sub = await prisma.$transaction(async (tx: Pick<typeof prisma, "subscription" | "auditLog">) => {
+    const row = await tx.subscription.upsert({
+      where: { organizationId: req.params.id },
+      update: { planId: plan.id },
+      create: {
+        organizationId: req.params.id,
+        planId: plan.id,
+        status: "ACTIVE",
+      },
+      include: { plan: true },
+    });
+    await writeAuditOrThrow(tx, {
+      actorType: "PLATFORM",
+      actorId: actor.id,
+      organizationId: req.params.id,
+      action: "org.plan.change",
+      target: req.params.id,
+      metadata: { planTier: plan.tier },
+    });
+    return row;
   });
 
   res.json(sub);

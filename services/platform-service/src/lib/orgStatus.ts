@@ -6,6 +6,7 @@
  * subscription, or a customer who cancelled meanwhile gets the app for free.
  */
 import { prisma } from "@callora/shared";
+import { writeAuditOrThrow, type AuditParams } from "./audit.js";
 
 export type OrgStatus = "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELED";
 
@@ -31,10 +32,12 @@ interface Options {
   onlyIfSuspended?: boolean;
   /** The operator has seen that the subscription is overdue or cancelled and opens the app anyway. */
   confirm?: boolean;
+  /** The record of the change, saved together with it. */
+  audit: (change: Extract<StatusChange, { ok: true }>) => AuditParams;
 }
 
 export async function changeOrgStatus(id: string, options: Options): Promise<StatusChange> {
-  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription" | "$queryRaw">): Promise<StatusChange> => {
+  return prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription" | "auditLog" | "$queryRaw">): Promise<StatusChange> => {
     // A Stripe event writes the subscription first, then the organisation unless it is
     // SUSPENDED. Holding the subscription makes that event wait for the whole change.
     // Holding only the organisation doesn't: the event would skip it, and be lost.
@@ -66,7 +69,9 @@ export async function changeOrgStatus(id: string, options: Options): Promise<Sta
     }
 
     await tx.organization.update({ where: { id }, data: { status: to } });
-    return { ok: true, from: org.status, to, subscriptionStatus };
+    const change = { ok: true as const, from: org.status, to, subscriptionStatus };
+    await writeAuditOrThrow(tx, options.audit(change));
+    return change;
   });
 }
 

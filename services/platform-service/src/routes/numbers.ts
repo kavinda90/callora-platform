@@ -5,7 +5,7 @@ import {
   authenticatePlatform,
   PlatformAuthRequest,
 } from "../middleware/platformAuth.js";
-import { writeAudit } from "../lib/audit.js";
+import { auditBefore } from "../lib/audit.js";
 
 const router = express.Router();
 router.use(authenticatePlatform);
@@ -46,6 +46,13 @@ router.post("/pool", async (req: Request, res: Response) => {
   const parsed = addSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
+  // Buys a number: no record, no purchase.
+  const ended = await auditBefore({
+    actorType: "PLATFORM",
+    actorId: (req as PlatformAuthRequest).platformUser!.id,
+    action: "pool_number_added",
+    metadata: { areaCode: parsed.data.areaCode ?? null },
+  });
   try {
     const upstream = await fetch(`${CALLING_SERVICE_URL}/internal/numbers/pool`, {
       method: "POST",
@@ -53,17 +60,10 @@ router.post("/pool", async (req: Request, res: Response) => {
       body: JSON.stringify({ areaCode: parsed.data.areaCode }),
     });
     const body = await upstream.json().catch(() => ({}));
+    await ended({ ok: upstream.ok, upstreamStatus: upstream.status, numberId: (body as { id?: string })?.id ?? null });
     if (!upstream.ok) {
       return res.status(upstream.status).json(body);
     }
-    const actor = (req as PlatformAuthRequest).platformUser!;
-    await writeAudit({
-      actorType: "PLATFORM",
-      actorId: actor.id,
-      action: "pool_number_added",
-      target: (body as any)?.id,
-      metadata: { areaCode: parsed.data.areaCode ?? null },
-    });
     return res.status(201).json(body);
   } catch (err: any) {
     console.error("[platform numbers/pool POST] error:", err?.message);
@@ -74,22 +74,22 @@ router.post("/pool", async (req: Request, res: Response) => {
 // POST /api/platform/numbers/pool/:id/rotate — queue rotate-one
 router.post("/pool/:id/rotate", async (req: Request, res: Response) => {
   const { id } = req.params;
+  const ended = await auditBefore({
+    actorType: "PLATFORM",
+    actorId: (req as PlatformAuthRequest).platformUser!.id,
+    action: "pool_number_rotate_queued",
+    target: id,
+  });
   try {
     const upstream = await fetch(
       `${CALLING_SERVICE_URL}/internal/numbers/pool/${encodeURIComponent(id)}/rotate`,
       { method: "POST", headers: internalHeaders() }
     );
     const body = await upstream.json().catch(() => ({}));
+    await ended({ ok: upstream.ok, upstreamStatus: upstream.status });
     if (!upstream.ok) {
       return res.status(upstream.status).json(body);
     }
-    const actor = (req as PlatformAuthRequest).platformUser!;
-    await writeAudit({
-      actorType: "PLATFORM",
-      actorId: actor.id,
-      action: "pool_number_rotate_queued",
-      target: id,
-    });
     return res.status(202).json(body);
   } catch (err: any) {
     console.error("[platform numbers/pool rotate] error:", err?.message);
