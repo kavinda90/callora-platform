@@ -2,8 +2,8 @@
  * CAL-207 — once a day, compare the plan each customer has with what they pay
  * Stripe for. It changes nothing: an operator may have given a plan on purpose.
  *
- * Each difference is an audit row of the organisation, written once for as long as
- * it stays the same.
+ * Each difference is an audit row of the organisation, written again only once it
+ * has become another one, or after a month.
  */
 import type Stripe from "stripe";
 import { prisma, logger } from "@callora/shared";
@@ -15,6 +15,7 @@ export const PLAN_MISMATCH = "billing.plan_mismatch";
 /** Newer changes may still be on their way to us as an event. */
 const SETTLE_S = 60 * 60;
 const READ = { timeout: 20_000, maxNetworkRetries: 2 };
+const REPEAT_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const LIVE = new Set<string>(["active", "trialing", "past_due", "unpaid"]);
 
 type Finding =
@@ -23,6 +24,9 @@ type Finding =
   | { kind: "unknown_price"; has: string; priceIds: string[] }
   /** Pays for a subscription that isn't the one we have stored. */
   | { kind: "subscription_not_stored" }
+  /** Pays, and has no access. */
+  | { kind: "pays_without_access"; status: string }
+  | { kind: "deleted_customer_pays" }
   /** We count it as running, Stripe doesn't. */
   | { kind: "not_running_at_stripe"; status: string };
 
@@ -31,6 +35,7 @@ interface Row {
   stripeSubscriptionId: string | null;
   status: string;
   plan: { tier: string };
+  organization: { gdprDeletedAt: Date | null };
 }
 interface PricedPlan {
   tier: string;
@@ -42,24 +47,44 @@ const SELECT = {
   stripeSubscriptionId: true,
   status: true,
   plan: { select: { tier: true } },
+  organization: { select: { gdprDeletedAt: true } },
 } as const;
 
-const findRow = (organizationId: string): Promise<Row | null> =>
-  prisma.subscription.findUnique({ where: { organizationId }, select: SELECT });
+type Unique = { organizationId: string } | { stripeSubscriptionId: string } | { stripeCustomerId: string };
+const findRow = (where: Unique): Promise<Row | null> => prisma.subscription.findUnique({ where, select: SELECT });
+
+/** The row of the customer who pays for it, or null if it isn't one of ours. */
+async function rowOf(sub: Stripe.Subscription): Promise<Row | null> {
+  const row = await findRow({ stripeSubscriptionId: sub.id });
+  if (row) return row;
+  const organizationId = sub.metadata?.organizationId;
+  const customer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  return (
+    (organizationId ? await findRow({ organizationId }) : null) ??
+    (customer ? await findRow({ stripeCustomerId: customer }) : null)
+  );
+}
 
 /** What is wrong with a live subscription, given its organisation's row. */
 function compare(sub: Stripe.Subscription, row: Row, plans: PricedPlan[]): Finding | null {
+  if (row.organization.gdprDeletedAt) return { kind: "deleted_customer_pays" };
   if (row.stripeSubscriptionId !== sub.id) return { kind: "subscription_not_stored" };
-  const prices = priceIds(sub);
+  if (row.status === "CANCELED" || row.status === "INCOMPLETE") return { kind: "pays_without_access", status: row.status };
+  const prices = priceIds(sub).sort();
   const paid = plans.filter((p) => prices.includes(p.stripePriceId));
   if (paid.length !== 1) return { kind: "unknown_price", has: row.plan.tier, priceIds: prices };
   return paid[0].tier === row.plan.tier ? null : { kind: "other_plan", has: row.plan.tier, pays: paid[0].tier };
 }
 
-/** True if this is news: the last row about this subscription said something else. */
-async function record(organizationId: string, subscriptionId: string, finding: Finding): Promise<boolean> {
+/** True if this is news: the last row about this subscription said something else, or is old. */
+async function record(organizationId: string, subscriptionId: string, finding: Finding, now: number): Promise<boolean> {
   const last = await prisma.auditLog.findFirst({
-    where: { organizationId, action: PLAN_MISMATCH, target: subscriptionId },
+    where: {
+      organizationId,
+      action: PLAN_MISMATCH,
+      target: subscriptionId,
+      createdAt: { gt: new Date(now - REPEAT_AFTER_MS) },
+    },
     orderBy: { createdAt: "desc" },
     select: { metadata: true },
   });
@@ -85,7 +110,7 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
   const result = { checked: 0, different: 0, added: 0 };
   const note = async (organizationId: string, subscriptionId: string, finding: Finding) => {
     result.different++;
-    if (await record(organizationId, subscriptionId, finding)) result.added++;
+    if (await record(organizationId, subscriptionId, finding, now)) result.added++;
   };
 
   const live = new Set<string>();
@@ -95,10 +120,7 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
     live.add(listed.id);
     const newest = Math.max(listed.created, listed.current_period_start);
     if (newest > now / 1000 - SETTLE_S) continue;
-    const row: Row | null =
-      (await prisma.subscription.findUnique({ where: { stripeSubscriptionId: listed.id }, select: SELECT })) ??
-      (listed.metadata?.organizationId ? await findRow(listed.metadata.organizationId) : null);
-    // Not one of ours, such as one made by hand for something else.
+    const row = await rowOf(listed);
     if (!row) continue;
     result.checked++;
     if (!compare(listed, row, plans)) continue;
@@ -106,7 +128,7 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
     // The list may be minutes old by now: look again before saying so.
     const [sub, current] = await Promise.all([
       stripe.subscriptions.retrieve(listed.id, {}, READ),
-      findRow(row.organizationId),
+      findRow({ organizationId: row.organizationId }),
     ]);
     const finding = current && LIVE.has(sub.status) ? compare(sub, current, plans) : null;
     if (finding) await note(row.organizationId, sub.id, finding);
@@ -116,6 +138,8 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
     where: { stripeSubscriptionId: { not: null }, status: { in: ["ACTIVE", "TRIALING", "PAST_DUE"] } },
     select: SELECT,
   });
+  // The key of another account, or of test mode: nobody would be found there.
+  if (live.size === 0 && running.length > 1) throw new Error("Stripe has no live subscription");
   for (const { organizationId, stripeSubscriptionId: id } of running as Row[]) {
     if (!id || live.has(id)) continue;
     let status = "missing";
@@ -124,7 +148,7 @@ async function compareAll(now: number): Promise<{ checked: number; different: nu
     } catch (err) {
       if ((err as { code?: unknown })?.code !== "resource_missing") throw err;
     }
-    const current = await findRow(organizationId);
+    const current = await findRow({ organizationId });
     // Changed meanwhile, or both say the same by now.
     if (current?.stripeSubscriptionId !== id || LIVE.has(status)) continue;
     if (status !== "missing" && mapStripeStatus(status) === current.status) continue;

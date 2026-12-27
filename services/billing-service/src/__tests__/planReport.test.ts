@@ -38,7 +38,6 @@ const db = prisma as unknown as {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
-  row(model: string, id: string): Row;
   writes: string[];
 };
 const NOW = Date.UTC(2027, 0, 20, 5, 40);
@@ -46,7 +45,8 @@ const ago = (hours: number) => NOW / 1000 - hours * 3600;
 const run = () => planReportWorker(NOW);
 
 /** Customer `org` has the plan `has` and pays `price`. */
-function customer(org: string, has: string, price: string | string[], sub: Row = {}, row: Row = {}) {
+function customer(org: string, has: string, price: string | string[], sub: Row = {}, row: Row = {}, gdprDeletedAt: Date | null = null) {
+  db.seed("organization", { id: org, name: org, gdprDeletedAt });
   db.seed("subscription", { id: `row-${org}`, organizationId: org, planId: has, stripeSubscriptionId: `sub_${org}`, status: "ACTIVE", ...row });
   h.subs.push({
     id: `sub_${org}`, status: "active", created: ago(500), current_period_start: ago(100), metadata: { organizationId: org },
@@ -83,6 +83,46 @@ describe("the daily plan report", () => {
     h.subs[0].items.data[0].price.id = "price_old";
     expect((await run()).added).toBe(1);
     expect(found().at(-1)).toEqual(["a", { kind: "unknown_price", has: "PRO", priceIds: ["price_old"] }]);
+  });
+
+  it("says it again after a month", async () => {
+    customer("a", "PRO", "price_STARTER");
+    db.seed("auditLog", { organizationId: "a", action: "billing.plan_mismatch", target: "sub_a", metadata: { kind: "other_plan", has: "PRO", pays: "STARTER" }, createdAt: new Date(NOW - 31 * 24 * 3600_000) });
+    expect((await run()).added).toBe(1);
+  });
+
+  it("finds a deleted customer who still pays", async () => {
+    customer("a", "PRO", "price_PRO", {}, {}, new Date(NOW));
+    await run();
+    expect(found()).toEqual([["a", { kind: "deleted_customer_pays" }]]);
+  });
+
+  it.each(["CANCELED", "INCOMPLETE"])("finds one who pays and is stored as %s", async (status) => {
+    customer("a", "PRO", "price_PRO", {}, { status });
+    await run();
+    expect(found()).toEqual([["a", { kind: "pays_without_access", status }]]);
+  });
+
+  it("the same prices in another order are the same difference", async () => {
+    customer("a", "PRO", ["price_x", "price_y"]);
+    await run();
+    h.subs[0].items.data.reverse();
+    expect((await run()).added).toBe(0);
+  });
+
+  it("knows a subscription without our metadata by its customer", async () => {
+    customer("a", "PRO", "price_PRO", { customer: "cus_a" }, { stripeCustomerId: "cus_a" });
+    h.subs.push({ ...structuredClone(h.subs[0]), id: "sub_second", metadata: {} });
+    await run();
+    expect(db.rows("auditLog")).toMatchObject([{ organizationId: "a", target: "sub_second" }]);
+  });
+
+  it("reports nobody when Stripe has none of our subscriptions: that is the wrong key", async () => {
+    customer("a", "PRO", "price_PRO");
+    customer("b", "PRO", "price_PRO");
+    h.subs = [];
+    await expect(run()).rejects.toThrow("plan report failed");
+    expect(db.rows("auditLog")).toEqual([]);
   });
 
   it("finds one who pays for a subscription that we haven't stored", async () => {
