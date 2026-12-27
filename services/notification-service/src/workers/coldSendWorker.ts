@@ -365,7 +365,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
   }
   if (!cap.ok) {
     await recordSkip(at, `spend_cap:${cap.scope ?? "unknown"}`);
-    await pauseColdSequence(organizationId, seq.id);
+    await pauseColdSequence(organizationId, seq.id, "WORK_PAUSED_SPEND_CAP");
     return;
   }
 
