@@ -139,6 +139,7 @@ async function qualifyOnce(
         leadId: lead.id,
         organizationId: lead.organizationId,
         transcript: callLog.transcript,
+        callLogId: callLog.id,
       }),
     });
   } catch (err) {

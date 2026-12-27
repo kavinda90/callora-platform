@@ -107,7 +107,7 @@ describe("a demo's lead", () => {
     seed("__DEMO__");
     await run();
     await run();
-    expect(qualifies).toEqual([{ leadId: "l1", organizationId: "a", transcript: "User: yes" }]);
+    expect(qualifies).toEqual([{ leadId: "l1", organizationId: "a", transcript: "User: yes", callLogId: "c1" }]);
     expect(db.rows("contactAttempt").filter((a) => a.stepKey === "after-call:c1")).toEqual([
       expect.objectContaining({ organizationId: "a", state: "ACCEPTED", units: 0 }),
     ]);
