@@ -345,15 +345,18 @@ describe("weekly coaching digest", () => {
 
   it("one that wasn't sent, as the person unsubscribed, stays READY and is done for the week (CAL-217)", async () => {
     seedCoaching("a");
-    db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "READY", emailedAt: null });
-    noOrgWideDigest();
+    h.gemini.mockImplementationOnce(async (input: unknown) => {
+      noOrgWideDigest();
+      return goodAnswer(input);
+    });
     unsubscribed = 1;
 
     await runDigests();
+    noOrgWideDigest();
     await runDigests();
 
     expect(emails).toHaveLength(1);
-    expect(h.gemini).not.toHaveBeenCalled();
+    expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(digests("a")).toEqual([expect.objectContaining({ status: "READY", emailedAt: expect.any(Date) })]);
   });
 
