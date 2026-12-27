@@ -15,13 +15,17 @@ import { z } from "zod";
 import { prisma } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
-import { enrichLead } from "../services/enrichment.js";
+import { enrichLead, type Enrichment } from "../services/enrichment.js";
 import { scoreLead } from "../services/leadScorer.js";
 import { scoringBudget } from "../lib/scoringBudget.js";
 import { predictBestTime } from "../services/bestTimePredictor.js";
 
 const router = express.Router();
 router.use(authenticate);
+
+const MAX_ENRICHING = 3;
+/** Lookups under way, by organisation. */
+const enriching = new Map<string, number>();
 
 router.post("/:id/enrich", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
@@ -30,11 +34,25 @@ router.post("/:id/enrich", async (req: Request, res: Response) => {
   });
   if (!lead) return res.status(404).json({ error: "not_found" });
 
-  const enrichment = await enrichLead({
-    businessName: lead.businessName,
-    notes: lead.notes,
-    address: lead.address,
-  });
+  // Each reads a website for up to 8 seconds, so one customer gets a few at a time.
+  const running = enriching.get(organizationId) ?? 0;
+  if (running >= MAX_ENRICHING) {
+    return res.status(429).json({ error: "too_many_enrichments", message: "Other leads are still being looked up. Try again in a few seconds." });
+  }
+  enriching.set(organizationId, running + 1);
+  let enrichment: Enrichment;
+  try {
+    enrichment = await enrichLead({
+      organizationId,
+      businessName: lead.businessName,
+      notes: lead.notes,
+      address: lead.address,
+    });
+  } finally {
+    const left = enriching.get(organizationId)! - 1;
+    if (left > 0) enriching.set(organizationId, left);
+    else enriching.delete(organizationId);
+  }
   const recentIntent = await prisma.leadIntentEvent.findMany({
     where: { leadId: lead.id },
     orderBy: { occurredAt: "desc" },

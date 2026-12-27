@@ -529,8 +529,10 @@ export const webhookHandler = async (req: Request, res: Response) => {
   if (claim.outcome === "busy") return res.status(409).json({ error: "Event is being processed" });
 
   try {
-    await handleStripeEvent(event);
-    await completeClaim(event.id, claim.receivedAt);
+    const sendEmail = await handleStripeEvent(event);
+    // Saved first: had saving failed after the email, Stripe's next delivery would
+    // send it again (CAL-166).
+    if (await completeClaim(event.id, claim.receivedAt)) await sendEmail?.();
     res.json({ received: true });
   } catch (err) {
     console.error("stripe webhook handler failed:", {
@@ -561,7 +563,10 @@ const HANDLED_EVENTS = new Set<string>([
   "charge.dispute.created",
 ]);
 
-async function handleStripeEvent(event: Stripe.Event) {
+/** Sends an email once the event is saved. Never throws. */
+type SendAfter = () => Promise<void>;
+
+async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undefined> {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object;
@@ -714,8 +719,7 @@ async function handleStripeEvent(event: Stripe.Event) {
       break;
     }
     case "invoice.payment_failed": {
-      await handlePaymentFailed(event.data.object);
-      break;
+      return handlePaymentFailed(event.data.object);
     }
     // Success is final, so the event's own content can be trusted. A closed
     // organisation is credited too, with an audit row for an operator.
@@ -755,7 +759,7 @@ async function handleStripeEvent(event: Stripe.Event) {
   }
 }
 
-async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
+async function handlePaymentFailed(eventInvoice: Stripe.Invoice): Promise<SendAfter | undefined> {
   const stripeCustomerId = eventInvoice.customer as string | null;
   if (!stripeCustomerId) return;
   const sub = await prisma.subscription.findFirst({
@@ -833,10 +837,11 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice) {
   if (org?.status !== "PAST_DUE" || org.gdprDeletedAt) return;
   const admin = sub.organization.users[0];
   if (admin?.email) {
-    await sendNotification("paymentFailed", admin.email, organizationId, {
-      name: admin.name ?? "",
-      billingUrl: `${process.env.TENANT_APP_ORIGIN || "http://localhost:3000"}/billing`,
-    });
+    return () =>
+      sendNotification("paymentFailed", admin.email, organizationId, {
+        name: admin.name ?? "",
+        billingUrl: `${process.env.TENANT_APP_ORIGIN || "http://localhost:3000"}/billing`,
+      });
   }
 }
 

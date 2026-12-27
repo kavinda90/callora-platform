@@ -26,12 +26,15 @@ export class VendorUnavailableError extends Error {
 export interface CircuitBreakerOptions {
   failureThreshold?: number;
   openMs?: number;
+  /** False for an error that says nothing about the vendor, such as a refused search text. */
+  isFailure?: (err: unknown) => boolean;
 }
 
 export class CircuitBreaker {
   private readonly vendor: string;
   private readonly failureThreshold: number;
   private readonly openMs: number;
+  private readonly isFailure: (err: unknown) => boolean;
   private state: CircuitState = "CLOSED";
   private consecutiveFailures = 0;
   private openedAt = 0;
@@ -40,6 +43,7 @@ export class CircuitBreaker {
     this.vendor = vendor;
     this.failureThreshold = opts.failureThreshold ?? 5;
     this.openMs = opts.openMs ?? 30_000;
+    this.isFailure = opts.isFailure ?? (() => true);
     setCircuitBreakerState(this.vendor, this.state);
   }
 
@@ -69,7 +73,7 @@ export class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (err) {
-      this.onFailure();
+      if (this.isFailure(err)) this.onFailure();
       throw err;
     }
   }

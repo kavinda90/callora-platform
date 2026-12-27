@@ -12,7 +12,7 @@ const ROOT = resolve(__dirname, "..");
 
 /** Requests to our own services are left out, except for sending an email. */
 const CONTACT =
-  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic)\(|\/internal\/send-email`/;
+  /\baxios\.\w+\(|\bfetch\((?!\s*`\$\{\w+(\.\w+\([^`]*?\))?\}\/(internal|health)\b)|new (GoogleGenerativeAI|Resend)\(|\bcreateTransport\(|\b(sendResendEmail|sendResendBatch|purchaseNumber|postPublic|readPublicPage)\(|\/internal\/send-email`/;
 
 type Check = "isOrgBlocked" | "meterAndCharge" | "assertWithinQuota" | "claimEmails";
 type Entry = { check: Check } | { goesOn: string };
@@ -46,6 +46,7 @@ const FILES: Record<string, Entry> = {
   "campaign-service/src/workers/trialExpiryWorker.ts": OWN_EMAIL,
   "crm-service/src/services/ghlClient.ts": goesOn("signed-in routes, or the result of a call that took place"),
   "crm-service/src/workers/webhookDeliveryWorker.ts": by("isOrgBlocked"),
+  "lead-service/src/lib/publicPage.ts": goesOn("the reader; only enrichment.ts uses it"),
   "lead-service/src/services/enrichment.ts": SIGNED_IN,
   "lead-service/src/services/gemini.ts": goesOn("signed-in routes, a call that took place, or leads just found"),
   "lead-service/src/services/leadScorer.ts": goesOn("signed-in routes, or leads just found"),
@@ -100,6 +101,7 @@ describe("files that contact a vendor or a prospect", () => {
     "fetch(`${VENDOR_BASE}/v1/calls`)",
     "axios.post(url, body)",
     "await postPublic(webhook.url, { headers, body })",
+    "await readPublicPage(url)",
     "new GoogleGenerativeAI(key)",
     "fetch(`${NOTIFICATION_URL}/internal/send-email`, {})",
   ])("the scan sees: %s", (code) => expect(contacts(code)).toBe(true));

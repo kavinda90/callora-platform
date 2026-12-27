@@ -156,12 +156,13 @@ export function divider(): string {
   return `<hr style="border:0; border-top:1px solid ${E.ink200}; margin:28px 0;"/>`;
 }
 
+/** `label` is HTML; `url` is escaped here. */
 export function ctaButton(label: string, url: string, color = E.red): string {
   return `
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0;">
       <tr>
         <td style="background:${color}; border-radius:999px;">
-          <a href="${url}" style="display:inline-block; padding:14px 28px; font-family:${E.font}; font-weight:600; font-size:14px; color:#ffffff; text-decoration:none;">${label}</a>
+          <a href="${escapeHtml(url)}" style="display:inline-block; padding:14px 28px; font-family:${E.font}; font-weight:600; font-size:14px; color:#ffffff; text-decoration:none;">${label}</a>
         </td>
       </tr>
     </table>

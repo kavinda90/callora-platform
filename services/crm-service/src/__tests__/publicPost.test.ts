@@ -8,10 +8,9 @@ import dns from "node:dns";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import zlib from "node:zlib";
+import { DestinationNotAllowedError, isPublicAddress } from "@callora/shared";
 import {
-  DestinationNotAllowedError,
   createPublicPost,
-  isPublicAddress,
   type PublicPostDependencies,
 } from "../lib/publicPost.js";
 
@@ -154,7 +153,7 @@ describe("the address connected to is the address checked", () => {
   it("https uses the same lookup", async () => {
     const { post, resolve } = poster();
     // A plain server can't answer the handshake: it is reached, then the request fails.
-    await expect(post(`https://localhost:${port}/`, request)).rejects.toMatchObject({ name: "PublicPostError" });
+    await expect(post(`https://localhost:${port}/`, request)).rejects.toMatchObject({ name: "PublicRequestError" });
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(sockets.length).toBeGreaterThan(0);
   });
@@ -280,7 +279,7 @@ describe("bounded time and memory", () => {
         socket.once("data", () => socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n"))
       )
     );
-    await expect(post(port)).rejects.toMatchObject({ name: "PublicPostError" });
+    await expect(post(port)).rejects.toMatchObject({ name: "PublicRequestError" });
   });
 });
 
