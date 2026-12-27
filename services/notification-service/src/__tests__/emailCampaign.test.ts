@@ -12,6 +12,7 @@ import { prisma } from "@callora/shared";
 import { emailCampaignDispatch } from "../workers/emailCampaignWorker.js";
 import { emailSweep } from "../workers/emailSweep.js";
 import router from "../routes/emailMarketing.js";
+import compliance from "../routes/emailCompliance.js";
 
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
@@ -110,7 +111,7 @@ function seedCampaign(people = 2, over: Row = {}) {
   db.seed("coldEmailDomain", { id: "dom", organizationId: "a", domain: "a.test", status: "ACTIVE", spfVerified: true, dkimVerified: true, dmarcVerified: true });
   db.seed("emailCampaign", {
     id: "c", organizationId: "a", status: "SENDING", deletedAt: null, scheduledAt: null, fromName: "Ann", fromEmail: "ann@a.test",
-    replyTo: null, subject: "Hi {{firstName}}", htmlBody: "<p>News</p>", totalSent: 0, totalRecipients: people, updatedAt: OLD(), ...over,
+    replyTo: null, subject: "Hi {{firstName}}", htmlBody: "<p>News</p>", totalSent: 0, totalUnsubscribed: 0, totalRecipients: people, updatedAt: OLD(), ...over,
   });
   db.seed("emailRecipientList", { id: "list", organizationId: "a", deletedAt: null });
   db.seed("emailCampaignList", { campaignId: "c", listId: "list" });
@@ -158,6 +159,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use(router);
+  app.use("/api/email", compliance);
   server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -321,6 +323,52 @@ describe("one bad address (CAL-190)", () => {
     expect(all.some((to: string) => Number(to.slice(1, 5)) <= 50)).toBe(false);
     expect(all).toHaveLength(left ? 0 : 50);
     expect(campaign().status).toBe("SENT");
+  });
+});
+
+describe("unsubscribing (CAL-127)", () => {
+  const links = (mail: Row) => ({
+    footer: /href="([^"]+\/api\/email\/unsubscribe\?t=[^"]+)"/.exec(mail.html)?.[1],
+    header: /^<(.+)>$/.exec(mail.headers["List-Unsubscribe"])?.[1],
+    post: mail.headers["List-Unsubscribe-Post"],
+  });
+  const open = (link: string) => fetch(base + new URL(link).pathname + new URL(link).search, { method: "POST" });
+
+  it("every email has its own link, in the text and as a one-click header", async () => {
+    seedCampaign(3);
+    await dispatchToTheEnd();
+    const all = h.batch.mock.calls[0][0].map(links);
+    for (const l of all) expect(l).toEqual({ footer: l.header, header: expect.stringContaining("?t="), post: "List-Unsubscribe=One-Click" });
+    expect(new Set(all.map((l: Row) => l.footer)).size).toBe(3);
+  });
+
+  it("the link stops that customer's email to that person, and counts once", async () => {
+    seedCampaign(2);
+    await dispatchToTheEnd();
+    const link = links(h.batch.mock.calls[0][0].find((m: Row) => m.to === address(1))).footer!;
+    const answers = await Promise.all([open(link), open(link)]);
+    expect(answers.map((r) => r.status)).toEqual([204, 204]);
+    expect(db.rows("emailSuppression").map((r) => [r.email, r.organizationId, r.reason])).toEqual([[address(1), "a", "UNSUBSCRIBED"]]);
+    expect(sends().map((s) => [s.email, s.status])).toEqual([[address(1), "UNSUBSCRIBED"], [address(2), "SENT"]]);
+    expect(campaign().totalUnsubscribed).toBe(1);
+
+    db.seed("emailCampaign", { ...campaign(), id: "c2", status: "SENDING" });
+    db.seed("emailCampaignList", { campaignId: "c2", listId: "list" });
+    h.batch.mockClear();
+    await dispatchToTheEnd({ campaignId: "c2" });
+    expect(mailed()).toEqual([address(2)]);
+  });
+
+  it("no signing key: nothing is claimed or sent", async () => {
+    seedCampaign(1);
+    const secret = process.env.NEXTAUTH_SECRET;
+    delete process.env.NEXTAUTH_SECRET;
+    try {
+      await expect(dispatch()).rejects.toThrow("not configured");
+    } finally {
+      process.env.NEXTAUTH_SECRET = secret;
+    }
+    expect([attempts().length, mailed().length, h.cap.mock.calls.length]).toEqual([0, 0, 0]);
   });
 });
 
@@ -685,14 +733,14 @@ describe("the dispatch job", () => {
     seedCampaign(1, { htmlBody: "<p>{{company}}|{{phone}}{{contact.phone}}</p>" });
     db.seed("contact", { id: "theirs", organizationId: "b", email: address(1), businessName: "Theirs", phone: "222" });
     await dispatch();
-    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ subject: "Hi", html: "<p>|</p>" });
+    expect(h.batch.mock.calls[0][0][0]).toMatchObject({ subject: "Hi", html: expect.stringMatching(/^<p>\|<\/p>\n/) });
 
     db.seed("contact", { id: "ours", organizationId: "a", email: address(2), businessName: "Ours <1>", phone: "111" });
     db.seed("contact", { id: "theirs2", organizationId: "b", email: address(2), businessName: "Theirs", phone: "222" });
     db.seed("emailRecipientListMember", { id: "m2", listId: "list", email: address(2), unsubscribedAt: null });
     await prisma.emailCampaign.update({ where: { id: "c" }, data: { status: "SENDING" } });
     await dispatch();
-    expect(h.batch.mock.calls[1][0][0]).toMatchObject({ html: "<p>Ours &lt;1&gt;|111</p>" });
+    expect(h.batch.mock.calls[1][0][0]).toMatchObject({ html: expect.stringMatching(/^<p>Ours &lt;1&gt;\|111<\/p>\n/) });
     expect(sends().map((s) => s.contactId)).toEqual([null, "ours"]);
   });
 

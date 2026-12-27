@@ -34,6 +34,7 @@ import {
 import { renderMergeTags, renderSubject, buildMergeContext, TooLargeError, MAX_EMAIL } from "../lib/mergeTags.js";
 import { sendResendBatch, isResendBusy, ResendError, type SendEmailInput } from "../lib/resendClient.js";
 import { formatFrom, ownsSenderAddress } from "../lib/senderAddress.js";
+import { marketingFooter, unsubscribeFor } from "../lib/unsubscribe.js";
 import { isReservedReplyAddress } from "../lib/replyToken.js";
 import { assertColdEmailSpendCap, releaseColdEmailSpend, COLD_EMAIL_COST_CENTS, type CapResult } from "../lib/coldEmailBilling.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
@@ -392,6 +393,7 @@ async function sendChunk(
   // Nobody may point replies at another send's token address (CAL-129).
   const replyTo = campaign.replyTo && !isReservedReplyAddress(campaign.replyTo) ? campaign.replyTo : undefined;
   const mails = new Map<string, SendEmailInput>();
+  const sendIds = new Map<string, string>();
   let size = 0;
   for (const to of todo) {
     const ctx = buildMergeContext({ email: to, contact: contactOf.get(to) ?? null });
@@ -404,9 +406,20 @@ async function sendChunk(
       await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_EMAIL_TOO_LARGE");
       return ended("stop");
     }
+    const sendId = newSendId();
+    const unsubscribe = unsubscribeFor({ recipient: to, orgId: organizationId, sendId });
+    html += marketingFooter(unsubscribe);
     size += Buffer.byteLength(JSON.stringify(html));
     if (mails.size && size > MAX_BATCH) break;
-    mails.set(to, { from, to, subject: renderSubject(campaign.subject, ctx), html, reply_to: replyTo });
+    mails.set(to, {
+      from,
+      to,
+      subject: renderSubject(campaign.subject, ctx),
+      html,
+      reply_to: replyTo,
+      headers: unsubscribe.headers,
+    });
+    sendIds.set(to, sendId);
   }
   if (mails.size < todo.length) onlyFirst(mails.size);
   let cap: CapResult | null = null;
@@ -427,7 +440,7 @@ async function sendChunk(
     await pauseEmailCampaign(organizationId, campaignId, ["SENDING"], "WORK_PAUSED_SPEND_CAP");
     return ended("stop");
   }
-  const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: newSendId() }));
+  const items = todo.map((to) => ({ to, stepKey: marketingStepKey(campaignId, to), recipientId: sendIds.get(to)! }));
   spend.cap = cap;
   spend.unspent = items.length;
 
