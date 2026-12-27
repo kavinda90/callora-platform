@@ -633,8 +633,8 @@ describe("waits and branches", () => {
 
   it.each([["pro", 2], ["PRO ", 2], ["free", 1]])("the contact's tag %j goes to step %i (CAL-200)", async (tag, step) => {
     seed([branch(2, 1, "tag"), SEND, SEND]);
-    const contactId = db.row("emailAutomationRun", "run")!.contactId;
-    await prisma.contact.update({ where: { id: contactId }, data: { tags: [tag] } });
+    db.seed("contact", { id: "tagged", organizationId: db.row("emailAutomationRun", "run")!.organizationId, businessName: "Shop", tags: [tag] });
+    await prisma.emailAutomationRun.updateMany({ where: { id: "run" }, data: { contactId: "tagged" } });
     await tick();
     expect(state()).toEqual(["RUNNING", step]);
   });
