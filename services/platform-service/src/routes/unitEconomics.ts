@@ -118,6 +118,10 @@ router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
 
   const actorId = (req as PlatformAuthRequest).platformUser!.id;
   const r = await prisma.$transaction(async (tx: Pick<typeof prisma, "tenantConcurrency" | "auditLog">) => {
+    const before = await tx.tenantConcurrency.findUnique({
+      where: { organizationId },
+      select: { callConcurrency: true, emailConcurrency: true, throttledUntil: true, throttledReason: true },
+    });
     const row = await tx.tenantConcurrency.upsert({
       where: { organizationId },
       create: {
@@ -133,7 +137,7 @@ router.patch("/concurrency/:orgId", async (req: Request, res: Response) => {
       organizationId,
       action: "concurrency_updated",
       target: organizationId,
-      metadata: parsed.data,
+      metadata: { before, after: parsed.data },
     });
     return row;
   });
