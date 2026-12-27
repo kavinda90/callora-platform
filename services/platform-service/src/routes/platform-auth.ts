@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, LoginGuard } from "@callora/shared";
 import {
   authenticatePlatform,
   PlatformAuthRequest,
@@ -10,6 +10,9 @@ import {
 import { writeAudit } from "../lib/audit.js";
 
 const router = express.Router();
+// CAL-154. No password reset here: after an attack from many addresses, a restart of
+// `edge` lets an operator in from a new address at once.
+const loginGuard = new LoginGuard();
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -25,6 +28,9 @@ router.post("/login", async (req: Request, res: Response) => {
 
   // However it is typed; as typed first, for one stored with capitals (CAL-160).
   const lower = email.toLowerCase();
+  if (!loginGuard.take(lower, req.ip)) {
+    return res.status(429).json({ error: "Too many attempts. Try again in an hour." });
+  }
   const user =
     (await prisma.platformUser.findUnique({ where: { email } })) ??
     (lower === email ? null : await prisma.platformUser.findUnique({ where: { email: lower } }));
@@ -32,6 +38,7 @@ router.post("/login", async (req: Request, res: Response) => {
 
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) return res.status(401).json({ error: "Invalid credentials" });
+  loginGuard.succeeded(lower, req.ip);
 
   const token = signPlatformToken({ id: user.id, email: user.email });
 

@@ -2,6 +2,8 @@ import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "../prisma/generated/index.js"; // type only: must be erased
 
+export { LoginGuard } from "./loginGuard.js";
+
 export interface TenantTokenPayload {
   userId: string;
   organizationId: string;

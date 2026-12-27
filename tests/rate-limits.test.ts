@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import express, { type Express } from "express";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import ts from "typescript";
 import http from "node:http";
@@ -34,9 +35,9 @@ vi.mock("ioredis", () => import("./_helpers/fake-ioredis"));
 vi.mock("@callora/shared", async () => {
   const actual = await vi.importActual<Record<string, unknown>>("@callora/shared");
   const { prisma } = await import("./_helpers/recording-prisma");
-  // Not in the stand-in for the shared package, and needed to sign up.
-  const { isStrongPassword, passwordChecks } = await vi.importActual<typeof import("../shared/src/auth/index")>("../shared/src/auth/index");
-  return { ...actual, isStrongPassword, passwordChecks, prisma, default: prisma };
+  // Not in the stand-in for the shared package, and needed to sign up and in.
+  const { isStrongPassword, passwordChecks, signTenantAccessToken } = await vi.importActual<typeof import("../shared/src/auth/index")>("../shared/src/auth/index");
+  return { ...actual, isStrongPassword, passwordChecks, signTenantAccessToken, prisma, default: prisma };
 });
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -506,6 +507,40 @@ it("clientIpHeader passes the visitor's address on, and nothing when there is no
 });
 
 // ---- edge: who skips the login limiter (criterion 9) ---------------------
+
+describe("edge: wrong passwords per account, seen by the visitor's own address (CAL-154)", () => {
+  const { port } = useServer(EDGE);
+  const hash = bcrypt.hashSync("Correct-Horse-9", 4);
+
+  it.each([
+    ["/api/auth/login", "user.findUnique", { password: hash }],
+    ["/api/platform/auth/login", "platformUser.findUnique", { passwordHash: hash }],
+  ])("%s", async (path, query, secret) => {
+    const before = answers[query];
+    answers[query] = () => ({ id: "x", email: "x@acme.test", organizationId: "org-a", role: "ADMIN", emailVerified: true, ...secret });
+    const login = async (ip: string, password: string) =>
+      (
+        await request(port(), path, {
+          method: "POST",
+          body: JSON.stringify({ email: "x@acme.test", password }),
+          headers: { "x-forwarded-for": ip, "content-type": "application/json" },
+        })
+      ).status;
+    try {
+      const own = newIp();
+      expect(await login(own, "Correct-Horse-9")).toBe(200);
+      const strangers = await Promise.all(Array.from({ length: 25 }, () => login(newIp(), "wrong")));
+      expect(strangers.filter((status) => status === 401)).toHaveLength(20);
+      expect(await login(newIp(), "Correct-Horse-9")).toBe(429);
+      expect(await login(own, "Correct-Horse-9")).toBe(200);
+      // An address that the visitor puts in front doesn't count.
+      expect(await login(`${own}, ${newIp()}`, "Correct-Horse-9")).toBe(429);
+    } finally {
+      if (before) answers[query] = before;
+      else delete answers[query];
+    }
+  });
+});
 
 describe("edge: private addresses", () => {
   const send = useApp(EDGE);

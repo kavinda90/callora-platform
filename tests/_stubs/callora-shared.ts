@@ -73,6 +73,7 @@ export default prisma;
 
 // CAL-061: the REAL tenant session check, never a fake that accepts.
 export { checkTenantSession } from "../../shared/src/auth/index";
+export { LoginGuard } from "../../shared/src/auth/loginGuard";
 
 // CAL-081: the REAL shutdown signals; they take no signal handler under test.
 export { stopping, giveUp, trackWorker, trackServer } from "../../shared/src/shutdown";
