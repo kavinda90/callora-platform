@@ -67,7 +67,6 @@ const APP_METHODS = new Set(["use", "get", "post", "put", "patch", "delete", "al
 /** Calls that await, or hand to Express, the promise of an async callback. */
 const AWAITS_CALLBACK = new Set([
   "planRoute", // billing routes: awaits inside its try
-  "makeCall", // VapiService waits for its onStarted callback (CAL-093)
   ...APP_METHODS,
   "map",
   "then",

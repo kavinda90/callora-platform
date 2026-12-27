@@ -1,7 +1,6 @@
 import {
   isOrgBlocked,
   isOrgClosed,
-  meterAndCharge,
   prisma,
   QuotaExceededError,
   ConsentRequiredError,
@@ -57,8 +56,6 @@ export interface CostBreakdown {
 }
 
 export interface CallResult {
-  /** Vapi never said how the call ended, so this isn't its result. */
-  timedOut?: boolean;
   status: "COMPLETED" | "NO_ANSWER" | "VOICEMAIL" | "FAILED" | "IN_PROGRESS";
   durationSeconds: number;
   transcript?: string;
@@ -91,13 +88,17 @@ export class NumberNotProvisionedError extends Error {
   }
 }
 
+export class SystemPromptMissingError extends Error {
+  readonly name = "SystemPromptMissingError";
+}
+
 /**
  * Build the system prompt sent to Vapi/OpenAI. Refuses to dial if the org
  * never set its prompt (would otherwise leak someone else's branding).
  */
 export function buildSystemPrompt(orgConfig: VapiOrgConfig): string {
   if (!orgConfig.aiSystemPrompt || orgConfig.aiSystemPrompt.trim().length === 0) {
-    throw new Error(
+    throw new SystemPromptMissingError(
       "AI system prompt is not configured for this organization. " +
         "Please set it under Settings before starting a campaign."
     );
@@ -307,34 +308,6 @@ async function settleFailure(claim: CallClaim, err: unknown): Promise<VapiCallEr
  */
 export class VapiService {
   /**
-   * The demo call only: no claim, so a second click is a second call. Every
-   * other call goes through `placeCall`.
-   */
-  async initiateCall(
-    businessPhone: string,
-    businessName: string,
-    orgConfig: VapiOrgConfig,
-    organizationId: string,
-    leadId: string
-  ): Promise<{ vapiCallId: string }> {
-    const dial = await prepareDial(businessPhone, orgConfig, organizationId, leadId);
-    if (dial.sandbox) {
-      const vapiCallId = sandboxCallId(organizationId);
-      scheduleSandboxEndOfCall(vapiCallId, organizationId);
-      return { vapiCallId };
-    }
-    await assertCanDial(organizationId);
-
-    // No claim here, so the second look for an opt-out is its own step (CAL-097).
-    await assertNotOptedOut(prisma, dial.phone, organizationId, leadId);
-    // Charge BEFORE dialing so a quota-exhausted org doesn't burn a call.
-    await meterAndCharge(organizationId, "VAPI_CALL", 1);
-
-    const { id } = await createCall(callRequest(dial, businessName));
-    return { vapiCallId: id };
-  }
-
-  /**
    * Claim, then dial (CAL-081). Everything that can refuse runs before the
    * claim; the claim takes the usage unit; then Vapi is asked and the answer
    * recorded. Returns once the call log exists.
@@ -436,73 +409,6 @@ export class VapiService {
       costBreakdown: call.costBreakdown ?? undefined,
     };
   }
-
-  async makeCall(
-    businessPhone: string,
-    businessName: string,
-    orgConfig: VapiOrgConfig,
-    organizationId: string,
-    leadId: string,
-    onStarted?: (vapiCallId: string) => Promise<void>
-  ): Promise<CallResult> {
-    try {
-      const { vapiCallId } = await this.initiateCall(
-        businessPhone,
-        businessName,
-        orgConfig,
-        organizationId,
-        leadId
-      );
-      await onStarted?.(vapiCallId);
-      return await this.pollForCompletion(vapiCallId);
-    } catch (error: any) {
-      // Quota / cap / consent errors must propagate.
-      if (
-        error?.name === "QuotaExceededError" ||
-        error?.name === "SpendCapRefusedError" ||
-        error?.name === "SpendCapCheckError" ||
-        error?.name === "TrialCallCapExceededError" ||
-        error?.name === "ConsentRequiredError" ||
-        error?.name === "DNCBlockedError" ||
-        error?.name === "OutsideCallingHoursError" ||
-        error?.name === "NoAvailableNumberError" ||
-        error?.name === "NumberNotProvisionedError"
-      ) {
-        throw error;
-      }
-      logger.error({
-        code: error?.code,
-        err: error?.message,
-      }, "[vapi] Call Failed");
-      return { status: "FAILED", durationSeconds: 0 };
-    }
-  }
-
-  private async pollForCompletion(callId: string): Promise<CallResult> {
-    const maxRetries = 80;
-    let attempts = 0;
-
-    while (attempts < maxRetries) {
-      const delayMs = attempts < 10 ? 3000 : 5000;
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      attempts++;
-
-      try {
-        const result = await this.fetchCallStatus(callId);
-        if (result.status !== "IN_PROGRESS") return result;
-      } catch (err: any) {
-        logger.error({ code: err?.code, err: err?.message }, "[vapi] poll error");
-      }
-    }
-
-    return {
-      status: "FAILED",
-      timedOut: true,
-      durationSeconds: 300,
-      transcript: "Timeout waiting for call to end.",
-      vapiCallId: callId,
-    };
-  }
 }
 
 // ---------------------------------------------------------------------
@@ -556,9 +462,19 @@ async function simulateSandboxEndOfCall(fakeId: string, organizationId: string):
         vapiCostCents: 0,
       },
     });
-    if (sample.booked) {
-      const log = await prisma.callLog.findUnique({ where: { vapiCallId: fakeId }, select: { leadId: true } });
-      if (log?.leadId) {
+    const log = await prisma.callLog.findUnique({ where: { vapiCallId: fakeId }, select: { leadId: true } });
+    if (log?.leadId) {
+      const lead = await prisma.lead.findFirst({
+        where: { id: log.leadId, organizationId },
+        select: { campaign: { select: { name: true } } },
+      });
+      if (lead?.campaign?.name === "__DEMO__") {
+        // Only shown to have been called; an opt-out stays.
+        await prisma.lead.updateMany({
+          where: { id: log.leadId, organizationId, status: "NEW" },
+          data: { status: "CALLED" },
+        });
+      } else if (sample.booked) {
         await prisma.lead.update({
           where: { id: log.leadId },
           data: { status: "QUALIFIED", interestScore: 75 },

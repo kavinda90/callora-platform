@@ -4,6 +4,8 @@ import { fetchWithAuth } from "@/lib/api";
 import { explained } from "@/lib/explained";
 
 export interface DemoCallInput {
+  /** A UUID chosen by the page. The same id sent again starts no second call. */
+  id: string;
   phone: string;
   name: string;
   description?: string;
@@ -36,13 +38,23 @@ export interface DemoCallLog {
   lead: { businessName: string; phone: string };
 }
 
-export async function startDemoCall(
-  data: DemoCallInput
-): Promise<DemoCallResult | { explanation: string }> {
+/** The call's id, or why the API refused it. Throws if the request failed. */
+export type DemoCallStart = { id: string; alreadyRunning?: boolean } | { explanation: string };
+
+export type DemoCallState =
+  | { state: "DONE"; result: DemoCallResult; analyzing: boolean }
+  | { state: "IN_PROGRESS" | "UNKNOWN" | "NOT_CALLED"; explanation?: string };
+
+export async function startDemoCall(data: DemoCallInput): Promise<DemoCallStart> {
   return explained(fetchWithAuth("/demo/call", {
     method: "POST",
     body: JSON.stringify(data),
   }));
+}
+
+/** The call's state, or why the API refused to tell it. Throws if the request failed. */
+export async function getDemoCall(id: string): Promise<DemoCallState | { explanation: string }> {
+  return explained(fetchWithAuth(`/demo/call/${encodeURIComponent(id)}`));
 }
 
 export async function getDemoHistory(): Promise<DemoCallLog[]> {

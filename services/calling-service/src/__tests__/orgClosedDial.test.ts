@@ -8,7 +8,10 @@ import express from "express";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
-const hours = vi.hoisted(() => ({ now: new Date("2027-01-15T20:00:00Z") }));
+const hours = vi.hoisted(() => {
+  process.env.VAPI_WEBHOOK_SECRET = "closed-org-webhook-secret"; // helpers/closedOrg WEBHOOK_SECRET
+  return { now: new Date("2027-01-15T20:00:00Z") };
+});
 vi.mock("@callora/shared", async () => (await import("./helpers/closedOrg")).sharedMock());
 vi.mock("../../../../shared/src/prisma/index.ts", async () => {
   const { db } = await import("./helpers/closedOrg");
@@ -33,11 +36,14 @@ import {
 } from "./helpers/closedOrg";
 import internalRouter from "../routes/internal.js";
 import demoRouter from "../routes/demo.js";
+import webhookRouter from "../routes/webhook.js";
+import { callQueue } from "../lib/queue.js";
 import { VapiService } from "../services/vapi.js";
 
 let app: Awaited<ReturnType<typeof serve>>;
 beforeAll(async () => {
   app = await serve((a) => {
+    a.use("/api/vapi", webhookRouter); // raw body, so before the JSON parser
     a.use(express.json());
     a.use("/internal", internalRouter);
     a.use("/api/demo", demoRouter);
@@ -199,8 +205,8 @@ describe("sandbox simulator, organisation marked after the dial", () => {
     sandbox(true);
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     vi.spyOn(Math, "random").mockReturnValue(0); // the sample that books a meeting
-    const { vapiCallId } = await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1");
-    db.seed("callLog", { id: "cl-1", vapiCallId, leadId: "lead-1", status: "IN_PROGRESS" });
+    await new VapiService().placeCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1", { kind: "demo", attempt: 0 });
+    db.writes.length = 0;
     if (markAfterDial) mark();
     await vi.advanceTimersByTimeAsync(30_000);
     return db.table("callLog")[0];
@@ -230,13 +236,21 @@ describe("POST /api/demo/call", () => {
       AUTH_SECRET
     )}`,
   });
+  const start = () => app.post("/api/demo/call", body, auth());
+  const result = (id: string) => app.get(`/api/demo/call/${id}`, auth());
+  const end = () =>
+    app.webhook({ type: "end-of-call-report", call: { id: "vapi-call-1" }, durationSeconds: 41, transcript: "User: WORDS-real", summary: "WORDS-sum" });
+  /** The call log, as if made `ms` ago: its webhook is overdue. */
+  const age = (ms: number) => {
+    const at = new Date(Date.now() - ms);
+    db.table("callLog")[0].createdAt = at;
+    db.table("contactAttempt")[0].claimedAt = at;
+  };
+  const stillRunning = () => axiosMock.get.mockImplementation(async () => ({ data: { status: "in-progress" } }));
 
   beforeEach(() => {
     db.seed("user", { id: "user-a", organizationId: ORG, role: "ADMIN", tokenVersion: 0, emailVerified: true });
-    // The route polls the vendor every few seconds; don't wait.
-    const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      real(fn, ms === 3000 || ms === 5000 ? 0 : ms)) as typeof setTimeout);
+    vi.mocked(callQueue.add).mockClear();
   });
 
   const dialThenMark = () =>
@@ -248,7 +262,7 @@ describe("POST /api/demo/call", () => {
 
   it("marked before the request: 402, no vendor request, nothing written", async () => {
     mark();
-    const res = await app.post("/api/demo/call", body, auth());
+    const res = await start();
     expect(res.status).toBe(402);
     expect(vendor).toEqual([]);
     expect(db.writes).toEqual([]);
@@ -256,36 +270,43 @@ describe("POST /api/demo/call", () => {
 
   it("marked during the call: 402 and no result is stored or sent to qualification", async () => {
     dialThenMark();
-    const res = await app.post("/api/demo/call", body, auth());
+    const { id } = (await start()).body;
+    await end();
+    const res = await result(id);
     expect(res.status).toBe(402);
     expect(res.text).not.toContain("WORDS");
-    // Only the row written at the start, which holds no words (CAL-093).
-    expect(db.written()).not.toContain("callLog.upsert");
-    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "IN_PROGRESS", duration: 0 })]);
-    expect(db.written()).not.toContain("lead.update");
+    expect(vi.mocked(callQueue.add)).not.toHaveBeenCalled();
     expect(vendor.filter((v) => v.includes("/internal/qualify"))).toEqual([]);
     expect(JSON.stringify(db.writes)).not.toContain("WORDS");
     expect(logText()).not.toContain("WORDS");
   });
 
-  it.each([
-    ["the webhook saved the result", "COMPLETED", "User: WORDS-real", 41],
-    ["no result came either", "FAILED", "Timeout waiting for call to end.", 0],
-  ])("Vapi never says how the call ended, %s (CAL-100)", async (_what, status, transcript, duration) => {
-    axiosMock.get.mockImplementation(async () => {
-      if (status === "COMPLETED") Object.assign(db.table("callLog")[0], { status, transcript, duration, summary: "A chat" });
-      return { data: { status: "in-progress" } };
-    });
-    const res = await app.post("/api/demo/call", body, auth());
+  it("Vapi never says how the call ended: nothing is written (CAL-100)", async () => {
+    stillRunning();
+    const { id } = (await start()).body;
+    age(60_000);
+    db.writes.length = 0;
+    expect((await result(id)).body).toEqual({ state: "IN_PROGRESS" });
+    age(16 * 60_000);
+    expect((await result(id)).body.state).toBe("UNKNOWN");
+    expect(db.writes).toEqual([]);
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "IN_PROGRESS", vapiCallId: "vapi-call-1" })]);
+  });
+
+  it("Vapi can't say, but the webhook saved the result: it is shown (CAL-100)", async () => {
+    stillRunning();
+    const { id } = (await start()).body;
+    await end();
+    const res = await result(id);
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ status, transcript });
-    expect(db.table("callLog")).toEqual([expect.objectContaining({ status, transcript, duration })]);
+    expect(res.body).toMatchObject({ state: "DONE", result: { status: "COMPLETED", transcript: "User: WORDS-real", durationSeconds: 41 } });
+    expect(db.table("callLog")).toHaveLength(1);
   });
 
   it("outside calling hours: 409 that says when, and no call", async () => {
     hours.now = new Date("2027-01-15T15:00:00Z"); // 7:00 in California
     try {
-      const res = await app.post("/api/demo/call", body, auth());
+      const res = await start();
       expect(res.status).toBe(409);
       expect(res.body.explanation.replace(/\s/g, " ")).toBe(
         "It's outside calling hours for this number. You can call it from Friday, 8:00 AM PST.",
@@ -296,49 +317,131 @@ describe("POST /api/demo/call", () => {
     }
   });
 
-  it("control: not marked, the result is stored and qualified", async () => {
-    const res = await app.post("/api/demo/call", body, auth());
-    expect(res.status).toBe(200);
-    expect(res.body.transcript).toBe("WORDS-demo");
-    expect(db.table("callLog")).toHaveLength(1);
-    expect(db.table("callLog")[0]).toMatchObject({ transcript: "WORDS-demo", status: "COMPLETED" });
-    expect(db.written()).toContain("lead.update");
-    expect(vendor.filter((v) => v.includes("/internal/qualify"))).toHaveLength(1);
+  it("control: not marked, the result is stored and queued for qualification", async () => {
+    const started = await start();
+    expect(started.status).toBe(202);
+    await end();
+    const res = await result(started.body.id);
+    expect(res.body).toMatchObject({ state: "DONE", analyzing: true, result: { transcript: "User: WORDS-real" } });
+    expect(db.table("callLog")).toEqual([expect.objectContaining({ transcript: "User: WORDS-real", status: "COMPLETED" })]);
+    expect(vi.mocked(callQueue.add)).toHaveBeenCalledOnce();
+    expect(vendor.filter((v) => v.includes("/internal/qualify"))).toEqual([]);
   });
 
-  it("a poll with fewer fields doesn't overwrite what the webhook saved", async () => {
+  it("a read from Vapi with fewer fields doesn't overwrite what the webhook saved", async () => {
+    const { id } = (await start()).body;
+    age(60_000);
     axiosMock.get.mockImplementation(async () => {
       Object.assign(db.table("callLog")[0], { summary: "From webhook", cost: 0.12, duration: 61 });
       return { data: { status: "ended", endedReason: "voicemail" } };
     });
-    await app.post("/api/demo/call", body, auth());
+    await result(id);
     expect(db.table("callLog")).toEqual([
       expect.objectContaining({ status: "VOICEMAIL", summary: "From webhook", cost: 0.12, duration: 61 }),
     ]);
   });
 
-  it("a poll that times out leaves one record", async () => {
-    axiosMock.get.mockImplementation(async () => ({ data: { status: "in-progress" } }));
-    await app.post("/api/demo/call", body, auth());
-    expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "FAILED", vapiCallId: "vapi-call-1" })]);
-  });
-
   it("in sandbox mode never asks Vapi, and costs no AI tokens", async () => {
     sandbox(true);
-    const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      real(fn, ms === 30_000 ? 5 : ms === 3000 || ms === 5000 ? 1 : ms)) as typeof setTimeout);
-    const res = await app.post("/api/demo/call", body, auth());
-    expect(res.status).toBe(200);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { id } = (await start()).body;
+    await vi.advanceTimersByTimeAsync(30_000);
+    const res = await result(id);
+    expect(res.body).toMatchObject({ state: "DONE", analyzing: false });
     expect(vendor).toEqual([]);
+    expect(vi.mocked(callQueue.add)).not.toHaveBeenCalled();
     expect(db.table("callLog")).toEqual([expect.objectContaining({ status: "COMPLETED" })]);
+    expect(db.table("lead").find((l) => l.id === id)).toMatchObject({ status: "CALLED" });
+  });
+
+  // The page chooses the id, so a lost answer can't lead to a second call.
+  describe("an id chosen by the page", () => {
+    const ID = "3f6c2b1e-8a4d-4c2a-9f1b-2d7e5a6c9b01";
+    const send = (id: unknown) => app.post("/api/demo/call", { ...body, id }, auth());
+    const dials = () => vendor.filter((v) => v === VAPI_DIAL);
+    const BAD = { error: "Invalid 'id'", explanation: expect.any(String) };
+
+    it("becomes the lead's id, and sent again starts nothing, also after the call ended", async () => {
+      expect((await send(ID)).body).toEqual({ id: ID });
+      await end();
+      db.writes.length = 0;
+      expect(await send(ID)).toMatchObject({ status: 202, body: { id: ID } });
+      expect(db.writes).toEqual([]);
+      expect(dials()).toHaveLength(1);
+    });
+
+    it("sent twice at once: one call, and the same answer", async () => {
+      const [a, b] = await Promise.all([send(ID), send(ID)]);
+      expect([a.status, b.status]).toEqual([202, 202]);
+      expect([a.body, b.body]).toEqual([{ id: ID }, { id: ID }]);
+      expect(dials()).toHaveLength(1);
+      expect(db.table("contactAttempt")).toHaveLength(1);
+    });
+
+    it("another press while the call runs gets the running call's id", async () => {
+      await send(ID);
+      const res = await send("7b0e4d2a-1c5f-4e8b-b3a9-6f2d8c4e1a55");
+      expect(res.body).toEqual({ id: ID, alreadyRunning: true });
+      expect(dials()).toHaveLength(1);
+    });
+
+    it.each(["x", "", 5, null, `${ID} `])("that is no UUID (%j): 400 and nothing is written", async (id) => {
+      const res = await send(id);
+      expect(res).toMatchObject({ status: 400, body: BAD });
+      expect(db.writes).toEqual([]);
+    });
+
+    it.each([
+      ["another organisation's demo lead", "org-b", "__DEMO__"],
+      ["a lead that is no demo", ORG, "Spring"],
+    ])("of %s: the same 400, and no call", async (_what, organizationId, name) => {
+      db.seed("campaign", { id: "camp-x", organizationId, name });
+      db.seed("lead", { id: ID, organizationId, campaignId: "camp-x" });
+      const res = await send(ID);
+      expect(res).toMatchObject({ status: 400, body: BAD });
+      expect(vendor).toEqual([]);
+      expect(db.table("contactAttempt")).toEqual([]);
+      const found = await result(ID);
+      expect(found).toMatchObject({ status: 404, body: { explanation: "We found no demo call for this request." } });
+    });
+  });
+
+  it("a refusal by the closed organisation's login check carries an explanation", async () => {
+    mark();
+    expect((await start()).body.explanation).toBeTruthy();
+    expect((await result("x")).body.explanation).toBeTruthy();
+  });
+
+  describe("an answer within 8 seconds", () => {
+    it("while Vapi is still asked; a later refusal is recorded and unhandled by nobody", async () => {
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      let fail: (err: unknown) => void = () => undefined;
+      axiosMock.post.mockImplementation(
+        () => new Promise((_resolve, reject) => void (fail = reject)),
+      );
+      const real = globalThis.setTimeout;
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
+        real(fn, ms === 8_000 ? 20 : ms)) as typeof setTimeout);
+      try {
+        const res = await start();
+        expect(res.status).toBe(202);
+        expect(db.table("contactAttempt")[0].state).toBe("CLAIMED");
+        fail(Object.assign(new Error("refused"), { isAxiosError: true, response: { status: 400 } }));
+        await new Promise((resolve) => real(resolve, 20));
+        expect(db.table("contactAttempt")[0].state).toBe("RELEASED");
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+    });
   });
 });
 
 it("a sandbox dial logs no prospect phone number", async () => {
   sandbox(true);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
-  await new VapiService().initiateCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1");
+  await new VapiService().placeCall(LEAD_PHONE, "Biz", orgConfig, ORG, "lead-1", { kind: "demo", attempt: 0 });
   expect(logs.length).toBeGreaterThan(0);
   expect(logText()).not.toContain(LEAD_PHONE);
 });
@@ -397,10 +500,6 @@ describe("who may be called", () => {
 describe("the spend cap (CAL-069)", () => {
   beforeEach(() => {
     db.seed("user", { id: "user-a", organizationId: ORG, role: "ADMIN", tokenVersion: 0, emailVerified: true });
-    // The demo route polls the vendor every few seconds; don't wait.
-    const real = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) =>
-      real(fn, ms === 3000 || ms === 5000 ? 0 : ms)) as typeof setTimeout);
   });
   const DEMO = "/api/demo/call";
   const demo = () => {

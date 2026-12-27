@@ -35,12 +35,7 @@ const h = vi.hoisted(() => {
     meterAndCharge: vi.fn(async () => undefined),
     recordUsage: vi.fn(async () => undefined),
     assertWithinQuota: vi.fn(async () => undefined),
-    makeCall: vi.fn(async () => ({
-      status: "NO_ANSWER",
-      durationSeconds: 0,
-      transcript: "",
-      vapiCallId: "vapi-1",
-    })),
+    placeCall: vi.fn(async () => ({ vapiCallId: "vapi-1", callLogId: "log-1" })),
   };
   return { calls, state, prisma, effects };
 });
@@ -62,9 +57,11 @@ vi.mock("@callora/shared", async () => {
 
 vi.mock("../services/vapi.js", () => ({
   VapiService: class {
-    makeCall = h.effects.makeCall;
+    placeCall = h.effects.placeCall;
   },
 }));
+vi.mock("../services/vapiClient.js", () => ({ VapiCallError: class extends Error {} }));
+vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() } }));
 
 import router from "../routes/demo.js";
 
@@ -72,7 +69,8 @@ const SECRET = "test-nextauth-secret-0123456789abcdef";
 const METHOD = "POST";
 const PATH = "/api/demo/call";
 const BODY: unknown = { phone: "+14155550123", name: "Demo" };
-const OK_STATUS = 200;
+const OK_STATUS = 202;
+const RESULT_PATH = "/api/demo/call/lead-1";
 
 const app = express();
 app.use(express.json());
@@ -80,15 +78,15 @@ app.use("/api/demo", router);
 
 const realFetch = globalThis.fetch;
 
-async function send(token: string): Promise<{ status: number; body: unknown }> {
+async function send(token: string, method = METHOD, path = PATH): Promise<{ status: number; body: unknown }> {
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
   const { port } = server.address() as AddressInfo;
   try {
-    const res = await realFetch(`http://127.0.0.1:${port}${PATH}`, {
-      method: METHOD,
+    const res = await realFetch(`http://127.0.0.1:${port}${path}`, {
+      method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: BODY === undefined ? undefined : JSON.stringify(BODY),
+      body: method === "GET" ? undefined : JSON.stringify(BODY),
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
@@ -126,9 +124,9 @@ async function expectNormalResponse(token = sign()): Promise<void> {
   clear();
   const res = await send(token);
   expect(res.status).toBe(OK_STATUS);
-  expect(res.body).toEqual(expect.objectContaining({ status: "NO_ANSWER" }));
-  expect(ops()).toEqual(["user.findUnique", ...["organization.findUnique", "campaign.findFirst", "lead.create", "callLog.upsert", "lead.update"]]);
-  expect(h.effects.makeCall).toHaveBeenCalledTimes(1);
+  expect(res.body).toEqual({ id: "lead-1" });
+  expect(ops()).toEqual(["user.findUnique", "contactAttempt.findMany", "organization.findUnique", "campaign.findFirst", "lead.create"]);
+  expect(h.effects.placeCall).toHaveBeenCalledTimes(1);
 }
 
 beforeEach(() => {
@@ -140,6 +138,7 @@ beforeEach(() => {
     "organization.findUnique": { id: "org-a" },
     "campaign.findFirst": { id: "demo-campaign" },
     "lead.create": { id: "lead-1" },
+    "contactAttempt.findMany": [],
   };
   clear();
 });
@@ -168,7 +167,8 @@ describe("calling-service: POST /api/demo/call", () => {
     const res = await send(sign(claims));
 
     expect(res).toEqual({ status: 401, body: { error: "Unauthorized: Token revoked" } });
-    expect(ops()).toEqual(queried ? ["user.findUnique"] : []);
+    expect(await send(sign(claims), "GET", RESULT_PATH)).toEqual(res);
+    expect(ops()).toEqual(queried ? ["user.findUnique", "user.findUnique"] : []);
     expectNoEffects();
   });
 
@@ -179,7 +179,8 @@ describe("calling-service: POST /api/demo/call", () => {
     const res = await send(sign({ organizationId: "org-b" }));
 
     expect(res.status).toBe(401);
-    expect(ops()).toEqual(["user.findUnique"]);
+    expect((await send(sign({ organizationId: "org-b" }), "GET", RESULT_PATH)).status).toBe(401);
+    expect(ops()).toEqual(["user.findUnique", "user.findUnique"]);
     expect(JSON.stringify(h.calls)).not.toContain("org-b");
     expectNoEffects();
   });
@@ -193,7 +194,8 @@ describe("calling-service: POST /api/demo/call", () => {
     const res = await send(sign());
 
     expect(res).toEqual({ status: 503, body: { error: "Service temporarily unavailable" } });
-    expect(ops()).toEqual(["user.findUnique"]);
+    expect(await send(sign(), "GET", RESULT_PATH)).toEqual(res);
+    expect(ops()).toEqual(["user.findUnique", "user.findUnique"]);
     expectNoEffects();
   });
 
@@ -205,7 +207,8 @@ describe("calling-service: POST /api/demo/call", () => {
     h.state.user.tokenVersion += 1;
 
     expect((await send(token)).status).toBe(401);
-    expect(ops()).toEqual(["user.findUnique"]);
+    expect((await send(token, "GET", RESULT_PATH)).status).toBe(401);
+    expect(ops()).toEqual(["user.findUnique", "user.findUnique"]);
     expectNoEffects();
   });
 
@@ -220,8 +223,10 @@ describe("calling-service: POST /api/demo/call", () => {
 
     const res = await send(sign());
 
-    expect(res).toEqual({ status: 402, body: { error, status } });
-    expect(ops()).toEqual(["user.findUnique"]);
+    const refused = { status: 402, body: { error, status, explanation: "Organization access blocked." } };
+    expect(res).toEqual(refused);
+    expect(await send(sign(), "GET", RESULT_PATH)).toEqual(refused);
+    expect(ops()).toEqual(["user.findUnique", "user.findUnique"]);
     expectNoEffects();
   });
 

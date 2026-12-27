@@ -9,10 +9,11 @@ import {
   MessageSquare,
   Sparkles,
   ClipboardList,
+  TriangleAlert,
   X,
 } from "lucide-react";
-import { startDemoCall, getDemoHistory } from "@/app/actions/demo";
-import type { DemoCallResult, DemoCallLog } from "@/app/actions/demo";
+import { startDemoCall, getDemoCall, getDemoHistory } from "@/app/actions/demo";
+import type { DemoCallResult, DemoCallLog, DemoCallStart } from "@/app/actions/demo";
 import { Button } from "@/components/ui/button";
 
 const schema = z.object({
@@ -23,7 +24,48 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
-type CallPhase = "idle" | "connecting" | "calling" | "analyzing" | "done" | "error";
+type CallPhase =
+ | "idle"
+ | "connecting" // the start request has no answer yet
+ | "checking" // the start request failed: asking whether there is a call
+ | "calling" // the server says IN_PROGRESS, or wasn't asked yet
+ | "done"
+ | "refused" // the start was refused, with the server's reason
+ | "not_called"
+ | "unknown"
+ | "not_found" // the start request failed and left no call
+ | "stopped" // the server refused to tell the call's state, with its reason
+ | "lost"; // no end after TRACK_MS
+
+type StepKey = "connecting" | "calling" | "analyzing" | "done";
+
+/** One press of the button and the questions about its call. */
+interface Run {
+ stopped: boolean;
+ next?: ReturnType<typeof setTimeout>;
+ limit?: ReturnType<typeof setTimeout>;
+}
+
+const ASK_AGAIN_MS = 5_000;
+const TRACK_MS = 16 * 60_000;
+// How long after the press a lost start request may still create its call.
+const ARRIVAL_MS = 60_000;
+// The API's explanation for an id it doesn't know.
+const NOT_FOUND = "We found no demo call for this request.";
+
+const BUTTON_LABELS: Record<CallPhase, string> = {
+ idle: "Start Demo Call",
+ connecting: "Connecting...",
+ calling: "Waiting for Result...",
+ done: "Start Another Call",
+ refused: "Try Again",
+ not_called: "Try Again",
+ unknown: "Start Another Call",
+ not_found: "Try Again",
+ stopped: "Start Another Call",
+ lost: "Start Another Call",
+ checking: "Checking...",
+};
 
 const SENTIMENT_COLORS: Record<string, string> = {
  POSITIVE: "bg-emerald-50 text-emerald-700 border border-emerald-200 ",
@@ -53,9 +95,9 @@ const TIPS = [
  "Call transcripts are saved for your review anytime.",
 ];
 
-const STEPS: { key: CallPhase; label: string }[] = [
+const STEPS: { key: StepKey; label: string }[] = [
  { key: "connecting", label: "Connecting" },
- { key: "calling", label: "On Call" },
+ { key: "calling", label: "Calling" },
  { key: "analyzing", label: "Analyzing" },
  { key: "done", label: "Complete" },
 ];
@@ -67,8 +109,21 @@ function formatDuration(seconds: number) {
  return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-function delay(ms: number) {
- return new Promise((resolve) => setTimeout(resolve, ms));
+function stopRun(run: Run | null) {
+ if (!run) return;
+ run.stopped = true;
+ clearTimeout(run.next);
+ clearTimeout(run.limit);
+}
+
+/** A version 4 UUID. `crypto.randomUUID` needs a secure context. */
+function newCallId() {
+ if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+ const bytes = crypto.getRandomValues(new Uint8Array(16));
+ bytes[6] = (bytes[6] & 0x0f) | 0x40;
+ bytes[8] = (bytes[8] & 0x3f) | 0x80;
+ const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+ return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function ScoreRing({ score }: { score: number }) {
@@ -114,65 +169,164 @@ function parseTranscript(transcript: string) {
 export default function DemoPage() {
  const [phase, setPhase] = useState<CallPhase>("idle");
  const [result, setResult] = useState<DemoCallResult | null>(null);
- const [errorMsg, setErrorMsg] = useState("");
+ const [message, setMessage] = useState("");
+ const [notice, setNotice] = useState("");
+ const [analyzing, setAnalyzing] = useState(false);
+ const [gaveUp, setGaveUp] = useState(false); // on the analysis
  const [showTranscript, setShowTranscript] = useState(false);
  const [copied, setCopied] = useState(false);
  const [history, setHistory] = useState<DemoCallLog[] | null>(null);
  const [historyLoading, setHistoryLoading] = useState(true);
  const [elapsed, setElapsed] = useState(0);
  const [tipIndex, setTipIndex] = useState(0);
- const elapsedRef = useRef<ReturnType<typeof setInterval> | null>(null);
- const tipRef = useRef<ReturnType<typeof setInterval> | null>(null);
+ const runRef = useRef<Run | null>(null);
+ // The id of a start request that left no call, to send again with the same form.
+ const resendRef = useRef<{ form: string; id: string } | null>(null);
+
+ const isRunning = phase === "connecting" || phase === "checking" || phase === "calling";
 
  useEffect(() => {
  getDemoHistory()
  .then(setHistory)
- .catch(() => setHistory([]))
+ .catch(() => {})
  .finally(() => setHistoryLoading(false));
  }, []);
 
+ // Stop asking when the page is left.
+ useEffect(() => () => stopRun(runRef.current), []);
+
  useEffect(() => {
- if (phase === "calling") {
- setElapsed(0);
- elapsedRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
- tipRef.current = setInterval(() => setTipIndex((t) => (t + 1) % TIPS.length), 8000);
- } else {
- if (elapsedRef.current) clearInterval(elapsedRef.current);
- if (tipRef.current) clearInterval(tipRef.current);
- }
+ if (!isRunning) return;
+ const clock = setInterval(() => setElapsed((e) => e + 1), 1000);
+ const tips = setInterval(() => setTipIndex((t) => (t + 1) % TIPS.length), 8000);
  return () => {
- if (elapsedRef.current) clearInterval(elapsedRef.current);
- if (tipRef.current) clearInterval(tipRef.current);
+ clearInterval(clock);
+ clearInterval(tips);
  };
- }, [phase]);
+ }, [isRunning]);
+
+ function refreshHistory() {
+ getDemoHistory().then(setHistory).catch(() => {});
+ }
+
+ /**
+ * Asks for the call until it has an end, the next time only after an answer.
+ * `lost` is set if the start request failed, so there may be no call.
+ */
+ function follow(run: Run, id: string, lost?: { form: string; pressedAt: number }) {
+ let shown = false;
+ let found = !lost;
+
+ function finish(end: CallPhase, text: string) {
+ stopRun(run);
+ setPhase(end);
+ setMessage(text);
+ setNotice("");
+ refreshHistory();
+ }
+
+ async function ask() {
+ try {
+ const call = await getDemoCall(id);
+ if (run.stopped) return;
+ if (!("state" in call)) {
+ if (!found && call.explanation === NOT_FOUND && lost) {
+ // The request may still be on its way.
+ if (Date.now() - lost.pressedAt >= ARRIVAL_MS) {
+ resendRef.current = { form: lost.form, id };
+ return finish("not_found", call.explanation);
+ }
+ } else if (shown) {
+ stopRun(run);
+ setGaveUp(true);
+ setMessage(call.explanation);
+ return;
+ } else {
+ return finish("stopped", call.explanation);
+ }
+ } else if (call.state === "DONE") {
+ found = true;
+ setMessage("");
+ setResult(call.result);
+ setAnalyzing(call.analyzing);
+ setPhase("done");
+ setNotice("");
+ if (!shown) refreshHistory();
+ shown = true;
+ if (!call.analyzing) return stopRun(run);
+ } else if (!shown) {
+ // After DONE, only a newer DONE changes what is shown.
+ if (call.state === "NOT_CALLED") return finish("not_called", call.explanation ?? "Nobody was called.");
+ if (call.state === "UNKNOWN") {
+ return finish("unknown", call.explanation ?? "We couldn't find out how this call ended.");
+ }
+ if (call.state === "IN_PROGRESS") {
+ found = true;
+ setPhase("calling");
+ setMessage(call.explanation ?? "");
+ }
+ }
+ } catch {
+ // Asked again below.
+ }
+ if (!run.stopped) run.next = setTimeout(() => void ask(), ASK_AGAIN_MS);
+ }
+
+ run.limit = setTimeout(() => {
+ // The result is already shown; only its analysis is missing.
+ if (shown) {
+ stopRun(run);
+ setGaveUp(true);
+ return;
+ }
+ finish("lost", "We lost track of this call. Look under Recent Demo Calls.");
+ }, TRACK_MS);
+ void ask();
+ }
 
  const { register, handleSubmit, formState: { errors } } = useForm<FormValues>({ resolver: zodResolver(schema) });
 
- async function onSubmit(data: FormValues) {
- setPhase("connecting");
+ function reset() {
+ stopRun(runRef.current);
  setResult(null);
- setErrorMsg("");
+ setAnalyzing(false);
+ setGaveUp(false);
  setShowTranscript(false);
+ setMessage("");
+ setNotice("");
+ }
+
+ async function onSubmit(data: FormValues) {
+ const pressedAt = Date.now();
+ const form = JSON.stringify([data.phone, data.name, data.description ?? "", data.firstMessage ?? ""]);
+ const id = resendRef.current?.form === form ? resendRef.current.id : newCallId();
+ resendRef.current = null;
+ reset();
+ const run: Run = { stopped: false };
+ runRef.current = run;
+ setPhase("connecting");
  setElapsed(0);
+
+ let start: DemoCallStart;
  try {
- await delay(800);
- setPhase("calling");
- const res = await startDemoCall(data);
- if ("explanation" in res) {
- setErrorMsg(res.explanation);
- setPhase("error");
+ start = await startDemoCall({ ...data, id });
+ } catch {
+ // A time-out or server error: the call may have started all the same.
+ if (run.stopped) return;
+ setPhase("checking");
+ setMessage("We couldn't confirm that the call started. We're checking.");
+ follow(run, id, { form, pressedAt });
  return;
  }
- setPhase("analyzing");
- await delay(600);
- setResult(res);
- setPhase("done");
- getDemoHistory().then(setHistory).catch(() => {});
- } catch (err: unknown) {
- const msg = err instanceof Error ? err.message : "Something went wrong.";
- setErrorMsg(msg);
- setPhase("error");
+ if (run.stopped) return;
+ if ("explanation" in start) {
+ setPhase("refused");
+ setMessage(start.explanation);
+ return;
  }
+ setPhase("calling");
+ if (start.alreadyRunning) setNotice("A demo call to this number is already running.");
+ follow(run, start.id);
  }
 
  function copyTranscript() {
@@ -183,8 +337,15 @@ export default function DemoPage() {
  }
  }
 
- const isRunning = phase === "connecting" || phase === "calling" || phase === "analyzing";
- const currentStepIndex = STEPS.findIndex((s) => s.key === phase);
+ const isAnalyzing = phase === "done" && analyzing;
+ const isError = phase === "refused" || phase === "not_called" || phase === "not_found" || phase === "stopped";
+ // No progress is shown once we stopped waiting for the analysis.
+ const currentStep: StepKey | null = isAnalyzing
+ ? gaveUp ? null : "analyzing"
+ : phase === "checking" ? "connecting"
+ : phase === "connecting" || phase === "calling" || phase === "done" ? phase : null;
+ const currentStepIndex = STEPS.findIndex((s) => s.key === currentStep);
+ const allDone = currentStep === "done";
 
  const inputCls = "w-full bg-ink-50 border border-ink-200 rounded-lg px-3 py-2.5 text-sm text-ink-900 placeholder:text-ink-400 focus:outline-none focus:border-red-500 transition-colors";
 
@@ -213,7 +374,7 @@ export default function DemoPage() {
  {/* Left: Form */}
  <div className="bg-white border border-ink-200 rounded-xl p-6">
  <h2 className="text-sm font-semibold text-ink-700 mb-4">Call Details</h2>
- <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+ <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-4">
  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1.5">Phone Number <span className="text-red-500">*</span></label>
@@ -248,38 +409,39 @@ export default function DemoPage() {
  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
  </svg>
- {phase === "connecting" ? "Connecting..." : phase === "calling" ? "In Call..." : "Analyzing..."}
+ {BUTTON_LABELS[phase]}
  </>
  ) : (
  <>
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
  </svg>
- {phase === "done" ? "Start Another Call" : phase === "error" ? "Try Again" : "Start Demo Call"}
+ {BUTTON_LABELS[phase]}
  </>
  )}
  </Button>
  </form>
 
- {phase === "error" && (
- <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-4 flex gap-3">
- <svg className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
- <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
- </svg>
- <p className="text-red-600 text-sm">{errorMsg}</p>
+ {notice && (
+ <p role="status" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-4 text-amber-700 text-sm">{notice}</p>
+ )}
+ {message && (
+ <div role="alert" className={`mt-4 border rounded-lg p-4 flex gap-3 ${isError ? "bg-red-50 border-red-200 text-red-600" : "bg-amber-50 border-amber-200 text-amber-700"}`}>
+ <TriangleAlert className="w-4 h-4 mt-0.5 flex-shrink-0" />
+ <p className="text-sm">{message}</p>
  </div>
  )}
  </div>
 
  {/* Right: status / result / idle */}
  <div className="space-y-6">
- {(isRunning || phase === "done" || phase === "error") && (
+ {currentStep && (
  <div className="bg-white border border-ink-200 rounded-xl p-6">
  <h2 className="text-sm font-semibold text-ink-700 mb-5">Call Progress</h2>
  <div className="flex items-center">
  {STEPS.map((step, i) => {
- const stepDone = phase === "done" || (currentStepIndex > i && phase !== "error");
- const stepActive = currentStepIndex === i && phase !== "done" && phase !== "error";
+ const stepDone = allDone || currentStepIndex > i;
+ const stepActive = currentStepIndex === i && !allDone;
  return (
  <div key={step.key} className="flex items-center flex-1">
  <div className="flex flex-col items-center">
@@ -307,7 +469,7 @@ export default function DemoPage() {
  </div>
  {i < STEPS.length - 1 && (
  <div className={`h-0.5 flex-1 mb-5 mx-1 rounded transition-all duration-500 ${
- currentStepIndex > i || phase === "done" ? "bg-emerald-500" : "bg-ink-200 "
+ currentStepIndex > i || allDone ? "bg-emerald-500" : "bg-ink-200 "
  }`} />
  )}
  </div>
@@ -315,7 +477,7 @@ export default function DemoPage() {
  })}
  </div>
 
- {phase === "calling" && (
+ {isRunning && (
  <div className="mt-6 flex flex-col items-center py-4">
  <div className="relative mb-4">
  <div className="absolute inset-0 rounded-full border-2 border-red-400/30 animate-ping" />
@@ -326,25 +488,13 @@ export default function DemoPage() {
  </div>
  </div>
  <p className="text-ink-900 font-bold text-2xl tabular-nums">{formatDuration(elapsed)}</p>
- <p className="text-ink-400 text-xs mt-1 mb-5">Call in progress</p>
+ <p className="text-ink-400 text-xs mt-1 mb-5">{phase === "connecting" ? "Starting the call" : phase === "checking" ? "Checking whether the call started" : "Waiting for the call's result"}</p>
  <div className="w-full bg-red-50 border border-red-100 rounded-lg px-4 py-3 text-center min-h-[52px] flex items-center justify-center">
  <p className="text-red-500 text-xs italic">{TIPS[tipIndex]}</p>
  </div>
  </div>
  )}
 
- {phase === "analyzing" && (
- <div className="mt-6 flex flex-col items-center py-4">
- <div className="w-12 h-12 rounded-full bg-red-50 border border-red-200 flex items-center justify-center mb-3">
- <svg className="w-6 h-6 text-red-500 animate-spin" fill="none" viewBox="0 0 24 24">
- <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
- <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
- </svg>
- </div>
- <p className="text-ink-900 font-medium">Analyzing conversation...</p>
- <p className="text-ink-500 text-xs mt-1">AI is evaluating interest level and sentiment</p>
- </div>
- )}
  </div>
  )}
 
@@ -353,10 +503,8 @@ export default function DemoPage() {
  <Button
  type="button"
  onClick={() => {
- setResult(null);
+ reset();
  setPhase("idle");
- setShowTranscript(false);
- setErrorMsg("");
  }}
  aria-label="Close result"
  variant="ghost"
@@ -365,7 +513,7 @@ export default function DemoPage() {
  >
  <X className="h-4 w-4" />
  </Button>
- {result.analysis.isQualified && (
+ {!analyzing && result.analysis.isQualified && (
  <div className="bg-emerald-50 border-b border-emerald-100 px-6 py-3 flex items-center gap-2">
  <svg className="w-4 h-4 text-emerald-600 " fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" />
@@ -378,20 +526,24 @@ export default function DemoPage() {
  <span className={`text-xs font-semibold px-3 py-1 rounded-full border ${STATUS_BG[result.status] || "bg-ink-100 text-ink-700 border-ink-200"}`}>
  {result.status.replace("_", " ")}
  </span>
+ {!analyzing && (
  <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${SENTIMENT_COLORS[result.analysis.sentiment]}`}>
  {result.analysis.sentiment}
  </span>
+ )}
  </div>
 
- <div className="grid grid-cols-3 gap-3 items-center">
+ <div className={`grid gap-3 items-center ${analyzing ? "grid-cols-2" : "grid-cols-3"}`}>
  <div className="bg-ink-50 rounded-xl p-3 text-center">
  <p className="text-ink-500 text-xs mb-1">Duration</p>
  <p className="text-ink-900 font-semibold text-sm">{formatDuration(result.durationSeconds)}</p>
  </div>
+ {!analyzing && (
  <div className="bg-ink-50 rounded-xl p-3 flex flex-col items-center">
  <p className="text-ink-500 text-xs mb-2">Interest</p>
  <ScoreRing score={result.analysis.interestScore} />
  </div>
+ )}
  <div className="bg-ink-50 rounded-xl p-3 text-center">
  <p className="text-ink-500 text-xs mb-1">Cost</p>
  <p className="text-ink-900 font-semibold text-sm">
@@ -400,13 +552,17 @@ export default function DemoPage() {
  </div>
  </div>
 
- {result.analysis.summary && (
+ {analyzing && (
+ <p role="status" className="text-ink-500 text-sm">The analysis of this conversation isn&apos;t ready yet.</p>
+ )}
+
+ {!analyzing && result.analysis.summary && (
  <div className="border-l-2 border-red-400 pl-4">
  <p className="text-ink-500 text-xs font-medium uppercase tracking-wide mb-1.5">Summary</p>
  <p className="text-ink-700 text-sm leading-relaxed">{result.analysis.summary}</p>
  </div>
  )}
- {result.analysis.nextSteps && (
+ {!analyzing && result.analysis.nextSteps && (
  <div className="border-l-2 border-red-400 pl-4">
  <p className="text-ink-500 text-xs font-medium uppercase tracking-wide mb-1.5">Next Steps</p>
  <p className="text-ink-700 text-sm leading-relaxed">{result.analysis.nextSteps}</p>
@@ -475,6 +631,9 @@ export default function DemoPage() {
  <div key={n} className="h-14 bg-ink-100 rounded-lg animate-pulse" />
  ))}
  </div>
+ )}
+ {!historyLoading && history === null && (
+ <p className="text-red-600 text-sm text-center py-6">We couldn&apos;t load your recent demo calls. Reload the page to see them.</p>
  )}
  {!historyLoading && history !== null && history.length === 0 && (
  <p className="text-ink-400 text-sm text-center py-6">No demo calls yet. Start one above!</p>

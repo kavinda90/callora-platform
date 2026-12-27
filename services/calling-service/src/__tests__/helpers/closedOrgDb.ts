@@ -4,7 +4,7 @@
  * Like Prisma it returns only what `select` names, so a check that forgets to
  * select `gdprDeletedAt` sees `undefined` and its test fails. `where` matches on
  * plain values and `in` / `not` / `lte`; other operators (`gt`, `OR`, ...) are
- * ignored, except `campaign: { name: { not } }`. `$queryRaw` answers the opt-out
+ * ignored, except `campaign: { name }` and `campaign: { name: { not } }`. `$queryRaw` answers the opt-out
  * lookups of compliance/optOut.ts, the way their SQL is meant to work, and the campaign
  * lock of services/callClaim.ts. Every write
  * is recorded, so "nothing was written" can be asserted.
@@ -63,6 +63,8 @@ export function createDb() {
   const matches = (row: Row, where?: Row) =>
     operators(row, where) &&
     flatten(where).every(([k, v]) => v === undefined || row[k] === v || (v instanceof Date && k in row)) &&
+    (typeof where?.campaign?.name !== "string" ||
+      table("campaign").find((c) => c.id === row.campaignId)?.name === where.campaign.name) &&
     (where?.campaign?.name?.not === undefined ||
       table("campaign").find((c) => c.id === row.campaignId)?.name !== where.campaign.name.not);
 
@@ -101,7 +103,11 @@ export function createDb() {
     const counters = model === "usageRecord"
       ? { callsMade: 0, leadsScraped: 0, placesScraped: 0, aiTokens: 0, emailsSent: 0, apiCallsThisMonth: 0, vapiSpendCents: 0 }
       : {};
-    const row = apply({ id: `${model}-${++ids}`, ...counters }, data);
+    if (data.id && table(model).some((r) => r.id === data.id)) {
+      throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    }
+    const stamp = model === "lead" || model === "callLog" ? { createdAt: new Date() } : {};
+    const row = apply({ id: `${model}-${++ids}`, ...counters, ...stamp }, data);
     table(model).push(row);
     return row;
   }

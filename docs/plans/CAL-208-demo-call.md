@@ -190,3 +190,7 @@ No new legal question. That a demo assumes consent is unchanged and belongs to C
 - 2026-12-26 architect: technical plan, by reading the code; nothing was run.
 - 2026-12-26 main session: plan approved for building. Uncertain calls stay refused until the owner answers question 1;
   Vapi's call length and retries checked in its documentation.
+- 2026-12-26 main session, after task C: **the page chooses the call's id** (a UUID in the POST's body, used as the lead's id). The
+  same id sent again starts nothing. So a lost answer is checked through the GET, and no button after it can start a second
+  call, also if the first has ended meanwhile. This replaces "Check This Call" and the "`startDemoCall` throws" line above. The
+  GET's 404 and 402 and the POST's 400 carry an `explanation`.

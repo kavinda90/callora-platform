@@ -1,20 +1,18 @@
 /**
- * Demo call route — ported from backend/src/routes/demo.ts.
+ * Demo call routes.
  *
- * Phase-5 architecture differences vs the monolith:
- *   - Vapi keys are platform-managed (PAYG), not BYOK. We use the in-service
- *     `VapiService` which lazily resolves the platform key.
- *   - Gemini qualification is delegated to lead-service via internal HTTP
- *     (`POST /internal/qualify`) so calling-service does not need its own
- *     Gemini client.
+ *   - GET  /api/demo/history   → last 10 demo calls for the org
+ *   - POST /api/demo/call      → start a call against the __DEMO__ campaign and
+ *                                answer with its id (the lead's) within seconds
+ *   - GET  /api/demo/call/:id  → how that call stands, and its result
  *
- * Behaviour preserved:
- *   - GET  /api/demo/history  → last 10 demo calls for the org
- *   - POST /api/demo/call     → place a one-shot call against the __DEMO__
- *                               campaign and return the call result + AI
- *                               qualification analysis.
+ * The call is claimed like every other one, so a second press doesn't dial again
+ * (CAL-208). The page may choose the id, and the same id sent again starts
+ * nothing. The result is saved by the Vapi webhook and qualified by
+ * campaign-service's `callCompleted` job.
  */
 import express, { Request, Response } from "express";
+import { z } from "zod";
 import {
   prisma,
   isOrgClosed,
@@ -23,25 +21,43 @@ import {
   PHONE_PROBLEMS,
   QuotaError,
   QuotaExceededError,
-  internalHeaders,
   refusalAnswer,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { VapiService, type CallResult } from "../services/vapi.js";
+import { VapiService } from "../services/vapi.js";
+import { VapiCallError } from "../services/vapiClient.js";
+import { CallClaimRefused, DEMO_RUNNING_MS, latestDemo } from "../services/callClaim.js";
+import { queueCallCompleted } from "../services/callCompleted.js";
+import { saveFinalOptOut } from "../services/callSignals.js";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
+import { TimedOutError, within } from "../lib/within.js";
 
 const router = express.Router();
+const BLOCKED = "Organization access blocked.";
+// The page takes an answer without an explanation for a lost one, so the 402 of
+// `authenticate` needs one too.
+router.use("/call", (_req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body: unknown) => json(res.statusCode === 402 ? { explanation: BLOCKED, ...(body as object) } : body);
+  next();
+});
 router.use(authenticate);
 
-const LEAD_SERVICE_URL =
-  process.env.LEAD_SERVICE_URL || "http://lead-service:4003";
+const DEMO = "__DEMO__";
+/** The page gives up after 15 seconds. */
+const DIAL_WAIT_MS = 8_000;
 
 interface DemoCallBody {
   phone?: string;
   name?: string;
   description?: string;
   firstMessage?: string;
+  /** Chosen by the page; becomes the lead's id. */
+  id?: string;
 }
+
+const callId = z.string().uuid();
+const BAD_ID = "Invalid 'id'";
 
 function validateDemoBody(body: unknown): { ok: true; data: Required<Pick<DemoCallBody, "phone" | "name">> & DemoCallBody } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Missing body" };
@@ -52,61 +68,141 @@ function validateDemoBody(body: unknown): { ok: true; data: Required<Pick<DemoCa
   if (typeof b.name !== "string" || b.name.length < 1) {
     return { ok: false, error: "Invalid 'name'" };
   }
-  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, firstMessage: b.firstMessage } };
+  if (b.id !== undefined && !callId.safeParse(b.id).success) return { ok: false, error: BAD_ID };
+  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, firstMessage: b.firstMessage, id: b.id } };
 }
 
 // GET /demo/history — last 10 demo calls for this org
 router.get("/history", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    const demoCampaign = await prisma.campaign.findFirst({
-      where: { organizationId, name: "__DEMO__" },
-    });
-    if (!demoCampaign) return res.json([]);
-
+    // By name: two first demos at once can each have made a __DEMO__ campaign.
     const logs = await prisma.callLog.findMany({
-      where: { lead: { campaignId: demoCampaign.id, organizationId } },
+      where: { lead: { organizationId, campaign: { name: DEMO } } },
       include: { lead: { select: { businessName: true, phone: true } } },
       orderBy: { createdAt: "desc" },
       take: 10,
     });
     res.json(logs);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+  } catch (error: unknown) {
+    logFailure("Demo history error:", error);
+    res.status(500).json({ error: "Could not load the demo calls" });
   }
 });
+
+/** Name and code only: an error's text can quote a number or a transcript. */
+function logFailure(what: string, err: unknown): void {
+  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+  console.error(what, name, code);
+}
+
+function refuse(res: Response, status: number, error: string, explanation: string) {
+  return res.status(status).json({ error, explanation });
+}
+
+/** The same answer for a bad id and for one that is taken: it tells nothing. */
+const refuseId = (res: Response) => refuse(res, 400, BAD_ID, "Nobody was called. Reload the page and try again.");
+
+const demoLead = (organizationId: string, id: string) =>
+  prisma.lead.findFirst({
+    where: { id, organizationId, campaign: { name: DEMO } },
+    select: { id: true, createdAt: true },
+  });
+
+const UNCERTAIN =
+  "We never learned whether the last demo call to this number went out, so we won't call it again. Nobody was called now.";
+
+/** Answers a refusal: nobody was called. False if the error is something else. */
+function sendRefusal(res: Response, err: unknown): boolean {
+  const { name, message, source } = (err ?? {}) as { name?: string; message?: string; source?: unknown };
+  if (err instanceof QuotaError || err instanceof QuotaExceededError) {
+    const { status, blocked } = err as { status?: number; blocked?: boolean };
+    refuse(
+      res,
+      status ?? 429,
+      message ?? "quota_exceeded",
+      blocked ? "Your account can't place calls right now." : "Your plan has no calls left this month.",
+    );
+  } else if (err instanceof OutsideCallingHoursError) {
+    refuse(res, 409, err.message, err.message);
+  } else if (err instanceof VapiCallError) {
+    if (err.outcome === "rejected") {
+      refuse(res, 422, "call_rejected", "Nobody was called: the calling service refused this call.");
+    } else {
+      refuse(res, 503, "vendor_unavailable", "Nobody was called: calls can't be placed right now. Try again in a few minutes.");
+    }
+  } else if (name === "DNCBlockedError") {
+    refuse(
+      res,
+      409,
+      name,
+      String(source).startsWith("compliance_check_failed")
+        ? "Nobody was called: we couldn't check the do-not-call lists. Try again in a few minutes."
+        : "Nobody was called: this number has opted out or is blocked by a do-not-call rule.",
+    );
+  } else if (name === "ConsentRequiredError") {
+    refuse(res, 409, name, "Nobody was called: there is no consent to call this number.");
+  } else if (name === "TrialCallCapExceededError") {
+    refuse(res, 409, name, "Nobody was called: your trial's call limit is reached.");
+  } else if (name === "NoAvailableNumberError") {
+    refuse(res, 409, name, "Nobody was called: no phone number is free to call from right now.");
+  } else if (name === "NumberNotProvisionedError") {
+    refuse(res, 409, name, "Nobody was called: your phone number is still being prepared. Try again in a moment.");
+  } else if (name === "SystemPromptMissingError") {
+    refuse(res, 409, name, "Nobody was called: set your AI caller's instructions under Settings first.");
+  } else {
+    const refusal = refusalAnswer(err);
+    if (!refusal) return false;
+    refuse(res, refusal.status, refusal.error, refusal.explanation);
+  }
+  return true;
+}
 
 // POST /demo/call
 router.post("/call", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const validated = validateDemoBody(req.body);
   if (!validated.ok) {
-    return res.status(400).json({ error: validated.error });
+    if (validated.error === BAD_ID) return refuseId(res);
+    return refuse(res, 400, validated.error, "Nobody was called: enter a name and a phone number.");
   }
-  const { phone, name, description } = validated.data;
+  const { phone, name, description, id } = validated.data;
   // Before a campaign or lead is created (CAL-097).
   const number = parsePhone(phone);
   if ("problem" in number || !number.callable) {
     const text = "problem" in number ? PHONE_PROBLEMS[number.problem] : PHONE_NOT_CALLABLE;
-    return res.status(400).json({ error: text, explanation: text });
+    return refuse(res, 400, text, text);
   }
 
   try {
+    // The same press sent again: nothing is dialled or charged.
+    if (id && (await demoLead(organizationId, id))) return res.status(202).json({ id });
+
+    // Read before the claim: of two requests with the same number, the claim's
+    // unique key lets one through.
+    const latest = await latestDemo(organizationId, number.e164);
+    if (latest.running) {
+      return res
+        .status(202)
+        .json({ id: latest.running, ...(latest.running !== id && { alreadyRunning: true }) });
+    }
+    if (latest.uncertain) return refuse(res, 409, "call_result_unknown", UNCERTAIN);
+
     // Load org for AI caller config — Vapi keys come from the platform, so
     // we no longer require BYOK keys to be present.
     const org = await prisma.organization.findUnique({
       where: { id: organizationId },
     });
-    if (!org) return res.status(404).json({ error: "Organization not found" });
+    if (!org) return refuse(res, 404, "Organization not found", "Nobody was called: your organisation wasn't found.");
 
     // Auto-create a DEMO campaign per org (idempotent)
     let demoCampaign = await prisma.campaign.findFirst({
-      where: { organizationId, name: "__DEMO__" },
+      where: { organizationId, name: DEMO },
     });
     if (!demoCampaign) {
       demoCampaign = await prisma.campaign.create({
         data: {
-          name: "__DEMO__",
+          name: DEMO,
           type: "AI",
           status: "RUNNING",
           organizationId,
@@ -115,190 +211,211 @@ router.post("/call", async (req: Request, res: Response) => {
     }
 
     // Create a temporary lead for the demo call
-    const lead = await prisma.lead.create({
-      data: {
-        businessName: name,
-        phone,
-        address: description ?? null,
-        campaignId: demoCampaign.id,
-        organizationId,
-        status: "NEW",
-        // Demo calls assume tenant-supplied number → mark consent so the
-        // standard preflight does not block the call.
-        consentGiven: true,
-      },
-    });
+    let lead: { id: string };
+    try {
+      lead = await prisma.lead.create({
+        data: {
+          id,
+          businessName: name,
+          phone,
+          address: description ?? null,
+          campaignId: demoCampaign.id,
+          organizationId,
+          status: "NEW",
+          // Demo calls assume tenant-supplied number → mark consent so the
+          // standard preflight does not block the call.
+          consentGiven: true,
+        },
+      });
+    } catch (err: unknown) {
+      if (!id || (err as { code?: unknown }).code !== "P2002") throw err;
+      // Ours: the same press, at the same moment. Anyone else's: not said.
+      return (await demoLead(organizationId, id)) ? res.status(202).json({ id }) : refuseId(res);
+    }
 
-    const vapi = new VapiService();
     const orgAiConfig = {
       aiCallerName: org.aiCallerName,
       aiCallerCompany: org.aiCallerCompany,
       aiCallerPhone: org.aiCallerPhone,
       aiSystemPrompt: org.aiSystemPrompt,
     };
-
-    let callResult = await vapi.makeCall(phone, name, orgAiConfig, organizationId, lead.id, async (vapiCallId) => {
-      // The webhook finds the call through this row, so a spoken opt-out needs
-      // it while the call is still running (CAL-093).
-      try {
-        await prisma.callLog.create({
-          data: { leadId: lead.id, duration: 0, status: "IN_PROGRESS", vapiCallId },
-        });
-      } catch (err) {
-        console.error("[demo] saving the call at its start failed:", (err as Error)?.name);
-      }
+    const dialing = new VapiService().placeCall(phone, name, orgAiConfig, organizationId, lead.id, {
+      kind: "demo",
+      attempt: latest.attempt,
     });
+    try {
+      // The race keeps handling `dialing`, so a later failure is not unhandled;
+      // placeCall has recorded it by then.
+      await within(dialing, DIAL_WAIT_MS);
+    } catch (err: unknown) {
+      if (err instanceof TimedOutError) {
+        dialing.catch((late: unknown) => logFailure("[demo] dial failed after the answer:", late));
+      } else if (err instanceof CallClaimRefused) {
+        const now = await latestDemo(organizationId, number.e164);
+        if (now.running) return res.status(202).json({ id: now.running, alreadyRunning: true });
+        return refuse(res, 409, err.code, "This number was just called.");
+      } else if (!(err instanceof VapiCallError && err.outcome === "unknown")) {
+        throw err;
+      }
+    }
+    res.status(202).json({ id: lead.id });
+  } catch (error: unknown) {
+    if (sendRefusal(res, error)) return;
+    logFailure("Demo call error:", error);
+    res.status(500).json({ error: "Demo call failed" });
+  }
+});
 
-    // Marked during the call: store no result (CAL-070).
+/**
+ * Reads how an open call ended from Vapi, for a webhook that never came. True if
+ * the call log may have changed.
+ */
+async function fetchLostResult(
+  organizationId: string,
+  log: { id: string; vapiCallId: string; leadId: string },
+): Promise<boolean> {
+  const result = await new VapiService().fetchCallStatus(log.vapiCallId);
+  // Without a transcript the job would run on nothing, and its id would block
+  // the webhook's later one.
+  if (result.status === "IN_PROGRESS" || (result.status === "COMPLETED" && !result.transcript)) return false;
+
+  // As in the webhook: before anything else, also for a closed organisation (CAL-096).
+  await saveFinalOptOut({
+    vapiCallId: log.vapiCallId,
+    transcript: result.transcript ?? null,
+    summary: result.summary ?? null,
+    voicemail: result.status === "VOICEMAIL",
+  });
+
+  const closed = await isOrgClosed(organizationId);
+  const { count } = await prisma.callLog.updateMany({
+    // Only while it is still open: the webhook may have saved more already.
+    where: { id: log.id, status: "IN_PROGRESS" },
+    data: {
+      status: result.status,
+      duration: result.durationSeconds || undefined,
+      cost: result.cost,
+      costBreakdown: (result.costBreakdown as object | undefined) ?? undefined,
+      vapiCostCents: typeof result.cost === "number" ? Math.round(result.cost * 100) : undefined,
+      ...(!closed && { transcript: result.transcript, summary: result.summary }),
+    },
+  });
+  if (count === 0 || closed) return true;
+
+  // Deleted since the check above: the erase may already have passed this row (CAL-106).
+  if (await isOrgClosed(organizationId)) {
+    await prisma.callLog.update({
+      where: { id: log.id },
+      data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
+    });
+    return true;
+  }
+  await queueCallCompleted(log.vapiCallId, log.id, log.leadId);
+  return true;
+}
+
+/** What the page shows for a demo lead of this organisation. */
+async function demoState(organizationId: string, lead: { id: string; createdAt: Date }) {
+  const newestLog = () =>
+    prisma.callLog.findFirst({
+      where: { leadId: lead.id, lead: { organizationId } },
+      orderBy: { createdAt: "desc" },
+    });
+  let log = await newestLog();
+  // The call's own claim: the qualification's is on the same lead, as EMAIL.
+  const attempt = await prisma.contactAttempt.findFirst({
+    where: { organizationId, leadId: lead.id, channel: "CALL" },
+    orderBy: { claimedAt: "desc" },
+    select: { state: true, claimedAt: true },
+  });
+  const age = (at: Date) => Date.now() - at.getTime();
+
+  if (
+    log?.status === "IN_PROGRESS" &&
+    log.vapiCallId &&
+    !log.vapiCallId.startsWith("sandbox_") &&
+    age(log.createdAt) > 30_000
+  ) {
+    try {
+      if (await fetchLostResult(organizationId, { id: log.id, vapiCallId: log.vapiCallId, leadId: lead.id })) {
+        log = await newestLog();
+      }
+    } catch (err: unknown) {
+      logFailure("[demo] reading a lost call failed:", err);
+    }
+  }
+
+  if (!log || log.status === "IN_PROGRESS") {
+    if (!log && (!attempt || attempt.state === "RELEASED")) {
+      // Young and unclaimed: the checks before the claim are still running.
+      return !attempt && age(lead.createdAt) < 60_000
+        ? { state: "IN_PROGRESS" }
+        : { state: "NOT_CALLED", explanation: "Nobody was called." };
+    }
+    const since = attempt?.claimedAt ?? log?.createdAt ?? lead.createdAt;
+    if (age(since) >= DEMO_RUNNING_MS) {
+      return { state: "UNKNOWN", explanation: "We couldn't find out how this call ended." };
+    }
+    return attempt?.state === "UNKNOWN"
+      ? { state: "IN_PROGRESS", explanation: "We haven't heard back yet whether the call started." }
+      : { state: "IN_PROGRESS" };
+  }
+
+  const analysis = {
+    sentiment: "NEUTRAL",
+    interestScore: 0,
+    summary: log.summary ?? "Call did not complete.",
+    nextSteps: "Try calling again.",
+    isQualified: false,
+  };
+  let analyzing = false;
+  // A sandbox call is made-up text: it is never sent to be qualified.
+  if (log.status === "COMPLETED" && log.transcript && !log.vapiCallId?.startsWith("sandbox_")) {
+    const claim = await prisma.contactAttempt.findFirst({
+      where: { stepKey: `after-call:${log.id}`, organizationId },
+      select: { state: true },
+    });
+    analyzing = !claim || claim.state === "CLAIMED" || claim.state === "RELEASED";
+    if (claim?.state === "ACCEPTED") {
+      // Read after the claim: the score is written before the claim is settled.
+      const scored = await prisma.lead.findFirst({
+        where: { id: lead.id, organizationId },
+        select: { interestScore: true },
+      });
+      analysis.interestScore = scored?.interestScore ?? 0;
+      analysis.isQualified = analysis.interestScore > 6;
+      analysis.nextSteps = "Follow up.";
+    }
+  }
+  return {
+    state: "DONE",
+    result: {
+      status: log.status,
+      durationSeconds: log.duration,
+      transcript: log.transcript ?? undefined,
+      cost: log.cost ?? undefined,
+      analysis,
+    },
+    analyzing,
+  };
+}
+
+// GET /demo/call/:id — the id the POST answered with
+router.get("/call/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  try {
+    const lead = await demoLead(organizationId, String(req.params.id));
+    if (!lead) return refuse(res, 404, "Not found", "We found no demo call for this request.");
+
+    const body = await demoState(organizationId, lead);
+    // Last: no words once the organisation is marked for deletion (CAL-070).
     if (await isOrgClosed(organizationId)) {
-      return res.status(402).json({ error: "Organization access blocked" });
+      return refuse(res, 402, "Organization access blocked", BLOCKED);
     }
-
-    // Vapi couldn't be asked, but its webhook may have saved how the call ended (CAL-100).
-    const saved =
-      callResult.timedOut && callResult.vapiCallId
-        ? await prisma.callLog.findUnique({ where: { vapiCallId: callResult.vapiCallId } })
-        : null;
-    if (saved && saved.status !== "IN_PROGRESS") {
-      callResult = {
-        vapiCallId: callResult.vapiCallId,
-        status: saved.status as CallResult["status"],
-        durationSeconds: saved.duration,
-        transcript: saved.transcript ?? undefined,
-        summary: saved.summary ?? undefined,
-        cost: saved.cost ?? undefined,
-      };
-    }
-
-    let analysis: {
-      interestScore: number;
-      isQualified: boolean;
-      sentiment: string;
-      summary: string;
-      nextSteps: string;
-    } = {
-      interestScore: 0,
-      isQualified: false,
-      sentiment: "NEUTRAL",
-      summary: callResult.summary ?? "Call did not complete.",
-      nextSteps: "Try calling again.",
-    };
-
-    // CallLog: keyed by vapiCallId so the webhook can upsert it later.
-    if (saved && callResult.timedOut) {
-      // Only while it is still open: the webhook may be saving the real result now.
-      await prisma.callLog.updateMany({
-        where: { id: saved.id, status: "IN_PROGRESS" },
-        data: { status: callResult.status, transcript: callResult.transcript },
-      });
-    } else if (callResult.vapiCallId) {
-      await prisma.callLog.upsert({
-        where: { vapiCallId: callResult.vapiCallId },
-        create: {
-          leadId: lead.id,
-          duration: callResult.durationSeconds,
-          status: callResult.status,
-          transcript: callResult.transcript,
-          summary: analysis.summary,
-          vapiCallId: callResult.vapiCallId,
-          cost: callResult.cost ?? null,
-          costBreakdown: (callResult.costBreakdown as any) ?? undefined,
-        },
-        // Only what the poll returned: the webhook may have saved more already.
-        update: {
-          leadId: lead.id,
-          status: callResult.status,
-          duration: callResult.durationSeconds || undefined,
-          transcript: callResult.transcript || undefined,
-          summary: callResult.summary || undefined,
-          cost: callResult.cost ?? undefined,
-          costBreakdown: (callResult.costBreakdown as any) ?? undefined,
-        },
-      });
-    } else {
-      await prisma.callLog.create({
-        data: {
-          leadId: lead.id,
-          duration: callResult.durationSeconds,
-          status: callResult.status,
-          transcript: callResult.transcript,
-          summary: analysis.summary,
-          cost: callResult.cost ?? null,
-          costBreakdown: (callResult.costBreakdown as any) ?? undefined,
-        },
-      });
-    }
-
-    // Run qualification via lead-service if we have a transcript. Best-effort:
-    // failure to reach lead-service must not break the demo response.
-    // A sandbox call is made-up text and must not cost AI tokens.
-    const isSandbox = callResult.vapiCallId?.startsWith("sandbox_");
-    if (callResult.status === "COMPLETED" && callResult.transcript && !isSandbox) {
-      try {
-        const resp = await fetch(`${LEAD_SERVICE_URL}/internal/qualify`, {
-          method: "POST",
-          headers: internalHeaders(),
-          body: JSON.stringify({
-            leadId: lead.id,
-            organizationId,
-            transcript: callResult.transcript,
-          }),
-        });
-        if (resp.ok) {
-          const data: any = await resp.json();
-          analysis = {
-            interestScore: data.interestScore ?? 0,
-            isQualified: Boolean(data.isQualified),
-            sentiment: data.sentiment ?? "NEUTRAL",
-            summary: data.summary ?? analysis.summary,
-            nextSteps: data.nextSteps ?? "Follow up.",
-          };
-        }
-      } catch (err: any) {
-        // Swallow — qualification is enrichment, not the user-visible action.
-        console.error("[demo] qualify call failed:", err?.message);
-      }
-    }
-
-    await prisma.lead.update({
-      where: { id: lead.id },
-      data: { status: "CALLED", interestScore: analysis.interestScore },
-    });
-
-    res.json({
-      status: callResult.status,
-      durationSeconds: callResult.durationSeconds,
-      transcript: callResult.transcript,
-      cost: callResult.cost,
-      analysis: {
-        sentiment: analysis.sentiment,
-        interestScore: analysis.interestScore,
-        summary: analysis.summary,
-        nextSteps: analysis.nextSteps,
-        isQualified: analysis.isQualified,
-      },
-    });
-  } catch (error: any) {
-    if (error instanceof QuotaError || error instanceof QuotaExceededError) {
-      return res.status((error as any).status ?? 429).json({ error: error.message });
-    }
-    if (error instanceof OutsideCallingHoursError) {
-      return res.status(409).json({ error: error.message, explanation: error.message });
-    }
-    const refusal = refusalAnswer(error);
-    if (refusal) {
-      return res.status(refusal.status).json({ error: refusal.error, explanation: refusal.explanation });
-    }
-    if (
-      error?.name === "TrialCallCapExceededError" ||
-      error?.name === "ConsentRequiredError" ||
-      error?.name === "DNCBlockedError" ||
-      error?.name === "NoAvailableNumberError"
-    ) {
-      return res.status(409).json({ error: error.message, code: error.name });
-    }
-    console.error("Demo call error:", error);
-    res.status(500).json({ error: error?.message ?? "Demo call failed" });
+    res.json(body);
+  } catch (error: unknown) {
+    logFailure("Demo result error:", error);
+    res.status(500).json({ error: "Could not load the demo call" });
   }
 });
 
