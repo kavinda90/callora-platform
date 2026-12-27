@@ -590,12 +590,22 @@ describe("outreach email", () => {
     expect(h.cap).toHaveBeenCalledTimes(1);
   });
 
-  it("the spend cap can't be checked: nothing sent, again in 5 minutes (CAL-180)", async () => {
+  it("the spend cap can't be checked: nothing sent, again in 30 minutes (CAL-180)", async () => {
     h.cap.mockRejectedValueOnce(new Error("billing is down"));
     await tick();
     expect(h.resend).not.toHaveBeenCalled();
     expect([attempts(), sends(), units()]).toEqual([[], [], 0]);
-    expect(inMinutes(out().nextActionAt)).toBe(5);
+    expect(inMinutes(out().nextActionAt)).toBe(30);
+  });
+
+  it("the spend cap is reached: the sequence is paused, so it is asked once", async () => {
+    h.cap.mockResolvedValueOnce({ ok: false, scope: "daily" });
+    await tick();
+    await tick();
+    expect(h.cap).toHaveBeenCalledTimes(1);
+    expect(h.resend).not.toHaveBeenCalled();
+    expect(db.row("outreachSequence", "out")!.status).toBe("PAUSED");
+    expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_SPEND_CAP" })]);
   });
 
   it("quota used up: the sequence is paused; no spend cap, no opener", async () => {

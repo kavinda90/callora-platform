@@ -7,7 +7,7 @@
  * campaign can block them.
  */
 import { expireClaims, findBlockedOrgs, prisma, reportError, stopping, internalHeaders } from "@callora/shared";
-import { duePostponed, startCampaignRun, stopRun } from "../lib/campaignRun.js";
+import { RUN_RESERVATION_CENTS, duePostponed, startCampaignRun, stopRun } from "../lib/campaignRun.js";
 import { callQueue } from "../lib/queue.js";
 import { pauseCampaign } from "./campaignWorker.js";
 
@@ -22,8 +22,6 @@ const LEADS_PER_RUN = 500;
 /** Older than this, a postponed call waits for someone to press Start. */
 const MAX_OVERDUE_MS = 7 * 24 * 60 * 60 * 1000;
 const BILLING_SERVICE_URL = process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
-/** The same reservation as the gateway makes when someone presses Start. */
-const RUN_RESERVATION_CENTS = Number(process.env.SPEND_CAP_CAMPAIGN_RUN_CENTS) || 100;
 /** System campaigns, which are never run. */
 const SYSTEM_CAMPAIGNS = ["__outreach__", "__DEMO__"];
 
@@ -78,7 +76,7 @@ const dueForSweep = () => {
 };
 
 /**
- * The gateway checks the spend cap when someone presses Start; nobody does here.
+ * As when someone presses Start (routes/campaigns.ts).
  * No answer means no: nobody is waiting, and the next sweep asks again.
  */
 async function withinSpendCap(organizationId: string): Promise<boolean> {

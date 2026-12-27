@@ -12,11 +12,12 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
  *
  * MUST be mounted AFTER tenantAuth so x-organization-id is present.
  *
+ * A campaign start is checked by campaign-service itself (CAL-180).
+ *
  * Estimated cost reservations (cents). These are pre-action reservations,
  * not authoritative billing — actual cost is reconciled by the worker /
  * usage-reporter after the action completes.
  *
- *   - campaign-run     → 100 cents (~$1.00) — kicks off many calls
  *   - call-trigger     → 50  cents (~$0.50) — single Vapi call reservation
  *   - lead-scrape      → 25  cents (~$0.25) — Places + Gemini batch
  */
@@ -26,7 +27,6 @@ const BILLING_SERVICE_URL =
 const BILLING_TIMEOUT_MS = Number(process.env.SPEND_CAP_TIMEOUT_MS) || 5000;
 
 export const SPEND_CAP_RESERVATIONS = {
-  "campaign-run": Number(process.env.SPEND_CAP_CAMPAIGN_RUN_CENTS) || 100,
   "call-trigger": Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50,
   "lead-scrape": Number(process.env.SPEND_CAP_LEAD_SCRAPE_CENTS) || 25,
 } as const;
@@ -43,12 +43,7 @@ export interface SpendCapOptions {
   action: SpendCapAction;
   /** Only enforce on these HTTP methods (default: ["POST"]). */
   methods?: string[];
-  /** Paths below the mount that cost nothing, so they work at the cap and in an outage. */
-  free?: RegExp;
 }
-
-/** Creating, importing leads into and cancelling a campaign. */
-export const FREE_CAMPAIGN_PATHS = /^\/(?:[^/]+\/(?:import|cancel)\/?)?$/;
 
 function refuseUnchecked(res: Response): void {
   res.status(503).json({
@@ -64,7 +59,7 @@ export function spendCap(opts: SpendCapOptions): RequestHandler {
   const costCents = SPEND_CAP_RESERVATIONS[action];
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    if (!methodSet.has(req.method.toUpperCase()) || opts.free?.test(req.path)) {
+    if (!methodSet.has(req.method.toUpperCase())) {
       next();
       return;
     }

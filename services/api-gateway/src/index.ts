@@ -24,7 +24,7 @@ import {
   campaignsHourLimiter,
   callsMinuteLimiter,
 } from "./middleware/rateLimitOrg";
-import { FREE_CAMPAIGN_PATHS, spendCap } from "./middleware/spendCap";
+import { spendCap } from "./middleware/spendCap";
 import { guardApp, closeWithUpstream, plainProxyError, type ErrorReport } from "./crashGuard";
 
 const app = express();
@@ -316,14 +316,13 @@ app.use(
 // bearer token); the gateway just rate-limits + proxies.
 app.use("/api/v1", apiLimiter, tenantProxy(LEAD_SERVICE_URL));
 
-// Campaigns: per-org hourly cap on POST (campaign creation) + spend cap on
-// "campaign-run" trigger endpoint.
+// Campaigns: per-org hourly cap on POST. The spend cap is checked by the services
+// behind it: at the start of a run, for each call and for a lead search.
 app.use(
   "/api/campaigns",
   apiLimiter,
   tenantAuth,
   campaignsHourLimiter,
-  spendCap({ action: "campaign-run", free: FREE_CAMPAIGN_PATHS }),
   tenantProxy(CAMPAIGN_SERVICE_URL)
 );
 
