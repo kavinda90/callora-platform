@@ -4,7 +4,7 @@ End-to-end runbook for the AWS EC2 + GitHub Actions + GHCR + Caddy + Docker
 Compose deploy. Topology:
 
 ```
-GitHub push to main ─▶ Actions builds 4 images (edge/core/io/frontend)
+Run workflow (Deploy) ─▶ Actions builds 4 images (edge/core/io/frontend)
                        ─▶ pushes to GHCR (private, repo-scoped)
                        ─▶ SSHes to VPS
                        ─▶ pulls images, retags, runs prisma migrate deploy
