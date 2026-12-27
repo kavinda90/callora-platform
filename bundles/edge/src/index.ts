@@ -30,6 +30,7 @@ import {
   guardApp,
   closeWithUpstream,
   plainProxyError,
+  requireSigningSecrets,
 } from "@callora/shared";
 
 // In-process service apps (no HTTP hop).
@@ -437,14 +438,7 @@ app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
 
 finishGuard();
 
-// CAL-019: refuse to start without the JWT signing secrets. There is no fallback,
-// so a misconfigured container fails at deploy time instead of rejecting every request.
-for (const key of ["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]) {
-  if (!process.env[key]) {
-    console.error(`[Callora] FATAL: ${key} is not set. Refusing to start.`);
-    process.exit(1);
-  }
-}
+requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"]);
 
 app.listen(PORT, () => {
   logger.info({ service: SERVICE, port: PORT }, `[Callora] ${SERVICE} listening`);
