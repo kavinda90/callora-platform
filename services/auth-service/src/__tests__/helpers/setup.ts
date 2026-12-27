@@ -10,12 +10,13 @@
 import { beforeEach, vi } from "vitest";
 import { db } from "./fakeDb";
 import { resetEmailBudgets } from "../../lib/emailBudget";
+import { loginGuard } from "../../lib/loginGuard";
 
 vi.mock("@callora/shared", async () => {
   // Real token signer + password policy from shared/src/auth (depends only on jsonwebtoken).
   type SharedAuth = Pick<
     typeof import("@callora/shared"),
-    "signTenantAccessToken" | "passwordChecks" | "isStrongPassword" | "checkTenantSession"
+    "signTenantAccessToken" | "passwordChecks" | "isStrongPassword" | "checkTenantSession" | "LoginGuard"
   >;
   const auth = await vi.importActual<SharedAuth>("../../../../../shared/src/auth/index.ts");
   const { db: fake } = await import("./fakeDb");
@@ -27,6 +28,7 @@ vi.mock("@callora/shared", async () => {
     prisma: fake.prisma,
     signTenantAccessToken: auth.signTenantAccessToken,
     checkTenantSession: auth.checkTenantSession,
+    LoginGuard: auth.LoginGuard,
     passwordChecks: auth.passwordChecks,
     isStrongPassword: auth.isStrongPassword,
     assertSeatAvailableForLimit: vi.fn(async () => undefined),
@@ -44,6 +46,7 @@ export const sentEmails: SentEmail[] = [];
 beforeEach(() => {
   db.reset();
   resetEmailBudgets();
+  loginGuard.reset();
   sentEmails.length = 0;
   vi.stubGlobal(
     "fetch",
