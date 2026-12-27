@@ -28,6 +28,15 @@ describe("releaseColdEmailSpend", () => {
     expect(Date.parse(body.reservedAt)).toBeGreaterThanOrEqual(before);
   });
 
+  it("reserves and gives back a batch in one amount; nothing for none; more than 100 cents in parts", async () => {
+    const cap = await assertColdEmailSpendCap("a", 100);
+    await releaseColdEmailSpend("a", cap, 0);
+    await releaseColdEmailSpend("a", cap, 100);
+    await releaseColdEmailSpend("a", cap, 130);
+    const cents = fetchMock.mock.calls.map((c) => JSON.parse(String(c[1].body)).costCents);
+    expect(cents).toEqual([100, 100, 100, 30].map((n) => n * COLD_EMAIL_COST_CENTS));
+  });
+
   it("does nothing for a refused reservation", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ scope: "daily" }, { status: 402 }));
     await releaseColdEmailSpend("a", await assertColdEmailSpendCap("a"));
