@@ -151,7 +151,11 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
     where: { id: reply.recipientId },
     select: { id: true, email: true, contactId: true, leadId: true, organizationId: true },
   });
-  if (!recipient) return;
+  if (!recipient) {
+    // Nobody to stop, and it would be queued again every day (CAL-216).
+    await prisma.coldReply.update({ where: { id: reply.id }, data: { handled: true } });
+    return;
+  }
 
   const send = reply.sendId
     ? await prisma.coldSend.findUnique({ where: { id: reply.sendId }, select: { subject: true } })
@@ -248,6 +252,12 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
 
     // Together with "handled", so that a second try doesn't make them twice.
     await prisma.$transaction(async (tx: Tx) => {
+      // Another job may have the same reply (CAL-216): the first one wins.
+      const { count } = await tx.coldReply.updateMany({
+        where: { id: reply.id, handled: false },
+        data: { handled: true },
+      });
+      if (!count) return;
       const task = await tx.task.create({
         data: {
           organizationId: reply.organizationId,
@@ -270,7 +280,7 @@ export async function coldReplyClassify(job: Job<ReplyJob>): Promise<void> {
         }));
       await tx.coldReply.update({
         where: { id: reply.id },
-        data: { taskId: task.id, dealId: deal ? deal.id : null, handled: true },
+        data: { taskId: task.id, dealId: deal ? deal.id : null },
       });
     });
     return;

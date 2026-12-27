@@ -15,8 +15,10 @@ import { emailAutomationQueue, emailCampaignQueue } from "../lib/queue.js";
 import { servesCampaign, type DispatchJobData } from "../lib/campaignJob.js";
 import { pauseEmailCampaign } from "../lib/pauseBlockedOrgs.js";
 import { within } from "../lib/within.js";
+import { queueUnreadReplies } from "./unreadReplies.js";
 
 const INTERVAL_MS = 60_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** Must exceed the vendor timeout. */
 const CLAIM_EXPIRY_MS = 120_000;
 /** A campaign changed more recently may still be getting its job. */
@@ -136,10 +138,19 @@ export async function emailSweep(): Promise<void> {
 
 export function startEmailSweep(): void {
   let busy = false;
+  // Also after each start; the job ids keep it to once a day.
+  let repliesDue = 0;
   const timer = setInterval(() => {
     if (busy || stopping.aborted) return;
     busy = true;
-    void emailSweep().finally(() => (busy = false));
+    void emailSweep()
+      .then(async () => {
+        if (Date.now() < repliesDue) return;
+        await queueUnreadReplies();
+        repliesDue = Date.now() + DAY_MS;
+      })
+      .catch(report)
+      .finally(() => (busy = false));
   }, INTERVAL_MS);
   timer.unref();
   stopping.addEventListener("abort", () => clearInterval(timer), { once: true });

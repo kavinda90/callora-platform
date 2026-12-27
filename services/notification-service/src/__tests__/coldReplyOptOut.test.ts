@@ -207,6 +207,21 @@ describe("a late reply only counts as an opt-out", () => {
     expect(fakeDb.client.$transaction).toHaveBeenCalledTimes(1);
   });
 
+  it("two jobs for one reply make one task and one deal (CAL-216)", async () => {
+    gemini.answer = "INTERESTED";
+    seed({ bodyText: "Tell me more" });
+    other.findFirst.mockResolvedValue({ id: "c1" } as never);
+    await Promise.all([run(false), run()]);
+    expect(other.create).toHaveBeenCalledTimes(2);
+    expect(fakeDb.rows("coldReply")[0]).toMatchObject({ handled: true, taskId: "new", dealId: "new" });
+  });
+
+  it("a reply whose recipient is gone is done", async () => {
+    seed({ recipientId: "gone" });
+    await run(true);
+    expect(fakeDb.rows("coldReply")[0].handled).toBe(true);
+  });
+
   it("out of office doesn't undo a stop on click", async () => {
     gemini.answer = "OOO";
     seed({ bodyText: "I am away" });
