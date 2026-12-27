@@ -12,6 +12,7 @@ import {
  sendCampaign,
  scheduleCampaign,
  sendTestEmail,
+ getTemplate,
 } from "@/app/actions/email-marketing";
 import { Button } from "@/components/ui/button";
 
@@ -39,17 +40,19 @@ interface List {
  memberCount?: number;
 }
 
-interface Template {
+interface TemplateInList {
  id: string;
  name: string;
- subject: string;
+}
+
+interface Template extends TemplateInList {
  htmlBody: string;
  textBody?: string | null;
 }
 
 interface Props {
  lists: List[];
- templates: Template[];
+ templates: TemplateInList[];
 }
 
 type Step = 1 | 2 | 3;
@@ -349,7 +352,7 @@ function Step2Content({
  campaignId: string;
  htmlBody: string;
  textBody: string;
- templates: Template[];
+ templates: TemplateInList[];
  submitting: boolean;
  onBack: () => void;
  onSubmit: (htmlBody: string, textBody: string) => void;
@@ -359,6 +362,7 @@ function Step2Content({
  const [text, setText] = useState(initialText);
  const [testRecipient, setTestRecipient] = useState("");
  const [testSending, setTestSending] = useState(false);
+ const [loadingTemplate, setLoadingTemplate] = useState(false);
  const htmlRef = useRef<HTMLTextAreaElement | null>(null);
  const { showToast } = useToast();
 
@@ -376,6 +380,20 @@ function Step2Content({
  el.focus();
  el.selectionStart = el.selectionEnd = start + tag.length;
  });
+ }
+
+ async function loadTemplate(id: string) {
+ setLoadingTemplate(true);
+ try {
+ const t: Template = await getTemplate(id);
+ onLoadTemplate(t);
+ setHtml(t.htmlBody);
+ setText(t.textBody ?? "");
+ } catch {
+ showToast("error", "We couldn't load this template. Reload the page and try again.");
+ } finally {
+ setLoadingTemplate(false);
+ }
  }
 
  async function onTestSend() {
@@ -402,18 +420,13 @@ function Step2Content({
  <div className="flex flex-wrap items-center gap-2 bg-white border border-ink-200 rounded-xl p-3">
  <select
  onChange={(e) => {
- const id = e.target.value;
- const t = templates.find((x) => x.id === id);
- if (t) {
- onLoadTemplate(t);
- setHtml(t.htmlBody);
- setText(t.textBody ?? "");
- }
+ if (e.target.value) void loadTemplate(e.target.value);
  e.target.value = "";
  }}
+ disabled={loadingTemplate}
  className={`${inputClass} max-w-xs`}
  >
- <option value="">Load template…</option>
+ <option value="">{loadingTemplate ? "Loading template…" : "Load template…"}</option>
  {templates.map((t) => (
  <option key={t.id} value={t.id}>
  {t.name}

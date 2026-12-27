@@ -84,10 +84,28 @@ const campaignCreateSchema = z.object({
   fromName: z.string().min(1).max(200),
   fromEmail: z.string().email().max(320),
   replyTo: z.string().email().max(320).nullish(),
-  listIds: z.array(z.string()).default([]),
+  listIds: z.array(z.string()).max(100).default([]),
 });
 
 const campaignUpdateSchema = campaignCreateSchema.partial();
+
+/** A list never holds the emails themselves: a page of them could use up the memory. */
+const CAMPAIGN_IN_LIST = {
+  id: true, organizationId: true, name: true, subject: true, previewText: true, status: true,
+  scheduledAt: true, sentAt: true, fromName: true, fromEmail: true, replyTo: true,
+  totalRecipients: true, totalSent: true, totalDelivered: true, totalOpened: true, totalClicked: true,
+  totalBounced: true, totalUnsubscribed: true, totalComplained: true,
+  createdById: true, createdAt: true, updatedAt: true,
+} as const;
+const TEMPLATE_IN_LIST = {
+  id: true, name: true, subject: true, category: true, isDefault: true, createdAt: true, updatedAt: true,
+} as const;
+
+/** For the audit log, which is also read as a list: that a long text changed, not the text. */
+function forAudit(change: Record<string, unknown>): Record<string, unknown> {
+  const long = ["htmlBody", "textBody", "sequence"];
+  return Object.fromEntries(Object.entries(change).map(([key, value]) => [key, long.includes(key) ? "changed" : value]));
+}
 
 const SENDER_NOT_YOURS = {
   error: "from_domain_not_registered",
@@ -154,6 +172,7 @@ router.get("/campaigns", async (req: Request, res: Response) => {
   try {
     const items = await prisma.emailCampaign.findMany({
       where: { organizationId, deletedAt: null, ...(status ? { status: status as any } : {}) },
+      select: CAMPAIGN_IN_LIST,
       orderBy: { createdAt: "desc" },
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -229,7 +248,7 @@ router.patch(
             : {}),
         },
       });
-      await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", updated.id, rest as any);
+      await writeAuditLog(req, "EMAIL_CAMPAIGN_UPDATE", "EmailCampaign", updated.id, forAudit(rest));
       res.json(updated);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -772,10 +791,13 @@ router.delete("/lists/:id", async (req: Request, res: Response) => {
   }
 });
 
+const MAX_CSV_ROWS = 10_000;
+
+// Each one is a few queries. As many as one file may hold.
 const addMembersSchema = z.union([
-  z.object({ contactIds: z.array(z.string()).min(1) }),
+  z.object({ contactIds: z.array(z.string()).min(1).max(MAX_CSV_ROWS) }),
   z.object({
-    emails: z.array(z.string().email()).min(1),
+    emails: z.array(z.string().email()).min(1).max(MAX_CSV_ROWS),
   }),
 ]);
 
@@ -913,7 +935,6 @@ router.delete(
 );
 
 const upload = multer({ limits: { fileSize: 10 * 1024 * 1024 } });
-const MAX_CSV_ROWS = 10_000;
 
 router.post(
   "/lists/:id/import",
@@ -1057,10 +1078,24 @@ router.get("/templates", async (req: Request, res: Response) => {
     const items = await prisma.emailTemplate.findMany({
       where: { organizationId, deletedAt: null },
       orderBy: { createdAt: "desc" },
+      select: TEMPLATE_IN_LIST,
     });
     res.json({ items });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.get("/templates/:id", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  try {
+    const template = await prisma.emailTemplate.findFirst({
+      where: { id: req.params.id, organizationId, deletedAt: null },
+    });
+    if (!template) return res.status(404).json({ error: "not_found" });
+    res.json(template);
+  } catch (err) {
+    campaignFailed(res, "read template", err);
   }
 });
 
@@ -1075,7 +1110,7 @@ router.patch(
         data: req.body,
       });
       if (!result.count) return res.status(404).json({ error: "not_found" });
-      await writeAuditLog(req, "EMAIL_TEMPLATE_UPDATE", "EmailTemplate", req.params.id, req.body);
+      await writeAuditLog(req, "EMAIL_TEMPLATE_UPDATE", "EmailTemplate", req.params.id, forAudit(req.body));
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1271,7 +1306,7 @@ router.patch(
       const changed = await changeAutomation(organizationId, req.params.id, req.body);
       if (!changed) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_AUTOMATION_UPDATE", "EmailAutomation", req.params.id, {
-        ...req.body,
+        ...forAudit(req.body),
         ...changed,
       });
       res.json({ ok: true });

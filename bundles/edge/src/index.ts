@@ -271,19 +271,14 @@ app.post(
 //      consumed (without this, PATCH/POST hangs 120s waiting for body bytes).
 //   2. Restore req.originalUrl — Express strips the app.use mount path before
 //      calling the proxy, so /api/settings becomes /, and core 404s with
-//      "Cannot PATCH /". Setting proxyReq.path back to originalUrl preserves
-//      the full path for the upstream router to match on.
+//      "Cannot PATCH /". With pathRewrite, because it runs for every request.
 const tenantProxy = (target: string): RequestHandler =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
+    pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
     on: {
-      proxyReq: (proxyReq, req) => {
-        const originalUrl = (req as unknown as { originalUrl?: string })
-          .originalUrl;
-        if (originalUrl) proxyReq.path = originalUrl;
-        fixRequestBody(proxyReq, req);
-      },
+      proxyReq: (proxyReq, req) => fixRequestBody(proxyReq, req),
       proxyRes: closeWithUpstream,
     },
   }) as unknown as RequestHandler;

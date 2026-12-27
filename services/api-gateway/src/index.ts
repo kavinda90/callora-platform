@@ -212,6 +212,8 @@ const tenantProxy = (target: string): RequestHandler =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
+    // Express takes the mount path off, and the services expect the whole path.
+    pathRewrite: (_path, req) => (req as unknown as express.Request).originalUrl,
     on: { proxyRes: closeWithUpstream },
   }) as unknown as RequestHandler;
 

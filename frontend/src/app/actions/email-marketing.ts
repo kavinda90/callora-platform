@@ -251,6 +251,11 @@ export async function listTemplates() {
   return await fetchWithAuth(`${BASE}/templates`);
 }
 
+/** With its texts, which the list leaves out. */
+export async function getTemplate(id: string) {
+  return await fetchWithAuth(`${BASE}/templates/${encodeURIComponent(id)}`);
+}
+
 export async function createTemplate(input: {
   name: string;
   subject: string;

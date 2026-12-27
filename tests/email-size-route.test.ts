@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import jwt from "jsonwebtoken";
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { serve } from "./_helpers/crash-guard";
 import { loadApp } from "./_helpers/load-app";
@@ -79,7 +80,7 @@ describe.each(["bundles/edge/src/index.ts", "services/api-gateway/src/index.ts"]
       const res = await send(method, path, LARGE);
       expect(res.status).toBe(200);
       expect(seen).toHaveLength(1);
-      expect(seen[0].body === LARGE).toBe(true);
+      expect([seen[0].url, seen[0].body === LARGE]).toEqual([path, true]);
       const before = Number(/remaining=(\d+)/.exec(res.headers.get("ratelimit") ?? "")?.[1]);
       const again = await send(method, path, "{}");
       expect(Number(/remaining=(\d+)/.exec(again.headers.get("ratelimit") ?? "")?.[1])).toBe(before - 1);
@@ -96,6 +97,26 @@ describe.each(["bundles/edge/src/index.ts", "services/api-gateway/src/index.ts"]
     expect(seen).toEqual([]);
   });
 });
+
+it("edge sets the address where the proxy does so for every request, not in its request hook", () => {
+  const source = readFileSync("bundles/edge/src/index.ts", "utf8");
+  expect(source).toMatch(/pathRewrite: \(_path, req\) => .*originalUrl/);
+  expect(source).not.toMatch(/proxyReq\.path/);
+});
+
+it("core's internal routes need the token", async () => {
+  vi.resetModules();
+  vi.stubEnv("INTERNAL_SERVICE_TOKEN", "t1");
+  const server = await serve((await loadApp("bundles/core/src/index.ts")) as never);
+  const ask = async (path: string, headers = {}) =>
+    (await fetch(`http://127.0.0.1:${server.port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" })).status;
+  for (const path of ["/internal/qualify", "/internal/scrape", "/internal/ghl/push/booking", "/INTERNAL/qualify"]) {
+    expect([path, await ask(path), await ask(path, { "x-internal-token": "t2" })]).toEqual([path, 401, 401]);
+    expect(await ask(path, { "x-internal-token": "t1" })).not.toBe(401);
+  }
+  await server.close();
+  vi.unstubAllEnvs();
+}, 30_000);
 
 it("edge passes the whole address on", async () => {
   vi.resetModules();

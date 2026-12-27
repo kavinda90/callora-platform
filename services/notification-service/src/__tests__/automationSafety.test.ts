@@ -299,7 +299,7 @@ describe("new steps and switching off in one request", () => {
     expect(res.status).toBe(200);
     expect(steps()).toBe(1);
     expect(statuses()).toEqual({ run: "CANCELED", paused: "CANCELED", ...UNTOUCHED });
-    expect(auditDiffs()[0][3]).toEqual({ active: false, sequence: [SEND], stoppedRuns: 2 });
+    expect(auditDiffs()[0][3]).toEqual({ active: false, sequence: "changed", stoppedRuns: 2 });
   });
 
   it("new steps without switching off are refused and change nothing, not even the name", async () => {
@@ -559,7 +559,7 @@ describe("size limits of what is saved", () => {
 
   it.each([
     ["a subjectOverride of 998", override(998), override(999)],
-    ["a sequence of 200,000 characters", sized(200_000), sized(200_001)],
+    ["a sequence of 100,000 characters", sized(100_000), sized(100_001)],
   ])("%s is taken, one more isn't, on POST and PATCH", async (_name, at, over) => {
     seedOrg("a");
     db.seed("emailTemplate", { id: "tpl", organizationId: "a", deletedAt: null, subject: "Hello", htmlBody: "Hello" });
@@ -755,5 +755,50 @@ describe("a database error on create and update", () => {
     db.failOnce("emailAutomation", op, boom());
     expect(await api("a", method, path, body)).toEqual({ status: 500, body: { error: "internal_error" } });
     expect(everythingLogged()).not.toContain("secret-detail");
+  });
+});
+
+// CAL-214: emails may be large, so no list and no audit row holds them.
+describe("large texts", () => {
+  const TEXT = "the whole email";
+  const texts = { htmlBody: TEXT, textBody: TEXT };
+  const base = { organizationId: "a", deletedAt: null, name: "n", subject: "s", createdAt: new Date() };
+
+  it("the lists leave them out, and one template is read with them", async () => {
+    seedOrg("a");
+    seedOrg("b");
+    db.seed("emailTemplate", { id: "t1", ...base, ...texts });
+    db.seed("emailCampaign", { id: "c1", ...base, ...texts, status: "DRAFT" });
+    for (const [path, id] of [["/templates", "t1"], ["/campaigns", "c1"]]) {
+      const res = await api("a", "GET", path);
+      expect(res.body.items).toMatchObject([{ id, name: "n", subject: "s" }]);
+      expect(JSON.stringify(res.body)).not.toContain(TEXT);
+    }
+    expect(await api("a", "GET", "/templates/t1")).toMatchObject({ status: 200, body: { id: "t1", ...texts } });
+    expect(await api("b", "GET", "/templates/t1")).toEqual({ status: 404, body: { error: "not_found" } });
+    await prisma.emailTemplate.updateMany({ where: { id: "t1" }, data: { deletedAt: new Date() } });
+    expect((await api("a", "GET", "/templates/t1")).status).toBe(404);
+  });
+
+  it.each([["/templates/t1", "emailTemplate"], ["/campaigns/c1", "emailCampaign"]])(
+    "PATCH %s saves them, and the audit row says only that they changed",
+    async (path, model) => {
+      seedOrg("a");
+      db.seed("emailTemplate", { id: "t1", ...base, htmlBody: "old", textBody: null });
+      db.seed("emailCampaign", { id: "c1", ...base, htmlBody: "old", textBody: null, status: "DRAFT" });
+      expect((await api("a", "PATCH", path, { name: "new", ...texts })).status).toBe(200);
+      expect(db.rows(model)[0]).toMatchObject({ name: "new", ...texts });
+      expect(auditDiffs()[0][3]).toEqual({ name: "new", htmlBody: "changed", textBody: "changed" });
+    },
+  );
+
+  it("one request adds at most 10,000 people to a list", async () => {
+    seedOrg("a");
+    db.seed("emailRecipientList", { id: "l1", ...base });
+    const before = db.snapshot();
+    const emails = Array.from({ length: 10_001 }, (_, i) => `p${i}@prospect.test`);
+    expect((await api("a", "POST", "/lists/l1/contacts", { emails })).status).toBe(400);
+    expect((await api("a", "POST", "/lists/l1/contacts", { contactIds: emails })).status).toBe(400);
+    expect(db.snapshot()).toEqual(before);
   });
 });

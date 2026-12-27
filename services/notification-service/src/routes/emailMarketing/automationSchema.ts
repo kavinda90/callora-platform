@@ -5,8 +5,8 @@
 
 import { MAX_SUBJECT } from "../../lib/mergeTags.js";
 
-/** The whole sequence as JSON: it is read for every run. */
-const MAX_SEQUENCE = 200_000;
+/** The whole sequence as JSON: it is read for every run, and the page lists them all. */
+const MAX_SEQUENCE = 100_000;
 
 export type AutomationStep =
   | { kind: "WAIT"; days: number }
