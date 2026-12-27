@@ -60,7 +60,7 @@ vi.mock("@callora/shared", async () => {
       callLog: { findMany: async () => Array.from({ length: 10 }, () => call) },
       ...coaching,
       $transaction: async (run: (tx: object) => unknown) => run(coaching),
-      $queryRawUnsafe: async () => [],
+      $queryRaw: async () => [],
       campaign: { findUnique: h.findCampaign, findFirst: async () => ({ status: "COMPLETED" }) },
       lead: { findMany: h.findLeads, updateMany: h.updateLead },
     },

@@ -20,8 +20,13 @@ router.get("/cost", async (req: Request, res: Response) => {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const items = await prisma.campaignCostRollup.findMany({
     where: { organizationId, dayUtc: { gte: since } },
-    orderBy: [{ dayUtc: "desc" }, { vapiCostCents: "desc" }],
+    orderBy: [{ dayUtc: "desc" }, { callsTotal: "desc" }],
     take: 200,
+    // Not what the vendors charge us (CAL-231).
+    select: {
+      id: true, dayUtc: true, campaignId: true, promptVariantId: true, areaCode: true,
+      callsTotal: true, callsConnected: true, callsQualified: true, callsBooked: true,
+    },
   });
   res.json({ items });
 });
@@ -29,27 +34,20 @@ router.get("/cost", async (req: Request, res: Response) => {
 router.get("/cost/daily", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const rows = await prisma.$queryRawUnsafe<Array<{
-    day: Date; calls: bigint; vapi: bigint; tokens: bigint; qualified: bigint; booked: bigint;
-  }>>(
-    `SELECT "dayUtc" AS day,
+  const rows = await prisma.$queryRaw<Array<{
+    day: Date; calls: bigint; qualified: bigint; booked: bigint;
+  }>>`SELECT "dayUtc" AS day,
             SUM("callsTotal")::bigint     AS calls,
-            SUM("vapiCostCents")::bigint  AS vapi,
-            SUM("geminiTokensIn" + "geminiTokensOut")::bigint AS tokens,
             SUM("callsQualified")::bigint AS qualified,
             SUM("callsBooked")::bigint    AS booked
      FROM "CampaignCostRollup"
-     WHERE "organizationId" = $1 AND "dayUtc" >= $2
+     WHERE "organizationId" = ${organizationId} AND "dayUtc" >= ${since}
      GROUP BY "dayUtc"
-     ORDER BY "dayUtc" DESC`,
-    organizationId, since,
-  );
+     ORDER BY "dayUtc" DESC`;
   res.json({
     items: rows.map((r: typeof rows[number]) => ({
       day: r.day,
       calls: Number(r.calls),
-      vapiCents: Number(r.vapi),
-      tokens: Number(r.tokens),
       qualified: Number(r.qualified),
       booked: Number(r.booked),
     })),

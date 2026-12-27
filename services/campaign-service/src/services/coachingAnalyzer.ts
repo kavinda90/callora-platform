@@ -94,19 +94,17 @@ async function computeOrgBenchmarks(
 ): Promise<{ orgRate: number | null; topQuartileRate: number | null }> {
   const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000);
   // Per-rep rates from raw aggregation.
-  const rows = await prisma.$queryRawUnsafe<Array<{ user_id: string | null; total: bigint; qual: bigint }>>(
-    `SELECT l."assignedToId" AS user_id,
+  const rows = await prisma.$queryRaw<Array<{ user_id: string | null; total: bigint; qual: bigint }>>`
+    SELECT l."assignedToId" AS user_id,
             COUNT(*)::bigint AS total,
             SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS qual
        FROM "CallLog" c
        JOIN "Lead" l ON l.id = c."leadId"
-      WHERE l."organizationId" = $1
-        AND c."createdAt" >= $2
-        AND c."createdAt" <  $3
+      WHERE l."organizationId" = ${organizationId}
+        AND c."createdAt" >= ${weekStart}
+        AND c."createdAt" <  ${weekEnd}
       GROUP BY l."assignedToId"
-      HAVING COUNT(*) >= 5`,
-    organizationId, weekStart, weekEnd,
-  );
+      HAVING COUNT(*) >= 5`;
   if (!rows.length) return { orgRate: null, topQuartileRate: null };
   type Row = typeof rows[number];
   const rates = rows.map((r: Row) => Number(r.qual) / Number(r.total)).sort((a: number, b: number) => a - b);

@@ -1,4 +1,4 @@
-import { fetchWithAuth } from "@/lib/api";
+import { ApiError, fetchWithAuth } from "@/lib/api";
 import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
 import { FindLeadsForm } from "@/components/find-leads-form";
@@ -36,8 +36,15 @@ export default async function CampaignDetailPage({
  campaign = await fetchWithAuth(`/campaigns/${id}`);
  } catch (error) {
   unstable_rethrow(error);
+ if (error instanceof ApiError && error.status === 404) notFound();
  console.error("Fetch Error:", error);
- notFound();
+ return (
+ <div className="space-y-3">
+ <Link href="/campaigns" className="text-xs text-ink-400 hover:text-ink-700">Campaigns</Link>
+ <p className="text-sm text-ink-700">This campaign can&apos;t be loaded right now. The page keeps trying.</p>
+ <CampaignRefresher status="RUNNING" seconds={60} />
+ </div>
+ );
  }
 
  if (!campaign) notFound();

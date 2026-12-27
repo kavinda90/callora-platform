@@ -31,27 +31,24 @@ router.get("/unit-economics", async (req: Request, res: Response) => {
 router.get("/unit-economics/totals", async (req: Request, res: Response) => {
   const days = Math.max(1, Math.min(Number(req.query.days ?? 30), 90));
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  const rows = await prisma.$queryRawUnsafe<Array<{
+  const rows = await prisma.$queryRaw<Array<{
     organizationId: string;
     revenue: bigint;
     cost: bigint;
     margin: bigint;
     calls: bigint;
     qualified: bigint;
-  }>>(
-    `SELECT "organizationId",
+  }>>`SELECT "organizationId",
             SUM("revenueCents")::bigint AS revenue,
             SUM("vapiCostCents" + "geminiCostCents" + "numberRentalCents" + "emailCostCents")::bigint AS cost,
             SUM("grossMarginCents")::bigint AS margin,
             SUM("callsTotal")::bigint AS calls,
             SUM("qualifiedTotal")::bigint AS qualified
        FROM "TenantMarginSnapshot"
-      WHERE "dayUtc" >= $1
+      WHERE "dayUtc" >= ${since}
       GROUP BY "organizationId"
       ORDER BY margin ASC
-      LIMIT 200`,
-    since,
-  );
+      LIMIT 200`;
   // Hydrate org names.
   type Row = typeof rows[number];
   const orgIds = rows.map((r: Row) => r.organizationId);
