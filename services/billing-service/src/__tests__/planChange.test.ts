@@ -225,6 +225,8 @@ describe("a higher plan", () => {
     expect(h.calls.map(([name]) => name)).toEqual(["preview"]);
     const res = await upgrade();
     expect(res).toMatchObject({ status: 200, body: { kind: "upgrade", name: "ENTERPRISE" } });
+    // Stripe answers a repeated key with the first answer, so the key names the subscription.
+    expect([...h.keyed.keys()]).toEqual([expect.stringContaining("sub_1")]);
     const sent = h.calls.find(([name]) => name === "update")![1];
     expect(sent).toMatchObject({
       items: [{ id: "si_plan", price: "price_ent" }],

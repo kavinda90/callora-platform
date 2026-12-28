@@ -5,7 +5,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
 
-const h = vi.hoisted(() => ({ create: vi.fn(), grant: vi.fn() }));
+const h = vi.hoisted(() => ({ create: vi.fn(), grant: vi.fn(), attach: vi.fn(), setDefault: vi.fn() }));
 vi.mock("@callora/shared", async () => {
   const db = (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb();
   return {
@@ -26,6 +26,8 @@ vi.mock("stripe", () => ({
   default: class {
     // No earlier payment: only the create matters here.
     paymentIntents = { create: h.create, list: () => (async function* () {})() };
+    paymentMethods = { attach: h.attach };
+    customers = { update: h.setDefault };
   },
 }));
 
@@ -57,17 +59,19 @@ beforeEach(() => {
 });
 afterEach(() => void vi.restoreAllMocks());
 
-async function topup() {
+const topup = () => post("topup", { amountCents: 2500, key: "3f2b8c1e-9d4a-4f6b-8a2e-1c7d5e9f0a3b" });
+
+async function post(route: string, request: object) {
   const app = express();
   app.use(express.json());
   app.use("/api/billing", router);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
   try {
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/billing/credits/topup`, {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/billing/credits/${route}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ amountCents: 2500, key: "3f2b8c1e-9d4a-4f6b-8a2e-1c7d5e9f0a3b" }),
+      body: JSON.stringify(request),
     });
     const body = (await res.json()) as { status?: string; error?: string; code?: string };
     return { status: res.status, body };
@@ -115,5 +119,23 @@ describe("a failed top-up", () => {
     expect(logged).toContain(type);
     expect(logged).toContain("req_1");
     for (const text of PRIVATE) expect(logged).not.toContain(text);
+  });
+});
+
+// Stripe refuses a card that belongs to another customer: that is what keeps it out (CAL-249).
+describe("a new card", () => {
+  const stored = () => (db.rows("tenantProvisioning")[0] as { defaultPaymentMethodId?: string }).defaultPaymentMethodId;
+
+  it("is stored for the caller's own Stripe customer", async () => {
+    expect((await post("payment-method", { paymentMethodId: "pm_2" })).status).toBe(200);
+    expect(h.attach).toHaveBeenCalledWith("pm_2", { customer: "cus_1" });
+    expect(stored()).toBe("pm_2");
+  });
+
+  it("isn't used or stored when Stripe refuses it", async () => {
+    h.attach.mockRejectedValueOnce(Object.assign(new Error("x"), { type: "StripeInvalidRequestError", statusCode: 400 }));
+    expect((await post("payment-method", { paymentMethodId: "pm_2" })).status).toBe(500);
+    expect(h.setDefault).not.toHaveBeenCalled();
+    expect(stored()).toBe("pm_1");
   });
 });
