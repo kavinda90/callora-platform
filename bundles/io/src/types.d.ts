@@ -18,6 +18,7 @@ declare module "@callora/notification-service/dist/app.js" {
 declare module "@callora/calling-service/dist/workers/numbersWorker.js" {
   export function startNumbersWorker(): unknown;
   export function scheduleWeeklyPoolRotation(): Promise<void>;
+  export function scheduleLeftNumbers(): Promise<void>;
 }
 declare module "@callora/calling-service/dist/workers/lostReports.js" {
   export function startLostReports(): void;

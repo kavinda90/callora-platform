@@ -282,6 +282,7 @@ model EmailLog {
 
   @@index([organizationId, createdAt])
   @@index([recipient])
+  @@index([providerMessageId])
   @@index([status])
 }
 
@@ -435,6 +436,7 @@ model CallLog {
 
   @@index([deletedAt])
   @@index([campaignId, createdAt])
+  @@index([leadId, createdAt])
   @@index([promptVariantId, createdAt])
   @@index([outboundAreaCode, createdAt])
 }
@@ -996,11 +998,30 @@ model OrgVapiNumber {
   spamScore         Float?
   lastRotatedAt     DateTime?
   areaCode          String?
+  /// CAL-246: given back after this time, when the customer has left.
+  releaseAfter      DateTime?
 
   organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([status])
   @@index([areaCode])
+  @@index([releaseAfter])
+}
+
+/// CAL-246: each number asked for at Twilio, saved before the request, until it is given
+/// back. Without a relation: it has to outlive the organisation, or nobody returns the number.
+model NumberPurchase {
+  id          String    @id @default(cuid())
+  /// Our name for the number at Twilio.
+  name        String
+  accountSid  String
+  startedAt   DateTime  @default(now())
+  twilioSid   String?
+  e164        String?
+  givenBackAt DateTime?
+
+  @@index([name])
+  @@index([givenBackAt, startedAt])
 }
 
 model SpendCap {

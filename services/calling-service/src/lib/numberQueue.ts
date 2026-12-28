@@ -8,6 +8,7 @@ import { redisConnection } from "./queue.js";
  *   - "release"     { orgId }
  *   - "rotate-pool"  (no payload — worker iterates due rows)
  *   - "rotate-one"  { poolRowId }
+ *   - "find-left"    (no payload — releases what customers who left still have)
  */
 export const numbersQueue = new Queue("numbers", {
   connection: redisConnection,
@@ -19,4 +20,4 @@ export const numbersQueue = new Queue("numbers", {
   },
 });
 
-export type NumbersJobName = "provision" | "release" | "rotate-pool" | "rotate-one";
+export type NumbersJobName = "provision" | "release" | "rotate-pool" | "rotate-one" | "find-left";

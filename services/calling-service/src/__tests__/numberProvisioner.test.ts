@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   logs: [] as unknown[],
   unreadable: "",
   locks: new Set<string>(),
+  limits: [] as number[],
+  blocked: false,
 }));
 
 vi.mock("../lib/numberPurchases.js", () => h.on);
@@ -32,7 +34,8 @@ vi.mock("@callora/shared", async () => {
     prisma: new Proxy(db, {
       get: (target, prop) => {
         if (prop !== "$transaction") return target[prop as string];
-        return async (run: (tx: unknown) => Promise<unknown>) => {
+        return async (run: (tx: unknown) => Promise<unknown>, opts?: { timeout?: number }) => {
+          if (opts?.timeout) h.limits.push(opts.timeout);
           const held: string[] = [];
           const tx = new Proxy(target, {
             get: (t, p) =>
@@ -53,7 +56,8 @@ vi.mock("@callora/shared", async () => {
         };
       },
     }),
-    isOrgBlocked: async () => false,
+    isOrgBlocked: async (id: string) => h.blocked || Boolean(db.row("organization", id)?.gdprDeletedAt),
+    findBlockedOrgs: async (ids: string[]) => new Set(ids.filter((id) => h.blocked || db.row("organization", id)?.gdprDeletedAt)),
     logger: { info: log, warn: log, error: log },
     timeVendorCall: (_v: string, _o: string, run: () => unknown) => run(),
     setCircuitBreakerState: () => undefined,
@@ -61,13 +65,17 @@ vi.mock("@callora/shared", async () => {
 });
 
 import { prisma } from "@callora/shared";
-import { addPoolNumber, pickPoolNumber, provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services/numberProvisioner.js";
+import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services/numberProvisioner.js";
 import { BUYING, TWILIO, numberVendors } from "./helpers/numberVendors";
 
 const db = prisma as any;
 let v: ReturnType<typeof numberVendors>;
 const own = () => db.rows("orgVapiNumber")[0];
 const org = () => db.row("organization", "org_1");
+const leave = () => db.organization.update({ where: { id: "org_1" }, data: { gdprDeletedAt: new Date() } });
+const purchases = () => db.rows("numberPurchase");
+/** As if every purchase had been started this long ago. */
+const age = (minutes: number) => db.numberPurchase.updateMany({ where: {}, data: { startedAt: new Date(Date.now() - minutes * 60_000) } });
 
 beforeEach(() => {
   db.reset();
@@ -75,6 +83,8 @@ beforeEach(() => {
   h.secrets = { VAPI_PRIVATE_KEY: "fake-vapi-key", ...TWILIO };
   h.logs.length = 0;
   h.unreadable = "";
+  h.blocked = false;
+  h.limits.length = 0;
   v = numberVendors();
   Object.assign(h.axios, v.axios);
   db.seed("organization", { id: "org_1", name: "Acme", status: "ACTIVE", gdprDeletedAt: null, vapiPhoneNumberId: null, vapiPhoneNumber: null });
@@ -114,6 +124,7 @@ describe("buying", () => {
       v.fail(step, done);
       await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
       expect(db.rows("orgVapiNumber")).toEqual([]);
+      await age(11);
       await provisionDedicated("org_1", "415");
       expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
       expect(own().e164).toBe(v.twilio[0].phone_number);
@@ -172,6 +183,8 @@ describe("buying", () => {
   it("Twilio settings that can't be read aren't taken for none", async () => {
     h.unreadable = "TWILIO_API_KEY";
     await expect(provisionDedicated("org_1", "415")).rejects.toThrow("can't be read");
+    await leave();
+    db.seed("numberPurchase", { id: "np", name: "callora:org_1", givenBackAt: null });
     await expect(releaseForOrg("org_1")).rejects.toThrow("can't be read");
     expect(v.requests).toEqual([]);
   });
@@ -209,6 +222,7 @@ describe("while buying is off", () => {
     h.on.NUMBER_PURCHASES_ENABLED = true;
     await provisionDedicated("org_1", "415");
     h.on.NUMBER_PURCHASES_ENABLED = false;
+    await leave();
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: true });
     expect([v.twilio, v.vapi]).toEqual([[], []]);
   });
@@ -217,6 +231,7 @@ describe("while buying is off", () => {
 describe("releasing", () => {
   it("gives it back at both and clears the organisation", async () => {
     await provisionDedicated("org_1", "415");
+    await leave();
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: true });
     expect([v.twilio, v.vapi]).toEqual([[], []]);
     expect(own().status).toBe("RELEASED");
@@ -226,6 +241,7 @@ describe("releasing", () => {
 
   it.each(["vapi release", "twilio list", "twilio release"])("%s fails: still ours, and the next try finishes", async (step) => {
     await provisionDedicated("org_1", "415");
+    await leave();
     v.fail(step);
     await expect(releaseForOrg("org_1")).rejects.toThrow();
     expect(own().status).toBe("ACTIVE");
@@ -236,6 +252,7 @@ describe("releasing", () => {
   it("one that was bought but never saved is given back too", async () => {
     v.fail("vapi import", true);
     await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    await leave();
     await releaseForOrg("org_1");
     expect([v.twilio, v.vapi]).toEqual([[], []]);
   });
@@ -243,19 +260,59 @@ describe("releasing", () => {
   it("another customer's number stays", async () => {
     v.twilio.push({ sid: "PNother", phone_number: "+14155550177", friendly_name: "callora:org_10" });
     await provisionDedicated("org_1", "415");
+    await leave();
     await releaseForOrg("org_1");
     expect(v.twilio.map((n) => n.sid)).toEqual(["PNother"]);
   });
 
-  it("renamed at Twilio: not reported as released", async () => {
+  it("renamed by hand at Twilio: given back all the same", async () => {
     await provisionDedicated("org_1", "415");
+    await age(60);
     v.twilio[0].friendly_name = "something else";
-    await expect(releaseForOrg("org_1")).rejects.toThrow("another name");
+    await leave();
+    await releaseForOrg("org_1");
+    expect([v.twilio, v.vapi]).toEqual([[], []]);
+  });
+
+  it("given to another customer by hand: stays, and is reported", async () => {
+    await provisionDedicated("org_1", "415");
+    v.twilio[0].friendly_name = "callora:org_2";
+    await leave();
+    await releaseForOrg("org_1");
+    expect(v.twilio).toHaveLength(1);
+    expect(JSON.stringify(h.logs)).toContain("given to someone else");
+  });
+
+  it("someone who is still a customer keeps the number", async () => {
+    await provisionDedicated("org_1", "415");
+    await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
+    expect([v.twilio.length, own().status]).toEqual([1, "ACTIVE"]);
+  });
+
+  it("bought in another Twilio account, or without a saved purchase: an error, and still ours", async () => {
+    await provisionDedicated("org_1", "415");
+    await leave();
+    h.secrets = { ...h.secrets, TWILIO_ACCOUNT_SID: `AC${"1".repeat(32)}` };
+    v.requests.length = 0;
+    await expect(releaseForOrg("org_1")).rejects.toThrow("another Twilio account");
+    await db.numberPurchase.deleteMany({ where: {} });
+    await expect(releaseForOrg("org_1")).rejects.toThrow("no purchase is saved");
+    expect(v.requests).toEqual([]);
     expect(own().status).toBe("ACTIVE");
+  });
+
+  it("saving the release fails: the next try saves it", async () => {
+    await provisionDedicated("org_1", "415");
+    await leave();
+    db.failOnce("orgVapiNumber", "update");
+    await expect(releaseForOrg("org_1")).rejects.toThrow();
+    await expect(releaseForOrg("org_1")).resolves.toEqual({ released: true });
+    expect(v.twilio).toEqual([]);
   });
 
   it.each<Record<string, string>>([{}, { TWILIO_API_KEY: "half" }])("an old number of Vapi's needs no Twilio account: %o", async (twilio) => {
     h.secrets = { VAPI_PRIVATE_KEY: "fake-vapi-key", ...twilio };
+    await leave();
     db.seed("orgVapiNumber", { id: "n1", organizationId: "org_1", status: "ACTIVE", provider: "vapi", vapiPhoneNumberId: "ph_x", e164: "+14155550100" });
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: true });
     expect(v.requests).toEqual(["vapi release"]);
@@ -269,6 +326,7 @@ describe("the pool", () => {
     for (const step of [...BUYING, "vapi release", "twilio release"]) {
       v.fail(step, true);
       await expect(rotatePoolNumber(id)).rejects.toThrow();
+      await age(11);
     }
     await rotatePoolNumber(id);
     expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
@@ -276,11 +334,38 @@ describe("the pool", () => {
     expect(own()).toMatchObject({ status: "POOL", e164: v.twilio[0].phone_number, vapiPhoneNumberId: v.vapi[0].id });
   });
 
-  it("a replaced number that a customer has got since stays", async () => {
+  it.each(["callora:org_2", "callora:pool::other"])("the replaced number was sold again, to %s: that one stays", async (name) => {
     await addPoolNumber("415");
-    v.twilio[0].friendly_name = "callora:org_2";
+    await age(60);
+    Object.assign(v.twilio[0], { sid: "PNnew", friendly_name: name });
+    v.vapi[0].id = "ph_new";
     await rotatePoolNumber(own().id);
-    expect(v.twilio.map((n) => n.friendly_name)).toContain("callora:org_2");
+    expect(v.twilio.map((n) => n.sid)).toContain("PNnew");
+    expect(v.vapi.map((n) => n.id)).toContain("ph_new");
+  });
+
+  it("replaced twice: one number, and one open purchase", async () => {
+    await addPoolNumber("415");
+    await rotatePoolNumber(own().id);
+    await db.orgVapiNumber.updateMany({ where: {}, data: { lastRotatedAt: new Date(1) } });
+    await rotatePoolNumber(own().id);
+    expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
+    expect(purchases().filter((p: any) => !p.givenBackAt).map((p: any) => p.twilioSid)).toEqual([v.twilio[0].sid]);
+  });
+
+  it.each(["twilio buy", "vapi list", "vapi import"])("%s is interrupted: adding again goes on with that number", async (step) => {
+    v.fail(step, true);
+    await expect(addPoolNumber("415")).rejects.toThrow();
+    await addPoolNumber("212");
+    expect([v.twilio.length, v.vapi.length, db.rows("orgVapiNumber").length]).toEqual([1, 1, 1]);
+    await addPoolNumber("212");
+    expect(db.rows("orgVapiNumber")).toHaveLength(2);
+  });
+
+  it("two requests at once: the second is told to wait", async () => {
+    const all = await Promise.allSettled([addPoolNumber("415"), addPoolNumber("415")]);
+    expect(all.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(v.twilio).toHaveLength(1);
   });
 
   it("prefers the area code, then any", async () => {
@@ -290,4 +375,126 @@ describe("the pool", () => {
     await expect(pickPoolNumber("415")).resolves.toMatchObject({ vapiPhoneNumberId: "ph_415" });
     await expect(pickPoolNumber("999")).resolves.not.toBeNull();
   });
+});
+
+describe("a purchase whose result isn't known (CAL-246)", () => {
+  const interrupted = async () => {
+    v.lateList(true);
+    v.fail("twilio buy", true);
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+  };
+
+  it("is saved before Twilio is asked", async () => {
+    await interrupted();
+    expect(purchases()).toMatchObject([{ name: "callora:org_1", accountSid: TWILIO.TWILIO_ACCOUNT_SID }]);
+  });
+
+  it("neither buys nor releases while the list may be late, then goes on with the number", async () => {
+    await interrupted();
+    await expect(provisionDedicated("org_1", "415")).rejects.toMatchObject({ name: "NumberBusyError" });
+    v.lateList(false);
+    await provisionDedicated("org_1", "415");
+    expect([v.twilio.length, purchases()[0].twilioSid]).toEqual([1, v.twilio[0].sid]);
+  });
+
+  it("a release waits too, and then finds it", async () => {
+    await interrupted();
+    await leave();
+    await expect(releaseForOrg("org_1")).rejects.toMatchObject({ name: "NumberBusyError" });
+    v.lateList(false);
+    await releaseForOrg("org_1");
+    expect(v.twilio).toEqual([]);
+  });
+
+  it("the list shows nothing for ten minutes: it wasn't bought", async () => {
+    v.fail("twilio buy");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    await age(9);
+    await expect(provisionDedicated("org_1", "415")).rejects.toMatchObject({ name: "NumberBusyError" });
+    await age(11);
+    await provisionDedicated("org_1", "415");
+    expect(v.twilio).toHaveLength(1);
+  });
+
+  it("Twilio refused it: the next try needn't wait, but after a time-out it must", async () => {
+    for (const [status, name] of [[400, "TwilioError"], [408, "TwilioError"], [400, "NumberBusyError"]] as const) {
+      v.fail("twilio buy", false, status);
+      await expect(provisionDedicated("org_1", "415")).rejects.toMatchObject({ name });
+    }
+  });
+
+  it("bought and saved, but not listed yet: imported, not bought again", async () => {
+    v.lateList(true);
+    v.fail("vapi import");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    await provisionDedicated("org_1", "415");
+    expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
+    await leave();
+    await releaseForOrg("org_1");
+    expect([v.twilio, v.vapi]).toEqual([[], []]);
+  });
+
+  it("two numbers with one name are reported, and both given back", async () => {
+    await provisionDedicated("org_1", "415");
+    v.twilio.push({ sid: "PNsecond", phone_number: "+14155550199", friendly_name: "callora:org_1" });
+    await leave();
+    await releaseForOrg("org_1");
+    expect(v.twilio).toEqual([]);
+    expect(JSON.stringify(h.logs)).toContain("more than one number");
+  });
+
+  it.each(["blocked", "deleted"])("%s meanwhile: the retry gives it back", async (how) => {
+    v.fail("vapi import");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    if (how === "blocked") h.blocked = true;
+    else await leave();
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow(/is (blocked|closed)/);
+    expect(v.twilio).toEqual([]);
+  });
+});
+
+describe("the daily search for numbers nobody gave back", () => {
+  it("finds a deleted customer's number, whoever sold it, and not a customer's", async () => {
+    await provisionDedicated("org_1", "415");
+    await age(120);
+    db.seed("organization", { id: "org_2", gdprDeletedAt: new Date() });
+    db.seed("orgVapiNumber", { id: "n2", organizationId: "org_2", status: "ACTIVE", provider: "vapi" });
+    await expect(findLeftNumbers()).resolves.toEqual(["org_2"]);
+    await leave();
+    await expect(findLeftNumbers()).resolves.toEqual(expect.arrayContaining(["org_1", "org_2"]));
+    await releaseForOrg("org_1");
+    await expect(findLeftNumbers()).resolves.toEqual(["org_2"]);
+  });
+
+  it("a blocked customer keeps a number in use, but not one that was never finished", async () => {
+    await provisionDedicated("org_1", "415");
+    await age(120);
+    h.blocked = true;
+    await expect(findLeftNumbers()).resolves.toEqual([]);
+    await db.orgVapiNumber.deleteMany({ where: {} });
+    await expect(findLeftNumbers()).resolves.toEqual(["org_1"]);
+  });
+
+  it("an unfinished one of a customer or of the pool is reported, not released", async () => {
+    for (const buy of [() => provisionDedicated("org_1", "415"), () => addPoolNumber("415")]) {
+      v.fail("vapi import");
+      await expect(buy()).rejects.toThrow();
+    }
+    await expect(findLeftNumbers()).resolves.toEqual([]);
+    expect(JSON.stringify(h.logs)).not.toContain("not in use");
+    await age(120);
+    await expect(findLeftNumbers()).resolves.toEqual([]);
+    expect(JSON.stringify(h.logs)).toMatch(/org_1.*415_.*not in use/);
+  });
+});
+
+it("the lock outlasts every request of the longest job", async () => {
+  await addPoolNumber("415");
+  v.requests.length = 0;
+  h.limits.length = 0;
+  v.soldOut.add("415");
+  await rotatePoolNumber(own().id);
+  // 20 seconds is the longest limit of a single request.
+  expect(h.limits[0]).toBe(LOCK_MS);
+  expect(LOCK_MS).toBeGreaterThanOrEqual(v.requests.length * 20_000);
 });

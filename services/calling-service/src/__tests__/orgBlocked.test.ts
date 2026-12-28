@@ -347,6 +347,7 @@ describe("number purchase", () => {
     try {
       await expect(worker()).resolves.toEqual({ skipped: "number_purchases_off" });
       expect((await app.post("/internal/numbers/pool", {})).status).toBe(409);
+      expect((await app.post("/internal/numbers/pool/p1/rotate", {})).status).toBe(409);
       await scheduleWeeklyPoolRotation();
       expect(numbersQueue.add).not.toHaveBeenCalled();
       expect(h.vendor).toEqual([]);
@@ -355,6 +356,14 @@ describe("number purchase", () => {
     }
     await scheduleWeeklyPoolRotation();
     expect(numbersQueue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("the daily job queues a release for a deleted customer's number", async () => {
+    vi.mocked(numbersQueue.add).mockClear();
+    db.seed("organization", { id: "gone", status: "ACTIVE", gdprDeletedAt: new Date() });
+    db.seed("orgVapiNumber", { id: "n9", organizationId: "gone", status: "ACTIVE", vapiPhoneNumberId: "x" });
+    await expect(h.job!({ name: "find-left", data: {} })).resolves.toEqual({ released: 1 });
+    expect(vi.mocked(numbersQueue.add).mock.calls.map((c) => c.slice(0, 2))).toEqual([["release", { orgId: "gone" }]]);
   });
 
   it("a failed status lookup buys nothing and stays retryable", async () => {

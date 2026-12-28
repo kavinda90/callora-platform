@@ -23,6 +23,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
     contact: one("contact", "contactId"),
     calls: back("callLog", "leadId"),
   },
+  orgVapiNumber: { organization: one("organization", "organizationId") },
   callLog: { lead: one("lead", "leadId") },
   contact: { deals: back("deal", "contactId") },
   coldSequence: { steps: back("coldSequenceStep", "sequenceId") },

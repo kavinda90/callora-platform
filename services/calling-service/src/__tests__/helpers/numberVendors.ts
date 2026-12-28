@@ -24,6 +24,7 @@ export function numberVendors(record: (request: string) => void = () => {}) {
   let failing: { request: string; done: boolean; status?: number } | undefined;
   let next = 1;
   let noList: "twilio" | "vapi" | undefined;
+  let late = false;
 
   async function answer<T>(name: string, run: () => T): Promise<{ data: T }> {
     requests.push(name);
@@ -55,7 +56,7 @@ export function numberVendors(record: (request: string) => void = () => {}) {
     if (c.method === "GET") {
       return answer("twilio list", () => ({
         // All of them, whatever was asked for: the client has to compare them itself.
-        incoming_phone_numbers: noList === "twilio" ? undefined : twilio.slice(),
+        incoming_phone_numbers: noList === "twilio" ? undefined : late ? [] : twilio.slice(),
       }));
     }
     if (c.method === "POST") {
@@ -95,6 +96,8 @@ export function numberVendors(record: (request: string) => void = () => {}) {
   );
   return {
     twilio, vapi, requests, bodies, searches, soldOut, axios: { request, get, post, delete: remove },
+    /** Twilio's list doesn't show anything yet. */
+    lateList: (on: boolean) => void (late = on),
     withoutList: (vendor?: "twilio" | "vapi") => void (noList = vendor),
     fail: (name: string, done = false, status?: number) => void (failing = { request: name, done, status }),
   };
