@@ -13,6 +13,7 @@ import {
   stripeErrorForLog,
   type MeterName,
 } from "../services/stripe.js";
+import { cancelOverdueSubscription } from "../services/overdue.js";
 
 const router = express.Router();
 
@@ -153,6 +154,26 @@ router.post("/deletion/cancel-subscription", async (req: Request, res: Response)
   } catch (err) {
     console.error("[/internal/deletion/cancel-subscription] failed:", {
       orgId,
+      ...stripeErrorForLog(err),
+    });
+    return res.status(502).json({ error: "cancel_failed" });
+  }
+});
+
+/**
+ * POST /internal/overdue/cancel-subscription  (CAL-125)
+ *
+ * Called by campaign-service before it closes a customer. It checks for itself
+ * that they are overdue for 14 days, and does nothing otherwise. Safe to repeat.
+ */
+router.post("/overdue/cancel-subscription", async (req: Request, res: Response) => {
+  const parsed = cancelSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  try {
+    return res.json({ result: await cancelOverdueSubscription(parsed.data.orgId) });
+  } catch (err) {
+    console.error("[/internal/overdue/cancel-subscription] failed:", {
+      orgId: parsed.data.orgId,
       ...stripeErrorForLog(err),
     });
     return res.status(502).json({ error: "cancel_failed" });
