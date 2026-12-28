@@ -18,6 +18,7 @@ const SECRET = vi.hoisted(() => {
     NEXTAUTH_SECRET: secret,
     PLATFORM_JWT_SECRET: "test-platform-secret-0123456789abcdef",
     REDIS_URL: "redis://127.0.0.1:1",
+    VAPI_WEBHOOK_SECRET: "test-vapi-secret",
   });
   delete process.env.SENTRY_DSN;
   return secret;
@@ -104,18 +105,31 @@ it("edge sets the address where the proxy does so for every request, not in its 
   expect(source).not.toMatch(/proxyReq\.path/);
 });
 
-it("core's internal routes need the token", async () => {
+it.each([
+  ["core", ["/internal/qualify", "/internal/scrape", "/internal/ghl/push/booking", "/INTERNAL/qualify"]],
+  // One of each service: none may depend on the one mounted before it.
+  ["io", ["/internal/numbers/provision", "/internal/spend-cap/check", "/internal/deletion/cancel-subscription", "/internal/send-email", "/internal/outreach/call-result"]],
+  ["edge", ["/internal/rate-limit/org-a/calls_minute/increment"]],
+])("%s's internal routes need the token", async (bundle, paths) => {
   vi.resetModules();
   vi.stubEnv("INTERNAL_SERVICE_TOKEN", "t1");
-  const server = await serve((await loadApp("bundles/core/src/index.ts")) as never);
+  const server = await serve((await loadApp(`bundles/${bundle}/src/index.ts`)) as never);
   const ask = async (path: string, headers = {}) =>
     (await fetch(`http://127.0.0.1:${server.port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" })).status;
-  for (const path of ["/internal/qualify", "/internal/scrape", "/internal/ghl/push/booking", "/INTERNAL/qualify"]) {
+  for (const path of paths) {
     expect([path, await ask(path), await ask(path, { "x-internal-token": "t2" })]).toEqual([path, 401, 401]);
     expect(await ask(path, { "x-internal-token": "t1" })).not.toBe(401);
   }
   await server.close();
   vi.unstubAllEnvs();
+  // Before every route, or a service mounted earlier answers without it.
+  const source = readFileSync(`bundles/${bundle}/src/index.ts`, "utf8").replace(/^\s*(\/\/|\*).*$/gm, "");
+  const at = source.indexOf('app.use("/internal", requireInternalToken');
+  expect(at).toBeGreaterThan(0);
+  for (const mount of ["mountCallingRoutes(app)", "mountBillingRoutes(app)", "app.use(create", "express.json("]) {
+    const first = source.indexOf(mount);
+    if (first >= 0) expect([mount, first > at]).toEqual([mount, true]);
+  }
 }, 30_000);
 
 it("edge passes the whole address on", async () => {

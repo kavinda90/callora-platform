@@ -107,7 +107,7 @@ export const releaseStep = async (...args: any[]) => ((await claims()).releaseSt
 export const expireClaims = async (...args: any[]) => ((await claims()).expireClaims as any)(...args);
 export const chargeInTx = async (...args: any[]) =>
   ((await import("../../shared/src/quota/index")).chargeInTx as any)(...args);
-export { internalHeaders } from "../../shared/src/internal";
+export { internalHeaders, requireInternalToken } from "../../shared/src/internal";
 export { pageLimit, pageQuery, readPage } from "../../shared/src/page";
 export { requireSigningSecrets, warnWeakPepper } from "../../shared/src/signingSecrets";
 export {

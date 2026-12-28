@@ -24,6 +24,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   reportError,
+  requireInternalToken,
   requireSigningSecrets,
   warnWeakPepper,
 } from "@callora/shared";
@@ -59,6 +60,9 @@ app.use(
     credentials: true,
   })
 );
+
+// Only our own services may use these, whichever of the three answers (CAL-082).
+app.use("/internal", requireInternalToken as unknown as RequestHandler);
 
 // ---- 1. RAW-BODY webhooks first (Stripe signature + Vapi HMAC) ----------
 mountStripeWebhook(app); // POST /api/billing/webhook (raw)

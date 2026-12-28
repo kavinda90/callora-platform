@@ -30,6 +30,7 @@ import {
   guardApp,
   closeWithUpstream,
   plainProxyError,
+  requireInternalToken,
   requireSigningSecrets,
   warnWeakPepper,
 } from "@callora/shared";
@@ -331,6 +332,8 @@ const tenantProxy = (target: string): RequestHandler =>
 // The limiters do need their path: without one they count every request (CAL-072).
 // On every path: "//api/x" is not under "/api" for Express, but is still parsed.
 app.use(addressLimiter);
+// platform-service's counters. Caddy sends no visitor here; this is the second lock (CAL-082).
+app.use("/internal", requireInternalToken as unknown as RequestHandler);
 app.use(["/api/auth", "/api/platform/auth"], authLimiter);
 // A router, so that a path is matched as the auth app matches it: `//register` too.
 const accountLimits = express.Router();

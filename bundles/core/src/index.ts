@@ -22,6 +22,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   reportError,
+  requireInternalToken,
   requireSigningSecrets,
   warnWeakPepper,
 } from "@callora/shared";
@@ -56,12 +57,8 @@ app.get("/health", (_req, res) =>
   res.json({ status: "ok", service: SERVICE, ts: new Date().toISOString() })
 );
 
-// Only our own services may use these, as in io. compact and tiny require the token.
-app.use("/internal", (req, res, next) => {
-  const token = process.env.INTERNAL_SERVICE_TOKEN;
-  if (!token || req.headers["x-internal-token"] === token) return next();
-  res.status(401).json({ error: "internal auth required" });
-});
+// Only our own services may use these. compact and tiny require the token.
+app.use("/internal", requireInternalToken as unknown as RequestHandler);
 
 // Mount each sub-app at root. Each one already attaches its own
 // express.json() and prefixes its routes with /api/<resource>.

@@ -19,7 +19,7 @@ export { findBlacklisted, isBlacklisted } from "./blacklist.js";
 export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
 export { CUSTOMER_CALL_FIELDS, CALL_COST_FIELDS } from "./calls.js";
-export { internalHeaders } from "./internal.js";
+export { internalHeaders, requireInternalToken } from "./internal.js";
 export {
   checkedUrl,
   destinationChecks,
