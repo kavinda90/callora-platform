@@ -69,7 +69,7 @@ async function settle(): Promise<void> {
 
 /** Fake the clock only, so that settle() still works. */
 function fakeClock(): void {
-  vi.useFakeTimers({ toFake: ["Date", "performance"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date("2026-12-25T00:00:00Z"));
 }
 /** Both clocks go on, as they do when time passes. */
@@ -593,7 +593,7 @@ describe("[8, 9] failed writes are retried, counted and logged", () => {
     },
   );
 
-  it("a hung write keeps its place until the window ends, and is not counted", async () => {
+  it("a hung write keeps its place, and no second one is started", async () => {
     db.create.mockImplementation(() => new Promise(() => undefined));
     const before = await failureCount();
     await read();
@@ -603,8 +603,27 @@ describe("[8, 9] failed writes are retried, counted and logged", () => {
     advance(WINDOW);
     await read();
     expect(db.create).toHaveBeenCalledTimes(1);
+    // Only the minutes it is stuck are counted, not the row that waits.
+    expect(await failureCount()).toBe(before + WINDOW / MINUTE);
+  });
+
+  it("a write that is stuck is counted and logged every minute, and never again once it is done", async () => {
+    let finish!: () => void;
+    db.create.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({}))));
+    const before = await failureCount();
+    await read();
+    advance(MINUTE - 1);
     expect(await failureCount()).toBe(before);
-    expect(log.error).not.toHaveBeenCalled();
+    advance(1);
+    expect(await failureCount()).toBe(before + 1);
+    expect(log.error.mock.calls[0][0]).toMatchObject({ errorName: "KeyAccessWriteStuck", keyName: KEY });
+    advance(MINUTE);
+    expect(log.error).toHaveBeenCalledTimes(2);
+    expect(db.create).toHaveBeenCalledTimes(1);
+    finish();
+    await settle();
+    advance(5 * MINUTE);
+    expect(await failureCount()).toBe(before + 2);
   });
 
   it("rows that waited are written in order, with the time of their read", async () => {

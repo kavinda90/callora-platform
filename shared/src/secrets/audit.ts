@@ -40,6 +40,8 @@ interface Waiting {
 const WINDOW_MS = 10 * 60 * 1000;
 /** Far more than there are service and key names; only a write that hangs fills it. */
 const MAX_WAITING = 200;
+/** After this a write is reported as stuck. It keeps its place: a second one would hold another connection. */
+const SLOW_WRITE_MS = 60 * 1000;
 const FAILURE_LOG_INTERVAL_MS = 60 * 1000;
 
 // Last row per service, key and outcome, in this process. It is never evicted:
@@ -82,6 +84,10 @@ export function recordKeyAccess(entry: KeyAccessEntry): void {
   if (!writing) void writeWaiting(waiting);
 }
 
+class KeyAccessWriteStuck extends Error {
+  name = "KeyAccessWriteStuck";
+}
+
 class KeyAccessQueueFull extends Error {
   name = "KeyAccessQueueFull";
 }
@@ -90,11 +96,16 @@ class KeyAccessQueueFull extends Error {
 async function writeWaiting(queue: Waiting[]): Promise<void> {
   writing = true;
   for (let next = queue.shift(); next; next = queue.shift()) {
+    const { entry } = next;
+    const slow = setInterval(() => reportWriteFailure(entry, new KeyAccessWriteStuck()), SLOW_WRITE_MS);
+    slow.unref();
     try {
       await writeKeyAccess(next.entry, next.fetchedAt);
     } catch (err: unknown) {
       next.forget();
       reportWriteFailure(next.entry, err);
+    } finally {
+      clearInterval(slow);
     }
   }
   if (queue === waiting) writing = false;
