@@ -5,13 +5,14 @@ import { Reveal } from "./Reveal";
 const TIERS = [
   {
     name: "Starter",
-    price: 199,
+    price: 99,
     blurb: "For founders running their own outbound.",
     features: [
       "500 calls / month",
-      "1 user, 1 campaign",
-      "Cold email — 2,000 sends",
+      "1,000 leads / month",
+      "1 user",
       "Built-in CRM",
+      "Call transcripts",
       "Email support",
     ],
     cta: "Start free trial",
@@ -20,14 +21,13 @@ const TIERS = [
   },
   {
     name: "Pro",
-    price: 599,
-    blurb: "For sales teams of 2–10 reps.",
+    price: 299,
+    blurb: "For more calls and leads.",
     features: [
-      "2,500 calls / month",
-      "Unlimited users & campaigns",
-      "Cold email — 15,000 sends",
-      "Calling intelligence (knowledge base, A/B prompts)",
-      "CRM + calendar sync",
+      "2,000 calls / month",
+      "5,000 leads / month",
+      "1 user",
+      "Everything in Starter",
       "Priority support",
     ],
     cta: "Start free trial",
@@ -37,12 +37,10 @@ const TIERS = [
   {
     name: "Enterprise",
     price: null,
-    blurb: "Volume, dedicated numbers, custom SLA.",
+    blurb: "Volume and custom terms.",
     features: [
       "Unlimited calls (PAYG)",
-      "Dedicated number pool",
       "Custom voice assistants",
-      "SOC2-aligned controls",
       "Dedicated success engineer",
     ],
     cta: "Talk to sales",

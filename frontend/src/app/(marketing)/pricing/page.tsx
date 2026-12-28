@@ -26,6 +26,8 @@ const PLANS: Plan[] = [
       "Built-in CRM",
       "AI qualification",
       "Call transcripts",
+      "Prompt testing and webhooks",
+      "1 user",
       "Email support",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
@@ -38,9 +40,7 @@ const PLANS: Plan[] = [
     features: [
       "Everything in Starter",
       "Priority support",
-      "Custom AI prompt tuning",
-      "Slack notifications",
-      "Webhook integrations",
+      "More calls and leads",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
     highlight: true,
@@ -52,7 +52,6 @@ const PLANS: Plan[] = [
     features: [
       "Everything in Pro",
       "Dedicated success manager",
-      "SSO",
       "Custom integrations",
       "Unlimited calls and leads",
     ],
@@ -75,7 +74,7 @@ const FAQS = [
   },
   {
     q: "Where do my qualified leads end up?",
-    a: "Inside Callora's CRM. Export to CSV any time, or pipe them to your own CRM via webhook (Pro+).",
+    a: "Inside Callora's CRM. Export to CSV any time, or pipe them to your own CRM via webhook.",
   },
   {
     q: "What countries do you call?",

@@ -52,7 +52,7 @@ const FAQ_LD = [
   },
   {
     q: "Can I bring my own data?",
-    a: "Yes — CSV upload for leads, bidirectional CRM sync, and Google Calendar / Outlook integration. The CRM is built in but plays nicely with what you already use.",
+    a: "Yes — CSV upload for leads, webhooks, and Google Calendar / Outlook integration. The CRM is built in but plays nicely with what you already use.",
   },
   {
     q: "How is this priced?",
