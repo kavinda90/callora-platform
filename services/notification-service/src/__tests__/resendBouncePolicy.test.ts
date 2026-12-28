@@ -360,7 +360,7 @@ describe("AC10: any other failure is still a 500", () => {
   it.each<[string, () => void, Model, "update" | "updateMany"]>([
     ["emailLog.updateMany", () => fakeDb.seed("emailLog", log()), "emailLog", "updateMany"],
     ["coldSequence.update", seedCold, "coldSequence", "update"],
-    ["emailSend.update", seedCampaign, "emailSend", "update"],
+    ["emailSend.updateMany", seedCampaign, "emailSend", "updateMany"],
   ])("P2003 from %s is not mistaken for a dead org", async (_label, seed, model, method) => {
     seed();
     fakeDb.failOnce(model, method, coded("P2003"));

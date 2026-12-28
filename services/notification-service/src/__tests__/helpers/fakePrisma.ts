@@ -82,6 +82,7 @@ function matches(row: Row, where: Row = {}): boolean {
       return matches(row, condition);
     }
     if (isObject(condition) && Array.isArray(condition.in)) return condition.in.includes(row[field]);
+    if (isObject(condition) && Array.isArray(condition.notIn)) return !condition.notIn.includes(row[field]);
     if (isObject(condition) && "not" in condition) {
       const not = condition.not;
       return not === null ? (row[field] ?? null) !== null : row[field] !== not;
@@ -192,13 +193,14 @@ function execute(model: Model, method: Method, args: Args): unknown {
 }
 
 /** Like a PrismaPromise: nothing runs until it is awaited. */
-function lazy(run: () => unknown): PromiseLike<unknown> {
+function lazy(run: () => unknown): PromiseLike<unknown> & Pick<Promise<unknown>, "catch"> {
   let started: Promise<unknown> | undefined;
+  const start = () => (started ??= Promise.resolve().then(run));
   return {
     then(onFulfilled, onRejected) {
-      started ??= Promise.resolve().then(run);
-      return started.then(onFulfilled, onRejected);
+      return start().then(onFulfilled, onRejected);
     },
+    catch: ((onRejected) => start().catch(onRejected)) as Promise<unknown>["catch"],
   };
 }
 

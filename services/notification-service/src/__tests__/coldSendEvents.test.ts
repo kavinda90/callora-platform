@@ -30,15 +30,16 @@ const SEEN = new Date("2026-11-01T00:00:00Z");
 
 describe("planColdSendEvent", () => {
   it.each([
-    ["email.delivered", { deliveredAt: null }, { deliveredAt: NOW, status: "DELIVERED" }, "totalDelivered", null, null],
-    ["email.opened", { openedAt: null }, { openedAt: NOW, status: "OPENED", openCount: { increment: 1 } }, "totalOpened", null, null],
-    ["email.clicked", { clickedAt: null }, { clickedAt: NOW, status: "CLICKED", clickCount: { increment: 1 } }, "totalClicked", null, null],
-    ["email.bounced", { bouncedAt: null }, { bouncedAt: NOW, status: "BOUNCED" }, "totalBounced", "BOUNCED", 2],
-    ["email.complained", { complainedAt: null }, { complainedAt: NOW, status: "COMPLAINED" }, "totalComplained", "UNSUBSCRIBED", 10],
-    ["email.unsubscribed", { status: { not: "BOUNCED" } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
-    ["contact.unsubscribed", { status: { not: "BOUNCED" } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
+    ["email.delivered", { deliveredAt: null }, { deliveredAt: NOW }, "totalDelivered", null, null],
+    ["email.opened", { openedAt: null }, { openedAt: NOW, openCount: { increment: 1 } }, "totalOpened", null, null],
+    ["email.clicked", { clickedAt: null }, { clickedAt: NOW, clickCount: { increment: 1 } }, "totalClicked", null, null],
+    ["email.bounced", { bouncedAt: null }, { bouncedAt: NOW }, "totalBounced", "BOUNCED", 2],
+    ["email.complained", { complainedAt: null }, { complainedAt: NOW }, "totalComplained", "UNSUBSCRIBED", 10],
+    ["email.unsubscribed", { status: { notIn: ["QUEUED", "UNKNOWN", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
+    ["contact.unsubscribed", { status: { notIn: ["QUEUED", "UNKNOWN", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
   ])("%s -> guard, data, counter, stop, penalty", (type, guard, data, counter, stopRecipient, penalty) => {
-    expect(planColdSendEvent(row(), type, NOW)).toEqual({ guard, data, counter, stopRecipient, penalty });
+    const status = type.endsWith("unsubscribed") ? "BOUNCED" : type.slice("email.".length).toUpperCase();
+    expect(planColdSendEvent(row(), type, NOW)).toEqual({ guard, data, status, counter, stopRecipient, penalty });
   });
 
   it.each([
@@ -49,6 +50,7 @@ describe("planColdSendEvent", () => {
     ["email.complained", { complainedAt: SEEN }],
     ["email.unsubscribed", { status: "BOUNCED" }],
     ["contact.unsubscribed", { status: "BOUNCED" }],
+    ["email.unsubscribed", { status: "COMPLAINED" }],
   ])("%s on a row that already shows the outcome -> null", (type, over) => {
     expect(planColdSendEvent(row(over), type, NOW)).toBeNull();
   });
@@ -71,7 +73,7 @@ describe("applyColdSendPlan", () => {
     deliveredAt: null, openedAt: null, clickedAt: null, bouncedAt: null, complainedAt: null,
   } as ColdSendRow;
   const plan = (guard: Record<string, unknown>): ColdSendPlan => ({
-    guard, data: { status: "BOUNCED" }, counter: "totalBounced", stopRecipient: null, penalty: null,
+    guard, data: { status: "BOUNCED" }, status: "BOUNCED", counter: "totalBounced", stopRecipient: null, penalty: null,
   });
 
   it("a guard containing id cannot change the target", async () => {

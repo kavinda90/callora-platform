@@ -203,11 +203,58 @@ describe("click links (CAL-057)", () => {
       await new Promise<void>((r) => server.close(() => r()));
     }
   }
-  beforeEach(() => fakeDb.seed("coldSend", { id: "send-1", sequenceId: "s", clickedAt: null, clickCount: 0 }));
+  beforeEach(() => {
+    fakeDb.seed("coldSend", { id: "send-1", sequenceId: "s", recipientId: "r", status: "SENT", clickedAt: null, clickCount: 0 });
+    fakeDb.seed("coldSequence", { id: "s", totalClicked: 0, stopOnClick: true });
+    fakeDb.seed("coldRecipient", { id: "r", status: "ACTIVE", nextSendAt: new Date() });
+  });
 
   it("leads to the customer's page and is counted", async () => {
     expect(await open(link("https://acme.test/offer"))).toEqual([302, "https://acme.test/offer"]);
     expect(fakeDb.rows("coldSend")[0]).toMatchObject({ clickCount: 1, status: "CLICKED" });
+    expect(fakeDb.rows("coldRecipient")[0]).toMatchObject({ status: "REPLIED", nextSendAt: null });
+    await open(link("https://acme.test/offer"));
+    expect(fakeDb.rows("coldSend")[0].clickCount).toBe(2);
+    expect(fakeDb.rows("coldSequence")[0].totalClicked).toBe(1);
+  });
+
+  it.each([
+    ["SENT", "UNSUBSCRIBED"],
+    ["CLICKED", "UNSUBSCRIBED"],
+    ["BOUNCED", "BOUNCED"],
+    ["COMPLAINED", "COMPLAINED"],
+  ])("the unsubscribe link of a campaign email that is %s leaves it %s, and counts once", async (before, after) => {
+    fakeDb.seed("emailSend", { id: "m1", campaignId: "c", status: before, unsubscribedAt: null }, { id: "m2", campaignId: "c", status: "SENT", unsubscribedAt: null });
+    fakeDb.seed("emailCampaign", { id: "c", totalUnsubscribed: 0 });
+    fakeDb.seed("emailLog", { id: "l1", status: before }, { id: "l2", status: "SENT" });
+    const token = jwt.sign({ recipient: "p@example.test", orgId: "org-1", sendId: "m1", emailLogId: "l1" }, process.env.NEXTAUTH_SECRET!);
+    for (let i = 0; i < 2; i++) expect(await post(`/api/email/unsubscribe?t=${token}`)).toBe(204);
+    expect(fakeDb.rows("emailSend").map((r) => r.status)).toEqual([after, "SENT"]);
+    expect(fakeDb.rows("emailLog").map((r) => r.status)).toEqual([after, "SENT"]);
+    expect(fakeDb.rows("emailSend")[0].unsubscribedAt).toBeInstanceOf(Date);
+    expect(fakeDb.rows("emailCampaign")[0].totalUnsubscribed).toBe(1);
+    expect(suppressed()).toEqual([["p@example.test", "org-1", "UNSUBSCRIBED", "ONE_CLICK"]]);
+  });
+
+  it("an open is counted every time, dated once, and changes only its own email", async () => {
+    fakeDb.seed("coldSend", { id: "send-2", sequenceId: "s", status: "SENT", openCount: 0 });
+    await fakeDb.client.coldSend.updateMany({ where: { id: "send-1" }, data: { openCount: 0, openedAt: null } });
+    await fakeDb.client.coldSequence.updateMany({ where: { id: "s" }, data: { totalOpened: 0 } });
+    const pixel = new URL(`http://x/api/cold-email/track/open/send-1/${signTrackingHash("send-1")}.gif`);
+    for (let i = 0; i < 2; i++) expect(await open(pixel)).toEqual([200, null]);
+    await vi.waitFor(() => expect(fakeDb.rows("coldSend")[0]).toMatchObject({ openCount: 2, status: "OPENED", openedAt: expect.any(Date) }));
+    expect(fakeDb.rows("coldSequence")[0].totalOpened).toBe(1);
+    expect(fakeDb.rows("coldSend")[1]).toMatchObject({ openCount: 0, status: "SENT" });
+    expect(await open(new URL("http://x/api/cold-email/track/open/send-2/forged.gif"))).toEqual([200, null]);
+    expect(fakeDb.rows("coldSend")[1].openCount).toBe(0);
+  });
+
+  it.each(["UNSUBSCRIBED", "BOUNCED", "COMPLETED"])("a click doesn't change someone who is %s (CAL-044)", async (status) => {
+    await fakeDb.client.coldRecipient.updateMany({ where: { id: "r" }, data: { status, nextSendAt: null } });
+    await fakeDb.client.coldSend.updateMany({ where: { id: "send-1" }, data: { status: "COMPLAINED" } });
+    await open(link("https://acme.test/offer"));
+    expect(fakeDb.rows("coldRecipient")[0].status).toBe(status);
+    expect(fakeDb.rows("coldSend")[0]).toMatchObject({ clickCount: 1, status: "COMPLAINED" });
   });
 
   it.each([

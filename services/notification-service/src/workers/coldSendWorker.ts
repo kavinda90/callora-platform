@@ -546,11 +546,12 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
         where: row,
         data: { status: "SENT", sentAt: new Date(), providerMessageId: outcome.vendorId, threadId: outcome.vendorId },
       });
+      // The person before the sequence, like the events and replies, or they can deadlock.
+      await moveOn(tx, at, { senderId: allocated.sender.id, providerMessageId: outcome.vendorId });
       await tx.coldSequence.updateMany({
         where: { id: seq.id, organizationId },
         data: { totalSent: { increment: 1 } },
       });
-      await moveOn(tx, at, { senderId: allocated.sender.id, providerMessageId: outcome.vendorId });
     } else if (outcome.kind === "refused" && outcome.retry) {
       await tx.coldSend.deleteMany({ where: row });
       await tx.coldRecipient.updateMany({
