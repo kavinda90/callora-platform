@@ -7,7 +7,7 @@ import { Eyebrow, SectionTitle } from "./primitives";
 const ITEMS = [
   {
     q: "How quickly can I be on a real call?",
-    a: "You can start in practice mode, where the calls are made up, and go through the whole flow without calling anyone. Switch practice mode off when you want real calls.",
+    a: "You start in sandbox mode, where calls are made up and nobody is called. Try a demo call there first, and switch sandbox mode off when you want real calls.",
   },
   {
     q: "Does it sound robotic?",
@@ -15,7 +15,7 @@ const ITEMS = [
   },
   {
     q: "What about compliance?",
-    a: "Before every call, Callora checks the number against your do-not-call list and its own, and calls only at allowed local hours. Someone who asks not to be called again is added to the list. You are responsible for having consent and for following the laws that apply to your calls, such as TCPA, CASL and PDPA.",
+    a: "Before every call, Callora checks the number against your do-not-call list and its own, and calls only within set hours in that person's local time. When someone clearly asks not to be called again, Callora adds the number to its list. It doesn't check national do-not-call registers; that is up to you. So are having consent and following the laws that apply to your calls, such as TCPA, CASL and PDPA.",
   },
   {
     q: "Can I bring my own data?",

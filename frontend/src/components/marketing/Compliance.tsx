@@ -3,10 +3,10 @@ import { Eyebrow } from "./primitives";
 import { Reveal } from "./Reveal";
 
 const ITEMS = [
-  { icon: Shield, label: "Kept apart", body: "Tenant isolation enforced at every query." },
+  { icon: Shield, label: "Kept apart", body: "Your data is kept apart from other customers' data." },
   { icon: FileCheck, label: "Do-not-call lists", body: "Yours and ours, checked before every call." },
-  { icon: Clock, label: "Calling hours", body: "Calls only at allowed local times." },
-  { icon: PhoneOff, label: "Opt-outs", body: "Someone who asks not to be called again is added to the list." },
+  { icon: Clock, label: "Calling hours", body: "Calls only within set local hours." },
+  { icon: PhoneOff, label: "Opt-outs", body: "Someone who clearly asks not to be called again is added to the list." },
 ];
 
 export function Compliance() {
