@@ -275,6 +275,7 @@ router.patch(
         ...(url !== undefined ? { url } : {}),
         ...(events !== undefined ? { events: events as any } : {}),
         ...(active !== undefined ? { active } : {}),
+        updatedAt: new Date(), // Without a change, 0 are counted (CAL-248).
       },
     });
     if (result.count === 0) return res.status(404).json({ error: "not_found" });

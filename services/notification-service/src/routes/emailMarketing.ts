@@ -751,7 +751,7 @@ router.patch(
     try {
       const result = await prisma.emailRecipientList.updateMany({
         where: { id: req.params.id, organizationId, deletedAt: null },
-        data: req.body,
+        data: { ...req.body, updatedAt: new Date() }, // CAL-248
       });
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_LIST_UPDATE", "EmailRecipientList", req.params.id, req.body);
@@ -1090,7 +1090,7 @@ router.patch(
     try {
       const result = await prisma.emailTemplate.updateMany({
         where: { id: req.params.id, organizationId, deletedAt: null },
-        data: req.body,
+        data: { ...req.body, updatedAt: new Date() }, // CAL-248
       });
       if (!result.count) return res.status(404).json({ error: "not_found" });
       await writeAuditLog(req, "EMAIL_TEMPLATE_UPDATE", "EmailTemplate", req.params.id, forAudit(req.body));
@@ -1249,7 +1249,7 @@ async function changeAutomation(
     async (tx: Tx) => {
       const { count } = await tx.emailAutomation.updateMany({
         where: { id, organizationId, deletedAt: null },
-        data,
+        data: { ...data, updatedAt: new Date() }, // CAL-248
       });
       if (!count) return null;
       const runs = { automationId: id, organizationId };

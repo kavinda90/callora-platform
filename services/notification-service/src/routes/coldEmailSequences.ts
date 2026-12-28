@@ -135,17 +135,17 @@ router.patch(
       where: { id: req.params.id, organizationId, deletedAt: null },
     });
     if (!existing) return res.status(404).json({ error: "not_found" });
-    if (existing.status === "RUNNING" || existing.status === "COMPLETED") {
-      return res
-        .status(409)
-        .json({ error: "sequence_locked", message: `Cannot edit a ${existing.status} sequence` });
-    }
-    const updated = await prisma.coldSequence.update({
-      where: { id: existing.id },
-      data: req.body,
+    const locked = (status: string) =>
+      res.status(409).json({ error: "sequence_locked", message: `Cannot edit a ${status} sequence` });
+    if (existing.status === "RUNNING" || existing.status === "COMPLETED") return locked(existing.status);
+    // The status again, in the write itself: it may have started meanwhile (CAL-248).
+    const { count } = await prisma.coldSequence.updateMany({
+      where: { id: existing.id, organizationId, deletedAt: null, status: { notIn: ["RUNNING", "COMPLETED"] } },
+      data: { ...req.body, updatedAt: new Date() },
     });
-    await writeAuditLog(req, "COLD_SEQUENCE_UPDATE", "ColdSequence", updated.id);
-    res.json(updated);
+    if (!count) return locked("RUNNING");
+    await writeAuditLog(req, "COLD_SEQUENCE_UPDATE", "ColdSequence", existing.id);
+    res.json(await prisma.coldSequence.findFirst({ where: { id: existing.id, organizationId } }));
   },
 );
 

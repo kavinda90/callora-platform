@@ -148,3 +148,36 @@ describe("campaign", () => {
     expect(lists()).toEqual(["l1"]);
   });
 });
+
+it.each([
+  ["emailRecipientList", "lists"],
+  ["emailTemplate", "templates"],
+  ["emailAutomation", "automations"],
+])("%s: saving without a change works, another customer's is 404 (CAL-248)", async (model, path) => {
+  db.reset();
+  db.seed(model, { id: "own", organizationId: "a", deletedAt: null, name: "Old" });
+  db.seed(model, { id: "other", organizationId: "b", deletedAt: null, name: "Old" });
+  expect((await patch(`/marketing/${path}/own`, {})).status).toBe(200);
+  expect((await patch(`/marketing/${path}/other`, {})).status).toBe(404);
+  expect(db.rows(model).map((r) => r.name)).toEqual(["Old", "Old"]);
+});
+
+describe("a cold sequence's own settings (CAL-248)", () => {
+  const seed = (status: string) => {
+    db.reset();
+    db.seed("coldSequence", { id: "s", organizationId: "a", status, deletedAt: null, name: "Old" });
+  };
+
+  it.each([[{ name: "New" }, "New"], [{}, "Old"]])("a draft with %j: saved", async (change, name) => {
+    seed("DRAFT");
+    expect(await patch("/cold/s", change)).toMatchObject({ status: 200, body: { id: "s", name } });
+  });
+
+  it("one that starts between the check and the write: refused, nothing changed", async () => {
+    seed("DRAFT");
+    db.after("coldSequence", "findFirst", () => void (prisma as any).coldSequence.updateMany({ where: { id: "s" }, data: { status: "RUNNING" } }));
+    expect((await patch("/cold/s", { name: "New" })).status).toBe(409);
+    expect(db.row("coldSequence", "s")).toMatchObject({ name: "Old", status: "RUNNING" });
+    expect(db.rows("auditLog")).toEqual([]);
+  });
+});

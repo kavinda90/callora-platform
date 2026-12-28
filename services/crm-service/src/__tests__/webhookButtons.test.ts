@@ -130,3 +130,14 @@ it("a deleted webhook isn't listed or found, and gets no new secret (CAL-105)", 
   expect((await press("w/regenerate-secret")).status).toBe(404);
   expect(db.rows("tenantWebhook")[0].secret).toBe("s");
 });
+
+it("saving a webhook without a change works; another organisation's is 404 (CAL-248)", async () => {
+  const save = async (org: string) =>
+    (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/w`, {
+      method: "PATCH",
+      headers: { "x-org": org, "x-role": "ADMIN", "content-type": "application/json" },
+      body: "{}",
+    })).status;
+  expect([await save("org-a"), await save("org-b")]).toEqual([200, 404]);
+  expect(db.rows("tenantWebhook")[0]).toMatchObject({ url: "https://hook.test", active: true });
+});
