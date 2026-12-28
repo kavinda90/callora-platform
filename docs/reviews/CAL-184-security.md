@@ -41,3 +41,73 @@ The change is safe to merge. Importing leads no longer stops a running campaign,
 
 ## After the review (main session)
 1. The test now uses an attempt from an hour before. 2. The page always says that new leads wait for the next Start.
+
+---
+
+# Second review: the same person is added to an outreach sequence once
+
+Branch `cal-184-duplicate-phones`, commit 14c3382 against `origin/main`. Reviewer: security-reviewer, 2026-12-27. Plan: `docs/plans/CAL-184-duplicate-phones.md`.
+
+**Verdict:** PASS WITH NOTES. It can be merged. No refused or opted-out number gets through, and no other customer's data is read. All findings are Low.
+The race of two requests doesn't have to be closed now: it can save a copy, but not cause a second call or email.
+
+*Run* means the real route against a private Postgres 17, or its tests with one line of the code changed. *Read* means by reading only.
+
+## Findings
+
+### 1. Low: a corrected number is skipped if the old, uncallable form is still in the sequence
+`services/notification-service/src/routes/outreachSequences.ts:230-233`. *Run.* Rows from before CAL-097 can hold a number with an extension, a `00` prefix or a `(0)`. The comparison reads it as the same number,
+but calling-service refuses to dial it as written (*read*). If the customer adds the number again, now written correctly, it is skipped as "already in this sequence", and nobody is called.
+The same happens to a US number whose digits match an old Singapore number stored without its `+`. New rows can't be like that, since the route refuses them, and nothing is live yet.
+*Fix:* for stored rows, use the parsed number only if it is `callable`, otherwise the text as it is.
+
+### 2. Low: two parts of the new read have no test
+`:266-268`. *Run:* these changes leave the outreach tests green.
+- Without `sequenceId`, someone in one of the customer's sequences could not be added to another one, and the page would say that they are in it. The test "another sequence doesn't count" uses another
+  customer's sequence, so the check of the organisation hides this.
+- Without `organizationId`. The sequence is checked to be the caller's just before, so this is only a second guard.
+
+*Fix:* in that test, also seed a row in a second sequence of the same customer.
+
+### 3. Low: every request reads the whole sequence
+`:266`. *Run,* one new recipient each time:
+
+| Already in the sequence | Time | Longest time the process does nothing else | Memory |
+|---|---|---|---|
+| 10,000 | 27 ms | 16 ms | 18 MB |
+| 100,000 | 0.2 s | 0.1 s | 160 MB |
+| 300,000 | 0.7 s | 0.3 s | 340 MB |
+
+That is fine for the sizes expected at launch. Nothing limits how large a sequence can become, and in production this process (`io`) also answers Stripe and Vapi.
+*Fix, later:* a limit on recipients per sequence, or a stored key with a unique index. The index would close the race too.
+
+### 4. Low: the comment and the plan say that each copy gets its own call
+`:225-229` and the plan. *Read.* Each call and email step is claimed under the sequence, the step and the number or address, and that key is unique. The second copy finds the step taken and moves on without
+a call. So this change keeps the list and its counts clean; it isn't what prevents double calls.
+*Fix:* correct both sentences, so that nobody later weakens the claim because "duplicates can't happen".
+
+## The race
+*Run:* two requests at once with the same 20 numbers saved 32 rows. Before a call or email goes out, the claim described in finding 4 stops the copy (*read*). What is left is a wrong number of recipients on the page.
+Close it together with finding 3, not now.
+
+## Checked, no finding
+
+- **Tenant isolation** (*run*): another customer's sequence answers 404, and a row of another customer isn't read, even if it were in the caller's sequence.
+- **Refused numbers** (*run*): the check of the number comes before the comparison, so a number that can't be called is still refused with its line and reason, also if it is already there.
+- **Opt-outs:** the change only skips more. Someone who has opted out of the sequence isn't added again (*run*). The do-not-call, consent and time checks before a call, and the
+  suppression list before an email, are untouched (*read*).
+- **Nobody else is dropped** (*run*): old text that can't be read, blank text and addresses in capitals don't block a new entry. The same address with a number, or the same number with an address,
+  is still added, and so are two people at one number.
+- **A failed save** isn't remembered as present, so a second copy in the same request can still be saved (*read*). The page says "already in this sequence, or could not be saved", which is true.
+- **Logs and answers** hold no number or address. No migration, no off-limits file.
+
+Tests run: notification-service 2658 passed, typecheck clean. They fail as they should without the comparison, with the text compared instead of the number, without the address, and without lower case.
+
+## Summary for Kavinda
+
+This can be merged. The same person is now added to an outreach sequence once, however the number is written, and people who opted out stay out. Two clicks at the same moment can still add someone twice
+in the list, but they are not called twice. Some small points can be done later.
+
+### After the second review (main session)
+
+Fixed, not looked at again by the reviewer: 1, 2 (another sequence of the same customer) and 4. 3 can wait: a limit on a sequence's size, or a stored key with a unique index.

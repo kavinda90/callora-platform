@@ -222,6 +222,18 @@ function phoneRefusal(phone: string): string | null {
   return parsed.callable ? null : PHONE_NOT_CALLABLE;
 }
 
+/**
+ * The same address and number, however the number is written. The unique key of the
+ * table lets entries without an address or number through again (CAL-184). The claim
+ * on each step already stops a second call or email; this keeps the list right. Two
+ * people at one number, each with an address, stay apart. An old number that can't be
+ * dialled as stored doesn't stand in the way of the corrected one.
+ */
+function recipientKey(email: string | null, phone: string | null): string {
+  const parsed = phone ? parsePhone(phone) : null;
+  return `${email ?? ""}|${parsed && "e164" in parsed && parsed.callable ? parsed.e164 : (phone ?? "")}`;
+}
+
 const recipientsAddSchema = z.object({
   recipients: z
     .array(
@@ -253,6 +265,11 @@ router.post(
     if (!(await ownsRecipientLinks(organizationId, body.recipients))) {
       return res.status(404).json({ error: "not_found" });
     }
+    const existing: { email: string | null; phone: string | null }[] = await prisma.outreachRecipient.findMany({
+      where: { sequenceId: seq.id, organizationId },
+      select: { email: true, phone: true },
+    });
+    const known = new Set(existing.map((e) => recipientKey(e.email, e.phone)));
     let inserted = 0;
     let skipped = 0;
     // `row` counts the recipients sent, from 1. Never the number itself.
@@ -275,18 +292,25 @@ router.post(
         }
         continue;
       }
+      const email = r.email?.toLowerCase() ?? null;
+      const key = recipientKey(email, phone);
+      if (known.has(key)) {
+        skipped++;
+        continue;
+      }
       try {
         await prisma.outreachRecipient.create({
           data: {
             sequenceId: seq.id,
             organizationId,
-            email: r.email?.toLowerCase() ?? null,
+            email,
             phone,
             contactId: r.contactId ?? null,
             leadId: r.leadId ?? null,
             vars: (r.vars ?? {}) as never,
           },
         });
+        known.add(key);
         inserted++;
       } catch {
         skipped++;
