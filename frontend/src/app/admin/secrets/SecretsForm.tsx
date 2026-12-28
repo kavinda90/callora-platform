@@ -70,10 +70,10 @@ function SecretRow({ item }: { item: SecretItem }) {
           <div className="flex items-center gap-2">
             <span className="font-semibold">{item.label}</span>
             {item.required && (
-              <span className="text-xs bg-red-900/60 text-red-200 px-2 py-0.5 rounded">required</span>
+              <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">required</span>
             )}
             {item.isSet ? (
-              <span className="text-xs bg-emerald-900/60 text-emerald-200 px-2 py-0.5 rounded">set</span>
+              <span className="text-xs bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded">set</span>
             ) : (
               <span className="text-xs bg-ink-50 text-ink-700 px-2 py-0.5 rounded">empty</span>
             )}

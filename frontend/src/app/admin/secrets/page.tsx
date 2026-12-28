@@ -45,11 +45,11 @@ export default async function SecretsPage() {
       </div>
 
       {missingRequired.length > 0 && (
-        <div className="bg-amber-950/40 border border-amber-700 rounded-xl p-4">
-          <div className="font-semibold text-amber-300 mb-1">
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+          <div className="font-semibold text-amber-900 mb-1">
             {missingRequired.length} required secret{missingRequired.length === 1 ? "" : "s"} not set
           </div>
-          <div className="text-amber-200 text-sm">
+          <div className="text-amber-800 text-sm">
             {missingRequired.map((m) => m.label).join(", ")}
           </div>
         </div>

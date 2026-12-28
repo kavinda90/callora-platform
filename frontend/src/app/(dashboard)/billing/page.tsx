@@ -63,7 +63,7 @@ export default async function BillingPage({
     return (
       <div className="p-8">
         <h1 className="text-3xl font-bold mb-2">Billing</h1>
-        <p className="text-ink-400">Unable to load billing data. Please sign in or try again.</p>
+        <p className="text-ink-500">Unable to load billing data. Please sign in or try again.</p>
       </div>
     );
   }
@@ -75,15 +75,15 @@ export default async function BillingPage({
     <div className="p-8 space-y-8 max-w-5xl">
       <div className="flex items-baseline justify-between">
         <h1 className="text-3xl font-bold">Billing</h1>
-        <div className="text-xs text-ink-400 space-x-3">
+        <div className="text-xs text-ink-500 space-x-3">
           {/* A form, not a link: the route only takes POST. */}
           <form action="/billing/portal" method="post" className="inline">
-            <button type="submit" className="underline hover:text-ink-200">
+            <button type="submit" className="underline hover:text-ink-900">
               Customer portal
             </button>
           </form>
-          <Link href="/billing/dunning" className="underline hover:text-ink-200">
-            Dunning history
+          <Link href="/billing/dunning" className="underline hover:text-ink-900">
+            Payment issues
           </Link>
         </div>
       </div>
@@ -98,9 +98,9 @@ export default async function BillingPage({
       {plan && <PlanControls plan={plan} />}
 
       {/* Balance card */}
-      <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6">
+      <div className="rounded-xl border border-ink-200 bg-white p-6">
         <div className="flex items-baseline">
-          <span className="text-sm text-ink-400">Credit balance</span>
+          <span className="text-sm text-ink-500">Credit balance</span>
           {statusPill(credits.balanceCents, isOutOfCredits, thresholdCents)}
         </div>
         <div className="text-5xl font-bold mt-2">
@@ -117,34 +117,34 @@ export default async function BillingPage({
       {/* Transactions */}
       <section>
         <h2 className="text-xl font-semibold mb-3">Recent transactions</h2>
-        <div className="rounded-xl border border-ink-700 bg-ink-900/60 overflow-hidden">
+        <div className="rounded-xl border border-ink-200 bg-white overflow-hidden">
           {!transactions || transactions.transactions.length === 0 ? (
-            <p className="p-6 text-ink-400 text-sm">No transactions yet.</p>
+            <p className="p-6 text-ink-500 text-sm">No transactions yet.</p>
           ) : (
             <table className="w-full text-sm">
-              <thead className="bg-ink-900/60">
+              <thead className="bg-ink-50">
                 <tr>
-                  <th className="text-left p-3 font-medium text-ink-300">Date</th>
-                  <th className="text-left p-3 font-medium text-ink-300">Type</th>
-                  <th className="text-right p-3 font-medium text-ink-300">Amount</th>
-                  <th className="text-right p-3 font-medium text-ink-300">Balance after</th>
+                  <th className="text-left p-3 font-medium text-ink-500">Date</th>
+                  <th className="text-left p-3 font-medium text-ink-500">Type</th>
+                  <th className="text-right p-3 font-medium text-ink-500">Amount</th>
+                  <th className="text-right p-3 font-medium text-ink-500">Balance after</th>
                 </tr>
               </thead>
               <tbody>
                 {transactions.transactions.map((tx) => (
                   <tr key={tx.id} className="border-t border-ink-200">
-                    <td className="p-3 text-ink-400">
+                    <td className="p-3 text-ink-500">
                       {new Date(tx.createdAt).toLocaleString()}
                     </td>
                     <td className="p-3">{tx.display}</td>
                     <td
                       className={`p-3 text-right font-mono ${
-                        tx.amountCents < 0 ? "text-red-400" : "text-emerald-400"
+                        tx.amountCents < 0 ? "text-red-700" : "text-emerald-700"
                       }`}
                     >
                       {dollars(tx.amountCents)}
                     </td>
-                    <td className="p-3 text-right font-mono text-ink-300">
+                    <td className="p-3 text-right font-mono text-ink-500">
                       {dollars(tx.balanceAfterCents)}
                     </td>
                   </tr>
@@ -162,7 +162,7 @@ export default async function BillingPage({
       </section>
 
       <p className="text-xs text-ink-500">
-        <Link href="/privacy" className="underline hover:text-ink-300">
+        <Link href="/privacy" className="underline hover:text-ink-900">
           View our Privacy Policy
         </Link>{" "}
         to understand how payment data is handled.

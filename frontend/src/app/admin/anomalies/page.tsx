@@ -66,10 +66,10 @@ export default async function AnomaliesPage() {
                     <span
                       className={
                         isSuspended
-                          ? "bg-red-900 text-red-200 px-2 py-0.5 rounded text-xs"
+                          ? "bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs"
                           : isOpen
-                            ? "bg-emerald-900 text-emerald-200 px-2 py-0.5 rounded text-xs"
-                            : "bg-amber-900 text-amber-200 px-2 py-0.5 rounded text-xs"
+                            ? "bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs"
+                            : "bg-amber-100 text-amber-700 px-2 py-0.5 rounded text-xs"
                       }
                     >
                       {row.organization?.status ?? "—"}
