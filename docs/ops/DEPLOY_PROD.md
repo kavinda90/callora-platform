@@ -198,7 +198,11 @@ before go-live, once with the `STRIPE_METER_*` prices set:
 
 - Checkout in a browser: the account is active at once, on the plan paid for, with the card saved on the subscription.
 
-**Still to try there:** a card that needs 3-D Secure, and a real webhook endpoint.
+- A card that needs 3-D Secure: Checkout asks for the confirmation and works. An upgrade with a card that wants one every time is
+  refused with an explanation, and the plan stays.
+- A visitor from Canada is charged US dollars, without conversion (D-027).
+
+**Still to try there:** a real webhook endpoint.
 
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:
