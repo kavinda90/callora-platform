@@ -14,9 +14,8 @@
  */
 
 import express, { type Request, type Response } from "express";
-import crypto from "crypto";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { prisma, startConnection } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import {
   buildAuthorizeUrl,
@@ -28,38 +27,6 @@ import { ingestGhlContact, bulkImportContacts, pushContactCustomFields } from ".
 
 const router = express.Router();
 router.use(authenticate);
-
-/** OAuth `state` HMAC key. Never defaulted; signing/verifying fails without it. (CAL-019) */
-function stateSecret(): string {
-  const s = process.env.NEXTAUTH_SECRET;
-  if (!s) throw new Error("NEXTAUTH_SECRET is not configured");
-  return s;
-}
-
-function signState(payload: { organizationId: string; ts: number }): string {
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const sig = crypto.createHmac("sha256", stateSecret()).update(body).digest("base64url");
-  return `${body}.${sig}`;
-}
-export function verifyState(token: string): { organizationId: string; ts: number } | null {
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
-  let key: string;
-  try {
-    key = stateSecret();
-  } catch {
-    return null; // misconfigured: fail closed
-  }
-  const expected = crypto.createHmac("sha256", key).update(body).digest("base64url");
-  if (sig !== expected) return null;
-  try {
-    const decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { organizationId: string; ts: number };
-    if (Date.now() - decoded.ts > 15 * 60 * 1000) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
 
 router.get("/connection", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
@@ -77,9 +44,10 @@ router.get("/connection", async (req: Request, res: Response) => {
 
 router.post("/connect", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const state = signState({ organizationId, ts: Date.now() });
+  const { state, browserKey } = startConnection("ghl", { organizationId });
   const url = await buildAuthorizeUrl(state);
-  res.json({ authorizeUrl: url });
+  // The frontend keeps the key in a cookie and doesn't pass it on.
+  res.json({ authorizeUrl: url, browserKey });
 });
 
 const patchSchema = z.object({

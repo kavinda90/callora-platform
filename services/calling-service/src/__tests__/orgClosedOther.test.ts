@@ -104,9 +104,9 @@ describe("number purchase", () => {
 
 describe("calendar OAuth callback", () => {
   function callback() {
-    const body = Buffer.from(JSON.stringify({ organizationId: ORG, provider: "GOOGLE", ts: Date.now() })).toString("base64url");
+    const body = Buffer.from(JSON.stringify({ organizationId: ORG, provider: "GOOGLE", ts: Date.now(), kind: "calendar", key: crypto.createHash("sha256").update("k").digest("base64url") })).toString("base64url");
     const sig = crypto.createHmac("sha256", AUTH_SECRET).update(body).digest("base64url");
-    return app.get(`/api/calendar-oauth/callback?code=abc&state=${body}.${sig}`);
+    return app.get(`/api/calendar-oauth/callback?code=abc&state=${body}.${sig}`, { cookie: "callora_connect_calendar=k" });
   }
 
   it("marked: 403, the code is not exchanged and no connection is saved", async () => {

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchWithAuth } from "@/lib/api";
+import { keepConnectKey } from "@/lib/connectKey";
 
 const BASE = "/ghl";
 
@@ -10,7 +11,7 @@ export async function getGhlConnection() {
 }
 
 export async function startGhlConnect() {
-  return fetchWithAuth(`${BASE}/connect`, { method: "POST" });
+  return keepConnectKey("ghl", await fetchWithAuth(`${BASE}/connect`, { method: "POST" }));
 }
 
 export async function patchGhlConnection(input: {

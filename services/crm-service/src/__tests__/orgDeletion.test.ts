@@ -86,12 +86,12 @@ beforeEach(() => {
 });
 
 function state(organizationId: string) {
-  const body = Buffer.from(JSON.stringify({ organizationId, ts: Date.now() })).toString("base64url");
+  const body = Buffer.from(JSON.stringify({ organizationId, ts: Date.now(), kind: "ghl", key: crypto.createHash("sha256").update("k").digest("base64url") })).toString("base64url");
   return `${body}.${crypto.createHmac("sha256", process.env.NEXTAUTH_SECRET!).update(body).digest("base64url")}`;
 }
 
 const callback = (org: string) =>
-  realFetch(`${base}/api/ghl-oauth/callback?code=c0de&state=${state(org)}`, { redirect: "manual" });
+  realFetch(`${base}/api/ghl-oauth/callback?code=c0de&state=${state(org)}`, { redirect: "manual", headers: { cookie: "callora_connect_ghl=k" } });
 
 describe("GET /api/ghl-oauth/callback", () => {
   it("marked: 400, no secret read, token exchange or connection", async () => {

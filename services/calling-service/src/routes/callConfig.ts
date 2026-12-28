@@ -15,12 +15,14 @@
 
 import express, { type NextFunction, type Request, type Response } from "express";
 import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
-import crypto from "crypto";
 import { z } from "zod";
 import {
   prisma,
   logger,
   isOrgClosed,
+  startConnection,
+  finishConnection,
+  CONNECT_COOKIES,
   reserveGemini,
   refusalAnswer,
   type GeminiBudget,
@@ -61,26 +63,32 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
     return res.status(400).send("Missing code or state");
   }
 
-  const decoded = verifyOAuthState(state);
-  if (!decoded) return res.status(400).send("Invalid or expired state");
+  const decoded = finishConnection("calendar", state, req.headers.cookie);
+  if (decoded === "invalid") return res.status(400).send("Invalid or expired state");
+  if (decoded === "other_browser") {
+    return res.status(400).send("This connection was started in another browser. Close this page and start again from Callora.");
+  }
+  const provider = decoded.provider === "OUTLOOK" ? "OUTLOOK" : "GOOGLE";
+  // The browser needs it no more. The vendor takes each code only once.
+  res.clearCookie(CONNECT_COOKIES.calendar.name, { path: CONNECT_COOKIES.calendar.path });
 
   try {
     // Before the code is exchanged: no connection for an organisation that is being deleted (CAL-070).
     if (await isOrgClosed(decoded.organizationId)) {
       return res.status(403).send("This organization can no longer connect a calendar.");
     }
-    const tokens = await exchangeCodeForTokens(decoded.provider, code);
+    const tokens = await exchangeCodeForTokens(provider, code);
     await prisma.calendarConnection.upsert({
       where: {
         organizationId_provider_accountEmail: {
           organizationId: decoded.organizationId,
-          provider: decoded.provider,
+          provider,
           accountEmail: tokens.email ?? "unknown@unknown",
         },
       },
       create: {
         organizationId: decoded.organizationId,
-        provider: decoded.provider,
+        provider,
         accountEmail: tokens.email ?? "unknown@unknown",
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
@@ -104,41 +112,6 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
     res.status(500).send("The connection could not be completed. Close this page and try again from Callora.");
   }
 });
-
-// ---------------------------------------------------------------------
-// OAuth state signing (HMAC, 10-min TTL)
-// ---------------------------------------------------------------------
-
-/** OAuth `state` HMAC key. Never defaulted; signing/verifying fails without it. (CAL-019) */
-function stateSecret(): string {
-  const s = process.env.NEXTAUTH_SECRET;
-  if (!s) throw new Error("NEXTAUTH_SECRET is not configured");
-  return s;
-}
-function signOAuthState(payload: { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number }): string {
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const sig = crypto.createHmac("sha256", stateSecret()).update(body).digest("base64url");
-  return `${body}.${sig}`;
-}
-function verifyOAuthState(token: string): { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number } | null {
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
-  let key: string;
-  try {
-    key = stateSecret();
-  } catch {
-    return null; // misconfigured: fail closed
-  }
-  const expected = crypto.createHmac("sha256", key).update(body).digest("base64url");
-  if (sig !== expected) return null;
-  try {
-    const decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { organizationId: string; provider: "GOOGLE" | "OUTLOOK"; ts: number };
-    if (Date.now() - decoded.ts > 10 * 60 * 1000) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
 
 // ---------------------------------------------------------------------
 // Availability rules
@@ -519,9 +492,10 @@ const connectStartSchema = z.object({
 router.post("/calendar/connect", validateBody(connectStartSchema), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { provider } = req.body as z.infer<typeof connectStartSchema>;
-  const state = signOAuthState({ organizationId, provider, ts: Date.now() });
+  const { state, browserKey } = startConnection("calendar", { organizationId, provider });
   const start = await buildAuthorizeUrl(provider, state);
-  res.json({ authorizeUrl: start.url });
+  // The frontend keeps the key in a cookie and doesn't pass it on.
+  res.json({ authorizeUrl: start.url, browserKey });
 });
 
 router.delete("/calendar/connections/:id", async (req: Request, res: Response) => {

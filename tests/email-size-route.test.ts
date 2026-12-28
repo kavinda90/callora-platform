@@ -33,11 +33,14 @@ vi.mock("@callora/shared", async () => {
 });
 
 const seen: { method?: string; url?: string; body: string }[] = [];
+let cookie: string | undefined;
 const upstream = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
+    cookie = req.headers.cookie;
     seen.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString() });
+    res.setHeader("set-cookie", "a=; Path=/api/ghl-oauth");
     res.end("upstream");
   });
 });
@@ -130,6 +133,14 @@ it.each([
     const first = source.indexOf(mount);
     if (first >= 0) expect([mount, first > at]).toEqual([mount, true]);
   }
+}, 30_000);
+
+it.each(["/api/ghl-oauth", "/api/calendar-oauth"])("edge passes the browser's key on to %s, and its removal back (CAL-084)", async (path) => {
+  vi.resetModules();
+  const server = await serve((await loadApp("bundles/edge/src/index.ts")) as never);
+  const res = await fetch(`http://127.0.0.1:${server.port}${path}/callback?code=a&state=b`, { headers: { cookie: "callora_connect_ghl=k" } });
+  expect([cookie, res.headers.get("set-cookie")]).toEqual(["callora_connect_ghl=k", "a=; Path=/api/ghl-oauth"]);
+  await server.close();
 }, 30_000);
 
 it("edge passes the whole address on", async () => {

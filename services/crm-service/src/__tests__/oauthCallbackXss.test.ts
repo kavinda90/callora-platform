@@ -100,14 +100,22 @@ function tokenResponse(extra: Record<string, unknown> = {}) {
   });
 }
 
+/** What the browser that started the connection holds (CAL-084). */
+const COOKIE = "callora_connect_ghl";
+const BROWSER_KEY = "browser-key-of-this-test";
+const KEY_HASH = crypto.createHash("sha256").update(BROWSER_KEY).digest("base64url");
+const OTHER_BROWSER = "This connection was started in another browser. Close this page and start again from Callora.";
 function sign(payload: Record<string, unknown>, secret = STATE_SECRET) {
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const body = Buffer.from(JSON.stringify({ kind: "ghl", key: KEY_HASH, ...payload })).toString("base64url");
   return `${body}.${crypto.createHmac("sha256", secret).update(body).digest("base64url")}`;
 }
 const validState = (organizationId = "org-a") => sign({ organizationId, ts: Date.now() });
 
 /** `http.request`, not fetch: fetch is the fake vendor. */
-function get(query: string, headers: Record<string, string> = {}) {
+function get(query: string, more: Record<string, string | undefined> = {}) {
+  const headers = Object.fromEntries(
+    Object.entries({ cookie: `${COOKIE}=${BROWSER_KEY}`, ...more }).filter(([, v]) => v !== undefined),
+  );
   const { port } = server.address() as AddressInfo;
   return new Promise<{ status: number; type: string; location?: string; headers: string; body: string }>(
     (resolve, reject) => {
@@ -244,6 +252,29 @@ describe("state", () => {
   ])("%s is 400", async (_name, state) => {
     expectPlain(await get(`?code=good-code&state=${enc(state())}`), 400, BAD_STATE);
     expectNothingDone();
+  });
+
+  it.each<[string, string | undefined]>([
+    ["no cookie, as in a link that someone was sent", undefined],
+    ["the cookie of another connection", `${COOKIE}=another-key`],
+    ["the right key under another name", `other=${BROWSER_KEY}`],
+  ])("%s is 400, and nothing is connected", async (_name, cookie) => {
+    const res = await get(`?code=good-code&state=${enc(validState())}`, { cookie });
+    expectPlain(res, 400, OTHER_BROWSER);
+    expect(res.headers).not.toMatch(/set-cookie/i);
+    expectNothingDone();
+  });
+
+  it("one for the other kind of connection is 400", async () => {
+    const state = sign({ organizationId: "org-a", ts: Date.now(), kind: "calendar" });
+    expectPlain(await get(`?code=good-code&state=${enc(state)}`), 400, BAD_STATE);
+    expectNothingDone();
+  });
+
+  it("the browser's key is found among other cookies, and removed", async () => {
+    const res = await get(`?code=good-code&state=${enc(validState())}`, { cookie: `a=b; ${COOKIE}=${BROWSER_KEY}; c=d` });
+    expect(res.status).toBe(302);
+    expect(res.headers).toMatch(new RegExp(`${COOKIE}=; Path=/api/ghl-oauth; Expires=Thu, 01 Jan 1970`));
   });
 
   it("just inside its lifetime is still accepted", async () => {
