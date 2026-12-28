@@ -9,9 +9,9 @@ export default async function ApiKeysPage() {
   let error: string | null = null;
   try {
     keys = await listPublicApiKeys();
-  } catch (err: any) {
+  } catch (err) {
     unstable_rethrow(err);
-    error = err.message ?? "Failed to load API keys";
+    error = "We couldn't load your API keys. Please try again later.";
   }
   return <ApiKeysClient initial={keys} error={error} />;
 }

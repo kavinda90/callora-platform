@@ -23,6 +23,7 @@ export default function ApiKeysClient({
  const [name, setName] = useState("");
  const [scopes, setScopes] = useState<string[]>(["read"]);
  const [revealed, setRevealed] = useState<string | null>(null);
+ const [problem, setProblem] = useState<string | null>(null);
  const [busy, startTransition] = useTransition();
 
  function toggleScope(s: string) {
@@ -32,25 +33,42 @@ export default function ApiKeysClient({
  async function onCreate(e: React.FormEvent) {
  e.preventDefault();
  if (!name || scopes.length === 0) return;
+ setProblem(null);
  startTransition(async () => {
  try {
- const created = await createPublicApiKey({ name, scopes });
+ const answer = await createPublicApiKey({ name, scopes });
+ if ("error" in answer) {
+ setProblem(answer.error);
+ return;
+ }
+ const { created } = answer;
  setKeys((arr) => [created, ...arr]);
  setRevealed(created.key);
  setName("");
  setScopes(["read"]);
  setShowCreate(false);
- } catch (err: any) {
+ } catch (err) {
  unstable_rethrow(err);
- alert(err.message);
+ setProblem("The key couldn't be created. Please try again.");
  }
  });
  }
 
  async function onRevoke(id: string) {
  if (!confirm("Revoke this key? Existing integrations will stop working immediately.")) return;
+ setProblem(null);
  startTransition(async () => {
- await revokePublicApiKey(id);
+ try {
+ const answer = await revokePublicApiKey(id);
+ if (answer.error) {
+ setProblem(answer.error);
+ return;
+ }
+ } catch (err) {
+ unstable_rethrow(err);
+ setProblem("The key couldn't be revoked, so it may still work. Please try again.");
+ return;
+ }
  setKeys((arr) => arr.map((k) => (k.id === id ? { ...k, revokedAt: new Date().toISOString() } : k)));
  });
  }
@@ -69,6 +87,7 @@ export default function ApiKeysClient({
  </Button>
  </div>
 
+ {problem && <div role="alert" className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-700">{problem}</div>}
  {error && <div className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-700">{error}</div>}
 
  {revealed && (
