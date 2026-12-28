@@ -239,14 +239,42 @@ describe("releasing", () => {
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
   });
 
-  it.each(["vapi release", "twilio list", "twilio release"])("%s fails: still ours, and the next try finishes", async (step) => {
+  it.each(["vapi release", "twilio list", "twilio release"])("%s fails: the next try finishes", async (step) => {
     await provisionDedicated("org_1", "415");
     await leave();
     v.fail(step);
     await expect(releaseForOrg("org_1")).rejects.toThrow();
-    expect(own().status).toBe("ACTIVE");
+    expect(org().vapiPhoneNumberId).toBeNull();
+    await age(120);
+    await expect(findLeftNumbers()).resolves.toEqual(["org_1"]);
     await releaseForOrg("org_1");
     expect([v.twilio, v.vapi]).toEqual([[], []]);
+  });
+
+  it.each(["vapi release", "twilio list", "twilio release"].flatMap((s) => [[s, false], [s, true]] as const))(
+    "%s fails (done all the same: %s) and the customer comes back: one working number",
+    async (step, done) => {
+      await provisionDedicated("org_1", "415");
+      await leave();
+      v.fail(step, done);
+      await expect(releaseForOrg("org_1")).rejects.toThrow();
+      await db.organization.update({ where: { id: "org_1" }, data: { gdprDeletedAt: null } });
+      await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
+      await age(11);
+      await provisionDedicated("org_1", "415");
+      expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
+      expect(own()).toMatchObject({ status: "ACTIVE", e164: v.twilio[0].phone_number, vapiPhoneNumberId: v.vapi[0].id });
+    },
+  );
+
+  it("an old number of Vapi's: a failed release is finished by the next try", async () => {
+    await leave();
+    v.vapi.push({ id: "ph_x", number: "+14155550100" });
+    db.seed("orgVapiNumber", { id: "n1", organizationId: "org_1", status: "ACTIVE", provider: "vapi", vapiPhoneNumberId: "ph_x", e164: "+14155550100" });
+    v.fail("vapi release");
+    await expect(releaseForOrg("org_1")).rejects.toThrow();
+    await releaseForOrg("org_1");
+    expect(v.vapi).toEqual([]);
   });
 
   it("one that was bought but never saved is given back too", async () => {
@@ -499,9 +527,11 @@ describe("a purchase whose result isn't known (CAL-246)", () => {
     await provisionDedicated("org_1", "415");
     await age(60);
     Object.assign(v.twilio[0], { sid: "PNnew", friendly_name: "theirs" });
+    v.vapi[0].id = "ph_new";
     await leave();
     await releaseForOrg("org_1");
     expect(v.twilio.map((n) => n.sid)).toEqual(["PNnew"]);
+    expect(v.vapi.map((n) => n.id)).toEqual(["ph_new"]);
   });
 
   it("two numbers with one name are reported, and both given back", async () => {

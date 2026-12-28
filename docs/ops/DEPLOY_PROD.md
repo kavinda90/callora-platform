@@ -329,6 +329,10 @@ SSH to VPS and `git clone` the repo to `/srv/callora/repo`.
 
 **The deploy says that the migration failed:** GitHub shows no details, because its output is public.
 Read them on the server, in `~/callora-migrate.log` of the deploy user.
+If the containers could not be started, the details are in `~/callora-up.log`.
+
+**"a value in .env contains a dollar sign":** Docker reads `$` as the start of another setting's name, so
+part of the value would be lost. Put that value in single quotes in `/srv/callora/.env`.
 
 **Migration fails with "P3009 — failed migrations found":** prior migration
 left the DB in a weird state. SSH to VPS and inspect with

@@ -131,11 +131,16 @@ interface Purchase {
 const openPurchase = (name: string): Promise<Purchase | null> =>
   prisma.numberPurchase.findFirst({ where: { name, givenBackAt: null }, orderBy: { startedAt: "desc" } });
 
+function assertSameAccount(twilio: TwilioKeys | null, purchase: Purchase): asserts twilio is TwilioKeys {
+  if (!twilio) throw new Error("No Twilio account is set");
+  if (purchase.accountSid !== twilio.accountSid) {
+    throw new Error(`${purchase.name} was bought in another Twilio account than the one that is set`);
+  }
+}
+
 /** What we have at Twilio under `name`. Throws while that isn't certain. */
 async function ownNumbers(twilio: TwilioKeys, name: string, purchase: Purchase | null): Promise<TwilioNumber[]> {
-  if (purchase && purchase.accountSid !== twilio.accountSid) {
-    throw new Error(`${name} was bought in another Twilio account than the one that is set`);
-  }
+  if (purchase) assertSameAccount(twilio, purchase);
   const listed = await findNumbers(twilio, { name });
   if (listed.length > 1) logger.error({ name, sids: listed.map((n) => n.sid) }, "[numbers] more than one number was bought");
   if (listed.length || !purchase) return listed;
@@ -200,7 +205,7 @@ async function giveBack(name: string): Promise<void> {
   const purchase = await openPurchase(name);
   if (!purchase) return;
   const twilio = await twilioKeys();
-  if (!twilio) throw new Error("No Twilio account is set");
+  assertSameAccount(twilio, purchase);
   for (const own of await ownNumbers(twilio, name, purchase)) {
     const imported = await findNumber(own.e164);
     if (imported) await vapiReleaseNumber(imported.id);
@@ -355,6 +360,7 @@ async function planReleases(): Promise<string[]> {
  * Release the dedicated number of `orgId`, also one that was bought but never saved.
  * Idempotent: without a number it does nothing. A number in use only goes when the
  * customer is deleted, or was cancelled 30 days ago (D-024): it may not come back.
+ * Saved before a vendor is asked: a customer who comes back halfway can get a number (CAL-247).
  */
 export async function releaseForOrg(orgId: string): Promise<{ released: boolean }> {
   return oneAtATime(orgId, async () => {
@@ -373,28 +379,32 @@ export async function releaseForOrg(orgId: string): Promise<{ released: boolean 
       return { released: false };
     }
     const name = numberName(orgId);
-    // Else we would call it released and go on paying for it.
-    if (live && row.provider === "twilio" && !(await prisma.numberPurchase.count({ where: { name } }))) {
-      throw new Error(`no purchase is saved for the number of org ${orgId}`);
+    if (live && row.provider === "twilio") {
+      // Else we would call it released and go on paying for it.
+      if (!(await prisma.numberPurchase.count({ where: { name } }))) throw new Error(`no purchase is saved for the number of org ${orgId}`);
+      const purchase = await openPurchase(name);
+      if (purchase) assertSameAccount(await twilioKeys(), purchase);
     }
+    if (live) {
+      await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
+        await tx.orgVapiNumber.update({
+          where: { organizationId: orgId },
+          data: { status: "RELEASED", releasedAt: new Date(), releaseAfter: null },
+        });
+        await tx.organization.update({
+          where: { id: orgId },
+          data: { vapiPhoneNumberId: null, vapiPhoneNumber: null },
+        });
+        await tx.auditLog.create({
+          data: { actorType: "SYSTEM", actorId: "calling-service", organizationId: orgId, action: "number.released", target: row.vapiPhoneNumberId },
+        });
+      });
+    }
+    // After a failure, the next try or the daily job finds the open purchase.
     await giveBack(name);
-    if (live) await removeFromVapi(row);
-    if (!live) return { released: false };
-
-    await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
-      await tx.orgVapiNumber.update({
-        where: { organizationId: orgId },
-        data: { status: "RELEASED", releasedAt: new Date() },
-      });
-      await tx.organization.update({
-        where: { id: orgId },
-        data: { vapiPhoneNumberId: null, vapiPhoneNumber: null },
-      });
-      await tx.auditLog.create({
-        data: { actorType: "SYSTEM", actorId: "calling-service", organizationId: orgId, action: "number.released", target: row.vapiPhoneNumberId },
-      });
-    });
-    return { released: true };
+    // Again for a released one: an old number of Vapi's has no purchase to find it by.
+    if (row && (live || row.provider !== "twilio")) await removeFromVapi(row);
+    return { released: Boolean(live) };
   });
 }
 

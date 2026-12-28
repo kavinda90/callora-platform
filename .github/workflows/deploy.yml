@@ -163,6 +163,15 @@ jobs:
             exit 1
           fi
 
+          # A `$` in a value is read as the name of another setting, and part of the value
+          # is lost. Compose only warns, with that part in the warning.
+          while read -r name; do
+            if ! grep -qE "[$][{]?$name([^A-Za-z0-9_]|$)" docker-compose.compact.yml docker-compose.prod.yml; then
+              echo "ERR: a value in .env contains a dollar sign. Put that value in single quotes. The app was not changed."
+              exit 1
+            fi
+          done < <(sed -nE 's/.*The [\"]*([A-Za-z_][A-Za-z0-9_]*)[\"]* variable is not set.*/\1/p' <<<"$problem")
+
           # Authenticate docker on the VPS to GHCR using the workflow's
           # short-lived GITHUB_TOKEN (valid only during this run). However this
           # script ends, the token is dropped from the server's docker config.
@@ -190,7 +199,12 @@ jobs:
           echo "database migrations applied"
 
           # Roll the live stack with the freshly-tagged images.
-          $COMPOSE up -d --no-build --remove-orphans </dev/null
+          UP_LOG="$HOME/callora-up.log"
+          rm -f "$UP_LOG"
+          if ! (umask 077; $COMPOSE up -d --no-build --remove-orphans </dev/null >"$UP_LOG" 2>&1); then
+            echo "ERR: the containers could not be started. Details on the server: $UP_LOG"
+            exit 1
+          fi
 
           # Each container says itself whether it is healthy (docker-compose.compact.yml).
           # One that can't start keeps restarting and never gets there (CAL-242).
@@ -220,7 +234,7 @@ jobs:
           done
           if [[ "$healthy" != 2 ]]; then
             echo "ERR: not healthy in time:$waiting"
-            $COMPOSE ps
+            $COMPOSE ps 2>/dev/null || true
             # This output is public: only our own start-up messages, which hold no values.
             # Read the rest on the server with `docker compose logs`.
             for svc in edge core io; do
