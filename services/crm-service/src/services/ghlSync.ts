@@ -161,7 +161,7 @@ export async function pushCallLogNote(args: { organizationId: string; callLogId:
     where: { id: args.callLogId },
     include: {
       lead: {
-        include: { contact: { select: { organizationId: true, ghlContactId: true } } },
+        include: { contact: { select: { id: true, organizationId: true, ghlContactId: true } } },
       },
     },
   });
@@ -254,9 +254,9 @@ export async function pushBooking(args: { organizationId: string; bookingId: str
   if (booking.contactId) {
     const c = await prisma.contact.findUnique({
       where: { id: booking.contactId },
-      select: { ghlContactId: true },
+      select: { organizationId: true, ghlContactId: true },
     });
-    ghlContactId = c?.ghlContactId ?? null;
+    ghlContactId = ownGhlId(args.organizationId, c);
   }
   if (!ghlContactId) return; // nothing to attach to in GHL
 
