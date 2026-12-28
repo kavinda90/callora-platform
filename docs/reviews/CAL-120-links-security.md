@@ -1,6 +1,6 @@
 # CAL-120 security review: old links to another customer's contact, user or lead
 
-**Verdict: FAIL** (two small fixes in `ghlSync.ts`, findings 1 and 2, then PASS WITH NOTES)
+**Verdict: PASS WITH NOTES** (second look at commit 0f2dcd0, at the end; the first look at d07a550 was FAIL, for findings 1 and 2)
 
 Branch `cal-120-old-links`, last commit only (d07a550), reviewed 2026-12-27. It fixes finding 4 of `CAL-002-security.md`.
 The deal and task routes, and the GoHighLevel sync of deals, notes, call summaries and custom fields, no longer follow a wrong link. But the
@@ -73,3 +73,19 @@ has the same weakness and could show more, if a lead was ever stored with a wron
 - 3: cases added for the call summary and for bookings. A note's own `contactId` stays without one: a note is only sent right after it is created, and creating it refuses a wrong link.
 - 4: the deal page shows "No contact".
 - 5: the campaign page is fixed with CAL-249; the others are in CAL-120.
+
+## Second look
+
+Commit 0f2dcd0, 2026-12-27. Findings 1 to 4 are settled and nothing new was found. The text above describes d07a550.
+
+- **1, custom fields after a call:** fixed. With `id` taken out again, the check fails and names the missing custom fields. *Run.*
+- **2, bookings:** fixed. The customer's own booking is still sent, one with an old wrong link is not. *Run.*
+- **3, the check:** the filters for calls, bookings, deals and a note's lead were taken out one at a time; each time the new case failed. It still cleans up: only the known
+  `KeyAccessLog` row stays (every table counted). *Run.*
+- **A note's own `contactId`:** no case needed. `pushNote` is only called right after a note is created, and creating it refuses another organisation's contact. No route, worker or
+  internal call sends an older note, and editing one neither sends it nor changes its link. The filter is a second lock. *Read.* It needs a case if notes are ever sent again later.
+- **4, the deal page:** shows "No contact" without a link (*Read*); the frontend type check passes (*Run*).
+- **Lost in the same way:** no. Every field used after each narrowed select in `ghlSync.ts`, `deals.ts` and `tasks.ts` is selected. *Read.* The type check doesn't catch such a mistake
+  here, as finding 1 showed, so the check has to.
+- **Tests:** 304 unit tests, the type check and the real-database check of crm-service pass. *Run.*
+- **5:** the open points are in the backlog. The campaign page is not fixed on this branch, so CAL-249 must be merged too before go-live.

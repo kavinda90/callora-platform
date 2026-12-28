@@ -246,6 +246,7 @@ await runIsolationCheck({
   unmarked: /calendars|pipelines|custom-fields/,
   vendorAnswer: (url) =>
     /leadconnectorhq\.com$/.test(url.hostname) ? { calendars: [], pipelines: [], customFields: [], contacts: [] } : undefined,
+  sentFor: (b) => `${b.mark}-token`,
   seed,
   prepare,
   cases,

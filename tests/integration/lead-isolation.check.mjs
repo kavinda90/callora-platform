@@ -29,11 +29,11 @@ const ROUTES = [
   ["GET /api/v1/leads", (it) => ({ query: { cursor: it.lead2 } }), 200, 200],
   ["GET /api/v1/deals", (it) => ({ query: { cursor: it.deal2 } }), 200, 200],
 
-  ["POST /api/leads/:id/intent", (it) => ({ ...lead(it), body: { kind: "FORM_FILL" } }), NOT_FOUND, 201],
+  ["POST /api/leads/:id/intent", (it) => ({ ...lead(it), body: { kind: "FORM_FILL", organizationId: it.org } }), NOT_FOUND, 201],
   ["POST /api/leads/:id/enrich", lead, NOT_FOUND, 200],
   ["PATCH /api/leads/:id/schedule-followup", (it) => ({ ...lead(it), body: { type: "PENDING_RETRY", scheduledAt: "2030-01-01T00:00:00Z" } }), NOT_FOUND, 200],
   // B has blocked this number already; that is no reason for A.
-  ["POST /api/blacklist", (it) => ({ body: { phoneNumber: it.blockedPhone } }), 201, 400],
+  ["POST /api/blacklist", (it) => ({ body: { phoneNumber: it.blockedPhone, organizationId: it.org } }), 201, 400],
   ["DELETE /api/blacklist/:id", (it) => ({ params: { id: it.blacklist } }), NOT_FOUND, 200],
 ];
 
@@ -121,7 +121,7 @@ await runIsolationCheck({
   prefix: "lead-isolation check",
   self: fileURLToPath(import.meta.url),
   service: "lead-service",
-  env: { DNC_HASH_PEPPER: PEPPER, BILLING_SERVICE_URL: "http://billing.test" },
+  env: { DNC_HASH_PEPPER: PEPPER },
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   // The spending check before a lead score. There is no key, so Gemini isn't asked.

@@ -34,7 +34,7 @@ const ROUTES = [
   ["GET /api/settings/ai-caller", () => ({}), 200, 200],
   ["GET /api/settings/team", () => ({}), 200, 200],
 
-  ["POST /api/campaigns", () => ({ body: { name: "New" } }), 201, 201],
+  ["POST /api/campaigns", (it) => ({ body: { name: "New", organizationId: it.org } }), 201, 201],
   ["PATCH /api/campaigns/:id/followup-settings", (it) => ({ ...campaign(it), body: { maxRetryAttempts: 7 } }), NOT_FOUND, 200],
   ["POST /api/campaigns/:id/import", (it) => ({ ...campaign(it), body: { leads: [{ name: "New", phone: it.newPhone }] } }), NOT_FOUND, 200],
   ["POST /api/campaigns/:id/scrape", (it) => ({ ...campaign(it), body: { keyword: "cafe", location: "Austin" } }), NOT_FOUND, 200],
@@ -45,10 +45,10 @@ const ROUTES = [
   ["POST /api/campaigns/:id/cancel", campaign, NOT_FOUND, 200],
   // An old week without calls, so nothing is asked of Gemini.
   ["POST /api/coaching/generate", (it) => ({ body: { userId: it.user, weekStartUtc: "2020-01-06T00:00:00.000Z" } }), NOT_FOUND, 200],
-  ["POST /api/onboarding/sandbox", () => ({ body: { enabled: true } }), 200, 200],
+  ["POST /api/onboarding/sandbox", (it) => ({ body: { enabled: true, organizationId: it.org } }), 200, 200],
   ["POST /api/onboarding/templates/:slug/clone", (it) => ({ params: { slug: it.template } }), 201, 201],
-  ["PATCH /api/settings/ai-caller", () => ({ body: { aiCallerName: "New", aiCallerCompany: "New" } }), 200, 200],
-  ["PATCH /api/settings", () => ({ body: { onboardingStep: "done" } }), 200, 200],
+  ["PATCH /api/settings/ai-caller", (it) => ({ body: { aiCallerName: "New", aiCallerCompany: "New", organizationId: it.org } }), 200, 200],
+  ["PATCH /api/settings", (it) => ({ body: { onboardingStep: "done", organizationId: it.org } }), 200, 200],
   ["POST /api/settings", () => ({ body: {} }), 410, 410],
   ["PATCH /api/settings/team/:userId/role", (it) => ({ params: { userId: it.user }, body: { role: "ADMIN" } }), NOT_FOUND, 200],
   ["PATCH /api/settings/team/:userId/role", (it) => ({ params: { userId: it.colleague }, body: { role: "VIEWER" } }), NOT_FOUND, 200],
@@ -100,7 +100,7 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
   });
   return {
     campaign: id("campaign"), due: id("due"), scorecard: id("scorecard"), digest: id("digest"), colleague: id("colleague"),
-    newPhone: phone(99), template, duePhones: [phone(11), phone(12)],
+    newPhone: phone(99), template, phones: [phone(10), phone(11), phone(12)],
   };
 }
 
@@ -108,11 +108,11 @@ const STRAY = "+14155552020";
 async function prepare({ db, org, a, b }) {
   // A lead of B's in A's campaign, from before links were checked (CAL-103). It could be called.
   await db.lead.create({ data: { businessName: b.mark, phone: STRAY, organizationId: org.b, campaignId: a.ids.campaign, consentGiven: true } });
-  // B blocked the numbers that are due at A.
-  for (const phoneNumber of a.ids.duePhones) await db.blacklist.create({ data: { phoneNumber, organizationId: org.b, reason: b.mark } });
+  // B blocked all of A's numbers.
+  for (const phoneNumber of a.ids.phones) await db.blacklist.create({ data: { phoneNumber, organizationId: org.b, reason: b.mark } });
 }
 
-async function cases({ check, db, a, b, send, assertUntouched }) {
+async function cases({ check, db, a, b, send, assertUntouched, tokenOf }) {
   const get = async (who, route, params) => {
     const { status, text } = await send(who.token, route, { params });
     assert.equal(status, 200, text.slice(0, 200));
@@ -143,10 +143,18 @@ async function cases({ check, db, a, b, send, assertUntouched }) {
     await assertUntouched(call.text + add.text, "A's own campaign");
   });
 
+  await check("a member who isn't an admin sees only their own customer's coaching", async () => {
+    const { status, text } = await send(tokenOf(a, a.ids.colleague, "MEMBER"), "GET /api/coaching/digests");
+    assert.equal(status, 200, text.slice(0, 200));
+    assert.ok(text.includes(a.mark), "the member doesn't see A's digest, so the next line proves nothing");
+    await assertUntouched(text, "GET /api/coaching/digests");
+  });
+
   await check("A's last admin stays, whoever is admin at B", async () => {
     const { status, text } = await send(a.token, "PATCH /api/settings/team/:userId/role", { params: { userId: a.ids.user }, body: { role: "VIEWER" } });
     assert.equal(status, 400, text.slice(0, 200));
     assert.equal((await db.user.findUnique({ where: { id: a.ids.user } })).role, "ADMIN");
+    await assertUntouched(text, "A's last admin");
   });
 }
 
@@ -154,7 +162,6 @@ await runIsolationCheck({
   prefix: "campaign-isolation check",
   self: fileURLToPath(import.meta.url),
   service: "campaign-service",
-  env: { LEAD_SERVICE_URL: "http://lead.test", NOTIFICATION_SERVICE_URL: "http://notification.test" },
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   unmarked: /progress|pending|cost\/daily|checklist|templates/,
