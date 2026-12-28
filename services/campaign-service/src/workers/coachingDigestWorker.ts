@@ -59,8 +59,9 @@ async function emailDigest(digestId: string): Promise<void> {
   let to: string | null = null;
   let recipientName: string | null = null;
   if (digest.userId) {
-    const user = await prisma.user.findUnique({
-      where: { id: digest.userId },
+    // An old wrong link can name another customer's user (CAL-120).
+    const user = await prisma.user.findFirst({
+      where: { id: digest.userId, organizationId: digest.organizationId },
       select: { email: true, name: true },
     });
     to = user?.email ?? null;
@@ -158,8 +159,8 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
       SELECT DISTINCT l."assignedToId" AS user_id
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
+         JOIN "User" u ON u.id = l."assignedToId" AND u."organizationId" = l."organizationId"
         WHERE l."organizationId" = ${org.id}
-          AND l."assignedToId" IS NOT NULL
           AND c."createdAt" >= ${weekStart}
           AND c."createdAt" <  ${weekEnd}`;
 
