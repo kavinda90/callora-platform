@@ -16,7 +16,7 @@ const STEPS = [
   {
     icon: PhoneCall,
     title: "Call",
-    body: "Our AI voice agent dials at the predicted best time, handles objections using your past winning conversations as context, and adapts mid-call.",
+    body: "Our AI voice agent dials at the predicted best time, handles objections, and adapts mid-call.",
   },
   {
     icon: Calendar,

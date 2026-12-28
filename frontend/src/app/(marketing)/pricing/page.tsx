@@ -26,6 +26,8 @@ const PLANS: Plan[] = [
       "Built-in CRM",
       "AI qualification",
       "Call transcripts",
+      "Prompt testing",
+      "1 user",
       "Email support",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
@@ -38,9 +40,7 @@ const PLANS: Plan[] = [
     features: [
       "Everything in Starter",
       "Priority support",
-      "Custom AI prompt tuning",
-      "Slack notifications",
-      "Webhook integrations",
+      "More calls and leads",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
     highlight: true,
@@ -52,9 +52,7 @@ const PLANS: Plan[] = [
     features: [
       "Everything in Pro",
       "Dedicated success manager",
-      "SSO",
-      "Custom integrations",
-      "Unlimited calls and leads",
+      "Calls and leads to fit your volume",
     ],
     cta: { label: "Contact Sales", href: "mailto:sales@callora.ai" },
   },
@@ -67,7 +65,7 @@ const FAQS = [
   },
   {
     q: "What happens after my trial?",
-    a: "You'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
+    a: "The trial lasts 14 days and includes 25 calls and 50 leads. After that, you'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
   },
   {
     q: "Can I cancel anytime?",
@@ -75,7 +73,7 @@ const FAQS = [
   },
   {
     q: "Where do my qualified leads end up?",
-    a: "Inside Callora's CRM. Export to CSV any time, or pipe them to your own CRM via webhook (Pro+).",
+    a: "Inside Callora's CRM. An admin can download your leads, contacts and calls as a file at any time.",
   },
   {
     q: "What countries do you call?",

@@ -58,10 +58,24 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
   }
 }
 
-/** Null if there is no subscription to change, the user isn't an admin, or the API gives no answer. */
-export async function getPlanStatus(): Promise<PlanStatus | null> {
-  const answer = await call<PlanStatus | { current: null }>("GET", "/plan");
-  return "data" in answer && answer.data.current ? answer.data : null;
+/** A plan to buy for the first time. */
+export interface PlanChoice {
+  tier: PaidTier;
+  name: string;
+  priceCents: number;
+  monthlyCallQuota: number;
+  monthlyLeadQuota: number;
+}
+
+/** Null if the user isn't an admin or the API gives no answer. */
+export async function getPlanStatus(): Promise<PlanStatus | { current: null; choices: PlanChoice[] } | null> {
+  const answer = await call<PlanStatus | { current: null; choices: PlanChoice[] }>("GET", "/plan");
+  return "data" in answer ? answer.data : null;
+}
+
+/** Stripe's page for buying a first plan. Nothing is charged before the customer pays there. */
+export async function startCheckout(planTier: PaidTier): Promise<Answer<{ url: string }>> {
+  return call("POST", "/checkout", { planTier });
 }
 
 export async function previewPlanChange(planTier: PaidTier): Promise<Answer<PlanPreview>> {

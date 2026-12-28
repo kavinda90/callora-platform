@@ -93,9 +93,24 @@ async function priceFor({ s, item }: Loaded, stripePriceId: string): Promise<Str
 const kindOf = (from: Stripe.Price, to: Stripe.Price) =>
   (to.unit_amount ?? 0) > (from.unit_amount ?? 0) ? ("upgrade" as const) : ("downgrade" as const);
 
+/**
+ * The plans to buy for someone without a subscription, or whose first payment wasn't
+ * completed. Checkout asks Stripe itself whether one runs, and shows Stripe's own price.
+ */
+async function firstPlans(organizationId: string) {
+  const row = await prisma.subscription.findUnique({ where: { organizationId }, select: { stripeSubscriptionId: true, status: true } });
+  if (!row || (row.stripeSubscriptionId && row.status !== "INCOMPLETE")) return [];
+  return prisma.plan.findMany({
+    // Enterprise is by agreement (D-028).
+    where: { tier: { in: ["STARTER", "PRO"] } },
+    orderBy: { priceCents: "asc" },
+    select: { tier: true, name: true, priceCents: true, monthlyCallQuota: true, monthlyLeadQuota: true },
+  });
+}
+
 export async function getPlanStatus(organizationId: string) {
   const loaded = await load(organizationId);
-  if (!loaded) return { current: null };
+  if (!loaded) return { current: null, choices: await firstPlans(organizationId) };
   const { sub, item, plan, plans, planOf, next } = loaded;
   const others = plans.filter((p) => p !== plan);
   const prices = await Promise.all(others.map((p) => priceFor(loaded, p.stripePriceId)));

@@ -3,6 +3,7 @@ import { getCredits, getTransactions } from "@/app/actions/billing";
 import { getBillingStatus } from "@/app/actions/billing-status";
 import { getPlanStatus } from "@/app/actions/plan";
 import PaygBillingControls from "@/components/payg-billing-controls";
+import ChoosePlan from "@/components/choose-plan";
 import PlanControls from "@/components/plan-controls";
 
 /**
@@ -49,9 +50,9 @@ function statusPill(
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ portal?: string }>;
+  searchParams: Promise<{ portal?: string; success?: string }>;
 }) {
-  const { portal } = await searchParams;
+  const { portal, success } = await searchParams;
   const [credits, transactions, status, plan] = await Promise.all([
     getCredits(),
     getTransactions(undefined, 50),
@@ -95,7 +96,15 @@ export default async function BillingPage({
         </p>
       )}
 
-      {plan && <PlanControls plan={plan} />}
+      {plan?.current ? (
+        <PlanControls plan={plan} />
+      ) : success ? (
+        <p role="status" className="rounded-xl border border-ink-200 bg-white p-6 text-sm">
+          Thank you. Your plan starts as soon as Stripe confirms the payment, usually within a minute. Reload this page to see it.
+        </p>
+      ) : (
+        plan && plan.choices.length > 0 && <ChoosePlan choices={plan.choices} />
+      )}
 
       {/* Balance card */}
       <div className="rounded-xl border border-ink-200 bg-white p-6">
