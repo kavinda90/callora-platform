@@ -48,8 +48,6 @@ export class SpendCapRefusedError extends Error {
 export class SpendCapCheckError extends Error {
   name = "SpendCapCheckError";
 }
-export const startOtel = () => undefined;
-export const activeTraceId = () => undefined;
 export const buildHealthBody = () => ({ status: "ok" });
 export const makeHealthHandler = () => (_req: any, res: any) => res.json({ status: "ok" });
 export const logger = {

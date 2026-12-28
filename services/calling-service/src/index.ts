@@ -1,7 +1,5 @@
 import "dotenv/config";
-import { startOtel, reportError, requireSigningSecrets } from "@callora/shared";
-if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "calling-service" });
-
+import { reportError, requireSigningSecrets } from "@callora/shared";
 import "./lib/env.js"; // boot-time env validation, fails loud on missing vars
 import { createApp } from "./app.js";
 import {

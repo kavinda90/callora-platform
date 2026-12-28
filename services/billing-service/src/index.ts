@@ -1,7 +1,5 @@
 import "dotenv/config";
-import { startOtel, reportError, requireSigningSecrets } from "@callora/shared";
-if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "billing-service" });
-
+import { reportError, requireSigningSecrets } from "@callora/shared";
 import { createApp } from "./app.js";
 
 const app = createApp();

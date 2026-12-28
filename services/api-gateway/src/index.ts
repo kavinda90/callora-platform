@@ -1,13 +1,11 @@
 import "dotenv/config";
 import {
-  startOtel,
   makeHealthHandler,
   requestIdMiddleware,
   initSentry,
   sentryErrorHandler,
   buildStatusReport,
 } from "./observability";
-startOtel("api-gateway");
 void initSentry("api-gateway");
 
 import express, { type RequestHandler } from "express";

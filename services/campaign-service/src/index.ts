@@ -1,7 +1,5 @@
 import "dotenv/config";
-import { startOtel, requireSigningSecrets } from "@callora/shared";
-if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "campaign-service" });
-
+import { requireSigningSecrets } from "@callora/shared";
 import "./lib/env.js"; // boot-time env validation, fails loud on missing vars
 import { createApp } from "./app.js";
 import "./workers/index.js"; // boot BullMQ workers in the standalone server

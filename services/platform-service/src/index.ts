@@ -1,7 +1,5 @@
 import "dotenv/config";
-import { startOtel, requireSigningSecrets } from "@callora/shared";
-if (process.env.NODE_ENV !== "test") startOtel({ serviceName: "platform-service" });
-
+import { requireSigningSecrets } from "@callora/shared";
 import { createApp } from "./app.js";
 
 const app = createApp();

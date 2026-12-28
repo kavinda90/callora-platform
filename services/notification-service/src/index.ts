@@ -1,7 +1,4 @@
 import "dotenv/config";
-import { startOtel } from "./observability.js";
-startOtel("notification-service");
-
 import { createApp } from "./app.js";
 import { reportError, requireSigningSecrets } from "@callora/shared";
 
