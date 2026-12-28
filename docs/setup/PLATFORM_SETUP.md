@@ -26,11 +26,6 @@ STRIPE_PRICE_FREE=price_...
 STRIPE_PRICE_STARTER=price_...
 STRIPE_PRICE_PRO=price_...
 STRIPE_PRICE_ENTERPRISE=price_...
-
-# One-time, for seed-platform-admin
-PLATFORM_ADMIN_EMAIL=you@example.com
-PLATFORM_ADMIN_PASSWORD=<strong-password>
-PLATFORM_ADMIN_NAME=Your Name
 ```
 
 Create `admin/.env.local`:
@@ -75,7 +70,7 @@ stripe listen --forward-to localhost:4000/api/billing/webhook
 
 ## 6. Verify
 
-- `http://localhost:3001/login` — sign in with PLATFORM_ADMIN_EMAIL/PASSWORD
+- `http://localhost:3001/login` — sign in with the address and password from `seed:admin`
 - Dashboard shows tenant count / MRR / trial count
 - `/tenants` lists every org; click one → can change status + plan
 - On tenant app (`http://localhost:3000`), new signups land as TRIAL with 14-day trial

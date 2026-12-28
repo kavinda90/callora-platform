@@ -1,6 +1,6 @@
 /**
  * Creates the plans on a new database (CAL-252). Sign-up needs FREE.
- * An existing plan is left as it is: change it on the admin pages.
+ * An existing plan is left as it is: change it through the admin API.
  *
  *   node services/platform-service/dist/seed/plans.js --starter price_… --pro price_…
  *

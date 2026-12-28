@@ -31,7 +31,6 @@ What to collect from Redot Global before provisioning a real client.
 ## 5. Secrets to Generate
 - [ ] `NEXTAUTH_SECRET`
 - [ ] `PLATFORM_JWT_SECRET` (must differ from above)
-- [ ] `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`
 
 ## 6. Legal / Compliance
 - [ ] Terms of Service URL
