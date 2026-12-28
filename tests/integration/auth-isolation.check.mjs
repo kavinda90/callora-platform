@@ -95,6 +95,9 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
     const log = async (who) => (await send(who.token, "GET /api/audit-log", { query: { entity: "PublicApiKey" } })).text;
     const own = await log(a);
     assert.ok(own.includes(id), own);
+    // Neither the key nor its hash: every member reads this log.
+    const row = await db.auditLog.findFirst({ where: { entityId: id } });
+    assert.deepEqual(row.metadata, { name: "New", scopes: ["read"] });
     assert.ok(!(await log(b)).includes(id));
     await assertUntouched(own, "audit-log");
   });
