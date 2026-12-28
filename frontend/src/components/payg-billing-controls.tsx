@@ -163,7 +163,7 @@ export default function PaygBillingControls({ credits }: Props) {
         </Button>
         {!credits.hasPaymentMethod && (
           <span className="text-xs text-amber-700">
-            No payment method on file. Add one from Onboarding to enable top-ups.
+            Top-ups need a saved card, and none is saved for them yet.
           </span>
         )}
       </div>

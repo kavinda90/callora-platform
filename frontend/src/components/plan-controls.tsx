@@ -89,8 +89,8 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
       ) : scheduled ? (
         <div className="space-y-3">
           <p className="text-sm">
-            You&apos;ll move to {scheduled.name ?? "another plan"} on {day(scheduled.at)}. To choose another plan or cancel your
-            subscription, keep {current.name} first.
+            You&apos;ll move to {scheduled.name ?? "another plan"} on {day(scheduled.at)}. To choose another plan, keep {current.name}{" "}
+            first. You can cancel your subscription in the customer portal.
           </p>
           <Button type="button" variant="outline" onClick={keep} disabled={pending}>
             Keep {current.name}

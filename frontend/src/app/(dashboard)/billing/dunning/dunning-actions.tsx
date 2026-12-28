@@ -58,7 +58,7 @@ export default function DunningActions() {
         </Button>
       </div>
       {message && (
-        <p className={`text-sm ${success ? "text-emerald-400" : "text-amber-300"}`}>
+        <p className={`text-sm ${success ? "text-emerald-700" : "text-amber-700"}`}>
           {message}
         </p>
       )}
