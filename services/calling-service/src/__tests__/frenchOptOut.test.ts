@@ -29,15 +29,16 @@ const CLEAR = [
   "Je veux arrêter de recevoir vos appels", "Je veux pus d'appels", "Arrêtez", "Non, arrêtez", "Arrêtez ça", "Je vous ai dit d'arrêter",
   "Faut plus m'appeler", "J'aimerais que vous ne m'appeliez plus", "Je préfère que vous ne m'appeliez plus", "Je veux plus que vous appeliez ici", "Je vous ai dit de ne pas m'appeler",
   "N'essayez plus de me joindre", "Évitez de m'appeler", "Ne communiquez plus avec moi", "Cessez de communiquer avec moi", "Je ne veux plus de contact", "Ne m'écrivez plus",
-  "Ne m'envoyez plus de messages", "Arrêtez de m'envoyer des textos", "Pas de sollicitation", "Je ne veux plus de démarchage", "Je refuse le démarchage téléphonique",
-  "J'ai jamais donné mon consentement", "Je ne consens pas à ces appels", "Je suis sur la liste des numéros exclus", "Je suis sur Bloctel", "Mettez-moi sur la liste des gens à ne pas appeler",
-  "Mettez-moi sur votre liste noire", "Achale-moi pas", "Arrêtez de me gosser", "Sacrez-moi la paix", "Sacrez-moi patience", "J'en ai marre de vos appels", "Je suis tanné de vos appels",
-  "Arrêtez de m'embêter", "Arrêtez le harcèlement", "Je vais porter plainte", "Je vous bloque", "Je veux que vous m'enleviez de votre liste", "J'aimerais que vous me retiriez de votre liste",
-  "Ajoutez mon numéro sur la liste d'exclusion", "Je me désabonne", "On veut plus d'appels de vous",
+  "Ne m'envoyez plus de messages", "Arrêtez de m'envoyer des textos", "Pas de sollicitation", "Je ne veux plus de démarchage", 
+  "Je ne consens pas à ces appels", "Mettez-moi sur la liste des gens à ne pas appeler",
+  "Mettez-moi sur votre liste noire", "Achale-moi pas", "Arrêtez de me gosser", "Sacrez-moi la paix", "Sacrez-moi patience", "J'en ai marre de vos appels", 
+  "Arrêtez de m'embêter", "Arrêtez le harcèlement", "Je vous bloque", "Je veux que vous m'enleviez de votre liste", "J'aimerais que vous me retiriez de votre liste",
+  "Ajoutez mon numéro sur la liste d'exclusion", "On veut plus d'appels de vous",
   // As speech-to-text may write it.
   "ne m appelez plus", "arretez de mappeler", "Ne m\u02bcappelez plus", "Enlevez\u2011moi de votre liste", "Arrêtez de m'écœurer", "ne me rappelez pas je suis pas intéressé",
 ];
 const ORDINARY = [
+  "J'ai pas reçu votre appel hier", "Vous avez pas appelé au bon moment, mais allez-y", "On manque pas d'appels, on manque de monde", "Vous n'êtes pas le premier à m'appeler",
   "Je m'appelle Jean", "Je ne m'appelle pas Jean", "Non, je m'appelle plus comme ça", "Appelez-moi demain", "Rappelez-moi plus tard", 
   "Vous pouvez m'appeler demain", "On veut plus d'appels de clients", "Nous voulons plus d'appels", "Nous n'appelons plus nos clients", "N'appelez pas vos clients le soir",
   "Pourquoi vous ne m'appelez plus?", "Nos clients peuvent se désabonner", "On retire les vieux noms de la liste", "Ne m'appelez pas Monsieur", "C'est dans votre liste de prix",
@@ -55,6 +56,29 @@ const ORDINARY = [
   "On cherche à ne plus recevoir d'appels indésirables", "Cet article doit être supprimé de la base", "Ça peut être enlevé de la liste de prix", "Est-ce que votre système peut bloquer ce numéro",
   "Est-ce que vous supprimez mes données après l'essai", "Effacez ce numéro, je vous en donne un autre", "Retirez mon nom du devis", "Désabonnez-moi de l'infolettre mais appelez-moi",
   "Lâchez-moi pas", "Lâchez-moi ça par courriel", "Enlevez-moi du stress", "Sortez-moi de là un bon prix", "Je n'ai pas donné mon consentement encore, il faut que je lise le contrat",
+  // The recheck's list.
+  "Ne me rappelez pas, je vais vous rappeler", "Ne m'appelez pas, écrivez-moi un courriel", "Pas besoin de me rappeler, je vais prendre le rendez-vous maintenant", "Inutile de me rappeler, on peut régler ça maintenant",
+  "Rappelez-moi plus la semaine prochaine", "Appelez-moi plus le matin", "Vous pouvez me rappeler plus au début du mois", "Merci de ne pas m'appeler le matin", "Veuillez ne pas appeler le vendredi",
+  "Je vous demande de ne pas me rappeler avant mardi", "Ne m'appelez plus à ce numéro, mon nouveau numéro c'est le 555", "Arrêtez de me texter, appelez-moi", "Je ne veux plus recevoir de messages vocaux, envoyez un courriel",
+  "J'ai demandé à la banque d'arrêter de m'appeler", "Mes clients vont pas arrêter de m'appeler", "Mon fournisseur ne me rappelle plus", "Mon fils m'appelle plus", "Mon patron m'a dit d'arrêter de fumer",
+  "Je vais porter plainte contre mon ancien fournisseur", "Je me désabonne de mon ancien logiciel", "Quand un client dit ne m'appelez plus, qu'est-ce que votre robot fait",
+  "Si quelqu'un dit enlevez-moi de votre liste, qu'est-ce qui se passe", "Est-ce que vous arrêtez de m'appeler si je signe", "On ne veut plus d'appels de clients fâchés",
+  "Je vous bloque une heure jeudi", "Je vais vous bloquer une plage horaire", "Je veux vous signaler un problème", "Je vais vous signaler une erreur dans votre site",
+  "Ne m'appelez plus Madame Roy, c'est Madame Gagnon", "Effacez mon numéro et prenez celui-ci", "Enlevez mon nom et mettez celui de ma femme", "Oubliez mon numéro, prenez celui du bureau",
+];
+/** Obvious requests: at least this customer must stop. */
+const ASKED = [
+  "Voulez-vous bien m'ôter de votre liste", "Vous m'appelez encore une fois pis je porte plainte", "Je veux plus vous entendre", "On vous a demandé de pas nous rappeler", "Arrêtez de me téléphoner tous les jours",
+  "J'ai jamais donné mon consentement", "Je me désabonne", "Je refuse le démarchage téléphonique", "Je suis sur Bloctel", "Je suis sur la liste des numéros exclus", "Je suis tanné de vos appels", "Je vais porter plainte",
+  "Arrêtez, madame", "Arrêtez, arrêtez", "Écoutez, arrêtez", "Ça suffit, arrêtez", "Merci d'arrêter", "Je vous ai déjà demandé d'arrêter", "Je veux que ça arrête", "Cessez tout appel", "C'est du harcèlement",
+  "N'appelez plus à la maison", "N'appelez plus chez moi", "Arrêtez d'appeler à la maison", "Arrêtez d'appeler sur mon cellulaire", "Arrêtez de l'appeler", "N'essayez plus de m'appeler", "Merci de pas me rappeler",
+  "Je vous ai déjà dit de pas m'appeler", "Je vous demande de me retirer de votre liste", "Je vous demande de retirer mon numéro", "Je vous ai déjà demandé de m'enlever de la liste",
+  "Serait-il possible de me retirer de votre liste", "Est-ce qu'on peut enlever mon numéro", "J'aimerais qu'on m'enlève de la liste", "Je veux me faire enlever de la liste", "Je veux que mon numéro soit retiré de votre liste",
+  "Merci d'enlever mon numéro", "Enlevez-moi de votre système", "Retirez-moi de votre base", "Comment faire pour me désabonner", "J'aimerais qu'on arrête de m'appeler", "Je veux que tu arrêtes de m'appeler",
+  "Je veux que vous me laissiez tranquille", "Non merci, plus d'appels", "Je veux aucun appel", "Je veux plus rien recevoir de vous", "Je vous interdis de m'appeler", "Je ne vous autorise pas à m'appeler",
+  "Vous n'avez pas le droit de m'appeler", "Vous n'avez pas mon consentement", "Je n'ai jamais consenti à recevoir des appels", "Nous n'acceptons pas les appels de sollicitation", "On veut pas de sollicitation",
+  "Ne me rappelez pas madame", "Ne me rappelez pas ça m'intéresse pas", "Ne rappelez pas bonne journée",
+  "Enlevez-moi de votre liste, on vous a pas donné la permission pour nous appeler", "Ne me rappelez pas, vous pouvez me contacter par écrit seulement", "Arrêtez de m'appeler le soir", "Ne m'appelez pas, je vous rappellerai",
 ];
 
 describe("French opt-outs", () => {
@@ -62,6 +86,10 @@ describe("French opt-outs", () => {
     expect(clearlyAskedToStop(text)).toBe(true);
     expect(askedToStop(null, `AI: Bonjour, une démo?\nUser: ${text}`)).toBe(true);
     expect(clearlyAskedToStop(`Bonjour. ${text}\nAu revoir.`) || /^(?:Non, )?plus d'appels/i.test(text)).toBe(true);
+  });
+
+  it.each(ASKED)("asked, at least of this customer: %s", (text) => {
+    expect(askedToStop(null, `User: ${text}`)).toBe(true);
   });
 
   it.each(ORDINARY)("ordinary talk: %s", (text) => {

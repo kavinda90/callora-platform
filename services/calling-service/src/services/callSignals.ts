@@ -26,7 +26,7 @@ import { prisma, logger, isOrgClosed, phonesToBlock, reportError, describeVendor
 import axios from "axios";
 import { getCall } from "./vapiClient.js";
 import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
-import { soundsRecordedInFrench, withoutFrenchMenus } from "../lib/frenchOptOut.js";
+import { clearlyAskedInFrench, soundsRecordedInFrench, withoutFrenchMenus } from "../lib/frenchOptOut.js";
 import { controlUrl } from "../lib/vapiEvent.js";
 
 // ---------------------------------------------------------------------
@@ -155,7 +155,7 @@ async function appendToDnc(args: {
 const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b|\byou(?:'ve|\s+have)\s+reached\b|\bif\s+this\s+is\s+an\s+emergency\b/i;
 const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b|\bstop\s+calling\b|\b(?:take|remove)\s+(?:me|us)\b/i;
 const isRecording = (words: string): boolean =>
-  (RECORDING.test(words) && !PERSONAL.test(words)) ||
+  (RECORDING.test(words) && !PERSONAL.test(words) && !clearlyAskedInFrench(withoutFrenchMenus(words))) ||
   // A person's request in any language counts, next to words that a greeting has too.
   (soundsRecordedInFrench(words) && !optOutReason(withoutFrenchMenus(words)));
 

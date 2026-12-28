@@ -323,7 +323,7 @@ describe("ending the call (CAL-096)", () => {
     "Please don't call me again and don't leave a message", "Stop calling and don't leave a message", "Take us off your list and don't leave a message",
     "Ne m’appelez plus, et ne laissez pas de message", "Arrêtez de m'appeler",
     "Vous êtes bien gentil mais enlevez mon nom de la liste", "Vous avez joint une résidence privée, cessez vos appels", "Vous avez joint Marc. Stop calling here", "Vous avez joint Marc, no me llame más",
-    "Ma boîte vocale est pleine de vos messages, enlevez mon nom de la liste", "Arrêtez vos appels et laissez un message",
+    "Ma boîte vocale est pleine de vos messages, enlevez mon nom de la liste", "Arrêtez vos appels et laissez un message", "Please leave a message, ne m'appelez plus",
   ])("a person who mentions a message is no recording: %s", async (words) => {
     await say(words);
     expect(axiosMock.post).toHaveBeenCalledTimes(1);
