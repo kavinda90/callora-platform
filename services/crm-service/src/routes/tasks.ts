@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { ownsReferences } from "../lib/ownership.js";
+import { ownLinks, ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
 
@@ -20,11 +20,11 @@ router.get("/", async (req: Request, res: Response) => {
         ...(leadId ? { leadId: String(leadId) } : {}),
       },
       include: {
-        assignedTo: { select: { id: true, name: true, email: true } },
+        assignedTo: { select: { id: true, name: true, email: true, organizationId: true } },
       },
       orderBy: { dueDate: "asc" },
     });
-    res.json(tasks);
+    res.json(tasks.map((task: Parameters<typeof ownLinks>[1]) => ownLinks(organizationId, task)));
   } catch (err) {
     serverError(res, err);
   }
