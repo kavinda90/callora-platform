@@ -92,7 +92,7 @@ describe("POST /campaigns/:id/scrape", () => {
   });
 
   it("a refusal keeps its status and explanation", async () => {
-    const refusal = { error: "spend_cap_exceeded", explanation: "Your daily or monthly spend limit is reached." };
+    const refusal = { error: "spend_cap_exceeded", explanation: "Your spending limit is reached." };
     leadService.mockImplementation(async () => Response.json(refusal, { status: 429 }));
     expect(await call(router, "POST", "/camp-a/scrape", search)).toEqual({ status: 429, body: refusal });
   });

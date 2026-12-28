@@ -43,7 +43,7 @@ export interface CapResult {
   ok: boolean;
   /** For `releaseColdEmailSpend`. */
   reservedAt?: Date;
-  scope?: "daily" | "monthly";
+  scope?: "daily" | "monthly" | "trial";
   capCents?: number;
   currentCents?: number;
   attemptedCents?: number;
@@ -64,7 +64,7 @@ export async function assertColdEmailSpendCap(orgId: string, emails = 1): Promis
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return {
       ok: false,
-      scope: body.scope as "daily" | "monthly" | undefined,
+      scope: body.scope as "daily" | "monthly" | "trial" | undefined,
       capCents: body.capCents as number | undefined,
       currentCents: body.currentCents as number | undefined,
       attemptedCents: body.attemptedCents as number | undefined,

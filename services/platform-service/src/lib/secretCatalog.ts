@@ -52,7 +52,6 @@ export const SECRET_CATALOG: SecretMeta[] = [
   // ---- Limits ----------------------------------------------------------
   { key: "DAILY_SPEND_CAP_DEFAULT_CENTS", group: "limits", label: "Default Daily Spend Cap (cents)", description: "Per-org daily ceiling on vendor spend.", required: false, cleartext: true },
   { key: "MONTHLY_SPEND_CAP_DEFAULT_CENTS", group: "limits", label: "Default Monthly Spend Cap (cents)", description: "Per-org monthly ceiling on vendor spend.", required: false, cleartext: true },
-  { key: "TRIAL_CALL_CAP", group: "limits", label: "Trial Call Cap", description: "Max calls during the 14-day trial.", required: false, cleartext: true },
   { key: "NUMBER_PROVISIONING_MODE", group: "limits", label: "Number Provisioning Mode", description: "vapi-managed (default) | byo | pool.", required: false, cleartext: true },
 ];
 

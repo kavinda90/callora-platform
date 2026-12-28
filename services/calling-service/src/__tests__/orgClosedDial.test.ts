@@ -523,7 +523,7 @@ describe("the spend cap (CAL-069)", () => {
 
     it("is asked for this organisation, once per call", async () => {
       await ask(path, body);
-      expect(spend.mock.calls).toEqual([[ORG, 50]]);
+      expect(spend.mock.calls).toEqual([[ORG, 50, { action: "call" }]]);
       expect(vendor).toContain(VAPI_DIAL);
     });
   });

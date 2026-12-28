@@ -299,12 +299,43 @@ describe("POST /internal/call", () => {
 
   it("the trial cap is counted again inside the claim", async () => {
     await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
-    const call = (i: number) => ({ id: `log-${i}`, leadId: "lead-1", lead: { organizationId: ORG }, vapiCallId: `old-${i}` });
-    db.seed("callLog", ...Array.from({ length: 19 }, (_, i) => call(i)));
+    // Last year's calls count too.
+    db.seed("usageRecord", { id: "old", organizationId: ORG, periodStart: new Date(2025, 0, 1), callsMade: 24, leadsScraped: 0 });
     // Another request gets the last call between this one's check and its claim.
-    db.after("orgVapiNumber", "findUnique", () => db.seed("callLog", call(19)));
+    db.after("orgVapiNumber", "findUnique", () => db.seed("usageRecord", { id: "older", organizationId: ORG, periodStart: new Date(2024, 0, 1), callsMade: 1, leadsScraped: 0 }));
 
     expect(await app.post("/internal/call", DIAL)).toMatchObject({ status: 429, body: { error: "trial_call_cap_exceeded" } });
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["TRIAL", 120],
+    ["ACTIVE", undefined],
+  ])("%s: Vapi is told to end the call after %s seconds (CAL-076)", async (status, seconds) => {
+    await db.organization.update({ where: { id: ORG }, data: { status } });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: object };
+    expect("maxDurationSeconds" in assistant).toBe(seconds !== undefined);
+    expect(assistant).toMatchObject(seconds ? { maxDurationSeconds: seconds } : {});
+  });
+
+  it("a trial's 25th call goes out and its 26th is refused, whatever the month and the other organisations", async () => {
+    await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
+    db.seed("usageRecord", { id: "old", organizationId: ORG, periodStart: new Date(2025, 0, 1), callsMade: 24, leadsScraped: 0 });
+    db.seed("usageRecord", { id: "other", organizationId: "org-b", periodStart: new Date(2025, 0, 1), callsMade: 90, leadsScraped: 0 });
+    seedLead("lead-2", { phone: "+14155552672" });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    expect(await app.post("/internal/call", { ...DIAL, leadId: "lead-2" })).toMatchObject({ status: 429, body: { error: "trial_call_cap_exceeded" } });
+    expect(h.post).toHaveBeenCalledOnce();
+  });
+
+  it("the plan's own limit gives a trial the trial's reason, and a customer the month's", async () => {
+    db.after("orgVapiNumber", "findUnique", () =>
+      db.seed("usageRecord", { id: "now", organizationId: ORG, periodStart: new Date(new Date().getFullYear(), new Date().getMonth(), 1), callsMade: 1000, leadsScraped: 0 }));
+    await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
+    expect((await app.post("/internal/call", DIAL)).body.error).toBe("trial_call_cap_exceeded");
+    await db.organization.update({ where: { id: ORG }, data: { status: "ACTIVE" } });
+    expect((await app.post("/internal/call", DIAL)).body.error).not.toBe("trial_call_cap_exceeded");
     expect(h.post).not.toHaveBeenCalled();
   });
 
@@ -636,9 +667,9 @@ describe("a re-arm while the call is in flight", () => {
 describe("POST /internal/outreach-call", () => {
   it("the trial cap is counted again inside the claim, and answers 429", async () => {
     await db.organization.update({ where: { id: ORG }, data: { status: "TRIAL" } });
-    const call = (i: number) => ({ id: `log-${i}`, leadId: "lead-1", lead: { organizationId: ORG }, vapiCallId: `old-${i}` });
-    db.seed("callLog", ...Array.from({ length: 19 }, (_, i) => call(i)));
-    db.after("orgVapiNumber", "findUnique", () => db.seed("callLog", call(19)));
+    // Last year's calls count too.
+    db.seed("usageRecord", { id: "old", organizationId: ORG, periodStart: new Date(2025, 0, 1), callsMade: 24, leadsScraped: 0 });
+    db.after("orgVapiNumber", "findUnique", () => db.seed("usageRecord", { id: "older", organizationId: ORG, periodStart: new Date(2024, 0, 1), callsMade: 1, leadsScraped: 0 }));
 
     expect(await app.post("/internal/outreach-call", body("r1"))).toMatchObject({ status: 429, body: { error: "trial_call_cap_exceeded" } });
     expect(h.post).not.toHaveBeenCalled();

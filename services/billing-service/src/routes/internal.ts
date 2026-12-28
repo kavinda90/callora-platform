@@ -19,6 +19,8 @@ const router = express.Router();
 const checkSchema = z.object({
   orgId: z.string().min(1),
   costCents: z.number().int().nonnegative(),
+  /** What it is for. Counts only during a trial (CAL-076). */
+  action: z.string().max(40).optional(),
 });
 
 /**
@@ -35,7 +37,7 @@ router.post("/spend-cap/check", async (req: Request, res: Response) => {
     return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
   }
   try {
-    const out = await assertSpendCap(parsed.data.orgId, parsed.data.costCents);
+    const out = await assertSpendCap(parsed.data.orgId, parsed.data.costCents, parsed.data.action);
     return res.json(out);
   } catch (err: any) {
     if (err instanceof SpendCapExceededError) {

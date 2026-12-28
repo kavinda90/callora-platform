@@ -456,12 +456,12 @@ describe("the claim: one call", () => {
 });
 
 describe("refusals: nobody called, no unit, and each says why", () => {
-  const nobody = async (status: number, explanation: RegExp) => {
+  const nobody = async (status: number, explanation: RegExp, usedBefore = 0) => {
     const res = await press();
     expect(res.status).toBe(status);
     expect(res.body.explanation).toMatch(explanation);
     expect(res.body.explanation).not.toMatch(/415/);
-    expect(used()).toBe(0);
+    expect(used()).toBe(usedBefore);
     return res;
   };
 
@@ -496,9 +496,8 @@ describe("refusals: nobody called, no unit, and each says why", () => {
 
   it("trial cap", async () => {
     await db.organization.update({ where: { id: "a" }, data: { status: "TRIAL" } });
-    db.seed("lead", { id: "l", organizationId: "a", campaignId: "x" });
-    db.seed("callLog", ...Array.from({ length: 20 }, (_, i) => ({ id: `old-${i}`, leadId: "l", vapiCallId: `old-${i}` })));
-    await nobody(409, /trial/);
+    db.seed("usageRecord", { id: "old", organizationId: "a", periodStart: new Date(2025, 0, 1), callsMade: 25, leadsScraped: 0 });
+    await nobody(409, /trial/, 25);
     expect(dials()).toBe(0);
   });
 

@@ -73,6 +73,7 @@ it.each([
   [["Monthly call quota exceeded", 429], "WORK_PAUSED_CALL_QUOTA"],
   [["No subscription", 402], "WORK_PAUSED_NO_PLAN"],
   [["Organization is blocked", 402, true], "WORK_PAUSED_ORG_BLOCKED"],
+  [["The trial's calls are used up", 429, false, true], "WORK_PAUSED_TRIAL_CALL_CAP"],
 ])("quota refusal %j: %s", async (args, action) => {
   const { QuotaError } = await vi.importActual<any>("../../../../shared/src/quota/index");
   expect(quotaPause(new QuotaError(...args))).toBe(action);

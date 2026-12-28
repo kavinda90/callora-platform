@@ -5,7 +5,7 @@ import type { Router } from "express";
 const h = vi.hoisted(() => ({
   db: null as unknown,
   findLeads: vi.fn(async () => [{ name: "Acme", phone: "+14155550100" }]),
-  assertWithinQuota: vi.fn(async () => undefined),
+  assertWithinQuota: vi.fn(async () => ({ leadsLeft: null })),
 }));
 
 type Row = Record<string, unknown>;

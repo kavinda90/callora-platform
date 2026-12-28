@@ -149,7 +149,7 @@ page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored).
 **The mail server's settings follow this too (CAL-074):** before the deploy, look at the five SMTP settings in the admin page. Save
 all of them there or none, since each one that is missing comes from `.env`. Send a test email after the deploy.
-`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`
+`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`
 and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`,
 `SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $100 a day and $1,000 a month apply.
 

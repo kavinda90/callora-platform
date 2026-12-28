@@ -201,7 +201,7 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
     for (const [who, other] of [[a, org.b], [b, org.a]]) {
       const { text } = await send(who.token, `GET ${B}/spend-cap`, { query: { organizationId: other, orgId: other } });
       assert.deepEqual(JSON.parse(text), {
-        dailyCapCents: 9000, currentDayCents: who === a ? BALANCE.a : BALANCE.b, monthlyCapCents: 90_000, currentMonthCents: 1,
+        dailyCapCents: 9000, currentDayCents: who === a ? BALANCE.a : BALANCE.b, monthlyCapCents: 90_000, currentMonthCents: 1, trial: false,
       });
     }
   });

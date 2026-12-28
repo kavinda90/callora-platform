@@ -45,9 +45,10 @@ export async function recordRun(campaignId: string, organizationId: string, acti
 
 /** Why `assertWithinQuota` refused. Any other error means that nothing was checked. */
 export function quotaPause(err: unknown): PauseAction {
-  const { name, status, blocked } = (err ?? {}) as { name?: unknown; status?: unknown; blocked?: unknown };
+  const { name, status, blocked, trial } = (err ?? {}) as { name?: unknown; status?: unknown; blocked?: unknown; trial?: unknown };
   if (blocked === true) return "WORK_PAUSED_ORG_BLOCKED";
   if (name !== "QuotaError") return "WORK_PAUSED_CHECK_FAILED";
+  if (trial === true) return "WORK_PAUSED_TRIAL_CALL_CAP";
   return status === 402 ? "WORK_PAUSED_NO_PLAN" : "WORK_PAUSED_CALL_QUOTA";
 }
 
