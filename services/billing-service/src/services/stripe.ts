@@ -277,6 +277,9 @@ async function _doCreateCheckout(s: Stripe, params: {
       client_reference_id: params.organizationId,
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
+      // Else Stripe charges visitors in their own currency plus a conversion fee, also for
+      // later upgrades, while our pages show US dollars (D-027).
+      adaptive_pricing: { enabled: false },
       metadata: { organizationId: params.organizationId },
       subscription_data: {
         metadata: { organizationId: params.organizationId },

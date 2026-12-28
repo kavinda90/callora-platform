@@ -290,3 +290,4 @@ _Feature proposals accepted for after launch go here._
 | CAL-253 | Cancelling while a lower plan is scheduled: works in Stripe's portal, which also drops the scheduled plan (tried in the sandbox on 2026-12-28), and the billing page now says so | bug | main session | `docs/ops/DEPLOY_PROD.md` |
 | CAL-255 | Someone who finished onboarding during the trial and paid later was sent through onboarding again, without their dashboard | bug | main session | PR of `cal-255-onboarding-after-paying` |
 | CAL-256 | Billing and three admin pages showed dark text on dark grey, seen in a browser on 2026-12-28: light colours, and "Dunning history" is now "Payment issues" | bug | main session | PR of `cal-255-onboarding-after-paying` |
+| CAL-258 | The payment page charges US dollars, not the visitor's currency with a conversion fee (D-027) | bug | main session | PR of `cal-258-us-dollars` |
