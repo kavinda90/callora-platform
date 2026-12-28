@@ -3,7 +3,7 @@
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
 ## D-025 — 2026-12-27 — Overdue for 14 days: the Stripe subscription ends too
-When Callora closes a customer's account after 14 days overdue, it also cancels their Stripe subscription, so that they aren't charged for an account they can't use. Stripe is asked first: someone who has paid isn't closed. A customer who comes back needs a new subscription, and for now an operator helps them by hand (CAL-125). — Kavinda
+When Callora closes a customer's account after 14 days overdue (counted from the last failed payment attempt), it also cancels their Stripe subscription, so that they aren't charged for an account they can't use. Stripe is asked first: someone who has paid isn't closed. A customer who comes back needs a new subscription, and for now an operator helps them by hand (CAL-125). — Kavinda
 
 ## D-024 — 2026-12-27 — The deploy file, a test number, cancelled customers' numbers
 1. `deploy.yml` checks the settings without printing them, keeps the details of a failed migration on the server, and always logs out of the image registry (CAL-244).

@@ -6,6 +6,8 @@ The daily job closes customers who are overdue for 14 days, but their Stripe sub
 - **Someone who has paid isn't closed.** Billing reads the subscriptions at Stripe before it cancels. If one is paid, it takes over that state, as the lost event would have. If a first payment is still open, the job waits a day.
 - **Billing checks for itself** that the customer is overdue for 14 days, so a wrong request can't cancel a paying customer.
 - Each cancellation writes one audit row, and Stripe keeps a comment on the subscription.
+- A customer who pays at Stripe but still can't get in, for example with a subscription made by hand, is reported to an operator instead.
+- A stored subscription that Stripe doesn't know stops the closing: with a wrong key, everyone would look finished.
 
 By default Stripe stops collecting the customer's open invoices when a subscription is cancelled. They stay open, so the debt isn't forgiven.
 

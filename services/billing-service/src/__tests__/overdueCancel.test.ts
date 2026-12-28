@@ -10,11 +10,13 @@ import type { AddressInfo } from "node:net";
 import { prisma } from "@callora/shared";
 import internalRouter from "../routes/internal.js";
 
-type Sub = { status: string; customer?: string; metadata?: { organizationId?: string } };
+type Sub = { status: string; customer?: string; created?: number; metadata?: { organizationId?: string } };
 const stripe = vi.hoisted(() => ({
   subs: new Map<string, any>(),
   cancelled: [] as string[],
   fail: new Set<string>(),
+  onList: undefined as undefined | (() => void),
+  onCancel: undefined as undefined | ((id: string) => void),
 }));
 
 vi.mock("../../../../shared/src/prisma/index", async () => ({
@@ -37,6 +39,7 @@ vi.mock("../services/stripe.js", () => {
     stripeErrorForLog: (e: { type?: string }) => ({ type: e?.type }),
     listOpenSubscriptions: async (customer: string) => {
       refuse("list");
+      stripe.onList?.();
       return [...stripe.subs].filter(([, s]) => s.customer === customer && s.status !== "canceled").map(([id]) => json(id));
     },
     retrieveSubscription: async (id: string) => {
@@ -44,11 +47,13 @@ vi.mock("../services/stripe.js", () => {
       if (!stripe.subs.has(id)) throw Object.assign(new Error("missing"), { code: "resource_missing" });
       return json(id);
     },
-    cancelSubscription: async (id: string) => {
+    cancelSubscription: async (id: string, comment: string) => {
+      stripe.onCancel?.(id);
       refuse(`cancel ${id}`);
       stripe.cancelled.push(id);
-      stripe.subs.get(id).status = "canceled";
-      return { cancelledNow: true, comment: null };
+      Object.assign(stripe.subs.get(id), { status: "canceled", cancellation_details: { comment } });
+      if (stripe.fail.has(`answer ${id}`)) throw new Error("connection lost");
+      return { cancelledNow: true, comment };
     },
   };
 });
@@ -77,6 +82,7 @@ beforeEach(() => {
   stripe.subs.clear();
   stripe.cancelled.length = 0;
   stripe.fail.clear();
+  stripe.onList = stripe.onCancel = undefined;
   logged.mockClear();
 });
 
@@ -119,7 +125,8 @@ describe("overdue for 14 days", () => {
     atStripe("sub_other_org", { status: "past_due", metadata: { organizationId: "b" } });
     atStripe("sub_other_customer", { status: "past_due", customer: "cus_b" });
     expect(await ask()).toEqual(cancelled);
-    expect([...stripe.cancelled].sort()).toEqual(["sub_a", "sub_by_hand", "sub_second"]);
+    // The stored one last: Stripe's event for it closes the account.
+    expect(stripe.cancelled).toEqual(["sub_second", "sub_by_hand", "sub_a"]);
   });
 
   it("the stored one is found without a stored customer", async () => {
@@ -133,7 +140,6 @@ describe("overdue for 14 days", () => {
     ["no subscription row", () => seed({}, null)],
     ["an expired trial that never paid", () => seed({}, { stripeSubscriptionId: null, stripeCustomerId: null })],
     ["one that is over already", () => { seed(); atStripe("sub_a", { status: "canceled" }); }],
-    ["one that Stripe doesn't have", () => seed()],
   ])("%s: nothing to cancel, so it may be closed", async (_name, arrange) => {
     arrange();
     expect(await ask()).toEqual(cancelled);
@@ -148,6 +154,73 @@ describe("overdue for 14 days", () => {
     expect(stripe.cancelled).toEqual([]);
     expect(db.row("organization", "a")!.status).toBe("ACTIVE");
     expect(db.row("subscription", "row")!.status).toBe("ACTIVE");
+  });
+
+  it.each<[string, () => void]>([
+    ["a trial at Stripe", () => atStripe("sub_a", { status: "trialing" })],
+    ["one made by hand", () => { atStripe("sub_a", { status: "past_due" }); atStripe("sub_hand", { status: "active", metadata: {} }); }],
+    ["one older than the stored one", () => { atStripe("sub_a", { status: "past_due", created: 5 }); atStripe("sub_old", { status: "active", created: 1 }); }],
+  ])("%s that opens nothing here: not cancelled, and an operator is told once", async (name, arrange) => {
+    seed();
+    arrange();
+    expect((await ask()).body).toEqual({ result: "paid" });
+    expect((await ask()).body).toEqual({ result: "paid" });
+    expect(stripe.cancelled).toEqual([]);
+    const told = db.rows("auditLog").filter((r) => r.action === "billing.overdue.paid_but_locked_out");
+    if (db.row("organization", "a")!.status === "PAST_DUE") expect(told).toHaveLength(1);
+    else expect([name, told]).toEqual(["one older than the stored one", []]);
+  });
+
+  it("a paid one never reopens an account that is closed meanwhile", async () => {
+    seed();
+    atStripe("sub_a", { status: "active" });
+    stripe.onList = () => void prisma.organization.update({ where: { id: "a" }, data: { status: "CANCELED" } });
+    await ask();
+    expect(db.row("organization", "a")!.status).toBe("CANCELED");
+  });
+
+  it("a checkout whose events were all lost is found through the top-up's customer", async () => {
+    seed({}, { stripeSubscriptionId: null, stripeCustomerId: null });
+    db.seed("tenantProvisioning", { id: "tp", organizationId: "a", stripeCustomerId: "cus_a" });
+    atStripe("sub_a", { status: "active" });
+    expect((await ask()).body).toEqual({ result: "paid" });
+    expect(db.row("organization", "a")!.status).toBe("ACTIVE");
+  });
+
+  it("suspended while Stripe is asked: nothing is cancelled", async () => {
+    seed();
+    atStripe("sub_a", { status: "past_due" });
+    stripe.onList = () => void prisma.organization.update({ where: { id: "a" }, data: { status: "SUSPENDED" } });
+    expect((await ask()).body).toEqual({ result: "not_overdue" });
+    expect(stripe.cancelled).toEqual([]);
+  });
+
+  it("another one fails: the stored one is left, so that the job comes back", async () => {
+    seed();
+    atStripe("sub_a", { status: "past_due" });
+    atStripe("sub_hand", { status: "past_due", metadata: {} });
+    stripe.fail.add("cancel sub_hand");
+    expect((await ask()).status).toBe(502);
+    expect(stripe.cancelled).toEqual([]);
+  });
+
+  it("the answer to a cancellation is lost: recorded by the next run", async () => {
+    seed();
+    atStripe("sub_a", { status: "past_due" });
+    stripe.fail.add("answer sub_a");
+    expect((await ask()).status).toBe(502);
+    expect(db.rows("auditLog")).toEqual([]);
+    expect(await ask()).toEqual(cancelled);
+    expect(db.rows("auditLog").map((r) => r.target)).toEqual(["sub_a"]);
+  });
+
+  it.each([null, "cus_a"])("a stored one that Stripe doesn't know, or can't look up (customer %s): 502", async (stripeCustomerId) => {
+    seed({}, { stripeCustomerId });
+    expect((await ask()).status).toBe(502);
+    atStripe("sub_a", { status: "past_due", customer: "elsewhere" });
+    stripe.fail.add("retrieve");
+    expect((await ask()).status).toBe(502);
+    expect(stripe.cancelled).toEqual([]);
   });
 
   it("one paid and one overdue: neither is cancelled", async () => {
