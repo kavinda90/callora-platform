@@ -336,8 +336,9 @@ async function child() {
       assert.deepEqual([...listed].filter((r) => !actual.has(r)), [], "cases for routes that don't exist");
     });
 
-    const a = await seed("a");
+    // B first: a lookup without its filter usually finds the oldest row, and must not find A's own.
     const b = await seed("b");
+    const a = await seed("a");
     // Rows of B's that already point at A's contact, from before links were checked (CAL-103).
     const stray = { organizationId: org.b, contactId: a.ids.contact };
     await db.lead.create({ data: { businessName: b.mark, phone: "+14155552020", campaignId: `${b.mark}-campaign`, ...stray } });
