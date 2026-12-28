@@ -104,6 +104,21 @@ describe("POST /outreach/sequences/:id/recipients", () => {
     expect(res.body).toMatchObject({ inserted: 0, skipped: 120, refusedCount: 120 });
   });
 
+  it("the same person twice, in one request or two and however the number is written, is saved once", async () => {
+    const first = await add([{ phone: "(415) 555-0101" }, { phone: "+1 415 555 0101" }, { email: "a@x.test" }, { email: "A@x.test" }]);
+    expect(first.body).toMatchObject({ inserted: 2, skipped: 2, refusedCount: 0 });
+    const second = await add([{ phone: "415.555.0101" }, { email: "a@x.test" }, { phone: "415 555 0102" }]);
+    expect(second.body).toMatchObject({ inserted: 1, skipped: 2 });
+    expect(stored()).toEqual([[null, "(415) 555-0101"], ["a@x.test", null], [null, "415 555 0102"]]);
+    expect(db().row("outreachSequence", "seq-a")!.totalRecipients).toBe(3);
+  });
+
+  it("two people at one number are both saved, and another sequence doesn't count", async () => {
+    db().seed("outreachRecipient", { id: "r-b", sequenceId: "seq-b", organizationId: "org-b", email: null, phone: "4155550101" });
+    const res = await add([{ email: "a@x.test", phone: "4155550101" }, { email: "b@x.test", phone: "4155550101" }, { phone: "4155550101" }]);
+    expect(res.body).toMatchObject({ inserted: 3, skipped: 0 });
+  });
+
   it("another organisation's sequence: 404, nothing stored", async () => {
     expect((await add([{ phone: "4155550101" }], "seq-b")).status).toBe(404);
     expect(stored()).toEqual([]);
