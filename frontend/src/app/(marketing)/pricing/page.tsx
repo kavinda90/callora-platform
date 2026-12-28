@@ -73,7 +73,7 @@ const FAQS = [
   },
   {
     q: "Where do my qualified leads end up?",
-    a: "Inside Callora's CRM. An admin can download all your data as a file at any time.",
+    a: "Inside Callora's CRM. An admin can download your leads, contacts and calls as a file at any time.",
   },
   {
     q: "What countries do you call?",

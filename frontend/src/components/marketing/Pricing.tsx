@@ -40,7 +40,7 @@ const TIERS = [
     blurb: "Volume and custom terms.",
     features: [
       "Calls and leads to fit your volume",
-      "Dedicated success engineer",
+      "Dedicated success manager",
     ],
     cta: "Talk to sales",
     ctaHref: "mailto:sales@callora.ai",

@@ -101,3 +101,24 @@ Not rechecked by the reviewer yet.
 - **5:** Enterprise texts, the broken link and the trial's limits are fixed. Usage charges and the contact addresses: CAL-263.
 - **6:** CAL-259, 076, 095 and 228.
 - **Other claims:** CAL-262 and CAL-263.
+
+## Recheck
+
+**Verdict: PASS WITH NOTES** (commit c712e90, 2026-12-28, by reading only: the changed texts and the rows CAL-262 and CAL-263)
+
+Findings 1 to 4 are fixed. No text on the homepage, pricing page or sign-up page promises webhooks, CSV export, CRM sync, answers from past calls or follow-ups sent during a call. Of finding 5, the Enterprise
+plan, the dead link and the trial limits are fixed; the rest is in CAL-263.
+
+1. **Low, best fixed before merging:** `frontend/src/app/(marketing)/pricing/page.tsx:76` now says "An admin can download **all** your data as a file". The export isn't complete: the app's own page says "It does
+   not include everything we hold", and long transcripts are cut off (`frontend/src/app/(dashboard)/settings/data/data-page-client.tsx:142`; the rest is CAL-121). My first review suggested the word "all";
+   that was my mistake. *Fix:* "An admin can download your leads, contacts and calls as a file at any time."
+2. **Low:** "area-code-matched local presence" in the homepage FAQ (claim I above) is in neither CAL-262 nor CAL-263. *Fix:* add it to CAL-262.
+3. **Info:** the Enterprise plan has a "success engineer" on the homepage and a "success manager" on the pricing page. Use one name.
+
+- **Features:** the others that the changed texts name exist: enrichment, best time to call, prompt testing, booking, price lookup, handover to a person, both calendars, CSV upload and the CRM. What they need
+  before launch is in finding 6 above.
+- **Both pages:** prices, calls, leads and users agree with each other and with D-028 and D-029.
+- **Public repository:** the two rows describe wrong website claims in general terms. They hold no secrets, addresses, customer data or attack details. CAL-263 does say publicly that the privacy policy doesn't
+  match the product; that is acceptable before launch, and one more reason to correct it before sign-up opens.
+
+**After the recheck:** its three notes are fixed as suggested.
