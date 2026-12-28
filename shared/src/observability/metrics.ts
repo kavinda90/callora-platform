@@ -54,7 +54,7 @@ export const spendPerOrgGauge = new Gauge({
 
 export const keyAccessLogWriteFailuresCounter = new Counter({
   name: "callora_key_access_log_write_failures_total",
-  help: "KeyAccessLog audit rows that could not be written",
+  help: "KeyAccessLog audit rows that could not be written, and one for each minute that a write is stuck",
   registers: [registry],
 });
 
