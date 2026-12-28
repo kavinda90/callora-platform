@@ -2,6 +2,9 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-028 — 2026-12-28 — Plans at launch
+Per month: free trial $0, 25 calls, 50 leads. Starter $99, 500 calls, 1,000 leads. Pro $299, 2,000 calls, 5,000 leads. Enterprise stays "Contact us", without a plan in the database (CAL-252, CAL-260). — Kavinda
+
 ## D-027 — 2026-12-28 — Everyone pays in US dollars
 Stripe's automatic currency conversion is off on the payment page. With it, a Canadian card was charged CA$298.34 for an upgrade that Callora showed as $200.00, with a 4% fee inside. Customers' banks may still add their own fee (CAL-258). — Kavinda
 
