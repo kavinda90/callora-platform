@@ -94,3 +94,5 @@ Not rechecked by the reviewer.
 - **4, limit per key:** open, noted at CAL-261.
 - **5, error texts:** fixed.
 - **6:** the settings page now links to the keys, for admins. A test sends a revoked key. The number and age of keys stay unlimited.
+
+Also in this PR, found by its database checks: two searches of one trial at the same moment could block each other, and one ended early with fewer leads (CAL-076, merged in #171). The rows are now locked in a fixed order. The limit of 50 leads was never passed. Not reviewed.

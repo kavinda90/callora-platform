@@ -215,7 +215,7 @@ describe("a lead search", () => {
     db.reset();
     seedOrg("a", { status: "TRIAL" });
     h.places.mockResolvedValue(places(3));
-    db.failOnce("usageRecord", "updateMany");
+    db.failOnce("usageRecord", "aggregate");
     expect(await scrape()).toMatchObject({ status: 200, body: { created: 0 } });
     expect(db.rows("lead")).toEqual([]);
   });
