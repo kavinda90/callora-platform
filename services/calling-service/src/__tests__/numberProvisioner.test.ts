@@ -65,7 +65,7 @@ vi.mock("@callora/shared", async () => {
 });
 
 import { prisma } from "@callora/shared";
-import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, rotatePoolNumber } from "../services/numberProvisioner.js";
+import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, reportUnknownNumbers, rotatePoolNumber } from "../services/numberProvisioner.js";
 import { BUYING, TWILIO, numberVendors } from "./helpers/numberVendors";
 
 const db = prisma as any;
@@ -239,14 +239,42 @@ describe("releasing", () => {
     await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
   });
 
-  it.each(["vapi release", "twilio list", "twilio release"])("%s fails: still ours, and the next try finishes", async (step) => {
+  it.each(["vapi release", "twilio list", "twilio release"])("%s fails: the next try finishes", async (step) => {
     await provisionDedicated("org_1", "415");
     await leave();
     v.fail(step);
     await expect(releaseForOrg("org_1")).rejects.toThrow();
-    expect(own().status).toBe("ACTIVE");
+    expect(org().vapiPhoneNumberId).toBeNull();
+    await age(120);
+    await expect(findLeftNumbers()).resolves.toEqual(["org_1"]);
     await releaseForOrg("org_1");
     expect([v.twilio, v.vapi]).toEqual([[], []]);
+  });
+
+  it.each(["vapi release", "twilio list", "twilio release"].flatMap((s) => [[s, false], [s, true]] as const))(
+    "%s fails (done all the same: %s) and the customer comes back: one working number",
+    async (step, done) => {
+      await provisionDedicated("org_1", "415");
+      await leave();
+      v.fail(step, done);
+      await expect(releaseForOrg("org_1")).rejects.toThrow();
+      await db.organization.update({ where: { id: "org_1" }, data: { gdprDeletedAt: null } });
+      await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
+      await age(11);
+      await provisionDedicated("org_1", "415");
+      expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
+      expect(own()).toMatchObject({ status: "ACTIVE", e164: v.twilio[0].phone_number, vapiPhoneNumberId: v.vapi[0].id });
+    },
+  );
+
+  it("an old number of Vapi's: a failed release is finished by the next try", async () => {
+    await leave();
+    v.vapi.push({ id: "ph_x", number: "+14155550100" });
+    db.seed("orgVapiNumber", { id: "n1", organizationId: "org_1", status: "ACTIVE", provider: "vapi", vapiPhoneNumberId: "ph_x", e164: "+14155550100" });
+    v.fail("vapi release");
+    await expect(releaseForOrg("org_1")).rejects.toThrow();
+    await releaseForOrg("org_1");
+    expect(v.vapi).toEqual([]);
   });
 
   it("one that was bought but never saved is given back too", async () => {
@@ -274,12 +302,15 @@ describe("releasing", () => {
     expect([v.twilio, v.vapi]).toEqual([[], []]);
   });
 
-  it("given to another customer by hand: stays, and is reported", async () => {
+  it("given to another customer by hand: stays at both, and is reported", async () => {
     await provisionDedicated("org_1", "415");
     v.twilio[0].friendly_name = "callora:org_2";
+    db.seed("organization", { id: "org_2", name: "B", status: "ACTIVE", gdprDeletedAt: null });
+    await provisionDedicated("org_2", "415");
+    expect(v.twilio).toHaveLength(1);
     await leave();
     await releaseForOrg("org_1");
-    expect(v.twilio).toHaveLength(1);
+    expect([v.twilio.length, v.vapi.length]).toEqual([1, 1]);
     expect(JSON.stringify(h.logs)).toContain("given to someone else");
   });
 
@@ -362,6 +393,52 @@ describe("the pool", () => {
     expect(db.rows("orgVapiNumber")).toHaveLength(2);
   });
 
+  it("two pool numbers, each replaced twice: two numbers, and the daily job leaves them", async () => {
+    h.blocked = true; // as SUSPENDED placeholders are
+    await addPoolNumber("415");
+    await addPoolNumber("212");
+    for (const day of [1, 2]) {
+      for (const { id } of db.rows("orgVapiNumber")) await rotatePoolNumber(id);
+      await db.orgVapiNumber.updateMany({ where: {}, data: { lastRotatedAt: new Date(day) } });
+    }
+    await age(120);
+    const saved = db.rows("orgVapiNumber").map((r: any) => r.e164).sort();
+    expect(v.twilio.map((n) => n.phone_number).sort()).toEqual(saved);
+    expect(saved).toHaveLength(2);
+    await expect(findLeftNumbers()).resolves.toEqual([]);
+    expect(JSON.stringify(h.logs)).not.toContain("not in use");
+    await expect(releaseForOrg(own().organizationId)).rejects.toThrow("only replaced");
+    expect(v.twilio).toHaveLength(2);
+  });
+
+  it("another Twilio account: nothing is bought for the replacement", async () => {
+    await addPoolNumber("415");
+    h.secrets = { ...h.secrets, TWILIO_ACCOUNT_SID: `AC${"1".repeat(32)}` };
+    v.requests.length = 0;
+    await expect(rotatePoolNumber(own().id)).rejects.toThrow("another Twilio account");
+    expect(v.requests).toEqual([]);
+  });
+
+  it("an interrupted replacement is reported", async () => {
+    await addPoolNumber("415");
+    v.fail("vapi import");
+    await expect(rotatePoolNumber(own().id)).rejects.toThrow();
+    await age(120);
+    await expect(findLeftNumbers()).resolves.toEqual([]);
+    expect(JSON.stringify(h.logs)).toMatch(new RegExp(`pool:${own().id}:.*not in use`));
+  });
+
+  it("two replacements or releases at once: one is told to wait", async () => {
+    await addPoolNumber("415");
+    const { id } = own();
+    await provisionDedicated("org_1", "415");
+    await leave();
+    for (const run of [() => rotatePoolNumber(id), () => releaseForOrg("org_1")]) {
+      const all = await Promise.allSettled([run(), run()]);
+      expect(all.filter((r) => r.status === "rejected").map((r: any) => r.reason.name)).toEqual(["NumberBusyError"]);
+    }
+  });
+
   it("two requests at once: the second is told to wait", async () => {
     const all = await Promise.allSettled([addPoolNumber("415"), addPoolNumber("415")]);
     expect(all.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
@@ -434,6 +511,29 @@ describe("a purchase whose result isn't known (CAL-246)", () => {
     expect([v.twilio, v.vapi]).toEqual([[], []]);
   });
 
+  it("listed after more than ten minutes: the daily job reports it, and gives nothing back", async () => {
+    await interrupted();
+    await age(11);
+    await provisionDedicated("org_1", "415");
+    v.lateList(false);
+    expect(v.twilio).toHaveLength(2);
+    v.twilio.push({ sid: "PNforeign", phone_number: "+14155550188", friendly_name: "mine" });
+    await expect(reportUnknownNumbers()).resolves.toBe(1);
+    expect(JSON.stringify(h.logs)).toContain(v.twilio[0].sid);
+    expect(v.twilio).toHaveLength(3);
+  });
+
+  it("sold again to someone else, under any name: stays", async () => {
+    await provisionDedicated("org_1", "415");
+    await age(60);
+    Object.assign(v.twilio[0], { sid: "PNnew", friendly_name: "theirs" });
+    v.vapi[0].id = "ph_new";
+    await leave();
+    await releaseForOrg("org_1");
+    expect(v.twilio.map((n) => n.sid)).toEqual(["PNnew"]);
+    expect(v.vapi.map((n) => n.id)).toEqual(["ph_new"]);
+  });
+
   it("two numbers with one name are reported, and both given back", async () => {
     await provisionDedicated("org_1", "415");
     v.twilio.push({ sid: "PNsecond", phone_number: "+14155550199", friendly_name: "callora:org_1" });
@@ -485,6 +585,66 @@ describe("the daily search for numbers nobody gave back", () => {
     await age(120);
     await expect(findLeftNumbers()).resolves.toEqual([]);
     expect(JSON.stringify(h.logs)).toMatch(/org_1.*415_.*not in use/);
+  });
+});
+
+describe("a cancelled customer (D-024)", () => {
+  const inDays = async (days: number, run: () => Promise<unknown>) => {
+    vi.useFakeTimers({ now: Date.now() + days * 86_400_000, toFake: ["Date"] });
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const status = (org: string, sub: string) =>
+    Promise.all([
+      db.organization.update({ where: { id: "org_1" }, data: { status: org } }),
+      db.subscription.updateMany({ where: {}, data: { status: sub } }),
+    ]);
+  beforeEach(async () => {
+    db.seed("subscription", { id: "s", organizationId: "org_1", status: "ACTIVE" });
+    await provisionDedicated("org_1", "415");
+    h.blocked = true;
+  });
+
+  it.each(["CANCELED", "SUSPENDED"])("%s: the number goes after 30 days, not before", async (orgStatus) => {
+    await status(orgStatus, "CANCELED");
+    expect(await findLeftNumbers()).toEqual([]);
+    expect(await inDays(29, findLeftNumbers)).toEqual([]);
+    expect(await inDays(29, () => releaseForOrg("org_1"))).toEqual({ released: false });
+    expect(await inDays(31, findLeftNumbers)).toEqual(["org_1"]);
+    expect(await inDays(31, () => releaseForOrg("org_1"))).toEqual({ released: true });
+    expect(v.twilio).toEqual([]);
+  });
+
+  it("back before the job runs: the number stays, and the date is forgotten", async () => {
+    await status("CANCELED", "CANCELED");
+    await findLeftNumbers();
+    await status("ACTIVE", "ACTIVE");
+    expect(await inDays(31, () => releaseForOrg("org_1"))).toEqual({ released: false });
+    expect(await inDays(31, findLeftNumbers)).toEqual([]);
+    expect(own().releaseAfter).toBeNull();
+    // Cancelled again: another 30 days.
+    await status("CANCELED", "CANCELED");
+    expect(await inDays(31, findLeftNumbers)).toEqual([]);
+    expect(await inDays(62, findLeftNumbers)).toEqual(["org_1"]);
+  });
+
+  it.each([["PAST_DUE", "PAST_DUE"], ["SUSPENDED", "ACTIVE"], ["ACTIVE", "CANCELED"]])("%s with a subscription that is %s: stays", async (o, sub) => {
+    await status(o, sub);
+    for (const day of [0, 31, 62]) expect(await inDays(day, findLeftNumbers)).toEqual([]);
+    await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
+  });
+
+  it("a new number after a release starts without a date", async () => {
+    await status("CANCELED", "CANCELED");
+    await findLeftNumbers();
+    await inDays(31, () => releaseForOrg("org_1"));
+    h.blocked = false;
+    await status("ACTIVE", "ACTIVE");
+    await provisionDedicated("org_1", "415");
+    expect(own()).toMatchObject({ status: "ACTIVE", releaseAfter: null });
   });
 });
 

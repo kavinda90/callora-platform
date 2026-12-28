@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-024 — 2026-12-27 — The deploy file, a test number, cancelled customers' numbers
+1. `deploy.yml` checks the settings without printing them, keeps the details of a failed migration on the server, and always logs out of the image registry (CAL-244).
+2. Once Callora's Twilio account is ready, one US test number may be bought for $1.15 a month, with one short test call to Kavinda's own phone. This doesn't turn on buying numbers for customers.
+3. A cancelled customer's number is given back 30 days after their subscription ends (CAL-246). — Kavinda
+
 ## D-023 — 2026-12-27 — Phone numbers through Twilio, refunds, hidden call costs, the deploy check
 1. Callora holds one Twilio account, and numbers are bought there and imported into Vapi. No number is bought until Kavinda has seen the prices and said yes (CAL-228).
 2. Refunding a top-up in Stripe takes its credit off the customer's balance automatically (CAL-235).

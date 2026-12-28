@@ -679,10 +679,7 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
       const { kept, stripeStatus } = await syncSubscription(organizationId, sub.id, "none");
       if (!kept || stripeStatus !== "canceled") break;
       clearMeterItemCacheForOrg(organizationId);
-      // Release the dedicated Vapi number — fire and forget.
-      triggerReleaseNumber(organizationId).catch((err) =>
-        console.error("[billing] release trigger failed:", (err as Error)?.name)
-      );
+      // calling-service gives the number back 30 days later (D-024).
       break;
     }
     case "invoice.payment_failed": {
@@ -860,8 +857,7 @@ async function cancelLateSubscription(organizationId: string, subscriptionId?: s
 }
 
 /**
- * Release a deleted organisation's number (D-011). Other cancelled customers go
- * through `triggerReleaseNumber` below, which releases nothing today.
+ * Release a deleted organisation's number (D-011).
  */
 async function releaseNumberOfClosedOrg(organizationId: string) {
   const callingServiceUrl = process.env.CALLING_SERVICE_URL;
@@ -905,31 +901,6 @@ async function triggerProvisionNumber(organizationId: string) {
   });
   if (!r.ok) {
     console.error(`[billing] number provision returned ${r.status}`);
-  }
-}
-
-/**
- * POST to calling-service to release a previously provisioned Vapi number.
- * Calling-service is expected to expose POST /internal/release-number;
- * if it does not, the call simply 404s and we log it.
- */
-async function triggerReleaseNumber(organizationId: string) {
-  const callingServiceUrl = process.env.CALLING_SERVICE_URL;
-  if (!callingServiceUrl) return;
-  try {
-    const r = await fetch(`${callingServiceUrl}/internal/release-number`, {
-      method: "POST",
-      headers: internalHeaders(),
-      body: JSON.stringify({ organizationId }),
-    });
-    if (!r.ok && r.status !== 404) {
-      const body = await r.text().catch(() => "");
-      console.error(
-        `[billing] release-number returned ${r.status}: ${body}`
-      );
-    }
-  } catch (err) {
-    console.error("[billing] release-number call failed:", describeVendorError(err));
   }
 }
 

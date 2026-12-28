@@ -362,7 +362,7 @@ describe("number purchase", () => {
     vi.mocked(numbersQueue.add).mockClear();
     db.seed("organization", { id: "gone", status: "ACTIVE", gdprDeletedAt: new Date() });
     db.seed("orgVapiNumber", { id: "n9", organizationId: "gone", status: "ACTIVE", vapiPhoneNumberId: "x" });
-    await expect(h.job!({ name: "find-left", data: {} })).resolves.toEqual({ released: 1 });
+    await expect(h.job!({ name: "find-left", data: {} })).resolves.toEqual({ released: 1, unknown: 0 });
     expect(vi.mocked(numbersQueue.add).mock.calls.map((c) => c.slice(0, 2))).toEqual([["release", { orgId: "gone" }]]);
   });
 
@@ -374,11 +374,16 @@ describe("number purchase", () => {
     expect(h.vendor).toEqual([]);
   });
 
-  it.each(BLOCKED)("%s: its number can still be released", async (status) => {
+  it.each(BLOCKED)("%s: a number in use stays until its date, and then only goes if the subscription has ended", async (status) => {
     setStatus(status);
-    db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
-    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: true });
-    expect(h.vendor).toEqual(["vapi release"]);
+    await prisma.subscription.updateMany({ where: { organizationId: ORG }, data: { status: "CANCELED" } });
+    db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own", releaseAfter: null });
+    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: false });
+    expect(h.vendor).toEqual([]);
+    await prisma.orgVapiNumber.update({ where: { id: "n1" }, data: { releaseAfter: new Date(0) } });
+    const goes = status !== "PAST_DUE";
+    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: goes });
+    expect(h.vendor).toEqual(goes ? ["vapi release"] : []);
   });
 
   it("a shared pool number, held by a SUSPENDED placeholder, still rotates", async () => {

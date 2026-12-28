@@ -118,3 +118,79 @@ interrupted one is found again, and numbers of deleted customers are given back 
 Before you say yes to buying, five things are left. The most important: if someone moves a number to another customer by hand, deleting the first customer can stop the second one's calls.
 In two rare cases Callora could also pay for a number that nobody uses or hears about. And the rules that protect the shared numbers need tests, because a mistake there can't be undone.
 You also still have to decide when a cancelled customer's number is given back.
+
+## After the review (main session)
+
+- **Fixed on this branch:** 10.
+- **Fixed in the next PR (`cal-246b-cancelled-numbers`):** 1, 2, 3, 4, 5 (the daily job reports such a number and gives nothing back), 7 (a number in use now only goes if the customer is deleted, or was cancelled 30 days ago), and most of 9.
+- **Left:** 6 (no code calls a deletion off) as CAL-247, 8 with CAL-047, and from 9 the queue's concurrency, the pool route's 409 and the start of the daily job.
+
+## Recheck
+
+2026-12-27, security-reviewer. *Run* and *read* mean the same as above.
+
+**`cal-246-number-purchases`, e9742fb: PASS WITH NOTES.** Finding 10 is closed. `NumberPurchase` is in `CLASSIFIED` as `notTenant`, with the reason, and a script finds no table missing,
+unknown or listed twice (*run*). Nothing else in the code changed. The main session reports that the check itself passed on the next branch; I didn't repeat it.
+Findings 1 to 5 are still open on this branch alone, so buying stays off.
+
+**`cal-246b-cancelled-numbers`, cecfebf: PASS WITH NOTES.** The rule for who loses a number holds for every status, and buying is still off.
+The one gap is a customer who pays in the middle of a release: finding 11, to be closed before buying is switched on.
+
+| Finding | On `cal-246b-cancelled-numbers` |
+|---|---|
+| 1, 2, 3 | Fixed (*run*) |
+| 4 | Fixed (*run*): both filters now have a test that fails without them. `releaseForOrg` also refuses pool rows |
+| 5 | Fixed, by reporting (*run*); see finding 13 |
+| 6 | Open, and no longer rare enough: finding 11 |
+| 7 | Fixed (*run*) for a customer who is only blocked |
+| 8 | Open, with CAL-047 |
+| 9 | Partly: finding 14 |
+
+### Who loses a number (*run on Postgres*)
+All 36 combinations of six organisation statuses with five subscription statuses or no subscription at all, each once without a date and once with one that had passed:
+- Only `CANCELED` or `SUSPENDED` together with a subscription that is `CANCELED` gets a date and is released. Without a date nothing goes, also when a release is asked for directly.
+- For all others the old date is cleared. That includes customers **without a subscription**: `NOT` with the relation filter means what it says.
+- A pool row with a date that has passed isn't listed, and stays.
+
+### 11. Medium, before buying is switched on: a customer who pays while their number is being released is left with a dead one
+`numberProvisioner.ts:371`, `:381`; `billing.ts:896`. *Run.* This is finding 6 in a normal case. A cancelled customer's release has removed the number from Vapi and then fails at Twilio. They
+subscribe again before the retry. The retry stops with "still a customer", the row stays `ACTIVE`, and calls fail. A new purchase job answers "already provisioned", and by reading, billing doesn't
+even ask for one, since the organisation still has a number. CAL-247 rates this low because no code calls a deletion off, but a cancelled customer can come back at any time. If the
+vendor stays out of order, the gap lasts for days. It can happen with an old Vapi number too, if saving fails.
+*Fix:* raise CAL-247 and require it before buying. Save that a release has begun before asking a vendor. Then always finish it, and queue a new number if the customer is active.
+
+### 12. Low: someone who comes back and cancels again within a day doesn't get another 30 days
+`:340`. *Run.* The date is only cleared by the daily job. If the customer returns and cancels again between two runs, the first date stays, and the number can go the next day.
+*Fix:* compare with when the subscription ended, or clear the date when a subscription becomes active.
+
+### 13. Low: what `reportUnknownNumbers` doesn't see
+`:584`. *Run:* a second number with the same name while the open purchase has no Twilio id yet, and a number that was renamed by hand after its purchase was closed. *Read:* numbers in an earlier Twilio account.
+More than 1000 numbers are reported as "not all were checked". A purchase without an id is itself reported after an hour, so the first case isn't silent.
+*Fix:* report each name with more than one number. Name the other two cases in the plan.
+
+### 14. Low: protections without a test
+*Run,* these changes stay green in the two test files that cover numbers:
+- `:149` without the comparison of Twilio's id. The new test "sold again to someone else, under any name" looks only at Twilio. Let it also expect that the other customer's number stays in Vapi, as was done for finding 1.
+- `listNumbers`: an answer without a list taken for "none", and the message about more than 1000 numbers.
+- The daily job without its call to `reportUnknownNumbers`.
+- `removeFromVapi` counting rows that are already `RELEASED` as someone else's.
+
+### Also checked
+- **CAL-125 matters more now** (*read*). After 14 days overdue our own job sets both statuses to `CANCELED` without asking Stripe, and the 30 days count from there. A payment normally sets both back, since
+  Stripe then reports the subscription as active. If the customer pays while that job runs, it can overwrite the newer status until Stripe's next event. Close CAL-125 before buying is switched on.
+- **Billing** (*run*): a cancelled subscription no longer calls the route that never existed. A deleted customer's number is still released at once.
+- **Old Vapi numbers** of cancelled customers go too, while buying is off. Their 30 days start with the first daily run after the deploy.
+- **Logs** hold ids only, no keys or phone numbers.
+
+Tests run: calling-service 1182 and billing-service 843 passed, root tests 1707 passed, typecheck of calling-service clean.
+
+### Summary for Kavinda
+Both parts can be merged. A cancelled customer keeps the number for 30 days, and one who pays, is overdue or comes back in that time keeps it. One thing is left before buying is switched on: if a
+customer comes back at the very moment their number is being given back, they could end up with a number that doesn't work. Nobody tells a cancelled customer in advance that the number will go; you may want an email for that.
+
+## After the recheck (main session)
+
+Not looked at again by the reviewer:
+- **Fixed:** 11 (CAL-247). A release is saved before a vendor is asked, so a customer who comes back halfway gets a working number; tested with each vendor request failing before and after it was done. From 14, "sold again" now also checks Vapi.
+- **Left, Low:** 12 (someone who returns and cancels again between two daily runs keeps the first date), 13 (rare numbers that the daily report misses) and the rest of 14.
+- CAL-125 has to be closed before buying is switched on.
