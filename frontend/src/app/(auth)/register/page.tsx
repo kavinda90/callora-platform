@@ -83,7 +83,7 @@ export default function RegisterPage() {
               >
                 Your AI sales rep,
                 <br />
-                ready in minutes.
+                on the phones.
               </h2>
               <p className="mt-5 max-w-[34ch] text-[14.5px] leading-relaxed text-white/70">
                 Find prospects, qualify them with AI, and place outbound calls

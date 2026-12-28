@@ -1,12 +1,12 @@
-import { Shield, Lock, FileCheck, Globe } from "lucide-react";
+import { Shield, Clock, FileCheck, PhoneOff } from "lucide-react";
 import { Eyebrow } from "./primitives";
 import { Reveal } from "./Reveal";
 
 const ITEMS = [
-  { icon: Shield, label: "Kept apart", body: "Tenant isolation enforced at every query." },
-  { icon: Lock, label: "Encrypted at rest", body: "AWS Secrets Manager, AES-256 backups." },
-  { icon: FileCheck, label: "DNC + suppression", body: "Platform-wide scrub before every dial." },
-  { icon: Globe, label: "CASL · PDPA · TCPA", body: "Consent logging built in." },
+  { icon: Shield, label: "Kept apart", body: "Your data is kept apart from other customers' data." },
+  { icon: FileCheck, label: "Do-not-call lists", body: "Yours and ours, checked before every call." },
+  { icon: Clock, label: "Calling hours", body: "Calls only within set local hours." },
+  { icon: PhoneOff, label: "Opt-outs", body: "Someone who clearly asks not to be called again is added to the list." },
 ];
 
 export function Compliance() {

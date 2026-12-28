@@ -89,13 +89,6 @@ export function Footer() {
         <span>
           © {new Date().getFullYear()} Redot Global · Callora is a Redot Global product.
         </span>
-        <span className="inline-flex items-center gap-2">
-          <span
-            aria-hidden
-            className="inline-block h-1.5 w-1.5 animate-pulse-dot rounded-full bg-success"
-          />
-          All systems operational
-        </span>
       </div>
     </footer>
   );
