@@ -5,7 +5,7 @@ import { Footer } from "@/components/marketing/Footer";
 export const metadata: Metadata = {
   title: "Callora — AI-Powered Lead Generation for Canada & Singapore",
   description:
-    "Callora finds real businesses, qualifies them with AI, and calls them on your behalf. CASL and PDPA compliant. Start your free 14-day trial.",
+    "Callora finds real businesses, qualifies them with AI, and calls them on your behalf. Start your free 14-day trial.",
   openGraph: {
     title: "Callora — Your next client is one call away.",
     description:

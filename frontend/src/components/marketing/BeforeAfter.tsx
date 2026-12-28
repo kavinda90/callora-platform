@@ -5,7 +5,6 @@ import { Reveal } from "./Reveal";
 const ROWS = [
   { feature: "Time to first booked meeting", before: "2–3 weeks", after: "Same day" },
   { feature: "Cost per qualified lead", before: "$80–$150", after: "$8–$22" },
-  { feature: "SDR ramp time", before: "60–90 days", after: "10 minutes" },
   { feature: "Calls per day per rep", before: "40–60", after: "500+" },
   { feature: "After-hours coverage", before: "0%", after: "24/7" },
   { feature: "Objection handling consistency", before: "Variable", after: "AI-grounded" },

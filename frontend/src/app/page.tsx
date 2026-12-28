@@ -40,15 +40,15 @@ const SITE_URL = "https://coldcalling.redotglobal.agency";
 const FAQ_LD = [
   {
     q: "How quickly can I be on a real call?",
-    a: "Same day. New tenants land in sandbox mode with synthetic calls so you can validate the flow without spending a dollar — the onboarding checklist walks you through Discover → Score → Call → Book in under 10 minutes. Flip the sandbox toggle to go live.",
+    a: "You start in sandbox mode, where calls are made up and nobody is called. Try a demo call there first, and switch sandbox mode off when you want real calls.",
   },
   {
     q: "Does it sound robotic?",
-    a: "Our voice models pass for human in 80%+ of calls. The AI also handles objections in real time instead of reading the same line every call.",
+    a: "It is an AI voice. It answers what the other person says instead of reading the same line on every call.",
   },
   {
     q: "What about compliance?",
-    a: "DNC scrubbing runs before every dial — platform-wide and per-org. Consent logging, hard-stop keyword detection, and area-code-matched local presence are built in. CASL, PDPA, and TCPA frameworks supported.",
+    a: "Before every call, Callora checks the number against your do-not-call list and its own, and calls only within set hours in that person's local time. When someone clearly asks not to be called again, Callora adds the number to its list. It doesn't check national do-not-call registers; that is up to you. So are having consent and following the laws that apply to your calls, such as TCPA, CASL and PDPA.",
   },
   {
     q: "Can I bring my own data?",
@@ -57,10 +57,6 @@ const FAQ_LD = [
   {
     q: "How is this priced?",
     a: "Flat monthly subscription per plan, plus PAYG metered billing for call minutes and qualified leads. Per-org daily and monthly spend caps prevent surprises. See the pricing section above.",
-  },
-  {
-    q: "What if a number gets flagged as spam?",
-    a: "Our reputation defense scans your dedicated numbers daily against carrier reputation feeds and answer-rate decay. Anything trending bad gets auto-quarantined before it poisons your pickup rate.",
   },
 ];
 
