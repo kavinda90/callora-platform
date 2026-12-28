@@ -166,7 +166,8 @@ export function createTenantDb() {
       return project(m, row, a);
     },
     updateMany: (m, a) => {
-      const rows = select(m, a, false);
+      // Like Prisma: without anything to change, nothing is counted.
+      const rows = Object.values(a.data as Row).some((v) => v !== undefined) ? select(m, a, false) : [];
       rows.forEach((r) => write(m, r, a.data as Row));
       return { count: rows.length };
     },

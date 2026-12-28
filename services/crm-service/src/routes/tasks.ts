@@ -81,6 +81,7 @@ router.patch("/:id", async (req: Request, res: Response) => {
         description,
         dueDate: dueDate ? new Date(dueDate) : undefined,
         assignedToId,
+        updatedAt: new Date(), // Without a change, updateMany counts 0: not "not found" (CAL-120).
       },
     });
     if (!count) return res.status(404).json({ error: "Not found" });

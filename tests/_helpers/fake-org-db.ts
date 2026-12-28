@@ -244,7 +244,8 @@ export function createFakeDb() {
         return shape(model, row, args);
       }
       case "updateMany": {
-        const rows = found();
+        // Like Prisma: without anything to change, nothing is counted.
+        const rows = Object.values(args.data).some((v) => v !== undefined) ? found() : [];
         rows.forEach((r) => changed(r, args.data, undo));
         return { count: rows.length };
       }

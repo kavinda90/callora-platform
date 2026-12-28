@@ -63,6 +63,11 @@ describe.each([
     expect(JSON.stringify(audit)).not.toContain("PRIVATE");
   });
 
+  it("without a change: saved, not \"not found\" (CAL-120)", async () => {
+    seed("DRAFT");
+    expect(await patch(`/${path}/s/steps/st`, {})).toMatchObject({ status: 200, body: { id: "st", subjectTemplate: "Old" } });
+  });
+
   it.each(["RUNNING", "COMPLETED"])("%s: refused with the reason, nothing changed", async (status) => {
     seed(status);
     const res = await patch(`/${path}/s/steps/st`, EDIT);

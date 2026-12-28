@@ -173,7 +173,8 @@ router.patch(
     // The status again, in the write itself: the sequence may have started meanwhile.
     const { count } = await prisma.outreachStep.updateMany({
       where: { ...where, sequence: { organizationId, status: { notIn: ["RUNNING", "COMPLETED"] } } },
-      data: req.body,
+      // The date: without a change, updateMany counts 0 (CAL-120).
+      data: { ...req.body, updatedAt: new Date() },
     });
     if (!count) {
       const started = (await assertSeqEditable(req.params.id, organizationId)).error === "sequence_locked";
