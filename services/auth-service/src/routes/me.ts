@@ -291,7 +291,8 @@ router.post(
 
 /**
  * POST /api/me/provisioning/retry — tenant-callable retry after a FAILED
- * provisioning attempt. Rate-limited 5/h/org.
+ * provisioning attempt, or one that has stood still for an hour: its process died.
+ * The queue buys only one number, however often it is asked. Rate-limited 5/h/org.
  */
 router.post(
   "/provisioning/retry",
@@ -304,7 +305,9 @@ router.post(
       where: { organizationId },
     });
     if (!row) return res.status(404).json({ error: "NO_PROVISIONING_RECORD" });
-    if (row.status !== "FAILED") {
+    const stuckSince = new Date(Date.now() - 60 * 60 * 1000);
+    const stuck = row.status === "PROVISIONING" && new Date(row.updatedAt) < stuckSince;
+    if (row.status !== "FAILED" && !stuck) {
       return res
         .status(409)
         .json({ error: "NOT_RETRYABLE", status: row.status });
@@ -313,15 +316,11 @@ router.post(
       return res.status(400).json({ error: "PAYMENT_METHOD_REQUIRED" });
     }
 
-    const failureAge = Date.now() - new Date(row.updatedAt).getTime();
-    if (failureAge > 24 * 60 * 60 * 1000) {
-      return res.status(409).json({ error: "RETRY_WINDOW_EXPIRED" });
-    }
-
     // First, or the page reads the old failure again and stops waiting (CAL-179).
     const claim = await prisma.tenantProvisioning.updateMany({
-      where: { organizationId, status: "FAILED" },
-      data: { status: "PROVISIONING", failureReason: null },
+      where: { organizationId, OR: [{ status: "FAILED" }, { status: "PROVISIONING", updatedAt: { lt: stuckSince } }] },
+      // The time too, in case nothing else changes: it is what a second click is refused by.
+      data: { status: "PROVISIONING", failureReason: null, updatedAt: new Date() },
     });
     if (!claim.count) return res.status(409).json({ error: "NOT_RETRYABLE", status: "PROVISIONING" });
 
@@ -340,7 +339,7 @@ router.post(
       console.error("[me] enqueueProvisioning retry failed:", describeVendorError(err));
       await prisma.tenantProvisioning.updateMany({
         where: { organizationId, status: "PROVISIONING" },
-        data: { status: "FAILED", failureReason: row.failureReason },
+        data: { status: "FAILED", failureReason: row.failureReason ?? "Your phone number could not be set up. Please try again." },
       });
       res.status(502).json({ error: "PROVISIONING_ENQUEUE_FAILED" });
     }

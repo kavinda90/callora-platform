@@ -304,19 +304,23 @@ export async function provisionDedicated(
   const active = async () => {
     const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
     if (row?.status !== "ACTIVE") return null;
-    await numberReady(prisma, orgId, row);
     return { vapiPhoneNumberId: row.vapiPhoneNumberId, e164: row.e164, alreadyProvisioned: true };
   };
   const existing = await active();
-  if (existing) return existing;
-  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
-  if (getProvisioningMode() === "byo") {
+  const told = !(await prisma.tenantProvisioning.count({ where: { organizationId: orgId, status: { not: "READY" } } }));
+  if (existing && told) return existing;
+  if (!existing && !NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  if (!existing && getProvisioningMode() === "byo") {
     throw new Error(`BYO number not configured for org ${orgId}`);
   }
 
   return oneAtATime(orgId, async () => {
     const meanwhile = await active();
-    if (meanwhile) return meanwhile;
+    if (meanwhile) {
+      // Under the lock: a release could be taking it away.
+      await numberReady(prisma, orgId, meanwhile);
+      return meanwhile;
+    }
 
     const org = await prisma.organization.findUnique({
       where: { id: orgId },

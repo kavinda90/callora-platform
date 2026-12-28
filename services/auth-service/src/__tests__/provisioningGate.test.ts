@@ -130,13 +130,29 @@ describe("a retry (CAL-179)", () => {
     expect(outgoing()).toHaveLength(1);
   });
 
-  it("is failed again when it can't be queued", async () => {
+  it("is possible days after a failure, and for one that stood still for an hour, once", async () => {
+    const days = await tenant("retry", "ACTIVE", "ADMIN", false);
+    setupOf(days.org.id).updatedAt = new Date(Date.now() - 5 * 86_400_000);
+    expect((await post("retry", days.token)).status).toBe(200);
+    const still = await tenant("retry", "ACTIVE", "ADMIN", false);
+    Object.assign(setupOf(still.org.id), { status: "PROVISIONING", updatedAt: new Date(Date.now() - 59 * 60_000) });
+    expect((await post("retry", still.token)).status).toBe(409);
+    setupOf(still.org.id).updatedAt = new Date(Date.now() - 61 * 60_000);
+    expect((await post("retry", still.token)).status).toBe(200);
+    expect((await post("retry", still.token)).status).toBe(409);
+    expect(outgoing()).toHaveLength(2);
+  });
+
+  it("is failed again when it can't be queued, for this customer only", async () => {
     const { org, token } = await tenant("retry", "ACTIVE", "ADMIN", false);
+    const other = await tenant("retry", "ACTIVE", "ADMIN", false);
+    setupOf(other.org.id).status = "PROVISIONING";
     setupOf(org.id).failureReason = "why";
     vi.mocked(fetch).mockRejectedValueOnce(new Error("down"));
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect((await post("retry", token)).status).toBe(502);
     expect(setupOf(org.id)).toMatchObject({ status: "FAILED", failureReason: "why" });
+    expect(setupOf(other.org.id).status).toBe("PROVISIONING");
     quiet.mockRestore();
   });
 });

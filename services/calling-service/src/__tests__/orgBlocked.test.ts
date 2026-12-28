@@ -361,6 +361,7 @@ describe("number purchase", () => {
 
   it("the last failed try, or buying that is off, ends the wait on the onboarding page", async () => {
     const setup = () => db.row("tenantProvisioning", "tp")!.status;
+    const reason = () => db.row("tenantProvisioning", "tp")!.failureReason;
     const run = (attemptsMade: number) => h.job!({ name: "provision", data: { orgId: ORG }, attemptsMade, opts: { attempts: 5 } });
     db.seed("tenantProvisioning", { id: "tp", organizationId: ORG, status: "PENDING", steps: {} });
     numbers.fail("vapi import");
@@ -369,6 +370,7 @@ describe("number purchase", () => {
     numbers.fail("vapi import");
     await expect(run(4)).rejects.toThrow();
     expect(setup()).toBe("FAILED");
+    expect(reason()).toBe("Your phone number could not be set up. Please try again.");
     await prisma.tenantProvisioning.updateMany({ where: {}, data: { status: "PROVISIONING" } });
     buying.NUMBER_PURCHASES_ENABLED = false;
     try {
