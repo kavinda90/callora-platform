@@ -104,6 +104,10 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/opt-outs.check.mjs
 
+      - name: One customer can't read or change another's CRM data
+        timeout-minutes: 2
+        run: node tests/integration/tenant-isolation.check.mjs
+
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
         timeout-minutes: 4
