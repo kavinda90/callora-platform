@@ -120,7 +120,7 @@ const FRIENDLY = [
   /\b(?:vous|tu|ca|cela) (?:ne )?(?:me |nous |m')?derange[zs]? (?:pas|jamais|aucunement)\b/g,
   /\bpas de (?:problemes?|soucis?|troubles?)\b|\bpas trop tard\b/g,
   /\bplus (?:tard|tot|facilement|souvent|vite|rapidement|vers|(?:la semaine|le matin|le soir|l'apres-midi|au debut|a la fin)\b)/g,
-  /\b(?:je|il|elle|on) (?:ne )?[ms]'appelle(?: (?:pas|plus))?\b/g,
+  /(?<!qu')\b(?:je|il|elle|on) (?:ne )?[ms]'appelle(?: (?:pas|plus))?\b/g,
 ];
 
 const CALLING = "(?:(?:[mnldt]'|qu')?(?:r?appel(?:er|ez|le|les|ee?s?|iez|ait)|(?:re)?contacte\\w*|telephone[rz]?|derange\\w*|harcel\\w*|achal\\w*|texte[rz]|joindre))";
@@ -131,8 +131,12 @@ const possible = new RegExp(
     `\\b(?:ne|de|a) (?:plus|pus|pas|jamais) ${FEW}${CALLING}\\b`,
     `\\b(?:veu\\w+|voul\\w+|souhait\\w+|desir\\w+|faut|droit|autoris\\w+|consent\\w+|besoin) (?:plus|pus|pas|jamais)? ?${FEW}(?<!\\bpour )${CALLING}\\b(?<=\\b(?:plus|pus|pas|jamais) .{0,60})`,
     `\\b(?:arret|cess|stopp|evit|interdi|inutile|n'essay|refus)\\w* ${FEW}(?:de |d')?${FEW}${CALLING}\\b`,
-    `\\b(?:pas|plus|jamais) (?:le droit|mon consentement|besoin) ?${FEW}|\\b(?:pas|jamais) (?:donne|consenti)\\b|\\b(?:retir|revoqu|annul)\\w* (?:mon|son|leur|notre) consentement\\b`,
+    `\\b(?:pas|plus|jamais) (?:le droit|mon consentement)\\b|\\b(?:pas|jamais) (?:donne|consenti)\\b|\\b(?:retir|revoqu|annul)\\w* (?:mon|son|leur|notre) consentement\\b`,
     `\\b(?:arret|cess)\\w* ${FEW}(?:vos|ces|les|tes|tout|des) ${CALLS}\\b`,
+    `\\b(?:veux|veut|voulons) (?:pas|plus|pus) (?:recevoir |avoir )?(?:de |d')?(?:(?:vos|ces|autres) )${CALLS}\\b|\\bpas recevoir d'(?:autres )?appels?\\b|\\brecevoir d'autres appels\\b`,
+    `^ ?(?:non,? |merci,? )*(?:pas d'|aucun |plus aucun )appels?(?= ?(?:,|merci|$))|\\b(?:refuse|marre|assez|tannee?s?|fatiguee?s?) de recevoir (?:vos|ces|des) ${CALLS}\\b`,
+    "\\bcommuniquer avec (?:moi|nous)\\b(?<=\\b(?:plus|pus|pas|jamais) communiquer avec (?:moi|nous))|\\bimportuner\\b|\\brelancez (?:plus|pus|pas)\\b|\\bnumero soit (?:retire|enleve|efface|supprime)\\b",
+    "\\bqu'on (?:ne )?(?:m'|nous )(?:r?appelle|contacte) (?:plus|pus|pas|jamais)\\b|\\boubliez[- ](?:moi|nous)\\b|\\bcrtc\\b|\\bj'appelle la police\\b|\\bfaire une plainte\\b",
     `\\b(?:ne|n') ?(?:veu\\w+|voul\\w+|souhait\\w+|desir\\w+) ${FEW}(?:de |d'|vos |ces |aucun )${CALLS}\\b(?! (?:manques?|indesirables?)\\b)`,
     `\\b(?:veux|veut|voulons) (?:pas|pus|aucun|plus recevoir) ?(?:de |d'|vos |ces )?${CALLS}\\b(?! (?:manques?|indesirables?)\\b)|\\bne (?:plus|pas) recevoir (?:de |d'|aucun )${CALLS}\\b(?! (?:manques?|indesirables?)\\b)`,
     `\\b(?:accept|refus|pas|plus)\\w* ${FEW}(?:sollicitations?|demarchages?)\\b|\\bplus rien recevoir\\b|\\b(?:du|de|le|au) harcelement\\b|\\bporte(?:r|rai)? plainte\\b(?! contre)|\\bentendre parler de vous\\b|\\b(?:plus|pus) vous entendre\\b`,
@@ -140,7 +144,7 @@ const possible = new RegExp(
     `\\b(?:enlev|effac|supprim|biff)\\w* ${FEW}(?:mon|son|notre|leur|ce|le) (?:numero|nom)\\b|\\b(?:retirer|retirez|retiriez|retire|oubliez|perdez) ${FEW}(?:mon|son|notre|leur) (?:numero|nom)\\b`,
     `\\b(?:enlev|effac|supprim|biff|desabonn|desinscri)\\w*[- ](?:moi|nous)\\b|\\bretire[rz][- ](?:moi|nous)\\b|${ME}(?:enlev|effac|supprim|biff)\\w*|${ME}(?:oter|rayer)\\b|\\b(?:me|nous) retir(?:er|iez)\\b`,
     `\\b(?:enlev|effac|supprim|biff|retir|sort|ray)(?:e|er|ez|ee|es|ees|iez|ir)\\b ${FEW}(?:de|des) (?:(?:la|votre|vos|notre|leur|cette) )(?:liste|registre|base de donnees|systeme)s?\\b(?! de (?:prix|clients?|pieces|invites))`,
-    "\\b(?:desabonne[rz]?|desinscrire)\\b|\\bliste (?:d'exclusion|noire|rouge|(?:de |des )?numeros (?:de telecommunication )?exclus)\\b|\\bbloctel\\b|\\bne pas (?:r?appeler|contacter)\\b",
+    "\\b(?:desabonne[rz]?|desinscrire)\\b|\\bliste (?:d'exclusion|noire|rouge|(?:nationale )?(?:de |des )?numeros (?:de telecommunications? )?exclus)\\b(?<!\\brespect.{0,60})|\\bbloctel\\b|\\bne pas (?:r?appeler|contacter)\\b",
     "\\b(?:laisse|laissez|laissiez)[- ](?:moi|nous)? ?(?:tranquilles?|en paix)\\b|\\b(?:me|nous) laiss\\w+ (?:tranquilles?|en paix)\\b|\\bla paix\\b",
     "\\b(?:arretez|cessez|arretes|d'arreter|ca arrete|ca cesse)(?= ?(?:[,;]|$)| (?:madame|monsieur|merci|ca|tout|la)\\b)",
     "\\b(?:vous|te) bloque[rz]?\\b(?! (?:une?|la|le|du|des)\\b)|\\bbloque[rz]? votre numero\\b|\\b(?:marre|assez|tannee?s?|fatiguee?s?) (?:de |d')(?:vos|ces|etre appele)",

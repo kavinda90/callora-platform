@@ -68,6 +68,11 @@ const ORDINARY = [
 ];
 /** Obvious requests: at least this customer must stop. */
 const ASKED = [
+  // The second recheck's list.
+  "Je veux pas recevoir d'appels", "Je ne veux pas recevoir d'autres appels", "Je veux pas d'autres appels de vous", "Pas d'appel, s'il vous plaît", "Aucun appel, s'il vous plaît", "Je refuse de recevoir ces appels",
+  "Je veux plus avoir de vos appels", "Je suis tanné de recevoir vos appels", "Je suis inscrit sur la liste nationale des numéros exclus", "Je suis sur la liste nationale des numéros de télécommunication exclus",
+  "Veuillez ne plus communiquer avec moi", "Arrêtez de m'importuner", "Ne me relancez plus", "Qu'on ne m'appelle plus", "J'aimerais que mon numéro soit retiré", "Oubliez-moi",
+  "Je vais faire une plainte si vous continuez à m'appeler", "La prochaine fois que vous appelez, j'appelle la police", "Je vais vous dénoncer au CRTC",
   "Voulez-vous bien m'ôter de votre liste", "Vous m'appelez encore une fois pis je porte plainte", "Je veux plus vous entendre", "On vous a demandé de pas nous rappeler", "Arrêtez de me téléphoner tous les jours",
   "J'ai jamais donné mon consentement", "Je me désabonne", "Je refuse le démarchage téléphonique", "Je suis sur Bloctel", "Je suis sur la liste des numéros exclus", "Je suis tanné de vos appels", "Je vais porter plainte",
   "Arrêtez, madame", "Arrêtez, arrêtez", "Écoutez, arrêtez", "Ça suffit, arrêtez", "Merci d'arrêter", "Je vous ai déjà demandé d'arrêter", "Je veux que ça arrête", "Cessez tout appel", "C'est du harcèlement",
@@ -114,6 +119,11 @@ describe("French opt-outs", () => {
 
   it.each(["Vous ne me dérangez pas du tout", "Rappelez-moi plus tard", "Ne me rappelez pas aujourd'hui, rappelez-moi demain", "Je m'appelle Raymond", "Ça peut être enlevé de la liste de prix"])(
     "no opt-out at all: %s", (text) => expect(askedToStop(null, `User: ${text}`)).toBe(false),
+  );
+
+  it.each(["On n'a pas besoin de réceptionniste", "Pas besoin de facture", "Vous avez pas besoin de m'envoyer de contrat, je signe", "On n'en a pas besoin pour l'instant", "Est-ce que vous respectez la liste des numéros exclus?", "On a manqué des appels hier"])(
+    "a booked meeting stays booked: %s", (text) =>
+      expect(callOutcome({ status: "COMPLETED", summary: null, transcript: `User: ${text}`, booked: true })).toBe("BOOKED"),
   );
 
   it("an English summary isn't read as French", () => {

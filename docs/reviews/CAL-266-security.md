@@ -188,3 +188,77 @@ Both come from judging by long lists of exact phrases. A strict first group and 
 ## After the recheck (main session)
 
 Rebuilt in two groups, as suggested: a small, strict one that blocks the number for everybody, and a wide one that marks only this customer's lead. The lists of both reviews are tests. Before calls to Quebec, a person from there still brings their own phrases (CAL-272).
+
+## Second recheck
+
+**Verdict: PASS WITH NOTES.** It can be merged. N1 and N2 are a few words each and best fixed in this branch; that needs tests, not another review. CAL-272 stays required before the first real call to Quebec.
+
+Commit ba519c4, 2026-12-28. Line numbers are of that commit. Everything was *Run*, on copies in a new temporary folder and with the service's tests.
+The third set was written before the reviewer opened the new code: everyday sentences with normal punctuation, not hard on purpose.
+
+### Counts
+Results are for a finished call. "Before" is b95f3fe.
+
+| Phrases | Before: clear / lead / none | Now: clear / lead / none |
+|---|---|---|
+| 508 opt-outs, first set | 383 / 20 / 105 | **331 / 110 / 67** |
+| 407 opt-outs, second set | 230 / 12 / 165 | **213 / 129 / 65** |
+| 104 everyday opt-outs, **fresh** | 74 / 1 / 29 | **60 / 35 / 9** |
+| 200 ordinary sentences, first set | 22 / 19 / 159 | **4 / 103 / 93** |
+| 257 ordinary sentences, second set | 129 / 7 / 121 | **23 / 138 / 96** |
+| 100 everyday business sentences, **fresh** | 0 / 1 / 99 | **0 / 5 / 95** |
+| 9 introductions with a name | 0 / 0 / 9 | 0 / 0 / 9 |
+
+The first two ordinary sets are full of sentences that look like opt-outs, so half of them marking a lead was expected.
+
+### Settled
+- **R1:** no everyday sentence ends the call or blocks a number any more. All examples listed under R1 are off the clear list, except "vous avez reçu des appels? Non, pas d'appels".
+- **R2:** every opt-out listed there is recognised now: 29 clear, 16 lead. Others that are still missed are in N2.
+- **R3 and R4:** settled. A French request after an English greeting is clear.
+- **English and Spanish:** 5,490 texts from the existing tests give the same answer as on `main`, except the French ones. Six made-up lines that mix English or Spanish with a French word ("I contacted plus one other") now mark a lead; none is clear.
+- **Speed:** 200,000 characters take 30 ms at most for each check, and about 0.1 second for a finished call. **Our own lines** never count. 1,567 tests pass and it typechecks.
+
+### Notes
+
+**N1. Medium: "pas besoin" of anything marks the lead do-not-call.** `services/calling-service/src/lib/frenchOptOut.ts:134`
+The pattern takes "pas / plus / jamais" and "besoin" with nothing about calls after it. "On n'a pas besoin de réceptionniste", "Pas besoin de facture" and "Vous avez pas besoin de m'envoyer de contrat, je signe" all mark the lead.
+If that call also booked a meeting, its result changes from BOOKED to NOT_INTERESTED (`callOutcome.ts:156`). These are everyday words, and one sentence in a whole call is enough.
+*Fix:* drop "besoin" from line 134. Tried here: "pas besoin de me rappeler" stays clear and "plus besoin de m'appeler" still marks the lead; keep tests for them, and one for a booked call with "pas besoin de facture".
+
+**N2. Medium, legal: a few plain opt-outs are still not recognised at all.** `frenchOptOut.ts:128-148`
+- **No calls:** je veux pas recevoir d'appels; je ne veux pas recevoir d'autres appels; je veux pas d'autres appels de vous; pas d'appel, s'il vous plaît; aucun appel, s'il vous plaît; je refuse de recevoir ces appels; je veux plus avoir de vos appels; je suis tanné de recevoir vos appels
+- **The register by its real name:** je suis (inscrit) sur la liste **nationale** des numéros exclus / des numéros de télécommunication exclus. The word "nationale" breaks the match; without it the lead is marked.
+- **Contact:** veuillez ne plus communiquer avec moi; arrêtez de m'importuner; ne me relancez plus; qu'on ne m'appelle plus; j'aimerais que mon numéro soit retiré; oubliez-moi; effacez-le (after "comment vous avez eu mon numéro?"); vous avez pas d'affaire à m'appeler
+- **Threats:** je vais faire une plainte si vous continuez à m'appeler; la prochaine fois que vous appelez, j'appelle la police; je vais vous dénoncer au CRTC
+
+*Fix:* allow "recevoir" and "autres" after "veux pas", "nationale" in the register's name, and the verbs communiquer, importuner and relancer. Do the first two groups now; the others can go to CAL-272.
+
+**N3. Low, a choice to know about: many clear requests only mark this customer's lead.** `frenchOptOut.ts:54-100` and `:106-114`
+Of the 104 everyday opt-outs, 35 did, for example "je vous prie de ne plus me contacter", "je ne veux plus recevoir d'appels de votre compagnie", "je vous demande d'effacer mon numéro" and "enlève-moi de ta liste, mon gars".
+Any word of time in the same turn does it too: "Vous avez appelé lundi, enlevez-moi de votre liste". The person isn't called again for this customer, but the live call goes on, and another customer can still call.
+It is the price of not blocking wrongly, and the right way round for now. *Fix, with CAL-272:* add "je vous prie de", "je vous demanderais de", "j'apprécierais" and "de votre compagnie" to the strict list, and look for a time only in the clause itself and the one after it.
+
+**N4. Low: what is still wrongly clear.** `frenchOptOut.ts:71`, `:85-100`
+Mostly one word that is an opt-out on its own: "Attendez, arrêtez, j'ai pas compris"; "Arrêtez, vous me faites rire"; "Lâchez-moi, je dois prendre l'autre ligne"; "Vous voulez quoi? Plus d'appels"; "Oui, plus d'appels"; "Combien d'appels? Pas d'appels".
+Also "Pas besoin de me rappeler, je vais rester en ligne"; "Ne m'envoyez plus de messages, je préfère le téléphone"; "Enlevez mon nom et mettez le nom de la compagnie".
+*Fix, with CAL-272:* let "arrêtez", "lâchez-moi" and "plus / pas d'appels" be clear only when they are the whole turn, apart from politeness, and never after "oui".
+
+**N5. Low: how often ordinary talk marks a lead.** (*Run*, small numbers)
+5 of 100 everyday sentences did: "on n'en a pas besoin pour l'instant" (N1), "est-ce que vous respectez la liste des numéros exclus?", "on a une base de données de clients qu'on n'appelle jamais", "on a arrêté d'appeler les clients pendant la pandémie" and "appelez-moi pas trop tôt, j'ouvre à dix heures".
+A call has many sentences, so the share of *calls* will be higher. Nothing here measures that.
+*Fix:* N1 first; then, in CAL-272, count how many real calls that weren't opt-outs marked the lead.
+
+### Not checked
+Real speech-to-text, real calls and a native speaker's judgement: that is what CAL-272 is for. Requests split over two turns are still missed, and are in CAL-272 as well.
+
+### Summary of the second recheck
+The dangerous mistake is gone: in 100 everyday sentences nobody was cut off or blocked for all customers, and 95 of 104 everyday opt-outs now have an effect. What remains costs a customer a lead, or is a gap that `main` has too.
+Fix "pas besoin" and the few plain phrases in N2, then merge. Don't call Quebec before CAL-272 is done.
+
+## After the second recheck (main session)
+
+Not rechecked by the reviewer.
+
+- **N1:** fixed. "Pas besoin de facture" no longer marks a lead, and a booked call stays booked.
+- **N2:** the phrases to do now are recognised, and most of those that could wait.
+- **N3, N4 and the rest of N5:** open, in CAL-272.
