@@ -84,7 +84,7 @@ jobs:
           npm run prisma:generate -w @callora/shared
           npm run build -w @callora/shared
           # Before the copy: crm and lead don't typecheck against the generated client (CAL-043).
-          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/lead-service -w @callora/platform-service -w @callora/calling-service -w @callora/campaign-service
+          npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/analytics-service -w @callora/notification-service -w @callora/lead-service -w @callora/platform-service -w @callora/calling-service -w @callora/campaign-service
           # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
           cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
@@ -123,6 +123,18 @@ jobs:
       - name: One customer can't see or change another's plan, card or credit
         timeout-minutes: 2
         run: node tests/integration/billing-isolation.check.mjs
+
+      - name: One customer can't see or change another's account, API keys or audit log
+        timeout-minutes: 2
+        run: node tests/integration/auth-isolation.check.mjs
+
+      - name: One customer's statistics hold nothing of another's
+        timeout-minutes: 2
+        run: node tests/integration/analytics-isolation.check.mjs
+
+      - name: One customer can't read or change another's emails, lists, sequences or domains
+        timeout-minutes: 2
+        run: node tests/integration/notification-isolation.check.mjs
 
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else

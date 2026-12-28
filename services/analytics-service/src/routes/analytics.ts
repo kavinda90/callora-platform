@@ -52,6 +52,8 @@ router.get("/", async (req: Request, res: Response) => {
         name: true,
         status: true,
         leads: {
+          // An old wrong link can put another organisation's lead into a campaign (CAL-120).
+          where: { organizationId },
           select: {
             status: true,
             calls: {
