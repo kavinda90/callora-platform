@@ -16,7 +16,7 @@ import {
   callStates,
 } from "../lib/callWindow.js";
 import { prospectContext } from "../lib/prospectContext.js";
-import { recordStop, type PauseAction, type RunStopAction } from "../lib/stopReason.js";
+import { quotaPause, recordRun, type PauseAction, type RunStopAction } from "../lib/stopReason.js";
 
 /**
  * Fire-and-forget campaign worker.
@@ -125,7 +125,7 @@ export async function pauseCampaign(
     where: { id: campaignId, organizationId, jobId, status: from ?? { notIn: ["CANCELLED", "PAUSED_QUOTA"] } },
     data: { status: "PAUSED_QUOTA" },
   });
-  if (count > 0) await recordStop(campaignId, organizationId, action);
+  if (count > 0) await recordRun(campaignId, organizationId, action);
 }
 
 /** Writes only while the lead still waits on the attempt this run was made for. */
@@ -377,17 +377,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       try {
         await assertWithinQuota(organizationId, "call");
       } catch (quotaErr: unknown) {
-        const { blocked, message, name } = quotaErr as { blocked?: unknown; message?: string; name?: string };
-        const action =
-          blocked === true
-            ? "WORK_PAUSED_ORG_BLOCKED"
-            : name === "QuotaExceededError"
-              ? "WORK_PAUSED_CALL_QUOTA"
-              : "WORK_PAUSED_CHECK_FAILED";
+        const action = quotaPause(quotaErr);
         await pauseCampaign(campaignId, organizationId, action, runId);
-        console.warn(
-          `Campaign ${campaignId} paused at lead ${index}: ${blocked === true ? "organisation blocked" : message}`
-        );
+        console.warn(`Campaign ${campaignId} paused at lead ${index}: ${action}`);
         return { status: "PAUSED_QUOTA", processed: index };
       }
 

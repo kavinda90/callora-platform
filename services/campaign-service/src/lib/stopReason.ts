@@ -1,6 +1,6 @@
 /**
  * CAL-167 — why Callora paused or stopped a call campaign, in words for the
- * customer. Every pause and stop writes one audit row; the newest one counts.
+ * customer. Every start, pause and stop writes one audit row; the newest one counts.
  */
 import { logger, prisma, reportError } from "@callora/shared";
 
@@ -9,6 +9,7 @@ const REASONS = {
   WORK_PAUSED_CALL_QUOTA: "Callora paused this because your plan's calls for this month are used up. Upgrade, or press Start next month.",
   WORK_PAUSED_TRIAL_CALL_CAP: "Callora paused this because your trial's calls are used up. Choose a plan, then press Start.",
   WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Wait until it starts again, then press Start, or contact us to raise it.",
+  WORK_PAUSED_NO_PLAN: "Callora paused this because your account has no plan. Choose a plan, then press Start.",
   WORK_PAUSED_CHECK_FAILED: "Callora paused this because your plan couldn't be checked. Press Start to continue.",
   WORK_PAUSED_CALLING_OFF: "Callora paused this because calling isn't available at the moment. Press Start later. If it happens again, contact us.",
   WORK_STOPPED_NO_NUMBER: "Callora stopped this because there was no phone number to call from. Check your phone number, then press Start.",
@@ -17,11 +18,14 @@ const REASONS = {
 } as const;
 
 export type StopAction = keyof typeof REASONS;
+
+/** A new run: an older reason is out of date, even if the next one can't be recorded. */
+const STARTED = "CAMPAIGN_RUN_STARTED";
 export type PauseAction = Extract<StopAction, `WORK_PAUSED_${string}`>;
 export type RunStopAction = Extract<StopAction, `WORK_STOPPED_${string}`>;
 
 /** Call it only after the status was really changed. Never throws: the change stands without it. */
-export async function recordStop(campaignId: string, organizationId: string, action: StopAction): Promise<void> {
+export async function recordRun(campaignId: string, organizationId: string, action: StopAction | typeof STARTED): Promise<void> {
   try {
     await prisma.auditLog.create({
       data: {
@@ -39,6 +43,14 @@ export async function recordStop(campaignId: string, organizationId: string, act
   }
 }
 
+/** Why `assertWithinQuota` refused. Any other error means that nothing was checked. */
+export function quotaPause(err: unknown): PauseAction {
+  const { name, status, blocked } = (err ?? {}) as { name?: unknown; status?: unknown; blocked?: unknown };
+  if (blocked === true) return "WORK_PAUSED_ORG_BLOCKED";
+  if (name !== "QuotaError") return "WORK_PAUSED_CHECK_FAILED";
+  return status === 402 ? "WORK_PAUSED_NO_PLAN" : "WORK_PAUSED_CALL_QUOTA";
+}
+
 /** Null if the campaign isn't paused or stopped, or if we can't tell. Never throws. */
 export async function stopReason(campaign: {
   id: string;
@@ -53,7 +65,7 @@ export async function stopReason(campaign: {
         entity: "Campaign",
         entityId: campaign.id,
         organizationId: campaign.organizationId,
-        action: { startsWith },
+        OR: [{ action: { startsWith } }, { action: STARTED }],
       },
       orderBy: { createdAt: "desc" },
       select: { action: true },

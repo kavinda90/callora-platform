@@ -403,6 +403,7 @@ describe("worker: the answers of calling-service", () => {
     ["500", reply(500), "WORK_STOPPED_UNAVAILABLE"],
     ["503 vendor_unavailable", reply(503, "vendor_unavailable"), "WORK_STOPPED_UNAVAILABLE"],
     ["503 number_not_provisioned", reply(503, "number_not_provisioned"), "WORK_STOPPED_NO_NUMBER"],
+    ["503 no_available_number", reply(503, "no_available_number"), "WORK_STOPPED_NO_NUMBER"],
   ])("20 rounds that handle nothing (%s): STOPPED with the reason, leads untouched", async (_label, response, action) => {
     seed();
     answer = response;
@@ -624,6 +625,15 @@ describe("start", () => {
     capChecks.length = 0;
     expect((await api("POST", "camp-a/cancel")).status).toBe(200);
     expect(capChecks).toEqual([]);
+  });
+
+  it("the page gets the reason, until it is started again (CAL-167)", async () => {
+    seed("a", { status: "PAUSED_QUOTA" });
+    db.seed("auditLog", { id: "why", entity: "Campaign", entityId: "camp-a", organizationId: "a", action: "WORK_PAUSED_SPEND_CAP", createdAt: new Date(Date.now() - 1000) });
+    expect((await api("GET", "camp-a")).body.stopReason).toMatch(/spending limit/);
+    await api("POST", "camp-a/call");
+    expect((await api("GET", "camp-a")).body.stopReason).toBeNull();
+    expect(db.rows("auditLog").map((a) => a.action)).toContain("CAMPAIGN_RUN_STARTED");
   });
 
   it("a failed enqueue leaves it STOPPED and says nothing about why", async () => {
