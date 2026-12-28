@@ -90,7 +90,7 @@ finishGuard();
 // imports, so that coldEmailBilling.ts, which reads it on load, keeps its old address.
 process.env.BILLING_SERVICE_URL ||= "http://localhost:" + PORT;
 
-requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "INTERNAL_SERVICE_TOKEN", "VAPI_WEBHOOK_SECRET"]);
+requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "VAPI_WEBHOOK_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
 warnWeakPepper();
 
 app.listen(PORT, () => {

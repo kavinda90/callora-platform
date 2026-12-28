@@ -69,7 +69,7 @@ app.use(createAnalyticsApp());
 
 finishGuard();
 
-requireSigningSecrets(["NEXTAUTH_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
+requireSigningSecrets(["NEXTAUTH_SECRET"], [], ["INTERNAL_SERVICE_TOKEN"]);
 warnWeakPepper();
 
 app.listen(PORT, () => {

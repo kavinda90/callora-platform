@@ -15,7 +15,7 @@ const digest = (text: string) => createHash("sha256").update(text).digest();
 /**
  * For `app.use("/internal", …)` in every bundle, before its services and body
  * parsers (CAL-082). Without a token set everything passes: only in development,
- * the production compose files refuse to start without one.
+ * in production the bundles don't start without one (requireSigningSecrets).
  */
 export function requireInternalToken(req: Request, res: Response, next: NextFunction): void {
   const token = process.env.INTERNAL_SERVICE_TOKEN;

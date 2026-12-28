@@ -442,7 +442,7 @@ app.use("/api/webhooks", apiLimiter, tenantProxy(CORE_URL));
 
 finishGuard();
 
-requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
+requireSigningSecrets(["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], [], ["INTERNAL_SERVICE_TOKEN"]);
 warnWeakPepper();
 
 app.listen(PORT, () => {

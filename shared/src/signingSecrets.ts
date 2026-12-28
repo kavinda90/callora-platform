@@ -41,9 +41,17 @@ export function signingSecretProblems(
   return problems;
 }
 
-/** Ends the process when a signing secret is missing or, in production, weak. */
-export function requireSigningSecrets(required: readonly string[], optional?: readonly string[]): void {
-  const problems = signingSecretProblems(required, optional);
+/**
+ * Ends the process when a signing secret is missing or, in production, weak.
+ * Those of `inProduction` may be missing only in development (CAL-082).
+ */
+export function requireSigningSecrets(
+  required: readonly string[],
+  optional: readonly string[] = [],
+  inProduction: readonly string[] = [],
+): void {
+  const production = process.env.NODE_ENV === "production";
+  const problems = signingSecretProblems(production ? [...required, ...inProduction] : required, optional);
   if (!problems.length) return;
   for (const p of problems) console.error(`[Callora] FATAL: ${p}. Refusing to start.`);
   process.exit(1);
