@@ -9,7 +9,7 @@
 import { parseArgs } from "node:util";
 import { prisma } from "@callora/shared";
 import { writeAuditOrThrow } from "../lib/audit.js";
-import { run, SeedError } from "./run.js";
+import { runCommand, SeedError } from "./run.js";
 
 const PLANS = [
   { tier: "FREE", name: "Free", priceCents: 0, monthlyCallQuota: 25, monthlyLeadQuota: 50, seatLimit: 1 },
@@ -47,4 +47,4 @@ export async function seedPlans(args: string[]): Promise<string[]> {
   });
 }
 
-if (require.main === module) void run(seedPlans);
+if (require.main === module) void runCommand(seedPlans);

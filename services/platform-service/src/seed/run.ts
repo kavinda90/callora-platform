@@ -4,7 +4,7 @@ import { prisma } from "@callora/shared";
 export class SeedError extends Error {}
 
 /** Runs a command and prints its answer, or why nothing was changed. */
-export async function run(command: (args: string[]) => Promise<string | string[]>, intro: string[] | string = []): Promise<void> {
+export async function runCommand(command: (args: string[]) => Promise<string | string[]>, intro: string[] | string = []): Promise<void> {
   try {
     const answer = await command(process.argv.slice(2));
     console.log([intro, answer].flat().join("\n"));

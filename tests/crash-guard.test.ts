@@ -66,6 +66,7 @@ vi.mock("ioredis", async () => {
 const APP_METHODS = new Set(["use", "get", "post", "put", "patch", "delete", "all", "options", "head", "param"]);
 /** Calls that await, or hand to Express, the promise of an async callback. */
 const AWAITS_CALLBACK = new Set([
+  "runCommand", // platform-service/src/seed/run.ts: awaits it in a try
   "releaseDomain",
   "planRoute", // billing routes: awaits inside its try
   ...APP_METHODS,

@@ -10,7 +10,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
 import { writeAuditOrThrow } from "../lib/audit.js";
-import { run, SeedError } from "./run.js";
+import { runCommand, SeedError } from "./run.js";
 
 /** Returns the new password. */
 export async function seedAdmin(args: string[]): Promise<string> {
@@ -43,4 +43,4 @@ export async function seedAdmin(args: string[]): Promise<string> {
   return password;
 }
 
-if (require.main === module) void run(seedAdmin, "Password, shown only now. Save it in your password manager:");
+if (require.main === module) void runCommand(seedAdmin, "Password, shown only now. Save it in your password manager:");
