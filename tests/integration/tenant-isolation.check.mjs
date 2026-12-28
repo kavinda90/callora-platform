@@ -271,7 +271,9 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
       const contact = await db.contact.create({ data: known });
       // Known to B with another number, so that A's reply can't be stopped through B's contact.
       const second = organizationId === org.a ? { phone: "+14155554002", email } : { phone: "+14155554003", id: `${b.mark}-second` };
-      await db.contact.create({ data: { ...known, ...second, ghlContactId: "shared-second" } });
+      const { id: contactId } = await db.contact.create({ data: { ...known, ...second, ghlContactId: "shared-second" } });
+      // An old wrong link: a deal of B's with A's contact (CAL-120).
+      if (organizationId === org.a) await db.deal.create({ data: { organizationId: org.b, title: "Old link", contactId } });
       await db.deal.create({ data: { organizationId, title: "Shared", contactId: contact.id, ghlOpportunityId: "shared-deal" } });
       await db.outreachSequence.create({
         data: {
@@ -298,8 +300,8 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
       assert.equal(status, 202, text);
     };
     try {
-      // Found by its id, then by its number.
-      for (const [name, contact] of [["Imported 1", { id: "shared-contact", phone }], ["Imported 2", { id: "new-id", phone }]]) {
+      // Found by its id, then by its number, then by a number that only B knows.
+      for (const [name, contact] of [["Imported 1", { id: "shared-contact", phone }], ["Imported 2", { id: "new-id", phone }], ["Imported 3", { id: "id-3", phone: "+14155554003" }]]) {
         imported = [{ ...contact, companyName: name }];
         const { status, text } = await send(a.token, "POST /api/ghl/bulk-import", { body: { maxPages: 1 } });
         assert.equal(status, 200, text);
@@ -325,8 +327,8 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
       imported = [];
       const where = { organizationId: { in: both } };
       await db.outreachSequence.deleteMany({ where });
-      await db.deal.deleteMany({ where: { ...where, ghlOpportunityId: { in: ["shared-deal", "new-deal"] } } });
-      await db.contact.deleteMany({ where: { ...where, ghlContactId: { in: ["shared-contact", "shared-second", "new-id"] } } });
+      await db.deal.deleteMany({ where: { ...where, OR: [{ ghlOpportunityId: { in: ["shared-deal", "new-deal"] } }, { title: "Old link" }] } });
+      await db.contact.deleteMany({ where: { ...where, ghlContactId: { in: ["shared-contact", "shared-second", "new-id", "id-3"] } } });
       await assertUntouched("", "").catch(() => {}); // B's rows of this case are gone again
     }
   });
