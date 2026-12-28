@@ -243,6 +243,13 @@ describe("a free trial (CAL-076)", () => {
     await expect(assertSpendCap("t", 50, "call")).rejects.toMatchObject({ scope: "trial", capCents: 25 });
   });
 
+  it.each(["dailyCapCents", "monthlyCapCents"])("an operator's %s of 0 stops the calls", async (field) => {
+    trial("t");
+    await assertSpendCap("t", 1);
+    Object.assign(mocks.store.get("t"), { [field]: 0 });
+    await expect(assertSpendCap("t", 50, "call")).rejects.toMatchObject({ capCents: 0 });
+  });
+
   it.each(["call-trigger", "lead-scrape", "campaign-run"])("%s takes nothing from a trial", async (action) => {
     trial("t");
     await assertSpendCap("t", 100, action);

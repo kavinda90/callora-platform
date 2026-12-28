@@ -296,9 +296,9 @@ describe("the spend cap (CAL-128)", () => {
     expect([requests(), state()]).toEqual([1, ["COMPLETED", 1]]);
   });
 
-  it("the month's is used up: logged, and the run goes on", async () => {
+  it.each(["monthly", "trial"])("the %s one is used up: logged, and the run goes on", async (scope) => {
     seed(TWO);
-    h.cap.mockResolvedValueOnce({ ok: false, scope: "monthly" });
+    h.cap.mockResolvedValueOnce({ ok: false, scope });
     await tick();
     expect([requests(), attempts(), logs(), state()]).toEqual([0, [], ["SPEND_CAP"], ["RUNNING", 1]]);
   });

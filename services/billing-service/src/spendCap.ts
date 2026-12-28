@@ -105,6 +105,9 @@ export async function assertSpendCap(
     const org = await tx.organization.findUnique({ where: { id: orgId }, ...TRIAL_STATE });
     const trial = !!org && onTrialMoney(org, org.subscription);
     if (trial && action === "call") {
+      // An operator's cap of 0 stops the calls too.
+      if (!cap.dailyCapCents) throw new SpendCapExceededError(orgId, "daily", 0, dayCents, costCents);
+      if (!cap.monthlyCapCents) throw new SpendCapExceededError(orgId, "monthly", 0, monthCents, costCents);
       const { calls } = await trialUsage(tx, orgId);
       if (calls >= TRIAL_LIMITS.calls) {
         throw new SpendCapExceededError(orgId, "trial", TRIAL_LIMITS.calls, calls, 1);

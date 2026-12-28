@@ -196,10 +196,28 @@ describe("a lead search", () => {
     db.seed("usageRecord", { id: "old", organizationId: "a", periodStart: new Date(2025, 0, 1), callsMade: 0, leadsScraped: 45 });
     h.places.mockResolvedValue(places(20));
     expect((await scrape()).body.created).toBe(5);
+    expect(JSON.stringify(h.places.mock.calls[0])).toContain('"pageSize":5');
 
     const res = await scrape();
     expect(res).toMatchObject({ status: 402, body: { error: "quota_exceeded", explanation: expect.stringContaining("50 leads are used up") } });
     expect(h.places).toHaveBeenCalledOnce();
+  });
+
+  it("a trial's leads used up by another search meanwhile, or not countable: nothing more is stored (CAL-076)", async () => {
+    seedOrg("a", { status: "TRIAL" });
+    h.places.mockImplementation(async () => {
+      await (prisma as any).usageRecord.update({ where: { id: "usage-a" }, data: { leadsScraped: 48 } });
+      return places(3);
+    });
+    expect((await scrape()).body.created).toBe(2);
+    expect(usage().leadsScraped).toBe(50);
+
+    db.reset();
+    seedOrg("a", { status: "TRIAL" });
+    h.places.mockResolvedValue(places(3));
+    db.failOnce("usageRecord", "updateMany");
+    expect(await scrape()).toMatchObject({ status: 200, body: { created: 0 } });
+    expect(db.rows("lead")).toEqual([]);
   });
 
   it("reserves 5 cents before Google, then 1 cent once for 20 lead scores", async () => {

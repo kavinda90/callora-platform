@@ -73,15 +73,17 @@ function currentPeriod(now = new Date()) {
 
 async function getOrCreateUsage(organizationId: string) {
   const { start, end } = currentPeriod();
-  return prisma.usageRecord.upsert({
-    where: { organizationId_periodStart: { organizationId, periodStart: start } },
-    update: {},
-    create: {
-      organizationId,
-      periodStart: start,
-      periodEnd: end,
-    },
+  const where = { organizationId_periodStart: { organizationId, periodStart: start } };
+  const existing = await prisma.usageRecord.findUnique({ where });
+  if (existing) return existing;
+  // Not an upsert: two first uses of a month at once would fail each other.
+  await prisma.usageRecord.createMany({
+    data: [{ organizationId, periodStart: start, periodEnd: end }],
+    skipDuplicates: true,
   });
+  const created = await prisma.usageRecord.findUnique({ where });
+  if (!created) throw new Error("usage record not created");
+  return created;
 }
 
 /** `leadsLeft`: what a trial may still add in its whole life; null for everyone else. */
@@ -121,6 +123,22 @@ export async function assertWithinQuota(
     throw new QuotaError("Monthly lead quota exceeded", 429);
   }
   return { leadsLeft };
+}
+
+/**
+ * Counts one lead of a trial before it is stored, or says that all are used up.
+ * Searches at the same moment wait for each other here. (CAL-076)
+ */
+export async function takeTrialLead(organizationId: string): Promise<boolean> {
+  const { id } = await getOrCreateUsage(organizationId);
+  return prisma.$transaction(async (tx) => {
+    // Adding 0 locks the rows, so that the sum below stays true.
+    await tx.usageRecord.updateMany({ where: { organizationId }, data: { leadsScraped: { increment: 0 } } });
+    const { leads } = await trialUsage(tx, organizationId);
+    if (leads >= TRIAL_LIMITS.leads) return false;
+    await tx.usageRecord.update({ where: { id }, data: { leadsScraped: { increment: 1 } } });
+    return true;
+  });
 }
 
 export async function recordUsage(
