@@ -224,6 +224,16 @@ describe("a late reply only counts as an opt-out", () => {
     expect(fakeDb.rows("coldReply")[0]).toMatchObject({ handled: true, ...(made && { taskId: "new", dealId: "new" }) });
   });
 
+  it("the deal's contact is looked up at the organisation that got the reply", async () => {
+    gemini.answer = "INTERESTED";
+    seed({ bodyText: "Tell me more" });
+    other.findFirst.mockResolvedValue({ id: "c1" } as never);
+    await run(false);
+    const asked = (other.findFirst.mock.calls as unknown as [{ where: object }][]).map(([query]) => query.where);
+    expect(asked).toContainEqual({ organizationId: "org-1", email: expect.any(String) });
+    for (const where of asked) expect(where).toMatchObject({ organizationId: "org-1" });
+  });
+
   it("the task, the deal and handled are one transaction", async () => {
     gemini.answer = "INTERESTED";
     seed({ bodyText: "Tell me more" });

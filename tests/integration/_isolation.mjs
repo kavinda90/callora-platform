@@ -174,20 +174,20 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
   /** All rows of one customer, in every table. */
   async function rowsOf(organizationId) {
     const rows = { Organization: await db.organization.findMany({ where: { id: organizationId } }) };
-    await Promise.all(
-      tenantModels.map(async (m) => {
-        rows[m.name] = (await delegate(m.name).findMany({ where: { organizationId } })).sort((x, y) =>
-          JSON.stringify(x) < JSON.stringify(y) ? -1 : 1,
-        );
-      }),
-    );
-    for (const [name, parent] of Object.entries(CHILDREN)) {
-      rows[name] = await delegate(name).findMany({ where: { [parent]: { organizationId } }, orderBy: { id: "asc" } });
-    }
+    const read = async (name, where) => {
+      rows[name] = (await delegate(name).findMany({ where })).sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1));
+    };
+    await Promise.all([
+      ...tenantModels.map((m) => read(m.name, { organizationId })),
+      ...Object.entries(CHILDREN).map(([name, parent]) => read(name, { [parent]: { organizationId } })),
+    ]);
     return rows;
   }
   /** Tables that name no customer themselves. */
-  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest", NumberReputationCheck: "number", PasswordResetToken: "user", PromptShadowResult: "shadowRun" };
+  const CHILDREN = {
+    CallLog: "lead", CoachingInsight: "digest", ColdEmailSender: "domain", ColdSequenceStep: "sequence", EmailCampaignList: "campaign",
+    EmailRecipientListMember: "list", NumberReputationCheck: "number", OutreachStep: "sequence", PasswordResetToken: "user", PromptShadowResult: "shadowRun",
+  };
   const changed = (before, after) => Object.keys(before).filter((name) => !isDeepStrictEqual(before[name], after[name]));
 
   async function cleanUp() {
