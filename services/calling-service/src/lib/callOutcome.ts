@@ -5,6 +5,8 @@
  * assistant's own lines. A meeting counts only if one was really booked.
  */
 
+import { askedInFrench, clearlyAskedInFrench } from "./frenchOptOut.js";
+
 // Words that may stand between "don't" and "call": "don't you ever call me".
 const BETWEEN =
   "(?:(?!(?:get|getting|have)\\s+your\\b)(?:to|of|dare|accept|ever|please|want|wants|wish|wishes|like|need|keep|be|being|you|me|us|any|more|further|again|receive|get|have|these|your|the|all|making|receiving|getting|with|send|sending|try|trying|fucking|bloody|damn)\\s+){0,6}";
@@ -107,9 +109,11 @@ export function personsWords(transcript: string): string {
 const said = (summary: string | null, transcript: string | null): string =>
   `${summary ?? ""}\n${personsWords(transcript ?? "")}`.toLowerCase().replace(/[\u2018\u2019]/g, "'");
 
+const asksToStop = (words: string): boolean => OPT_OUT.test(words) || askedInFrench(words);
+
 /** Whether the person asked, anywhere in the finished call, not to be contacted (CAL-096). */
 export const askedToStop = (summary: string | null, transcript: string | null): boolean =>
-  OPT_OUT.test(said(summary, transcript));
+  asksToStop(said(summary, transcript));
 
 /** Words with which a sentence is about the speaker or these calls. */
 const ABOUT_THEM =
@@ -129,6 +133,7 @@ const TELLS_US = new RegExp(
  * block a number for everybody.
  */
 export const clearlyAskedToStop = (words: string): boolean =>
+  clearlyAskedInFrench(words) ||
   words
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
@@ -148,7 +153,7 @@ export function callOutcome(call: {
 }): CallOutcome {
   if (call.status === "NO_ANSWER" || call.status === "VOICEMAIL") return "NO_ANSWER";
   const words = said(call.summary, call.transcript);
-  if (OPT_OUT.test(words)) return "NOT_INTERESTED";
+  if (asksToStop(words)) return "NOT_INTERESTED";
   if (call.booked) return "BOOKED";
   if (REFUSAL.test(words)) return "NOT_INTERESTED";
   if (INTEREST.test(words)) return "INTERESTED";
