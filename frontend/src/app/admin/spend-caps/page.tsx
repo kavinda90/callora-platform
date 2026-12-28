@@ -63,7 +63,7 @@ export default async function SpendCapsPage({ searchParams }: Props) {
       </form>
 
       {loadError && (
-        <div className="bg-red-950 border border-red-800 text-red-200 p-4 rounded mb-6">
+        <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded mb-6">
           {loadError}
         </div>
       )}

@@ -223,8 +223,12 @@ async function save(
     }
 
     if (activation === "checkout" && liveness(sub) !== 0) {
-      // The user has paid: onboarding continues with the AI caller.
-      await tx.organization.updateMany({ where: organization, data: { onboardingStep: "setup_caller" } });
+      // The user has paid: onboarding continues with the AI caller. Not for someone who
+      // finished it during the trial, or they would lose the dashboard (CAL-255).
+      await tx.organization.updateMany({
+        where: { ...organization, onboardingStep: { not: "complete" } },
+        data: { onboardingStep: "setup_caller" },
+      });
     }
     return true;
   });

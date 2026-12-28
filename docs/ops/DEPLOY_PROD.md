@@ -190,13 +190,15 @@ before go-live, once with the `STRIPE_METER_*` prices set:
 **Done in Stripe's sandbox on 2026-12-28**, with events in the account's own newest version (`2026-12-16.endive`), all accepted:
 - 1 and 2, also with a metered price: the amount shown is the amount charged. Recorded usage isn't billed by an upgrade, nor lost
   when it is declined; it stays for the next invoice (CAL-209).
-- 3, with a test clock. 4 for a card saved only on the subscription, as Checkout does; not with a real Checkout page.
-- 5: cancelling at once works. Setting it to end later is refused by Stripe until the customer presses "Keep" (CAL-253).
+- 3, with a test clock. 4 for a card saved only on the subscription, as Checkout does.
+- 5: cancelling at once works, and so does cancelling in the portal, which also drops the scheduled lower plan.
 - A failed renewal makes the account overdue. After 14 days the subscription is cancelled with Callora's comment, and Stripe stops
   collecting the open invoice a few moments later. A customer who has paid is let in again instead.
 - Top-up: paid once when sent twice, a refund in two parts, and a refund that fails later (recorded for an operator).
 
-**Still to try there:** Checkout and the customer portal in a browser, a card that needs 3-D Secure, and a real webhook endpoint.
+- Checkout in a browser: the account is active at once, on the plan paid for, with the card saved on the subscription.
+
+**Still to try there:** a card that needs 3-D Secure, and a real webhook endpoint.
 
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:

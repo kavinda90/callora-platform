@@ -105,9 +105,10 @@ interface Seed {
   storedId?: string | null;
   stripeStatus?: string;
   marked?: boolean;
+  step?: string;
 }
-function seed({ org = "ACTIVE", status = "ACTIVE", storedId = "sub_1", stripeStatus = "active", marked = false }: Seed = {}) {
-  db.seed("organization", { id: "a", name: "A", status: org, gdprDeletedAt: marked ? new Date() : null, vapiPhoneNumberId: null, onboardingStep: "choose_plan" });
+function seed({ org = "ACTIVE", status = "ACTIVE", storedId = "sub_1", stripeStatus = "active", marked = false, step = "choose_plan" }: Seed = {}) {
+  db.seed("organization", { id: "a", name: "A", status: org, gdprDeletedAt: marked ? new Date() : null, vapiPhoneNumberId: null, onboardingStep: step });
   db.seed("subscription", { id: "s", organizationId: "a", status, stripeSubscriptionId: storedId, stripeCustomerId: "cus_a" });
   db.seed("user", { id: "u", organizationId: "a", role: "ADMIN", email: "owner@a.test" });
   stripe.subs.set("sub_1", { status: stripeStatus, created: 100 });
@@ -269,6 +270,17 @@ describe("invoice.payment_failed on each organisation", () => {
     expect(await paymentFailed()).toBe(200);
     expect(orgStatus()).toBe(status);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("onboarding after a checkout (CAL-255)", () => {
+  it.each([
+    ["choose_plan", "setup_caller"],
+    ["complete", "complete"],
+  ])("from %s to %s", async (before, after) => {
+    seed({ org: "TRIAL", status: "TRIALING", storedId: null, step: before });
+    expect(await checkout()).toBe(200);
+    expect(db.row("organization", "a")).toMatchObject({ status: "ACTIVE", onboardingStep: after });
   });
 });
 

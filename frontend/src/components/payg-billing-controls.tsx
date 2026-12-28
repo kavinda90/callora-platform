@@ -162,8 +162,8 @@ export default function PaygBillingControls({ credits }: Props) {
           {autoRechargeLabel}
         </Button>
         {!credits.hasPaymentMethod && (
-          <span className="text-xs text-amber-400">
-            No payment method on file. Add one from Onboarding to enable top-ups.
+          <span className="text-xs text-amber-700">
+            Top-ups need a saved card, and none is saved for them yet.
           </span>
         )}
       </div>
@@ -178,9 +178,9 @@ export default function PaygBillingControls({ credits }: Props) {
       )}
 
       {showSettings && (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-4 space-y-3 max-w-xl">
+        <div className="rounded-xl border border-ink-200 bg-white p-4 space-y-3 max-w-xl">
           <h3 className="text-lg font-semibold">Auto-recharge settings</h3>
-          <p className="text-xs text-ink-400">
+          <p className="text-xs text-ink-500">
             When your balance drops below the threshold, we&apos;ll
             automatically charge your card for the top-up amount.
           </p>
@@ -193,7 +193,7 @@ export default function PaygBillingControls({ credits }: Props) {
             Enable auto-recharge
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-ink-400 block">
+            <label className="text-xs text-ink-500 block">
               Threshold ($)
               <input
                 type="number"
@@ -202,10 +202,10 @@ export default function PaygBillingControls({ credits }: Props) {
                 value={thresholdDollars}
                 onChange={(e) => setThresholdDollars(e.target.value)}
                 disabled={!enabled}
-                className="block w-full mt-1 bg-ink-900 border border-ink-700 rounded p-2 text-sm disabled:opacity-50"
+                className="block w-full mt-1 bg-white border border-ink-200 rounded p-2 text-sm disabled:opacity-50"
               />
             </label>
-            <label className="text-xs text-ink-400 block">
+            <label className="text-xs text-ink-500 block">
               Top-up amount ($)
               <input
                 type="number"
@@ -215,7 +215,7 @@ export default function PaygBillingControls({ credits }: Props) {
                 value={amountDollars}
                 onChange={(e) => setAmountDollars(e.target.value)}
                 disabled={!enabled}
-                className="block w-full mt-1 bg-ink-900 border border-ink-700 rounded p-2 text-sm disabled:opacity-50"
+                className="block w-full mt-1 bg-white border border-ink-200 rounded p-2 text-sm disabled:opacity-50"
               />
             </label>
           </div>
@@ -228,9 +228,9 @@ export default function PaygBillingControls({ credits }: Props) {
           >
             {pending ? "Saving..." : "Save settings"}
           </Button>
-          {settingsError && <p className="text-sm text-red-400">{settingsError}</p>}
+          {settingsError && <p className="text-sm text-red-700">{settingsError}</p>}
           {settingsSavedAt && (
-            <p className="text-xs text-emerald-400">Saved at {settingsSavedAt}</p>
+            <p className="text-xs text-emerald-700">Saved at {settingsSavedAt}</p>
           )}
         </div>
       )}

@@ -71,12 +71,12 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
         `You keep ${current.name} until ${day(preview.periodEnd)}. From then on you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount, and the lower limits apply. Nothing is charged now.`;
 
   return (
-    <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-6 space-y-4">
+    <div className="rounded-xl border border-ink-200 bg-white p-6 space-y-4">
       <div>
-        <span className="text-sm text-ink-400">Your plan</span>
+        <span className="text-sm text-ink-500">Your plan</span>
         <div className="text-2xl font-bold mt-1">
           {current.name}{" "}
-          <span className="text-sm font-normal text-ink-400">
+          <span className="text-sm font-normal text-ink-500">
             {money(current.amount, current.currency)} per {interval}
           </span>
         </div>
@@ -89,8 +89,8 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
       ) : scheduled ? (
         <div className="space-y-3">
           <p className="text-sm">
-            You&apos;ll move to {scheduled.name ?? "another plan"} on {day(scheduled.at)}. To choose another plan or cancel your
-            subscription, keep {current.name} first.
+            You&apos;ll move to {scheduled.name ?? "another plan"} on {day(scheduled.at)}. To choose another plan, keep {current.name}{" "}
+            first. You can cancel your subscription in the customer portal.
           </p>
           <Button type="button" variant="outline" onClick={keep} disabled={pending}>
             Keep {current.name}
@@ -113,7 +113,7 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
       )}
 
       {note && (
-        <p role={note.failed ? "alert" : "status"} className={note.failed ? "text-sm text-red-400" : "text-sm text-emerald-400"}>
+        <p role={note.failed ? "alert" : "status"} className={note.failed ? "text-sm text-red-700" : "text-sm text-emerald-700"}>
           {note.text}
         </p>
       )}
