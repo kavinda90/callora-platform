@@ -177,8 +177,7 @@ automatically, and that a customer whose payment event was blocked is let in aga
 
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
-Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Set no `STRIPE_METER_*` price before CAL-209 is
-fixed. Try these in Stripe's **test mode**
+Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Try these in Stripe's **test mode**
 before go-live, once with the `STRIPE_METER_*` prices set:
 1. An upgrade: the amount charged is the amount shown, and the plan changes.
 2. An upgrade with a card that is declined (`4000 0000 0000 0341`): the plan stays, the invoice is void, and the account
@@ -187,6 +186,17 @@ before go-live, once with the `STRIPE_METER_*` prices set:
 4. A customer who paid through Checkout still has their card on the subscription after 3 and after the switch, and the next
    invoice is paid.
 5. While a lower plan is scheduled: cancel in the portal, and delete the organisation. Stripe doesn't document either.
+
+**Done in Stripe's sandbox on 2026-12-28**, with events in the account's own newest version (`2026-12-16.endive`), all accepted:
+- 1 and 2, also with a metered price: the amount shown is the amount charged. Recorded usage isn't billed by an upgrade, nor lost
+  when it is declined; it stays for the next invoice (CAL-209).
+- 3, with a test clock. 4 for a card saved only on the subscription, as Checkout does; not with a real Checkout page.
+- 5: cancelling at once works. Setting it to end later is refused by Stripe until the customer presses "Keep" (CAL-253).
+- A failed renewal makes the account overdue. After 14 days the subscription is cancelled with Callora's comment, and Stripe stops
+  collecting the open invoice a few moments later. A customer who has paid is let in again instead.
+- Top-up: paid once when sent twice, a refund in two parts, and a refund that fails later (recorded for an operator).
+
+**Still to try there:** Checkout and the customer portal in a browser, a card that needs 3-D Secure, and a real webhook endpoint.
 
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:
