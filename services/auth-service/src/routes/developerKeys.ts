@@ -58,6 +58,10 @@ async function writeAudit(params: {
         actorType: params.actorType,
         actorId: params.actorId,
         organizationId: params.organizationId,
+        // The customer's audit log shows only rows with this.
+        targetOrganizationId: params.organizationId,
+        entity: "PublicApiKey",
+        entityId: params.target,
         action: params.action,
         target: params.target,
         metadata: (params.metadata ?? null) as any,

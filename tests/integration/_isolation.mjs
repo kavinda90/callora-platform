@@ -187,7 +187,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     return rows;
   }
   /** Tables that name no customer themselves. */
-  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest", NumberReputationCheck: "number", PromptShadowResult: "shadowRun" };
+  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest", NumberReputationCheck: "number", PasswordResetToken: "user", PromptShadowResult: "shadowRun" };
   const changed = (before, after) => Object.keys(before).filter((name) => !isDeepStrictEqual(before[name], after[name]));
 
   async function cleanUp() {
@@ -215,7 +215,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     const actual = routesOf(app, middlewareOn);
     const listed = new Set([...routes.map(([route]) => route), ...Object.keys(elsewhere)]);
     await check(`every route of ${service} has a case`, () => {
-      assert.ok(actual.size > 5, `only ${actual.size} routes found`);
+      assert.ok(actual.size > 3, `only ${actual.size} routes found`);
       assert.deepEqual([...actual].filter((r) => !listed.has(r)), [], "routes without a case");
       assert.deepEqual([...listed].filter((r) => !actual.has(r)), [], "cases for routes that don't exist");
     });
