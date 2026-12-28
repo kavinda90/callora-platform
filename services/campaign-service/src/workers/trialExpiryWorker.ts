@@ -2,6 +2,7 @@ import { Job } from "bullmq";
 import { prisma, internalHeaders, describeVendorError, reportError } from "@callora/shared";
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
+const BILLING_SERVICE_URL = process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
 const PAST_DUE_GRACE_DAYS = 14;
 
@@ -24,6 +25,24 @@ async function audit(
   } catch (err) {
     console.error("[trial-expiry] audit write failed:", describeVendorError(err));
   }
+}
+
+/**
+ * Has billing-service cancel the subscription at Stripe (D-025). True if nothing there
+ * can charge the customer any more; false if they have paid or are paying. Throws if
+ * that isn't certain.
+ */
+async function cancelledAtStripe(organizationId: string): Promise<boolean> {
+  const res = await fetch(`${BILLING_SERVICE_URL}/internal/overdue/cancel-subscription`, {
+    method: "POST",
+    headers: internalHeaders(),
+    body: JSON.stringify({ orgId: organizationId }),
+    redirect: "error",
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (res.status !== 200) throw new Error(`billing-service answered ${res.status}`);
+  const { result } = (await res.json()) as { result?: unknown };
+  return result === "cancelled";
 }
 
 /**
@@ -142,6 +161,8 @@ export async function trialExpiryWorker(_job: Job) {
   let canceled = 0;
   for (const org of stalePastDue) {
     try {
+      // First at Stripe: nobody may be closed here and still be charged there.
+      if (!(await cancelledAtStripe(org.id))) continue;
       if (!(await cancelOverdue(org.id, cutoff))) continue;
     } catch (err) {
       // The others go on. This one is still overdue, so tomorrow's list has it again.

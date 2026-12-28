@@ -168,6 +168,11 @@ balance, double charges and unfinished attempts, run this in the `io` container.
 amount or currency than we asked for blocks that customer's next top-up and has no tool yet: a developer has to close it. In Stripe's **test mode** try: a double click, a
 reload while paying, a card that is declined, a card that asks for confirmation (must be declined), and sending an event again.
 
+**Overdue customers (CAL-125).** 14 days after a customer becomes overdue, a daily job cancels their Stripe subscription and closes
+the account. If Stripe can't be reached, the account stays overdue and the job tries again the next day. In Stripe's **test mode** check once
+that an overdue test customer's subscription is cancelled with Callora's comment, that their open invoice is no longer collected
+automatically, and that a customer whose payment event was blocked is let in again instead.
+
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
 Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Set no `STRIPE_METER_*` price before CAL-209 is

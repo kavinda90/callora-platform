@@ -17,6 +17,7 @@ import { trialExpiryWorker } from "../workers/trialExpiryWorker.js";
 const h = vi.hoisted(() => {
   process.env.LEAD_SERVICE_URL = "http://lead.test";
   process.env.NOTIFICATION_SERVICE_URL = "http://notification.test";
+  process.env.BILLING_SERVICE_URL = "http://billing.test";
   process.env.COACHING_MIN_CALLS = "1";
   return {
     gemini: vi.fn(async (input: unknown) => ({
@@ -68,8 +69,11 @@ const MARKED = new Date("2026-12-25T00:00:00Z");
 const DAY = 86_400_000;
 
 const requests: Array<{ url: string; body: Row }> = [];
+/** What billing-service does and answers when asked to cancel at Stripe. */
+let billing: (orgId: string) => Response = () => Response.json({ result: "cancelled" });
 vi.stubGlobal("fetch", async (url: any, init?: any) => {
   requests.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") });
+  if (String(url) === "http://billing.test/internal/overdue/cancel-subscription") return billing(requests.at(-1)!.body.orgId);
   const qualify = String(url).endsWith("/internal/qualify");
   return new Response(JSON.stringify(qualify ? { interestScore: 90, summary: "keen", status: "QUALIFIED" } : { ok: true }), { status: 200 });
 });
@@ -85,6 +89,7 @@ afterAll(() => {
 beforeEach(() => {
   db.reset();
   requests.length = 0;
+  billing = () => Response.json({ result: "cancelled" });
   h.gemini.mockClear();
   h.progress.mockClear();
   consoleSpies.forEach((s) => s.mockClear());
@@ -273,6 +278,39 @@ describe("trial expiry", () => {
     expect(db.row("subscription", "sub-a3")!.status).toBe("PAST_DUE");
     expect(db.row("organization", "b3")!.status).toBe("CANCELED");
     expect(db.row("subscription", "sub-b3")!.status).toBe("CANCELED");
+    // Only that one was cancelled at Stripe (D-025).
+    expect(requests.map((r) => r.body)).toEqual([{ orgId: "b3" }]);
+  });
+
+  it.each<[string, (orgId: string) => Response]>([
+    ["has paid", () => Response.json({ result: "paid" })],
+    ["is paying", () => Response.json({ result: "paying" })],
+    ["is not overdue there", () => Response.json({ result: "not_overdue" })],
+    ["Stripe failed", () => Response.json({ error: "cancel_failed" }, { status: 502 })],
+    ["billing's answer makes no sense", () => new Response("<html>", { status: 200 })],
+    ["billing is away", () => { throw new TypeError("fetch failed"); }],
+  ])("%s: not closed, and the next one still is (CAL-125)", async (_name, answer) => {
+    for (const id of ["d1", "d2"]) {
+      seedOrg(id, { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY) });
+      seedSub(id, "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    }
+    billing = (orgId) => (orgId === "d1" ? answer(orgId) : Response.json({ result: "cancelled" }));
+    await expect(run()).resolves.toMatchObject({ canceled: 1 });
+    expect([db.row("organization", "d1")!.status, db.row("subscription", "sub-d1")!.status]).toEqual(["PAST_DUE", "PAST_DUE"]);
+    expect(rowsOf("auditLog", "d1")).toEqual([]);
+    expect(db.row("organization", "d2")!.status).toBe("CANCELED");
+  });
+
+  it("Stripe is asked while the account is still open", async () => {
+    seedOrg("d3", { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY) });
+    seedSub("d3", "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    const seen: unknown[] = [];
+    billing = () => {
+      seen.push(db.row("organization", "d3")!.status);
+      return Response.json({ result: "cancelled" });
+    };
+    await run();
+    expect(seen).toEqual(["PAST_DUE"]);
   });
 
   // CAL-125: each change arrives right after the job has read its list.
