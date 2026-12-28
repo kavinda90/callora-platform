@@ -173,6 +173,13 @@ describe("a cold sequence's own settings (CAL-248)", () => {
     expect(await patch("/cold/s", change)).toMatchObject({ status: 200, body: { id: "s", name } });
   });
 
+  it("another customer's: 404, nothing changed", async () => {
+    seed("DRAFT");
+    db.seed("coldSequence", { id: "other", organizationId: "b", status: "DRAFT", deletedAt: null, name: "Theirs" });
+    expect((await patch("/cold/other", { name: "New" })).status).toBe(404);
+    expect(db.row("coldSequence", "other")!.name).toBe("Theirs");
+  });
+
   it("one that starts between the check and the write: refused, nothing changed", async () => {
     seed("DRAFT");
     db.after("coldSequence", "findFirst", () => void (prisma as any).coldSequence.updateMany({ where: { id: "s" }, data: { status: "RUNNING" } }));
