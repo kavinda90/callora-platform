@@ -3,7 +3,7 @@ import { Eyebrow } from "./primitives";
 import { Reveal } from "./Reveal";
 
 const ITEMS = [
-  { icon: Shield, label: "SOC2-aligned", body: "Tenant isolation enforced at every query." },
+  { icon: Shield, label: "Kept apart", body: "Tenant isolation enforced at every query." },
   { icon: Lock, label: "Encrypted at rest", body: "AWS Secrets Manager, AES-256 backups." },
   { icon: FileCheck, label: "DNC + suppression", body: "Platform-wide scrub before every dial." },
   { icon: Globe, label: "CASL · PDPA · TCPA", body: "Consent logging built in." },

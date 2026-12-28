@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-029 — 2026-12-28 — Trials, invitations, website promises
+1. A free trial pauses after 14 days unless the customer picks a plan, and may cost Callora at most $10 in total (CAL-076, CAL-261).
+2. Team invitations are built next, with the email to the invited person (CAL-259). Until then there is one user per plan.
+3. Both website pages show the same plans, without Slack, SSO, knowledge base, number pool, several users, cold email and SOC2. Pro is described as more calls and leads; its other features stay open to everyone (CAL-260). — Kavinda
+
 ## D-028 — 2026-12-28 — Plans at launch
 Per month: free trial $0, 25 calls, 50 leads. Starter $99, 500 calls, 1,000 leads. Pro $299, 2,000 calls, 5,000 leads. Enterprise stays "Contact us", without a plan in the database (CAL-252, CAL-260). — Kavinda
 
