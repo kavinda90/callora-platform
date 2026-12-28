@@ -749,9 +749,9 @@ test("a trial organisation gets 50 leads in its whole life, however many searche
   const take = `const { takeTrialLead } = require(${JSON.stringify(join(BUILD, "shared/dist/quota/index.js"))});
     const each = Array.from({ length: 15 }, () => takeTrialLead(process.env.ORG));
     Promise.all(each).then((r) => { console.log("TAKEN " + r.filter(Boolean).length); process.exit(0); });`;
-  // Two processes, as two searches in two services would be.
+  // Three processes, as three searches at once. They must not block each other either.
   const runs = await Promise.all(
-    [1, 2].map(
+    [1, 2, 3].map(
       () =>
         new Promise((resolve) => {
           const child = spawn(process.execPath, ["-e", take], {
@@ -765,7 +765,7 @@ test("a trial organisation gets 50 leads in its whole life, however many searche
         }),
     ),
   );
-  assert.equal(runs[0] + runs[1], 10);
+  assert.equal(runs.reduce((sum, taken) => sum + taken, 0), 10);
   const { _sum } = await ctx.db.usageRecord.aggregate({ where: { organizationId: t.orgId }, _sum: { leadsScraped: true } });
   assert.equal(_sum.leadsScraped, 50);
 });

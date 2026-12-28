@@ -70,6 +70,7 @@ interface FakeDb {
   seed(model: string, ...rows: Row[]): void;
   rows(model: string): Row[];
   row(model: string, id: string): Row | undefined;
+  onRaw(fn: (sql: string) => unknown): void;
   failOnce(model: string, op: string, error?: Error): void;
 }
 const db = prisma as unknown as FakeDb;
@@ -215,7 +216,10 @@ describe("a lead search", () => {
     db.reset();
     seedOrg("a", { status: "TRIAL" });
     h.places.mockResolvedValue(places(3));
-    db.failOnce("usageRecord", "updateMany");
+    db.onRaw((sql) => {
+      if (sql.includes('"UsageRecord"')) throw new Error("deadlock detected");
+      return [];
+    });
     expect(await scrape()).toMatchObject({ status: 200, body: { created: 0 } });
     expect(db.rows("lead")).toEqual([]);
   });

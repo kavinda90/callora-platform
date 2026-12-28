@@ -84,6 +84,17 @@ function requireRole(...roles: string[]) {
   };
 }
 
+/** A platform operator signed in as the customer: a key would outlast their short session (CAL-267). */
+function notImpersonated(req: Request, res: Response, next: NextFunction) {
+  if ("impersonatedBy" in (req as AuthRequest).user!) {
+    return res.status(403).json({
+      error: "IMPERSONATION_NOT_ALLOWED",
+      message: "API keys can't be created or revoked while signed in as this customer.",
+    });
+  }
+  next();
+}
+
 // --- API key crypto (mirrors lead-service/src/middleware/apiKeyAuth) -------
 const API_KEY_PREFIX = "cal_";
 
@@ -110,7 +121,8 @@ function generateApiKey(): { raw: string; hash: string; prefix: string } {
 }
 
 // --- Routes ----------------------------------------------------------------
-const ALLOWED_SCOPES = ["read", "write", "webhook"] as const;
+// `/api/v1` only reads. Others would promise something, or seem to limit a key that isn't.
+const ALLOWED_SCOPES = ["read"] as const;
 
 const createSchema = z.object({
   name: z.string().min(1).max(100),
@@ -120,6 +132,7 @@ const createSchema = z.object({
 router.post(
   "/keys",
   requireRole("ADMIN"),
+  notImpersonated,
   validateBody(createSchema),
   async (req: Request, res: Response) => {
     const { organizationId, userId } = (req as AuthRequest).user!;
@@ -182,6 +195,7 @@ router.get("/keys", async (req: Request, res: Response) => {
 router.delete(
   "/keys/:id",
   requireRole("ADMIN"),
+  notImpersonated,
   async (req: Request, res: Response) => {
     const { organizationId, userId } = (req as AuthRequest).user!;
     const result = await prisma.publicApiKey.updateMany({

@@ -13,9 +13,10 @@ Two flavors:
 - **Tenant JWT** — what your dashboard uses. Login via
   `POST /api/auth/login` returns `{ accessToken }`. Send as
   `Authorization: Bearer <token>`.
-- **Publishable API key** — for server-to-server. Generate one at
-  Settings → Developer. Format: `cal_live_...`. Send as
-  `Authorization: Bearer cal_live_...` against the `/api/v1/*` paths.
+- **Secret API key** — for server-to-server. It can read all your contacts,
+  leads and deals, so never put it in a website or app. Create one at
+  Settings → Developers → API Keys. It starts with `cal_`. Send as
+  `Authorization: Bearer cal_...` against the `/api/v1/*` paths.
 
 ## Rate limits
 

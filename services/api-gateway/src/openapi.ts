@@ -24,7 +24,7 @@ export const OPENAPI_SPEC = {
   components: {
     securitySchemes: {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
-      publishableKey: { type: "http", scheme: "bearer", description: "cal_live_... key from Settings → Developer" },
+      publishableKey: { type: "http", scheme: "bearer", description: "Secret cal_... key from Settings → Developer" },
     },
     schemas: {
       Error: {
