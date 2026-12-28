@@ -60,6 +60,8 @@ interface FakeDb {
   row(model: string, id: string): Row | undefined;
   snapshot(): Record<string, Row[]>;
   onRaw(fn: () => unknown): void;
+  after(model: string, op: string, fn: () => void): void;
+  failOnce(model: string, op: string): void;
 }
 const db = prisma as unknown as FakeDb;
 const MARKED = new Date("2026-12-25T00:00:00Z");
@@ -271,5 +273,60 @@ describe("trial expiry", () => {
     expect(db.row("subscription", "sub-a3")!.status).toBe("PAST_DUE");
     expect(db.row("organization", "b3")!.status).toBe("CANCELED");
     expect(db.row("subscription", "sub-b3")!.status).toBe("CANCELED");
+  });
+
+  // CAL-125: each change arrives right after the job has read its list.
+  const pay = (org: string) => {
+    void prisma.organization.update({ where: { id: org }, data: { status: "ACTIVE" } });
+    void prisma.subscription.updateMany({ where: { organizationId: org }, data: { status: "ACTIVE" } });
+  };
+
+  it("someone who pays meanwhile isn't cancelled, and the next one still is", async () => {
+    for (const id of ["b4", "b5"]) {
+      seedOrg(id, { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY) });
+      seedSub(id, "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    }
+    db.after("organization", "findMany", () => pay("b4"));
+    await expect(run()).resolves.toMatchObject({ canceled: 1 });
+    expect([db.row("organization", "b4")!.status, db.row("subscription", "sub-b4")!.status]).toEqual(["ACTIVE", "ACTIVE"]);
+    expect(rowsOf("auditLog", "b4")).toEqual([]);
+    expect(db.row("organization", "b5")!.status).toBe("CANCELED");
+  });
+
+  it("paid and overdue again meanwhile: the 14 days start again", async () => {
+    seedOrg("b6", { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY) });
+    seedSub("b6", "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    db.after("organization", "findMany", () => void prisma.organization.update({ where: { id: "b6" }, data: { updatedAt: new Date() } }));
+    await expect(run()).resolves.toMatchObject({ canceled: 0 });
+    expect([db.row("organization", "b6")!.status, db.row("subscription", "sub-b6")!.status]).toEqual(["PAST_DUE", "PAST_DUE"]);
+  });
+
+  it.each(["PAST_DUE", "TRIAL"])("%s, deleted meanwhile: only the deletion changes the status", async (status) => {
+    seedOrg("b8", { status, updatedAt: new Date(Date.now() - 20 * DAY) });
+    seedSub("b8", "INCOMPLETE", new Date(Date.now() - 40 * DAY));
+    const remove = () => void prisma.organization.updateMany({ where: { id: "b8" }, data: { gdprDeletedAt: MARKED } });
+    if (status === "TRIAL") db.after("subscription", "findMany", () => db.after("subscription", "findMany", remove));
+    else db.after("organization", "findMany", remove);
+    await expect(run()).resolves.toMatchObject({ pastDued: 0, canceled: 0 });
+    expect(db.row("organization", "b8")!.status).toBe(status);
+  });
+
+  it("one that fails is reported, and the next one is still closed", async () => {
+    for (const id of ["c1", "c2"]) {
+      seedOrg(id, { status: "PAST_DUE", updatedAt: new Date(Date.now() - 20 * DAY) });
+      seedSub(id, "PAST_DUE", new Date(Date.now() - 40 * DAY));
+    }
+    db.failOnce("subscription", "updateMany");
+    await expect(run()).resolves.toMatchObject({ canceled: 1 });
+    expect(["c1", "c2"].map((id) => db.row("organization", id)!.status)).toEqual(["PAST_DUE", "CANCELED"]);
+  });
+
+  it("someone who pays while their trial expires isn't locked out", async () => {
+    seedOrg("b7", { status: "TRIAL" });
+    seedSub("b7", "INCOMPLETE", new Date(Date.now() - DAY));
+    // The second list of subscriptions is the one of expired trials.
+    db.after("subscription", "findMany", () => db.after("subscription", "findMany", () => pay("b7")));
+    await expect(run()).resolves.toMatchObject({ pastDued: 0 });
+    expect(db.row("organization", "b7")!.status).toBe("ACTIVE");
   });
 });

@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { prisma, internalHeaders, describeVendorError } from "@callora/shared";
+import { prisma, internalHeaders, describeVendorError, reportError } from "@callora/shared";
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
@@ -23,6 +23,30 @@ async function audit(
     });
   } catch (err) {
     console.error("[trial-expiry] audit write failed:", describeVendorError(err));
+  }
+}
+
+/**
+ * Cancels an organisation that is still overdue. False if a payment, or anything else,
+ * changed it since the list was read (CAL-125). The subscription goes first, as in
+ * billing-service's sync: the other order could deadlock with a payment.
+ */
+async function cancelOverdue(organizationId: string, cutoff: Date): Promise<boolean> {
+  const changed = new Error("changed meanwhile");
+  try {
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "organization" | "subscription">) => {
+      await tx.subscription.updateMany({ where: { organizationId }, data: { status: "CANCELED" } });
+      const { count } = await tx.organization.updateMany({
+        where: { id: organizationId, status: "PAST_DUE", updatedAt: { lt: cutoff }, gdprDeletedAt: null },
+        data: { status: "CANCELED" },
+      });
+      // Takes back the subscription's change too.
+      if (!count) throw changed;
+    });
+    return true;
+  } catch (err) {
+    if (err === changed) return false;
+    throw err;
   }
 }
 
@@ -95,10 +119,12 @@ export async function trialExpiryWorker(_job: Job) {
   let pastDued = 0;
   for (const sub of expired) {
     if (sub.status === "ACTIVE" || sub.status === "TRIALING") continue;
-    await prisma.organization.update({
-      where: { id: sub.organizationId },
+    // They may have paid since the list was read (CAL-125).
+    const { count } = await prisma.organization.updateMany({
+      where: { id: sub.organizationId, status: "TRIAL", gdprDeletedAt: null },
       data: { status: "PAST_DUE" },
     });
+    if (!count) continue;
     await audit(sub.organizationId, "ORG_STATUS_PAST_DUE", {
       reason: "trial_expired",
       trialEndsAt: sub.trialEndsAt,
@@ -110,20 +136,17 @@ export async function trialExpiryWorker(_job: Job) {
   const cutoff = new Date(now.getTime() - PAST_DUE_GRACE_DAYS * 86400000);
   const stalePastDue = await prisma.organization.findMany({
     where: { status: "PAST_DUE", updatedAt: { lt: cutoff }, gdprDeletedAt: null },
-    include: { subscription: true },
+    select: { id: true },
   });
 
   let canceled = 0;
   for (const org of stalePastDue) {
-    await prisma.organization.update({
-      where: { id: org.id },
-      data: { status: "CANCELED" },
-    });
-    if (org.subscription) {
-      await prisma.subscription.update({
-        where: { id: org.subscription.id },
-        data: { status: "CANCELED" },
-      });
+    try {
+      if (!(await cancelOverdue(org.id, cutoff))) continue;
+    } catch (err) {
+      // The others go on. This one is still overdue, so tomorrow's list has it again.
+      reportError("job", "campaign-service", err);
+      continue;
     }
     await audit(org.id, "ORG_STATUS_CANCELED", {
       reason: "past_due_grace_expired",
