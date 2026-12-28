@@ -70,6 +70,24 @@ it("requireSigningSecrets ends the process and never logs the value", () => {
   expect(exit).not.toHaveBeenCalled();
 });
 
+it("one that only production needs may be missing in development, and is checked like the others", () => {
+  const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
+  const log = vi.spyOn(console, "error").mockReturnValue();
+  vi.stubEnv("A_SECRET", good());
+  for (const [env, token, message] of [
+    ["development", "", null], ["production", good(), null],
+    ["production", "", "T_TOKEN is not set"], ["production", "short", "T_TOKEN is shorter"],
+  ] as const) {
+    exit.mockClear();
+    log.mockClear();
+    vi.stubEnv("NODE_ENV", env);
+    vi.stubEnv("T_TOKEN", token);
+    requireSigningSecrets(["A_SECRET"], [], ["T_TOKEN"]);
+    expect([env, token.length, exit.mock.calls.length]).toEqual([env, token.length, message ? 1 : 0]);
+    if (message) expect(log.mock.calls[0][0]).toContain(message);
+  }
+});
+
 it("a weak pepper is reported in production, and never stops the app", () => {
   const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
   const log = vi.spyOn(console, "error").mockReturnValue();
@@ -97,10 +115,10 @@ it("every bundle and service checks its secrets before it listens", () => {
     expect(before, file).not.toMatch(/^\s*(?:void |await )?(?:boot|start)(?!Otel)\w*\(/m);
   }
   const secrets = (path: string) => /^requireSigningSecrets\((.*)\);/m.exec(readFileSync(resolve(root, path, "src/index.ts"), "utf8"))?.[1];
-  expect(secrets("bundles/edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], ["INTERNAL_SERVICE_TOKEN"]');
-  expect(secrets("bundles/core")).toBe('["NEXTAUTH_SECRET"], ["INTERNAL_SERVICE_TOKEN"]');
+  expect(secrets("bundles/edge")).toBe('["NEXTAUTH_SECRET", "PLATFORM_JWT_SECRET"], [], ["INTERNAL_SERVICE_TOKEN"]');
+  expect(secrets("bundles/core")).toBe('["NEXTAUTH_SECRET"], [], ["INTERNAL_SERVICE_TOKEN"]');
   expect(secrets("bundles/io")).toBe(
-    '["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "INTERNAL_SERVICE_TOKEN", "VAPI_WEBHOOK_SECRET"]',
+    '["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "VAPI_WEBHOOK_SECRET"], ["INTERNAL_SERVICE_TOKEN"]',
   );
   expect(secrets("services/notification-service")).toBe('["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET"]');
   for (const bundle of ["edge", "core", "io"]) {

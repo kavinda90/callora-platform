@@ -698,6 +698,8 @@ describe("edge: no route without a limiter", () => {
       "GET /api/status",
       "GET /health",
       // Not under /api, so Caddy does not send them to edge (CAL-068 review).
+      // The token check on the whole of /internal (CAL-082).
+      "GET /internal/probe",
       "GET /internal/rate-limit/x1/x1",
       "GET /metrics",
       "POST /api/billing/webhook",
