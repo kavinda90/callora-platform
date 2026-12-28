@@ -17,6 +17,8 @@ const C = "/api/call-config";
 const byId = (key, body) => (it) => ({ params: { id: it[key] }, ...(body && { body }) });
 const list = (path, query = () => ({})) => [`GET ${path}`, (it) => ({ query: query(it) }), 200, 200];
 const patch = (path, key, body) => [`PATCH ${C}/${path}/:id`, byId(key, body), NOT_FOUND, 200];
+/** An own row can't be given to another organisation. */
+const keep = (path, key, body) => [`PATCH ${C}/${path}/:id`, (it, own) => ({ params: { id: own[key] }, body: { ...body, organizationId: it.org } }), 200, 200];
 const remove = (path, key) => [`DELETE ${path}/:id`, byId(key), NOT_FOUND, 204];
 
 const RULE = { weekday: 2, startTime: "09:00", endTime: "10:00" };
@@ -65,12 +67,16 @@ const ROUTES = [
   ["POST /api/compliance/dnc/import", csv, 200, 200],
   [`POST ${C}/availability`, (it) => ({ body: { ...RULE, organizationId: it.org } }), 201, 201],
   patch("availability", "rule", RULE),
+  keep("availability", "rule", RULE),
   [`POST ${C}/pricing`, (it) => ({ body: { ...ITEM, organizationId: it.org } }), 201, 201],
   patch("pricing", "item", { priceCents: 2 }),
+  keep("pricing", "item", { priceCents: 3 }),
   [`POST ${C}/escalation`, (it) => ({ body: { phoneE164: "+14155553101", organizationId: it.org } }), 201, 201],
   patch("escalation", "escalation", { priority: 1 }),
+  keep("escalation", "escalation", { priority: 2 }),
   [`POST ${C}/prompts`, (it) => ({ body: { ...PROMPT, organizationId: it.org } }), 201, 201],
   patch("prompts", "prompt", PROMPT),
+  keep("prompts", "prompt", PROMPT),
   // 429 is past the ownership check: no plan, so nothing is asked of Gemini.
   [`POST ${C}/shadow-runs`, (it) => ({ body: { variantId: it.prompt } }), NOT_FOUND, 429],
   [`POST ${C}/calendar/connect`, () => ({ body: { provider: "GOOGLE" } }), 200, 200],
@@ -83,6 +89,7 @@ const ROUTES = [
   [`POST ${C}/local-presence`, (it) => ({ body: number(it.vapiProvisioned) }), NOT_FOUND, 201],
   [`POST ${C}/local-presence`, (it, own) => ({ body: { ...number(own.vapiNew), organizationId: it.org } }), 201, 201],
   patch("local-presence", "number", { state: "CA" }),
+  keep("local-presence", "number", { state: "NY" }),
   [`PATCH ${C}/local-presence/:id`, (it, own) => ({ params: { id: own.number }, body: { vapiPhoneNumberId: it.vapiPresence } }), NOT_FOUND, 200],
   [`POST ${C}/local-presence/:id/quarantine`, byId("number", {}), NOT_FOUND, 200],
   [`POST ${C}/local-presence/:id/release-quarantine`, byId("number", {}), NOT_FOUND, 200],
@@ -101,11 +108,11 @@ const INTERNAL = "internal: the caller names the organisation";
 const ELSEWHERE = {
   "GET /health": "no data",
   "POST /api/vapi/webhook": "no session: a signature (vapiWebhook.test.ts)",
-  "GET /api/calendar-oauth/callback": "no session: a signed state names the organisation",
+  "GET /api/calendar-oauth/callback": "no session: a signed state names the organisation (oauthCallbackXss.test.ts)",
   "POST /internal/numbers/provision": INTERNAL,
   "POST /internal/numbers/release": INTERNAL,
-  "POST /internal/numbers/pool": INTERNAL,
-  "POST /internal/numbers/pool/:id/rotate": INTERNAL,
+  "POST /internal/numbers/pool": "internal: no organisation",
+  "POST /internal/numbers/pool/:id/rotate": "internal: no organisation",
   "GET /internal/numbers/:orgId": INTERNAL,
   "POST /internal/call": INTERNAL,
   "POST /internal/outreach-call": INTERNAL,
@@ -154,7 +161,7 @@ async function seed({ db, organizationId, mark, id, phone }) {
 
 async function cases({ check, db, org, a, b, send, assertUntouched }) {
   await check("a new demo call is filed under the caller's own demo campaign", async () => {
-    // Without a plan the call is refused, after its lead is stored.
+    // Without instructions for the caller the call is refused, after its lead is stored.
     const id = randomUUID();
     const { status, text } = await send(a.token, "POST /api/demo/call", { body: { id, name: "New", phone: a.ids.newPhone } });
     assert.ok(status >= 400 && status < 500, `${status} ${text.slice(0, 200)}`);
@@ -186,8 +193,9 @@ await runIsolationCheck({
   env: { DNC_HASH_PEPPER: "isolation-check-pepper", GOOGLE_CALENDAR_CLIENT_ID: "fake-client", VAPI_WEBHOOK_SECRET: "isolation-check-secret" },
   routes: ROUTES,
   elsewhere: ELSEWHERE,
+  asksForInternalToken: true,
   // Sign-in for the sync, a text for blocked customers, and the switch of the transcript search.
-  middlewareOn: ["/api/vapi", "/api/demo/call", `${C}/transcript-search`],
+  middlewareOn: { "/api/vapi": 1, "/api/demo/call": 1, [`${C}/transcript-search`]: 1 },
   unmarked: /vapi\/sync|transcript-search/,
   seed,
   cases,

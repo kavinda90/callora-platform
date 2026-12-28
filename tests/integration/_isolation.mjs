@@ -70,9 +70,10 @@ function parent({ prefix, self, env = {} }) {
   console.log(`${prefix}: PASSED`);
 }
 
-/** Every route of an Express 4 app, as "METHOD /path". Fails on a handler that it can't list, unless `middlewareOn` names its path. */
+/** Every route of an Express 4 app, as "METHOD /path". Fails on a handler on a path that it can't list, except as many as `middlewareOn` has for the path. */
 function routesOf(app, middlewareOn) {
   const found = new Set();
+  const handlers = {};
   const visit = (stack, prefix) => {
     for (const layer of stack) {
       if (layer.route) {
@@ -86,10 +87,14 @@ function routesOf(app, middlewareOn) {
         : layer.regexp.source.replace("\\/?(?=\\/|$)", "").replace(/^\^/, "").replace(/\\\//g, "/").replace(/\\-/g, "-");
       assert.match(mount, /^[\w/-]*$/, `can't read a mount path: ${layer.regexp}`);
       if (layer.name === "router") visit(layer.handle.stack, prefix + mount);
-      else assert.ok(layer.name !== "mounted_app" && (!mount || middlewareOn.includes(prefix + mount)), `a handler on a path that isn't a route: ${prefix + mount}`);
+      else {
+        assert.notEqual(layer.name, "mounted_app", `an app inside the app: ${prefix + mount}`);
+        if (mount) handlers[prefix + mount] = (handlers[prefix + mount] ?? 0) + 1;
+      }
     }
   };
   visit(app._router.stack, "");
+  assert.deepEqual(handlers, middlewareOn, "handlers on a path that aren't routes");
   return found;
 }
 
@@ -103,7 +108,7 @@ function muteRedisNoise() {
   }
 }
 
-async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst, sentFor, middlewareOn = [] }) {
+async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst, sentFor, middlewareOn = {}, asksForInternalToken = false }) {
   muteRedisNoise();
   const { prisma: db, signTenantAccessToken } = require("../../shared/dist/index.js");
   const { Prisma } = require("../../shared/dist/prisma/generated");
@@ -285,6 +290,20 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       await assertUntouched("", "requests without a session");
     });
 
+    if (asksForInternalToken) {
+      const internal = Object.keys(elsewhere).filter((route) => route.includes(" /internal/"));
+      await check("internal routes refuse a customer, and a wrong internal token", async () => {
+        for (const route of internal) {
+          const request = route.startsWith("GET ") ? {} : { body: { organizationId: org.b, orgId: org.b } };
+          for (const headers of [{}, { "x-internal-token": "wrong" }]) {
+            const { status, text } = await send(a.token, route, request, headers);
+            assert.equal(status, 401, `${route}: ${text.slice(0, 200)}`);
+          }
+        }
+        await assertUntouched("", "internal routes");
+      });
+    }
+
     // The same requests as B. Without this, a wrong id or body would look like a refusal.
     for (const [n, [route, request, , expected]] of routes.entries()) {
       await check(`B with its own ids: ${route} (${n + 1})`, async () => {
@@ -329,7 +348,10 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
  *   of A's also names B's organisation in the query and in headers. Whatever the status is, the answer
  *   is searched for B's data and B's rows are compared. Changes that another case needs come last.
  * - `elsewhere`: routes that aren't called, and why. `noSession`: routes that know their caller otherwise.
- * - `middlewareOn`: paths with a handler that answers nothing itself or refuses everyone.
+ * - `middlewareOn`: { path: number } of handlers on a path that aren't routes. They may only refuse, or pass on.
+ *   Handlers without a path aren't noticed.
+ * - `asksForInternalToken`: the service itself checks the token of its internal routes. For the others the
+ *   bundles do it in production (CAL-082).
  * - `seed`: one customer's rows; returns the ids for `it`. `prepare`: rows that need both customers.
  * - `cleanUpFirst`: removes rows that name no organisation themselves.
  * - `unmarked`: GET routes whose answer holds nothing that names the customer.
