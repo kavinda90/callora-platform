@@ -2,18 +2,18 @@ import { Card } from "@/components/ui/card";
 import { getAssignedNumber } from "@/app/actions/phone-number";
 
 /**
- * Settings → Phone Number card. Read-only. Shows the org's dedicated
- * outbound number when assigned, or a "Shared trial number" label if
- * provisioning is still pending (e.g. trial orgs using the pool).
+ * Settings → Phone Number card. Read-only. Shows the org's own outbound
+ * number, or that calls use a shared one while it has none.
  */
 export default async function PhoneNumberCard() {
  const number = await getAssignedNumber();
 
- const isDedicated = !!number?.isDedicated && !!number?.e164;
- const display = isDedicated ? number!.e164 : "Shared trial number";
- const sub = isDedicated
- ? `Status: ${number!.status}`
- : "Trial accounts share a Callora-managed pool number. Upgrade to a paid plan to receive your own dedicated number.";
+ const display = !number ? "Unavailable" : number.e164 ?? "Shared number";
+ const sub = !number
+ ? "Your number can't be shown right now. Refresh in a moment."
+ : number.e164
+ ? "This number is yours alone."
+ : "You don't have your own number yet. Your calls use a number that Callora customers share.";
 
  return (
  <Card extra="p-0">

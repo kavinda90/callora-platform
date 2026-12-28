@@ -3,7 +3,6 @@ import { z } from "zod";
 import { prisma, serverError } from "@callora/shared";
 import {
   assertSpendCap,
-  peekSpendCap,
   releaseSpendCap,
   SpendCapExceededError,
 } from "../spendCap.js";
@@ -75,18 +74,6 @@ router.post("/spend-cap/release", async (req: Request, res: Response) => {
   } catch (err: unknown) {
     console.error("[/internal/spend-cap/release] failed:", err instanceof Error ? err.name : "unknown");
     return res.status(500).json({ error: "internal_error" });
-  }
-});
-
-/**
- * GET /internal/spend-cap/:orgId  — read-only state (no mutation).
- */
-router.get("/spend-cap/:orgId", async (req: Request, res: Response) => {
-  try {
-    const data = await peekSpendCap(req.params.orgId);
-    return res.json(data);
-  } catch (err: any) {
-    return serverError(res, err);
   }
 });
 

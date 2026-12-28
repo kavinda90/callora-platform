@@ -62,7 +62,7 @@ function ProgressBar({
 
 /**
  * Settings → Usage & Spend Cap card. Pulls live counters from
- * billing-service `/internal/spend-cap/:orgId`. Falls back to a quiet
+ * `/api/billing/spend-cap`. Falls back to a quiet
  * placeholder if the service is unreachable so the rest of the settings
  * page still renders.
  */

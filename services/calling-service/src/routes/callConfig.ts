@@ -5,6 +5,7 @@
  *   /api/call-config/availability       AvailabilityRule CRUD
  *   /api/call-config/pricing            PricingItem CRUD
  *   /api/call-config/escalation         EscalationRoute CRUD
+ *   /api/call-config/number             the organisation's own number (read-only)
  *   /api/call-config/bookings           CalendarBooking list (read-only)
  *   /api/call-config/tool-events        CallToolEvent list (read-only,
  *                                       analytics on what the AI invoked)
@@ -327,6 +328,16 @@ router.delete("/escalation/:id", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------
 // Read-only views
 // ---------------------------------------------------------------------
+
+/** The number calls are made from; null while the customer has none of their own. */
+router.get("/number", async (req: Request, res: Response) => {
+  const { organizationId } = (req as AuthRequest).user!;
+  const number = await prisma.orgVapiNumber.findFirst({
+    where: { organizationId, status: "ACTIVE" },
+    select: { e164: true },
+  });
+  res.json({ e164: number?.e164 ?? null });
+});
 
 router.get("/bookings", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;

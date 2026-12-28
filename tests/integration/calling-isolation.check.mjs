@@ -46,6 +46,7 @@ const ROUTES = [
   list(`${C}/pricing`),
   list(`${C}/escalation`),
   list(`${C}/bookings`),
+  [`GET ${C}/number`, () => ({}), 200, 200],
   list(`${C}/tool-events`),
   list(`${C}/tool-events`, () => ({ tool: "lookup" })),
   list(`${C}/prompts`),
@@ -113,7 +114,6 @@ const ELSEWHERE = {
   "POST /internal/numbers/release": INTERNAL,
   "POST /internal/numbers/pool": "internal: no organisation",
   "POST /internal/numbers/pool/:id/rotate": "internal: no organisation",
-  "GET /internal/numbers/:orgId": INTERNAL,
   "POST /internal/call": INTERNAL,
   "POST /internal/outreach-call": INTERNAL,
 };
@@ -122,7 +122,7 @@ async function seed({ db, organizationId, mark, id, phone }) {
   const own = { organizationId };
   const demo = randomUUID();
   await db.organization.update({ where: { id: organizationId }, data: { vapiPhoneNumberId: id("vapi-org") } });
-  await db.orgVapiNumber.create({ data: { ...own, vapiPhoneNumberId: id("vapi-pool"), e164: phone(70), monthlyCostCents: 1, provisionedAt: new Date() } });
+  await db.orgVapiNumber.create({ data: { ...own, vapiPhoneNumberId: id("vapi-pool"), e164: phone(70), status: "ACTIVE", monthlyCostCents: 1, provisionedAt: new Date() } });
   await db.tenantProvisioning.create({ data: { ...own, vapiPhoneNumberId: id("vapi-provisioned") } });
   await db.campaign.create({ data: { id: id("demo-campaign"), name: "__DEMO__", organizationId } });
   await db.lead.create({ data: { id: demo, businessName: mark, phone: phone(10), organizationId, campaignId: id("demo-campaign") } });
@@ -152,6 +152,7 @@ async function seed({ db, organizationId, mark, id, phone }) {
   });
   await db.callSignal.create({ data: { ...own, callLogId: id("call"), kind: "OBJECTION", snippet: mark } });
   return {
+    ownNumber: phone(70),
     demo, demoPhone: phone(10), call: id("call"), dnc: id("dnc"), dnc2: id("dnc2"), suppression: id("suppression"), suppression2: id("suppression2"),
     rule: id("rule"), item: id("item"), escalation: id("escalation"), prompt: id("prompt"), shadowRun: id("shadow"), calendar: id("calendar"),
     number: id("number"), vapiPresence: id("vapi-presence"), vapiOrg: id("vapi-org"), vapiPool: id("vapi-pool"),
@@ -160,6 +161,16 @@ async function seed({ db, organizationId, mark, id, phone }) {
 }
 
 async function cases({ check, db, org, a, b, send, assertUntouched }) {
+  await check("the number shown is the caller's own, and only while it is active", async () => {
+    const shown = async (who, other) =>
+      JSON.parse((await send(who.token, `GET ${C}/number`, { query: { organizationId: other } })).text);
+    const [ofA, ofB] = [a.ids.ownNumber, b.ids.ownNumber];
+    assert.deepEqual([await shown(a, org.b), await shown(b, org.a)], [{ e164: ofA }, { e164: ofB }]);
+    await db.orgVapiNumber.update({ where: { organizationId: org.a }, data: { status: "RELEASED" } });
+    assert.deepEqual([await shown(a, org.b), await shown(b, org.a)], [{ e164: null }, { e164: ofB }]);
+    await db.orgVapiNumber.update({ where: { organizationId: org.a }, data: { status: "ACTIVE" } });
+  });
+
   await check("a new demo call is filed under the caller's own demo campaign", async () => {
     // Without instructions for the caller the call is refused, after its lead is stored.
     const id = randomUUID();
@@ -194,9 +205,9 @@ await runIsolationCheck({
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   asksForInternalToken: true,
-  // Sign-in for the sync, a text for blocked customers, and the switch of the transcript search.
+  // The number itself has a case. Sign-in for the sync, a text for blocked customers, and the switch of the transcript search.
   middlewareOn: { "/api/vapi": 1, "/api/demo/call": 1, [`${C}/transcript-search`]: 1 },
-  unmarked: /vapi\/sync|transcript-search/,
+  unmarked: /vapi\/sync|transcript-search|call-config\/number$/,
   seed,
   cases,
   cleanUpFirst: ({ db, where }) => db.callLog.deleteMany({ where: { lead: where } }),
