@@ -8,11 +8,7 @@
 // the admin-facing HTTP API.
 
 import "dotenv/config";
-import { startOtel, installProcessHandlers } from "@callora/shared";
-if (process.env.NODE_ENV !== "test") {
-  startOtel({ serviceName: "platform-service-worker" });
-}
-
+import { installProcessHandlers } from "@callora/shared";
 import { startAnomalyWorker } from "./risk/anomalyWorker.js";
 
 startAnomalyWorker(); // its watchWorker also closes it on SIGTERM (CAL-081)

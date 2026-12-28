@@ -2,9 +2,8 @@
  * Wave O1 — `withSpan` helper for explicit instrumentation of hot paths.
  *
  * Wrapping a function in `withSpan("vapi.createCall", attrs, () => ...)`
- * creates a child span on the active OTel context (started by NodeSDK
- * auto-instrumentation when an HTTP request comes in). No-op when OTel
- * isn't started.
+ * creates a child span for Sentry, which removes everything but a short list of
+ * fields before it sends one (CAL-114). No-op when Sentry isn't started.
  */
 
 import { logger } from "./logger.js";
