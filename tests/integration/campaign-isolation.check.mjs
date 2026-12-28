@@ -104,15 +104,21 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
   };
 }
 
+const key = (db, name, organizationId, createdById) =>
+  db.publicApiKey.create({ data: { id: name, organizationId, name: "k", prefix: "cal_", keyHash: name, createdById } });
+
 const STRAY = "+14155552020";
 async function prepare({ db, org, a, b }) {
   // A lead of B's in A's campaign, from before links were checked (CAL-103). It could be called.
   await db.lead.create({ data: { businessName: b.mark, phone: STRAY, organizationId: org.b, campaignId: a.ids.campaign, consentGiven: true } });
+  // B's key and Zapier token must outlast a role change at A.
+  await key(db, `${b.mark}-key`, org.b, b.ids.user);
+  await db.organization.update({ where: { id: org.b }, data: { zapierTriggerToken: `zap_${b.mark}` } });
   // B blocked all of A's numbers.
   for (const phoneNumber of a.ids.phones) await db.blacklist.create({ data: { phoneNumber, organizationId: org.b, reason: b.mark } });
 }
 
-async function cases({ check, db, a, b, send, assertUntouched, tokenOf }) {
+async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
   const get = async (who, route, params) => {
     const { status, text } = await send(who.token, route, { params });
     assert.equal(status, 200, text.slice(0, 200));
@@ -148,6 +154,37 @@ async function cases({ check, db, a, b, send, assertUntouched, tokenOf }) {
     assert.equal(status, 200, text.slice(0, 200));
     assert.ok(text.includes(a.mark), "the member doesn't see A's digest, so the next line proves nothing");
     await assertUntouched(text, "GET /api/coaching/digests");
+  });
+
+  await check("someone who loses the admin role loses their API keys, and only theirs (CAL-077)", async () => {
+    const [own, others] = [`${a.mark}-former`, `${a.mark}-other`];
+    await db.user.create({ data: { id: own, email: `${own}@example.test`, password: "x", name: a.mark, role: "ADMIN", organizationId: org.a, emailVerified: true } });
+    await key(db, own, org.a, own);
+    await key(db, others, org.a, a.ids.user);
+    await db.organization.update({ where: { id: org.a }, data: { zapierTriggerToken: `zap_${a.mark}` } });
+
+    const { status, text } = await send(a.token, "PATCH /api/settings/team/:userId/role", { params: { userId: own }, body: { role: "MEMBER" } });
+    assert.equal(status, 200, text.slice(0, 200));
+    const revoked = async (id) => (await db.publicApiKey.findUnique({ where: { id } })).revokedAt !== null;
+    assert.deepEqual([await revoked(own), await revoked(others), await revoked(`${b.mark}-key`)], [true, false, false], "revoked keys");
+    const token = async (id) => (await db.organization.findUnique({ where: { id } })).zapierTriggerToken;
+    assert.deepEqual([await token(org.a), await token(org.b)], [null, `zap_${b.mark}`], "Zapier tokens");
+    assert.equal(await db.auditLog.count({ where: { organizationId: org.a, action: "TEAM_ROLE_CHANGED", entityId: own } }), 1);
+  });
+
+  await check("two admins who remove each other at the same moment: one stays (CAL-077)", async () => {
+    const second = `${a.mark}-second`;
+    await db.user.create({ data: { id: second, email: `${second}@example.test`, password: "x", name: a.mark, role: "ADMIN", organizationId: org.a, emailVerified: true } });
+    for (let round = 0; round < 10; round++) {
+      await db.user.updateMany({ where: { id: { in: [a.ids.user, second] } }, data: { role: "ADMIN", tokenVersion: 0 } });
+      const remove = (by, whom) => send(tokenOf(a, by, "ADMIN"), "PATCH /api/settings/team/:userId/role", { params: { userId: whom }, body: { role: "VIEWER" } });
+      const statuses = (await Promise.all([remove(a.ids.user, second), remove(second, a.ids.user)])).map((r) => r.status);
+      assert.equal(statuses.filter((n) => n === 200).length, 1, `round ${round}: ${statuses}`);
+      assert.equal(await db.user.count({ where: { organizationId: org.a, role: "ADMIN" } }), 1, `round ${round}: admins left`);
+    }
+    // As before, for the checks after this one.
+    await db.user.updateMany({ where: { id: a.ids.user }, data: { role: "ADMIN", tokenVersion: 0 } });
+    await db.user.update({ where: { id: second }, data: { role: "VIEWER" } });
   });
 
   await check("A's last admin stays, whoever is admin at B", async () => {

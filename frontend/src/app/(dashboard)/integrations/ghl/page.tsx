@@ -67,7 +67,7 @@ export default async function GhlIntegrationPage() {
  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 ">{error}</div>
  )}
 
- <GhlConnectionCard initial={connection} calendars={calendars} />
+ {!error && <GhlConnectionCard initial={connection} calendars={calendars} />}
 
  {connection && (
  <section>

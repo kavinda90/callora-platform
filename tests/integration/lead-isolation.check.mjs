@@ -98,6 +98,15 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
     }
   });
 
+  await check("a key stops when its creator is no longer an admin (CAL-077)", async () => {
+    await db.publicApiKey.updateMany({ where: { organizationId: org.a }, data: { createdById: a.ids.user } });
+    assert.equal((await send(apiKey(a.mark), "GET /api/v1/leads")).status, 200, "an admin's key doesn't work, so the next line proves nothing");
+    await db.user.update({ where: { id: a.ids.user }, data: { role: "MEMBER" } });
+    const { status, text } = await send(apiKey(a.mark), "GET /api/v1/leads");
+    await db.user.update({ where: { id: a.ids.user }, data: { role: "ADMIN" } });
+    assert.equal(status, 401, text.slice(0, 200));
+  });
+
   await check("a revoked API key opens nothing", async () => {
     await db.publicApiKey.updateMany({ where: { organizationId: org.a }, data: { revokedAt: new Date() } });
     const { status, text } = await send(apiKey(a.mark), "GET /api/v1/leads");

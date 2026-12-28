@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { MdPerson } from "react-icons/md";
+import { ConfirmationModal } from "./confirmation-modal";
 
 interface TeamMember {
  id: string;
@@ -38,6 +39,7 @@ export function TeamManager({
  const router = useRouter();
  const [loading, setLoading] = useState<string | null>(null);
  const [error, setError] = useState("");
+ const [demotion, setDemotion] = useState<{ member: TeamMember; role: string } | null>(null);
 
  async function handleRoleChange(userId: string, role: string) {
  setLoading(userId);
@@ -75,6 +77,19 @@ export function TeamManager({
  {error}
  </div>
  ) : null}
+
+ <ConfirmationModal
+ isOpen={demotion !== null}
+ onClose={() => setDemotion(null)}
+ onConfirm={() => {
+ if (demotion) handleRoleChange(demotion.member.id, demotion.role);
+ setDemotion(null);
+ }}
+ title="Remove admin access?"
+ message={`${demotion?.member.name || demotion?.member.email || "This person"} will be signed out. The API keys they created stop working at once, so any tool that uses one stops until an admin creates a new key. Your Zapier address stops working too. Webhooks they added, also through Zapier, keep sending: check your webhook list.`}
+ confirmText="Remove admin access"
+ danger
+ />
 
  <div className="overflow-hidden rounded-xl border border-ink-200 ">
  <table className="min-w-full">
@@ -129,9 +144,11 @@ export function TeamManager({
  <select
  value={member.role}
  disabled={loading === member.id}
- onChange={(e) =>
- handleRoleChange(member.id, e.target.value)
- }
+ onChange={(e) => {
+ const role = e.target.value;
+ if (member.role === "ADMIN" && role !== "ADMIN") setDemotion({ member, role });
+ else handleRoleChange(member.id, role);
+ }}
  className="rounded-xl border border-ink-200 bg-white px-3 py-2 text-sm font-medium text-ink-900 outline-none focus:border-red-500 disabled:opacity-50 "
  >
  {ROLES.map((r) => (

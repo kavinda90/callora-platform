@@ -77,19 +77,20 @@ router.get(
   authenticate,
   requireRole("ADMIN"),
   async (req: Request, res: Response) => {
-    const { organizationId } = (req as AuthRequest).user!;
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { zapierTriggerToken: true },
+    const { organizationId, userId } = (req as AuthRequest).user!;
+    type Tx = Pick<typeof prisma, "$queryRaw" | "user" | "organization">;
+    const token = await prisma.$transaction(async (tx: Tx): Promise<string | null> => {
+      // The lock of a role change, so that a former admin gets no new token (CAL-077).
+      await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR NO KEY UPDATE`;
+      const admin = await tx.user.findFirst({ where: { id: userId, organizationId, role: "ADMIN" }, select: { id: true } });
+      if (!admin) return null;
+      const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { zapierTriggerToken: true } });
+      if (org?.zapierTriggerToken) return org.zapierTriggerToken;
+      const made = generateZapierToken();
+      await tx.organization.update({ where: { id: organizationId }, data: { zapierTriggerToken: made } });
+      return made;
     });
-    let token = org?.zapierTriggerToken;
-    if (!token) {
-      token = generateZapierToken();
-      await prisma.organization.update({
-        where: { id: organizationId },
-        data: { zapierTriggerToken: token },
-      });
-    }
+    if (!token) return res.status(403).json({ error: "Forbidden" });
     const base = process.env.PUBLIC_API_URL || "http://localhost:4000";
     res.json({
       subscribeUrl: `${base}/api/webhooks/zapier/subscribe?token=${token}`,
