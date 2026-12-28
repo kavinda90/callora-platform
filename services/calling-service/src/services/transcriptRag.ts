@@ -76,13 +76,13 @@ function vectorLiteral(v: number[]): string {
   return `[${v.join(",")}]`;
 }
 
-async function deriveOutcomeBucket(callLogId: string): Promise<"WON" | "LOST" | "OPEN" | "UNKNOWN"> {
+async function deriveOutcomeBucket(callLogId: string, organizationId: string): Promise<"WON" | "LOST" | "OPEN" | "UNKNOWN"> {
   const call = await prisma.callLog.findUnique({
     where: { id: callLogId },
     include: {
       lead: {
         include: {
-          contact: { include: { deals: { orderBy: { updatedAt: "desc" }, take: 1 } } },
+          contact: { include: { deals: { where: { organizationId }, orderBy: { updatedAt: "desc" }, take: 1 } } },
         },
       },
     },
@@ -121,7 +121,7 @@ export async function indexCallTranscript(
     });
     if (indexed) return { chunks: 0 };
   }
-  const outcome = await deriveOutcomeBucket(callLogId);
+  const outcome = await deriveOutcomeBucket(callLogId, orgId);
   const pieces = chunk(call.transcript).slice(0, 25); // cap per-call rows
 
   let budget: GeminiBudget;

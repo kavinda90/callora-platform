@@ -65,7 +65,7 @@ async function rollupRepStats(
 
   const calls = await prisma.callLog.findMany({
     where,
-    select: { status: true, duration: true, lead: { select: { status: true, contact: { select: { deals: { orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } } } } },
+    select: { status: true, duration: true, lead: { select: { status: true, contact: { select: { deals: { where: { organizationId }, orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } } } } },
   });
 
   let connected = 0;
@@ -133,7 +133,7 @@ async function sampleTranscripts(
     },
     select: {
       id: true, transcript: true,
-      lead: { select: { status: true, contact: { select: { deals: { orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } } } },
+      lead: { select: { status: true, contact: { select: { deals: { where: { organizationId }, orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } } } },
     },
     take: 50,
   });

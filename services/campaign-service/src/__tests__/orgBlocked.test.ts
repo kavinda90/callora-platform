@@ -572,6 +572,20 @@ describe.each(["ACTIVE", "TRIAL"])("weekly coaching digest, control %s", (status
     expect(h.gemini).toHaveBeenCalledTimes(2);
     expect(emails).toHaveLength(2);
   });
+
+  it("a lead wrongly assigned to another customer's user: that user gets no email (CAL-120)", async () => {
+    await seedCoaching("a", status);
+    seedOrg("b", "CANCELED");
+    await prisma.lead.update({ where: { id: "lead-a" }, data: { assignedToId: "u-b" } });
+    const sql: string[] = [];
+    db.onRaw((text) => (sql.push(text), [{ user_id: "u-b" }]));
+
+    await coachingDigestWorker({} as never);
+
+    expect(emails).toEqual(["owner@customer-a.test"]);
+    // The list itself leaves them out, so that no digest is made and paid for.
+    expect(sql.join()).toMatch(/JOIN "User" u ON u\.id = l\."assignedToId" AND u\."organizationId" = l\."organizationId"/);
+  });
 });
 
 describe("pauseCampaign", () => {

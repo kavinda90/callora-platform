@@ -779,6 +779,15 @@ describe("postponed calls", () => {
     expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_ORG_BLOCKED", entityId: "camp-a" })]);
   });
 
+  it("another customer's due lead, wrongly linked, doesn't pause a finished campaign", async () => {
+    await postponed();
+    await prisma.lead.updateMany({ data: { organizationId: "b" } });
+    await prisma.organization.update({ where: { id: "a" }, data: { status: "PAST_DUE" } });
+    await sweep();
+    expect(campaignStatus()).toBe("COMPLETED");
+    expect(db.rows("auditLog")).toEqual([]);
+  });
+
   it("an organisation being deleted starts nothing", async () => {
     await postponed();
     await prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });

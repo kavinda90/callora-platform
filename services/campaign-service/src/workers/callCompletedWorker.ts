@@ -255,7 +255,9 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   if (lead.organization?.gdprDeletedAt) return { skipped: true };
 
   const isCompleted = callLog.status === "COMPLETED";
-  const isDemo = lead.campaign?.name === "__DEMO__";
+  // An old wrong link can name another customer's campaign (CAL-120).
+  const campaign = lead.campaign?.organizationId === lead.organizationId ? lead.campaign : null;
+  const isDemo = campaign?.name === "__DEMO__";
 
   let interestScore = 0;
   let isQualified = false;
@@ -310,8 +312,8 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
                 phone: lead.phone ?? "",
                 interestScore,
               },
-              campaignName: lead.campaign?.name ?? "",
-              leadUrl: `${APP_URL}/campaigns/${lead.campaignId}`,
+              campaignName: campaign?.name ?? "",
+              leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
             });
           }
         } catch (err) {
@@ -352,10 +354,10 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
       .catch(report);
   }
 
-  if (lead.campaignId) {
-    await publishCampaignProgress(lead.campaignId, {
+  if (campaign) {
+    await publishCampaignProgress(campaign.id, {
       event: "call-completed",
-      campaignId: lead.campaignId,
+      campaignId: campaign.id,
       leadId: lead.id,
       status: callLog.status,
       qualified: isQualified,

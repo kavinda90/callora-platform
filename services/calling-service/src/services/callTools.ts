@@ -334,9 +334,10 @@ export async function handleBookMeeting(
     if (ctx.leadId) {
       const lead = await prisma.lead.findUnique({
         where: { id: ctx.leadId },
-        select: { businessName: true, contactId: true },
+        select: { businessName: true, contact: { select: { id: true, organizationId: true } } },
       });
-      contactId = lead?.contactId ?? null;
+      // An old wrong link can name another customer's contact (CAL-120).
+      contactId = lead?.contact?.organizationId === ctx.organizationId ? lead.contact.id : null;
       const task = await prisma.task.create({
         data: {
           organizationId: ctx.organizationId,

@@ -68,8 +68,8 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-function seed(campaign: "__DEMO__" | "Spring", lead: Row = {}, call: Row = {}) {
-  db.seed("campaign", { id: "camp", organizationId: "a", name: campaign, maxRetryAttempts: 3, retryDelayHours: 24 });
+function seed(campaign: "__DEMO__" | "Spring", lead: Row = {}, call: Row = {}, campaignOf = "a") {
+  db.seed("campaign", { id: "camp", organizationId: campaignOf, name: campaign, maxRetryAttempts: 3, retryDelayHours: 24 });
   db.seed("lead", {
     id: "l1", organizationId: "a", campaignId: "camp", businessName: "Biz", phone: "+15550001111",
     status: campaign === "__DEMO__" ? "NEW" : "CALLED", callAttempts: 1, doNotCall: false, deletedAt: null, ...lead,
@@ -126,6 +126,25 @@ describe("a demo's lead", () => {
     expect(lead().status).toBe("QUALIFIED");
     expect(emails).toHaveLength(1);
     expect(milestone()).toBeInstanceOf(Date);
+  });
+
+  it("a lead wrongly linked to another customer's campaign: the email doesn't name it, and that campaign hears nothing", async () => {
+    seed("Spring");
+    await run();
+    expect(JSON.stringify(emails)).toContain("Spring");
+    expect(h.progress).toHaveBeenCalledTimes(1);
+
+    // The same again, with the campaign of another customer (CAL-120).
+    db.reset();
+    db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, obFirstQualifiedAt: null });
+    db.seed("user", { id: "u", organizationId: "a", role: "ADMIN", email: "owner@example.test", name: "O", emailVerified: true });
+    emails.length = 0;
+    h.progress.mockClear();
+    seed("Spring", {}, {}, "b");
+    await run();
+    expect(emails).toHaveLength(1);
+    expect(JSON.stringify(emails)).not.toMatch(/Spring|campaigns\/camp/);
+    expect(h.progress).not.toHaveBeenCalled();
   });
 
   it.each(["NO_ANSWER", "VOICEMAIL", "FAILED"])("%s: CALLED, and not due again", async (status) => {
