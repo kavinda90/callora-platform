@@ -9,6 +9,7 @@
 // Run by the `migrations` job in .github/workflows/ci.yml. Resend and billing-service
 // are stand-ins, and no email is sent: any other request that leaves this machine fails it.
 
+import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { NOT_FOUND, runIsolationCheck } from "./_isolation.mjs";
 
@@ -264,6 +265,49 @@ async function seed({ db, organizationId, mark, id, phone }) {
   };
 }
 
+async function cases({ check, db, org, a, b, send, assertUntouched }) {
+  const own = (name) => `${name}@${a.ids.domainName}`;
+  const people = { mine: own("opted-out"), theirs: own("opted-out-at-b") };
+  await db.emailSuppression.create({ data: { email: people.mine, organizationId: org.a, reason: "UNSUBSCRIBE" } });
+  await db.emailSuppression.create({ data: { email: people.theirs, organizationId: org.b, reason: "UNSUBSCRIBE" } });
+  await assertUntouched("", "").catch(() => {}); // B's new row is the new start
+
+  const file = () => {
+    const body = new FormData();
+    body.append("file", new Blob([`email\n${people.mine}\n${people.theirs}\n`], { type: "text/csv" }), "people.csv");
+    return body;
+  };
+  const both = [people.mine, people.theirs];
+  const members = () => db.emailRecipientListMember.findMany({ where: { listId: a.ids.list, email: { in: both } } });
+  const recipients = () => db.coldRecipient.findMany({ where: { sequenceId: a.ids.draft, email: { in: both } } });
+  for (const [route, id, body, read] of [
+    [`POST ${M}/lists/:id/contacts`, a.ids.list, () => ({ emails: both }), members],
+    [`POST ${M}/lists/:id/import`, a.ids.list, file, members],
+    [`POST ${COLD}/:id/recipients`, a.ids.draft, () => ({ emails: both.map((email) => ({ email })) }), recipients],
+    [`POST ${COLD}/:id/recipients/import`, a.ids.draft, file, recipients],
+  ]) {
+    await check(`an opt-out counts only for the customer it was given to: ${route}`, async () => {
+      const { status, text } = await send(a.token, route, { params: { id }, body: body() });
+      assert.equal(status, 200, text);
+      const added = await read();
+      assert.deepEqual(added.map((row) => row.email), [people.theirs]);
+      const table = read === members ? db.emailRecipientListMember : db.coldRecipient;
+      await table.deleteMany({ where: { id: { in: added.map((row) => row.id) } } });
+      await assertUntouched(text, route);
+    });
+  }
+
+  await check("a campaign wrongly linked to another customer's list doesn't show it", async () => {
+    const link = { campaignId: a.ids.campaign, listId: b.ids.list };
+    await db.emailCampaignList.create({ data: link });
+    const { status, text } = await send(a.token, `GET ${M}/campaigns/:id`, { params: { id: a.ids.campaign } });
+    await db.emailCampaignList.deleteMany({ where: link });
+    assert.equal(status, 200, text);
+    assert.ok(text.includes(a.ids.list), text);
+    await assertUntouched(text, "campaign");
+  });
+}
+
 await runIsolationCheck({
   prefix: "notification-isolation check",
   self: fileURLToPath(import.meta.url),
@@ -274,4 +318,5 @@ await runIsolationCheck({
   unmarked: /$^/,
   vendorAnswer,
   seed,
+  cases,
 });
