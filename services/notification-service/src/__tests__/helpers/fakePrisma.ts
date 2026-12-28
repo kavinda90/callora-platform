@@ -82,6 +82,7 @@ function matches(row: Row, where: Row = {}): boolean {
       return matches(row, condition);
     }
     if (isObject(condition) && Array.isArray(condition.in)) return condition.in.includes(row[field]);
+    if (isObject(condition) && Array.isArray(condition.notIn)) return !condition.notIn.includes(row[field]);
     if (isObject(condition) && "not" in condition) {
       const not = condition.not;
       return not === null ? (row[field] ?? null) !== null : row[field] !== not;

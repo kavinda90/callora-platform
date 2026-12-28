@@ -13,6 +13,7 @@
  * coldEmailDomain) matches coldEmailInbound's lock order to avoid deadlocks.
  */
 import { prisma } from "@callora/shared";
+import { COLD_SEND_ORDER, mayBecome } from "./emailStatus.js";
 import { BOUNCE_POINTS, COMPLAINT_POINTS, poolClosedTo } from "./poolUse.js";
 import { auditStatusChange, cooldownEnd, MIN_REPUTATION, type DomainRead } from "./domainStatus.js";
 
@@ -43,6 +44,8 @@ export interface ColdSendPlan {
   guard: Record<string, unknown>;
   /** ColdSend update data (timestamps from `now`). */
   data: Record<string, unknown>;
+  /** Saved only if the send isn't further already (CAL-044). */
+  status: (typeof COLD_SEND_ORDER)[number];
   counter: ColdSequenceCounter;
   stopRecipient: "BOUNCED" | "UNSUBSCRIBED" | null;
   /** Reputation points of the domain. */
@@ -57,7 +60,8 @@ export function planColdSendEvent(
   if (type === "email.delivered" && !coldSend.deliveredAt) {
     return {
       guard: { deliveredAt: null },
-      data: { deliveredAt: now, status: "DELIVERED" },
+      data: { deliveredAt: now },
+      status: "DELIVERED",
       counter: "totalDelivered",
       stopRecipient: null,
       penalty: null,
@@ -66,7 +70,8 @@ export function planColdSendEvent(
   if (type === "email.opened" && !coldSend.openedAt) {
     return {
       guard: { openedAt: null },
-      data: { openedAt: now, status: "OPENED", openCount: { increment: 1 } },
+      data: { openedAt: now, openCount: { increment: 1 } },
+      status: "OPENED",
       counter: "totalOpened",
       stopRecipient: null,
       penalty: null,
@@ -75,7 +80,8 @@ export function planColdSendEvent(
   if (type === "email.clicked" && !coldSend.clickedAt) {
     return {
       guard: { clickedAt: null },
-      data: { clickedAt: now, status: "CLICKED", clickCount: { increment: 1 } },
+      data: { clickedAt: now, clickCount: { increment: 1 } },
+      status: "CLICKED",
       counter: "totalClicked",
       stopRecipient: null,
       penalty: null,
@@ -84,7 +90,8 @@ export function planColdSendEvent(
   if (type === "email.bounced" && !coldSend.bouncedAt) {
     return {
       guard: { bouncedAt: null },
-      data: { bouncedAt: now, status: "BOUNCED" },
+      data: { bouncedAt: now },
+      status: "BOUNCED",
       counter: "totalBounced",
       stopRecipient: "BOUNCED",
       penalty: BOUNCE_POINTS,
@@ -93,7 +100,8 @@ export function planColdSendEvent(
   if (type === "email.complained" && !coldSend.complainedAt) {
     return {
       guard: { complainedAt: null },
-      data: { complainedAt: now, status: "COMPLAINED" },
+      data: { complainedAt: now },
+      status: "COMPLAINED",
       counter: "totalComplained",
       stopRecipient: "UNSUBSCRIBED",
       penalty: COMPLAINT_POINTS,
@@ -101,11 +109,14 @@ export function planColdSendEvent(
   }
   if (
     (type === "email.unsubscribed" || type === "contact.unsubscribed") &&
-    coldSend.status !== "BOUNCED"
+    coldSend.status !== "BOUNCED" &&
+    coldSend.status !== "COMPLAINED"
   ) {
     return {
-      guard: { status: { not: "BOUNCED" } },
+      // No time of its own is stored, so the status is what makes it count once.
+      guard: mayBecome(COLD_SEND_ORDER, "BOUNCED"),
       data: { status: "BOUNCED" },
+      status: "BOUNCED",
       counter: "totalUnsubscribed",
       stopRecipient: "UNSUBSCRIBED",
       penalty: null,
@@ -141,9 +152,16 @@ export async function applyColdSendPlan(
         throw new Error(`cold-send guard matched ${claimed.count} rows`);
       }
 
+      await tx.coldSend.updateMany({
+        where: { id: coldSend.id, ...mayBecome(COLD_SEND_ORDER, plan.status) },
+        data: { status: plan.status },
+      });
+
       if (plan.stopRecipient) {
-        await tx.coldRecipient.update({
-          where: { id: coldSend.recipientId },
+        // A stop wins over a reply, which an out-of-office answer could resume. An
+        // unsubscribe is never replaced: it would be counted again.
+        await tx.coldRecipient.updateMany({
+          where: { id: coldSend.recipientId, status: { not: "UNSUBSCRIBED" } },
           data: { status: plan.stopRecipient, nextSendAt: null },
         });
       }

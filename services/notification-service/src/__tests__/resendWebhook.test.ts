@@ -570,7 +570,7 @@ describe("cold-send events", () => {
   describe("failed then retried (AC 3 + 4)", () => {
     const cases: Array<[string, Parameters<typeof fakeDb.failOnce>, string?]> = [
       ["coldSend.updateMany", ["coldSend", "updateMany"]],
-      ["coldRecipient.update", ["coldRecipient", "update"]],
+      ["coldRecipient.updateMany", ["coldRecipient", "updateMany"]],
       ["coldSequence.update", ["coldSequence", "update"]],
       ["coldEmailSender.findUnique", ["coldEmailSender", "findUnique"]],
       ["coldEmailDomain.update", ["coldEmailDomain", "update"]],
@@ -681,8 +681,8 @@ describe("cold-send events", () => {
     await fakeDb.client.coldRecipient.update({ where: { id: "rcpt-1" }, data: { status: "BOUNCED", nextSendAt: null } });
     const stale = { ...sendRow(), bouncedAt: null, status: "SENT" };
     fakeDb.client.coldSend.findUnique.mockImplementationOnce(() => Promise.resolve(stale) as never);
-    fakeDb.client.coldRecipient.update.mockClear();
-    fakeDb.tx.coldRecipient.update.mockClear();
+    fakeDb.client.coldRecipient.updateMany.mockClear();
+    fakeDb.tx.coldRecipient.updateMany.mockClear();
     fakeDb.tx.coldEmailDomain.update.mockClear();
     fakeDb.tx.coldSequence.update.mockClear();
 
@@ -692,7 +692,7 @@ describe("cold-send events", () => {
     expect(seq().totalBounced).toBe(1);
     expect(dom().reputationScore).toBe(98);
     expect(fakeDb.tx.coldSequence.update).not.toHaveBeenCalled();
-    expect(fakeDb.tx.coldRecipient.update).not.toHaveBeenCalled();
+    expect(fakeDb.tx.coldRecipient.updateMany).not.toHaveBeenCalled();
     expect(fakeDb.tx.coldEmailDomain.update).not.toHaveBeenCalled();
     expect(sendRow().bouncedAt).toEqual(bouncedAt);
     expect(processed()).toBeInstanceOf(Date);
@@ -713,7 +713,8 @@ describe("cold-send events", () => {
     const [a, b] = await Promise.all([send(bounce(), "msg_a"), send(bounce(), "msg_b")]);
     expect([a.status, b.status]).toEqual([200, 200]);
     // Both really reached the guarded write (neither short-circuited on the pre-check)...
-    const results = await Promise.all(fakeDb.tx.coldSend.updateMany.mock.results.map((r) => r.value));
+    const { calls, results: all } = fakeDb.tx.coldSend.updateMany.mock;
+    const results = await Promise.all(all.filter((_, i) => "bouncedAt" in calls[i][0]!.where!).map((r) => r.value));
     expect(results).toHaveLength(2);
     // ...and exactly one won it.
     expect(results.filter((r) => (r as { count: number }).count === 1)).toHaveLength(1);
@@ -724,18 +725,46 @@ describe("cold-send events", () => {
     expect(processed("msg_b")).toBeInstanceOf(Date);
   });
 
+  describe("events in the wrong order (CAL-044)", () => {
+    const later = (type: string, id: string) => send(payload(type), id);
+
+    it.each([
+      [["email.bounced", "email.delivered", "email.opened"], "BOUNCED", "BOUNCED"],
+      [["email.complained", "email.delivered", "email.clicked", "email.bounced"], "COMPLAINED", "UNSUBSCRIBED"],
+      [["email.clicked", "email.opened", "email.delivered"], "CLICKED", "ACTIVE"],
+      [["email.complained", "email.unsubscribed"], "COMPLAINED", "UNSUBSCRIBED"],
+      [["email.delivered", "email.opened", "email.clicked", "email.bounced", "email.complained"], "COMPLAINED", "UNSUBSCRIBED"],
+    ])("%j: the email is %s, the person %s", async (types, status, person) => {
+      for (const [i, type] of types.entries()) expect((await later(type, `msg_${i}`)).status).toBe(200);
+      expect([sendRow().status, rcpt().status]).toEqual([status, person]);
+    });
+
+    it("each kind is still counted and dated, once", async () => {
+      for (const [i, type] of ["email.bounced", "email.delivered", "email.delivered", "email.unsubscribed"].entries()) await later(type, `msg_${i}`);
+      expect(seq()).toMatchObject({ totalBounced: 1, totalDelivered: 1, totalUnsubscribed: 0 });
+      expect(sendRow().deliveredAt).toBeInstanceOf(Date);
+    });
+
+    it("an email whose sending isn't saved yet keeps its status, which that save looks for", async () => {
+      sendRow().status = "QUEUED";
+      await fakeDb.client.coldSend.updateMany({ where: { id: "cs-1" }, data: { status: "QUEUED" } });
+      await later("email.opened", "msg_1");
+      expect(sendRow()).toMatchObject({ status: "QUEUED", openedAt: expect.any(Date) });
+    });
+  });
+
   it("every cold write goes through tx, none through the client", async () => {
     await send(bounce());
     const { client, tx } = fakeDb;
     expect(client.coldSend.updateMany).not.toHaveBeenCalled();
     expect(client.coldSequence.update).not.toHaveBeenCalled();
-    expect(client.coldRecipient.update).not.toHaveBeenCalled();
+    expect(client.coldRecipient.updateMany).not.toHaveBeenCalled();
     expect(client.coldEmailDomain.update).not.toHaveBeenCalled();
     expect(client.coldEmailSender.findUnique).not.toHaveBeenCalled();
     expect(client.$transaction).toHaveBeenCalledTimes(1);
-    expect(tx.coldSend.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.coldSend.updateMany).toHaveBeenCalledTimes(2); // the event, then the status
     expect(tx.coldSequence.update).toHaveBeenCalledTimes(1);
-    expect(tx.coldRecipient.update).toHaveBeenCalledTimes(1);
+    expect(tx.coldRecipient.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.coldEmailDomain.update).toHaveBeenCalledTimes(1);
   });
 
@@ -1034,6 +1063,11 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
   });
 
   describe("AC5: only an EmailLog matches", () => {
+    it("a late delivery or bounce doesn't hide the complaint (CAL-044)", async () => {
+      for (const [i, type] of ["email.complained", "email.bounced", "email.delivered"].entries()) await send(payload(type), `msg_${i}`);
+      expect(logRow("log-1").status).toBe("COMPLAINED");
+    });
+
     beforeEach(() =>
       fakeDb.seed(
         "emailLog",
@@ -1302,6 +1336,21 @@ describe("CAL-038: an event is attributed by message id to the org that sent the
 
       expect(fakeDb.rows("emailSend")[0]).toMatchObject({ status, [stamp]: expect.any(Date) });
       expect(fakeDb.rows("emailCampaign")[0][counter]).toBe(1);
+    });
+
+    it.each([
+      [["email.bounced", "email.delivered", "email.opened"], "BOUNCED"],
+      [["email.unsubscribed", "email.clicked"], "UNSUBSCRIBED"],
+      [["email.unsubscribed", "email.complained", "email.bounced"], "COMPLAINED"],
+      [["email.clicked", "email.delivered"], "CLICKED"],
+    ])("campaign send: %j in this order ends as %s, and each counts (CAL-044)", async (types, status) => {
+      seedCampaignSend();
+      for (const [i, type] of types.entries()) await send(payload(type), `msg_${i}`);
+      expect(fakeDb.rows("emailSend")[0].status).toBe(status);
+      for (const type of types) {
+        const kind = type.slice("email.".length);
+        expect(fakeDb.rows("emailCampaign")[0][`total${kind[0].toUpperCase()}${kind.slice(1)}`]).toBe(1);
+      }
     });
 
     it("when both tables match, only the ColdSend is handled", async () => {

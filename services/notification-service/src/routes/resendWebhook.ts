@@ -18,8 +18,23 @@ import { classifyBounce } from "../lib/bounceType.js";
 import { findOwningRows, attributeResendEvent } from "../lib/resendAttribution.js";
 import { decodeSvixSecret, verifySvixSignature } from "../lib/svixVerify.js";
 import { getServiceSecret } from "../config.js";
+import { EMAIL_SEND_ORDER, mayBecome } from "../lib/emailStatus.js";
 
 const router = express.Router();
+
+const UNSUBSCRIBED = { time: "unsubscribedAt", status: "UNSUBSCRIBED", counter: "totalUnsubscribed" } as const;
+/** What an event changes on a campaign email and its campaign. */
+const CAMPAIGN_OUTCOMES: Partial<
+  Record<string, { time: string; status: (typeof EMAIL_SEND_ORDER)[number]; counter: string }>
+> = {
+  "email.delivered": { time: "deliveredAt", status: "DELIVERED", counter: "totalDelivered" },
+  "email.opened": { time: "openedAt", status: "OPENED", counter: "totalOpened" },
+  "email.clicked": { time: "clickedAt", status: "CLICKED", counter: "totalClicked" },
+  "email.bounced": { time: "bouncedAt", status: "BOUNCED", counter: "totalBounced" },
+  "email.complained": { time: "complainedAt", status: "COMPLAINED", counter: "totalComplained" },
+  "email.unsubscribed": UNSUBSCRIBED,
+  "contact.unsubscribed": UNSUBSCRIBED,
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -111,9 +126,9 @@ router.post(
       // EmailLog status changes only when the matched rows agree on an owner.
       const logIds =
         owner.kind === "org" || owner.kind === "platform" ? rows.emailLogs.map((log) => log.id) : [];
-      const setLogStatus = async (status: string): Promise<void> => {
+      const setLogStatus = async (status: "DELIVERED" | "BOUNCED" | "COMPLAINED"): Promise<void> => {
         if (logIds.length === 0) return;
-        await prisma.emailLog.updateMany({ where: { id: { in: logIds } }, data: { status } });
+        await prisma.emailLog.updateMany({ where: { id: { in: logIds }, ...mayBecome(EMAIL_SEND_ORDER, status) }, data: { status } });
       };
 
       if (type === "email.bounced") {
@@ -160,38 +175,19 @@ router.post(
 
         if (send) {
           const now = new Date();
-          let sendUpdate: any = null;
-          let campaignField: string | null = null;
-          if (type === "email.delivered" && !send.deliveredAt) {
-            sendUpdate = { deliveredAt: now, status: "DELIVERED" };
-            campaignField = "totalDelivered";
-          } else if (type === "email.opened" && !send.openedAt) {
-            sendUpdate = { openedAt: now, status: "OPENED" };
-            campaignField = "totalOpened";
-          } else if (type === "email.clicked" && !send.clickedAt) {
-            sendUpdate = { clickedAt: now, status: "CLICKED" };
-            campaignField = "totalClicked";
-          } else if (type === "email.bounced" && !send.bouncedAt) {
-            sendUpdate = { bouncedAt: now, status: "BOUNCED" };
-            campaignField = "totalBounced";
-          } else if (type === "email.complained" && !send.complainedAt) {
-            sendUpdate = { complainedAt: now, status: "COMPLAINED" };
-            campaignField = "totalComplained";
-          } else if (
-            (type === "email.unsubscribed" || type === "contact.unsubscribed") &&
-            !send.unsubscribedAt
-          ) {
-            sendUpdate = { unsubscribedAt: now, status: "UNSUBSCRIBED" };
-            campaignField = "totalUnsubscribed";
-          }
-          if (sendUpdate) {
-            await prisma.emailSend.update({ where: { id: send.id }, data: sendUpdate });
-            if (campaignField) {
-              await prisma.emailCampaign.update({
-                where: { id: send.campaignId },
-                data: { [campaignField]: { increment: 1 } } as any,
+          const outcome = CAMPAIGN_OUTCOMES[type];
+          if (outcome) {
+            const { time, status, counter } = outcome;
+            await prisma.$transaction(async (tx: Pick<typeof prisma, "emailSend" | "emailCampaign">) => {
+              // The first event of its kind counts, also when two arrive together.
+              const first = await tx.emailSend.updateMany({ where: { id: send.id, [time]: null }, data: { [time]: now } });
+              if (!first.count) return;
+              await tx.emailSend.updateMany({
+                where: { id: send.id, ...mayBecome(EMAIL_SEND_ORDER, status) },
+                data: { status },
               });
-            }
+              await tx.emailCampaign.update({ where: { id: send.campaignId }, data: { [counter]: { increment: 1 } } });
+            });
           }
         }
       }

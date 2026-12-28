@@ -18,6 +18,7 @@
 import express, { type Request, type Response } from "express";
 import { prisma } from "@callora/shared";
 import { isWebLink, verifyClickHash, verifyTrackingHash } from "../lib/coldEmailRender.js";
+import { applyColdSendPlan, planColdSendEvent } from "../lib/coldSendEvents.js";
 
 const router = express.Router();
 
@@ -43,21 +44,10 @@ router.get("/open/:sendId/:hashWithExt", async (req: Request, res: Response) => 
   try {
     const send = await prisma.coldSend.findUnique({ where: { id: sendId } });
     if (!send) return;
-    const isFirstOpen = !send.openedAt;
-    await prisma.coldSend.update({
-      where: { id: sendId },
-      data: {
-        openCount: { increment: 1 },
-        ...(isFirstOpen
-          ? { openedAt: new Date(), status: send.status === "SENT" || send.status === "DELIVERED" ? "OPENED" : send.status }
-          : {}),
-      },
-    });
-    if (isFirstOpen) {
-      await prisma.coldSequence.update({
-        where: { id: send.sequenceId },
-        data: { totalOpened: { increment: 1 } },
-      });
+    const now = new Date();
+    const plan = planColdSendEvent(send, "email.opened", now);
+    if (!plan || !(await applyColdSendPlan(send, plan, now))) {
+      await prisma.coldSend.update({ where: { id: sendId }, data: { openCount: { increment: 1 } } });
     }
   } catch {
     /* tracking errors are silent — never break the pixel */
@@ -79,27 +69,21 @@ router.get("/click/:sendId/:hash", async (req: Request, res: Response) => {
   try {
     const send = await prisma.coldSend.findUnique({ where: { id: sendId } });
     if (send) {
-      const isFirstClick = !send.clickedAt;
-      await prisma.coldSend.update({
-        where: { id: sendId },
-        data: {
-          clickCount: { increment: 1 },
-          ...(isFirstClick ? { clickedAt: new Date(), status: "CLICKED" } : {}),
-        },
-      });
-      if (isFirstClick) {
-        await prisma.coldSequence.update({
-          where: { id: send.sequenceId },
-          data: { totalClicked: { increment: 1 } },
-        });
+      const now = new Date();
+      const plan = planColdSendEvent(send, "email.clicked", now);
+      const isFirstClick = plan !== null && (await applyColdSendPlan(send, plan, now));
+      if (!isFirstClick) {
+        await prisma.coldSend.update({ where: { id: sendId }, data: { clickCount: { increment: 1 } } });
+      } else {
         // Optional stop-on-click handling.
         const seq = await prisma.coldSequence.findUnique({
           where: { id: send.sequenceId },
           select: { stopOnClick: true },
         });
         if (seq?.stopOnClick) {
-          await prisma.coldRecipient.update({
-            where: { id: send.recipientId },
+          // Not someone who has unsubscribed: REPLIED can be resumed (CAL-044).
+          await prisma.coldRecipient.updateMany({
+            where: { id: send.recipientId, status: { in: ["PENDING", "ACTIVE", "PAUSED"] } },
             data: { status: "REPLIED", nextSendAt: null },
           });
         }
