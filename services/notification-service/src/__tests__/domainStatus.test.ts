@@ -1340,7 +1340,8 @@ it.each([
 ])("%s %s needs the operator's token", async (method, path) => {
   seedDomain("d");
   const before = domain();
-  for (const headers of [{}, { authorization: "Bearer wrong" }] as Record<string, string>[]) {
+  // The third is as long as the right one.
+  for (const headers of [{}, { authorization: "Bearer wrong" }, { authorization: "Bearer admin-tokem" }] as Record<string, string>[]) {
     expect([401, 403]).toContain((await request(method, path, method === "GET" ? undefined : {}, headers)).status);
   }
   expect(domain()).toEqual(before);

@@ -159,9 +159,9 @@ const ROUTES = [
 ];
 
 const INTERNAL = "internal: the caller names the organisation";
-const OPERATOR = "Callora's operators only";
-const LINK = "no session: a signed link in an email";
-const SIGNED = "no session: Resend's signature";
+const OPERATOR = "Callora's operators only (domainStatus.test.ts)";
+const LINK = "no session: a signed link in an email (optOut.test.ts, coldEmailSecrets.test.ts)";
+const SIGNED = "no session: Resend's signature (resendWebhook.test.ts, coldEmailInbound.test.ts)";
 const ADMIN = "/api/cold-email/admin";
 const ELSEWHERE = {
   "GET /health": "no data",
@@ -296,6 +296,12 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
       await assertUntouched(text, route);
     });
   }
+
+  await check("a campaign's daily opens are its own", async () => {
+    const { text } = await send(a.token, `GET ${M}/campaigns/:id/analytics`, { params: { id: a.ids.campaign } });
+    assert.equal(JSON.parse(text).dailyOpensTrend.reduce((sum, day) => sum + day.opens, 0), 1, text);
+    await assertUntouched(text, "analytics");
+  });
 
   await check("a campaign wrongly linked to another customer's list doesn't show it", async () => {
     const link = { campaignId: a.ids.campaign, listId: b.ids.list };
