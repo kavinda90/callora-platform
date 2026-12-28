@@ -224,12 +224,14 @@ function phoneRefusal(phone: string): string | null {
 
 /**
  * The same address and number, however the number is written. The unique key of the
- * table lets entries without an address or number through again, and each would be
- * called (CAL-184). Two people at one number, each with an address, stay apart.
+ * table lets entries without an address or number through again (CAL-184). The claim
+ * on each step already stops a second call or email; this keeps the list right. Two
+ * people at one number, each with an address, stay apart. An old number that can't be
+ * dialled as stored doesn't stand in the way of the corrected one.
  */
 function recipientKey(email: string | null, phone: string | null): string {
   const parsed = phone ? parsePhone(phone) : null;
-  return `${email ?? ""}|${parsed && "e164" in parsed ? parsed.e164 : (phone ?? "")}`;
+  return `${email ?? ""}|${parsed && "e164" in parsed && parsed.callable ? parsed.e164 : (phone ?? "")}`;
 }
 
 const recipientsAddSchema = z.object({

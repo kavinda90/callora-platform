@@ -114,9 +114,15 @@ describe("POST /outreach/sequences/:id/recipients", () => {
   });
 
   it("two people at one number are both saved, and another sequence doesn't count", async () => {
-    db().seed("outreachRecipient", { id: "r-b", sequenceId: "seq-b", organizationId: "org-b", email: null, phone: "4155550101" });
+    db().seed("outreachSequence", { id: "seq-a2", organizationId: "org-a", deletedAt: null, totalRecipients: 1 });
+    db().seed("outreachRecipient", { id: "r-a2", sequenceId: "seq-a2", organizationId: "org-a", email: null, phone: "4155550101" });
     const res = await add([{ email: "a@x.test", phone: "4155550101" }, { email: "b@x.test", phone: "4155550101" }, { phone: "4155550101" }]);
     expect(res.body).toMatchObject({ inserted: 3, skipped: 0 });
+  });
+
+  it("an old number that can't be dialled doesn't block the corrected one", async () => {
+    db().seed("outreachRecipient", { id: "old", sequenceId: "seq-a", organizationId: "org-a", email: null, phone: "+1 415 555 0102 ext 5" });
+    expect((await add([{ phone: "+1 415 555 0102" }])).body).toMatchObject({ inserted: 1, skipped: 0 });
   });
 
   it("another organisation's sequence: 404, nothing stored", async () => {
