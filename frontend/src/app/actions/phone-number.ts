@@ -1,48 +1,20 @@
 "use server";
 
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-
-const CALLING_SERVICE_URL =
-  process.env.CALLING_SERVICE_URL || "http://calling-service:4004";
-const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "";
+import { unstable_rethrow } from "next/navigation";
+import { tenantGet } from "@/lib/tenantApi";
 
 export interface AssignedNumber {
-  e164: string;
-  status: string;
-  isDedicated: boolean;
+  /** Null while the customer has no number of their own. */
+  e164: string | null;
 }
 
-/**
- * Returns the org's assigned outbound number. If the calling-service has no
- * dedicated number for the org (404), the org is using the shared trial pool
- * and we surface that to the UI.
- */
+/** The customer's own outbound number. Null when it can't be read now. */
 export async function getAssignedNumber(): Promise<AssignedNumber | null> {
-  // Only from the session: anyone can call a server action with any argument.
-  const session: any = await getServerSession(authOptions);
-  const organizationId: string | undefined = session?.user?.organizationId;
-  if (!organizationId) return null;
-
   try {
-    const res = await fetch(
-      `${CALLING_SERVICE_URL}/internal/numbers/${encodeURIComponent(organizationId)}`,
-      {
-        headers: INTERNAL_TOKEN ? { "x-internal-token": INTERNAL_TOKEN } : {},
-        cache: "no-store",
-      }
-    );
-    if (res.status === 404) {
-      return { e164: "", status: "POOL", isDedicated: false };
-    }
-    if (!res.ok) return null;
-    const data = await res.json();
-    return {
-      e164: data.e164 ?? "",
-      status: data.status ?? "UNKNOWN",
-      isDedicated: true,
-    };
-  } catch {
+    const data = await tenantGet("/call-config/number");
+    return data && { e164: typeof data.e164 === "string" ? data.e164 : null };
+  } catch (err) {
+    unstable_rethrow(err);
     return null;
   }
 }

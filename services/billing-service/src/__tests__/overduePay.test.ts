@@ -1234,6 +1234,7 @@ const routerRoutes = (billingRouter as unknown as { stack: Array<{ route?: { pat
 const CLOSED: [string, unknown][] = [
   ["POST /checkout", { planTier: "PRO" }],
   ["GET /credits", undefined],
+  ["GET /spend-cap", undefined],
   ["POST /credits/setup-intent", {}],
   ["POST /credits/payment-method", { paymentMethodId: "pm_2" }],
   ["POST /credits/topup", { amountCents: 500, key: "3f2b8c1e-9d4a-4f6b-8a2e-1c7d5e9f0a3b" }],
@@ -1281,7 +1282,7 @@ describe("the other billing routes", () => {
     const res = await request(route, body, o);
 
     expect(res.status).toBe(200);
-    if (route !== "GET /credits") expect(stripe.requests.length).toBeGreaterThan(0);
+    if (!["GET /credits", "GET /spend-cap"].includes(route)) expect(stripe.requests.length).toBeGreaterThan(0);
     if (route === "POST /credits/topup") {
       expect(db.rows("creditLedger")).toMatchObject([{ organizationId: o.id, balanceCents: 500 }]);
     }

@@ -1,11 +1,7 @@
 "use server";
 
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-
-const BILLING_SERVICE_URL =
-  process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
-const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "";
+import { unstable_rethrow } from "next/navigation";
+import { tenantGet } from "@/lib/tenantApi";
 
 export interface SpendCap {
   dailyCapCents: number;
@@ -19,28 +15,18 @@ export interface SpendCap {
  * Used by Settings → Usage & Spend Cap to render progress bars.
  */
 export async function getSpendCap(): Promise<SpendCap | null> {
-  // Only from the session: anyone can call a server action with any argument.
-  const session: any = await getServerSession(authOptions);
-  const organizationId: string | undefined = session?.user?.organizationId;
-  if (!organizationId) return null;
-
   try {
-    const res = await fetch(
-      `${BILLING_SERVICE_URL}/internal/spend-cap/${encodeURIComponent(organizationId)}`,
-      {
-        headers: INTERNAL_TOKEN ? { "x-internal-token": INTERNAL_TOKEN } : {},
-        cache: "no-store",
+    const data = await tenantGet("/billing/spend-cap");
+    return (
+      data && {
+        dailyCapCents: Number(data.dailyCapCents ?? 0),
+        currentDayCents: Number(data.currentDayCents ?? 0),
+        monthlyCapCents: Number(data.monthlyCapCents ?? 0),
+        currentMonthCents: Number(data.currentMonthCents ?? 0),
       }
     );
-    if (!res.ok) return null;
-    const data = await res.json();
-    return {
-      dailyCapCents: Number(data.dailyCapCents ?? 0),
-      currentDayCents: Number(data.currentDayCents ?? 0),
-      monthlyCapCents: Number(data.monthlyCapCents ?? 0),
-      currentMonthCents: Number(data.currentMonthCents ?? 0),
-    };
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     return null;
   }
 }

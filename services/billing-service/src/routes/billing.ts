@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { peekSpendCap } from "../spendCap.js";
 import type Stripe from "stripe";
 import { z } from "zod";
 import { prisma, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
@@ -397,6 +398,13 @@ router.get(
     });
   }
 );
+
+/** The limits and what is used of them, in fixed estimates: never what a call cost Callora (CAL-232). */
+router.get("/spend-cap", authenticate, async (req: Request, res: Response) => {
+  const { dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents } =
+    await peekSpendCap((req as AuthRequest).user!.organizationId);
+  res.json({ dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents });
+});
 
 router.post(
   "/credits/setup-intent",

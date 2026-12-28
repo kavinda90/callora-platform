@@ -33,6 +33,7 @@ const ROUTES = [
   [`GET ${B}/plan`, () => ({}), 200, 200],
   [`GET ${B}/owed`, () => ({}), 200, 200],
   [`GET ${B}/credits`, () => ({}), 200, 200],
+  [`GET ${B}/spend-cap`, () => ({}), 200, 200],
   [`POST ${B}/checkout`, (it) => ({ body: { planTier: "PRO", organizationId: it.org } }), 200, 200],
   [`POST ${B}/portal`, (it) => ({ body: { organizationId: it.org } }), 200, 200],
   [`POST ${B}/sync`, () => ({ body: {} }), 200, 200],
@@ -54,7 +55,6 @@ const ELSEWHERE = {
   "POST /api/billing/webhook": "no session: Stripe's signature (stripeWebhook.test.ts, stripeEvents.test.ts)",
   "POST /internal/spend-cap/check": INTERNAL,
   "POST /internal/spend-cap/release": INTERNAL,
-  "GET /internal/spend-cap/:orgId": INTERNAL,
   "POST /internal/usage/report": INTERNAL,
   "POST /internal/deletion/cancel-subscription": INTERNAL,
   "POST /internal/overdue/cancel-subscription": INTERNAL,
@@ -158,6 +158,10 @@ async function seed({ db, run, organizationId, mark, id }) {
       },
     },
   });
+  const today = new Date(new Date().setUTCHours(0, 0, 0, 0));
+  await db.spendCap.create({
+    data: { organizationId, dailyCapCents: 9000, monthlyCapCents: 90_000, currentDayCents: BALANCE[mark.at(-1)], currentMonthCents: 1, lastDayResetAt: today, lastMonthResetAt: today },
+  });
   return { topupKey, card: id("card"), newCard: id("new-card"), customer: id("customer") };
 }
 
@@ -191,6 +195,15 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
       assert.deepEqual(JSON.parse(text), answer);
     }
     await card(a.ids.card);
+  });
+
+  await check("the spending limits are the caller's own, and nothing else is told", async () => {
+    for (const [who, other] of [[a, org.b], [b, org.a]]) {
+      const { text } = await send(who.token, `GET ${B}/spend-cap`, { query: { organizationId: other, orgId: other } });
+      assert.deepEqual(JSON.parse(text), {
+        dailyCapCents: 9000, currentDayCents: who === a ? BALANCE.a : BALANCE.b, monthlyCapCents: 90_000, currentMonthCents: 1,
+      });
+    }
   });
 
   await check("a checkout page is the caller's own, and nobody else's is closed", async () => {
@@ -248,7 +261,7 @@ await runIsolationCheck({
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   // Their answers name no customer. For the plan, what is sent to Stripe does; the credit has a case.
-  unmarked: /billing\/(plan|credits)$/,
+  unmarked: /billing\/(plan|credits|spend-cap)$/,
   vendorAnswer: stripe,
   seed,
   prepare,

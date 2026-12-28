@@ -96,27 +96,6 @@ router.post("/numbers/pool/:id/rotate", async (req: Request, res: Response) => {
   res.status(202).json({ enqueued: true, jobId: job.id });
 });
 
-/**
- * GET /internal/numbers/:orgId
- * Returns the org's currently assigned number (ACTIVE row only).
- */
-router.get("/numbers/:orgId", async (req: Request, res: Response) => {
-  const { orgId } = req.params;
-  const row = await prisma.orgVapiNumber.findUnique({
-    where: { organizationId: orgId },
-  });
-  if (!row) return res.status(404).json({ error: "no number for org" });
-  res.json({
-    organizationId: row.organizationId,
-    vapiPhoneNumberId: row.vapiPhoneNumberId,
-    e164: row.e164,
-    status: row.status,
-    areaCode: row.areaCode,
-    provisionedAt: row.provisionedAt,
-    releasedAt: row.releasedAt,
-  });
-});
-
 /* ---------------------------------------------------------------- */
 /* Place a call                                                     */
 /* ---------------------------------------------------------------- */
