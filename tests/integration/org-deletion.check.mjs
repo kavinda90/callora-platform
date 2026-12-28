@@ -209,6 +209,9 @@ const CLASSIFIED = {
     "PlatformUser", "Plan", "PlatformSecret", "KeyAccessLog", "CallWindowConfig",
     "StripeWebhookEvent", "ResendWebhookEvent", "ColdEmailVerification", "CampaignTemplate",
     "DncEntry",
+    // Callora's own numbers (CAL-246). `name` holds the customer's id, which stays until
+    // the number is given back, and after that as a record of what was paid for.
+    "NumberPurchase",
   ],
 };
 
