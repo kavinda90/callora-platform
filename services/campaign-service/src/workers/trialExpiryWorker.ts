@@ -1,5 +1,5 @@
 import { Job } from "bullmq";
-import { prisma, internalHeaders, describeVendorError } from "@callora/shared";
+import { prisma, internalHeaders, describeVendorError, reportError } from "@callora/shared";
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
@@ -141,7 +141,13 @@ export async function trialExpiryWorker(_job: Job) {
 
   let canceled = 0;
   for (const org of stalePastDue) {
-    if (!(await cancelOverdue(org.id, cutoff))) continue;
+    try {
+      if (!(await cancelOverdue(org.id, cutoff))) continue;
+    } catch (err) {
+      // The others go on. This one is still overdue, so tomorrow's list has it again.
+      reportError("job", "campaign-service", err);
+      continue;
+    }
     await audit(org.id, "ORG_STATUS_CANCELED", {
       reason: "past_due_grace_expired",
       graceDays: PAST_DUE_GRACE_DAYS,
