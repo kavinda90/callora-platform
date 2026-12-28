@@ -488,6 +488,66 @@ describe("the daily search for numbers nobody gave back", () => {
   });
 });
 
+describe("a cancelled customer (D-024)", () => {
+  const inDays = async (days: number, run: () => Promise<unknown>) => {
+    vi.useFakeTimers({ now: Date.now() + days * 86_400_000, toFake: ["Date"] });
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const status = (org: string, sub: string) =>
+    Promise.all([
+      db.organization.update({ where: { id: "org_1" }, data: { status: org } }),
+      db.subscription.updateMany({ where: {}, data: { status: sub } }),
+    ]);
+  beforeEach(async () => {
+    db.seed("subscription", { id: "s", organizationId: "org_1", status: "ACTIVE" });
+    await provisionDedicated("org_1", "415");
+    h.blocked = true;
+  });
+
+  it.each(["CANCELED", "SUSPENDED"])("%s: the number goes after 30 days, not before", async (orgStatus) => {
+    await status(orgStatus, "CANCELED");
+    expect(await findLeftNumbers()).toEqual([]);
+    expect(await inDays(29, findLeftNumbers)).toEqual([]);
+    expect(await inDays(29, () => releaseForOrg("org_1"))).toEqual({ released: false });
+    expect(await inDays(31, findLeftNumbers)).toEqual(["org_1"]);
+    expect(await inDays(31, () => releaseForOrg("org_1"))).toEqual({ released: true });
+    expect(v.twilio).toEqual([]);
+  });
+
+  it("back before the job runs: the number stays, and the date is forgotten", async () => {
+    await status("CANCELED", "CANCELED");
+    await findLeftNumbers();
+    await status("ACTIVE", "ACTIVE");
+    expect(await inDays(31, () => releaseForOrg("org_1"))).toEqual({ released: false });
+    expect(await inDays(31, findLeftNumbers)).toEqual([]);
+    expect(own().releaseAfter).toBeNull();
+    // Cancelled again: another 30 days.
+    await status("CANCELED", "CANCELED");
+    expect(await inDays(31, findLeftNumbers)).toEqual([]);
+    expect(await inDays(62, findLeftNumbers)).toEqual(["org_1"]);
+  });
+
+  it.each([["PAST_DUE", "PAST_DUE"], ["SUSPENDED", "ACTIVE"], ["ACTIVE", "CANCELED"]])("%s with a subscription that is %s: stays", async (o, sub) => {
+    await status(o, sub);
+    for (const day of [0, 31, 62]) expect(await inDays(day, findLeftNumbers)).toEqual([]);
+    await expect(releaseForOrg("org_1")).resolves.toEqual({ released: false });
+  });
+
+  it("a new number after a release starts without a date", async () => {
+    await status("CANCELED", "CANCELED");
+    await findLeftNumbers();
+    await inDays(31, () => releaseForOrg("org_1"));
+    h.blocked = false;
+    await status("ACTIVE", "ACTIVE");
+    await provisionDedicated("org_1", "415");
+    expect(own()).toMatchObject({ status: "ACTIVE", releaseAfter: null });
+  });
+});
+
 it("the lock outlasts every request of the longest job", async () => {
   await addPoolNumber("415");
   v.requests.length = 0;

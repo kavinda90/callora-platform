@@ -302,7 +302,7 @@ export async function provisionDedicated(
       await tx.orgVapiNumber.upsert({
         where: { organizationId: orgId },
         create: { organizationId: orgId, ...data },
-        update: { ...data, releasedAt: null },
+        update: { ...data, releasedAt: null, releaseAfter: null },
       });
       await tx.organization.update({
         where: { id: orgId },
@@ -316,19 +316,52 @@ export async function provisionDedicated(
   });
 }
 
+const KEEP_AFTER_CANCEL_MS = 30 * 24 * 60 * 60_000;
+
+/** A number in use by a customer whose subscription has ended. */
+const CANCELLED = {
+  status: "ACTIVE" as const,
+  organization: { status: { in: ["CANCELED" as const, "SUSPENDED" as const] }, subscription: { status: "CANCELED" as const } },
+};
+
+/** Notes when a cancelled customer's number goes, and forgets it for one who came back. */
+async function planReleases(): Promise<string[]> {
+  const now = Date.now();
+  await prisma.orgVapiNumber.updateMany({
+    where: { status: "ACTIVE", releaseAfter: { not: null }, NOT: CANCELLED },
+    data: { releaseAfter: null },
+  });
+  await prisma.orgVapiNumber.updateMany({
+    where: { releaseAfter: null, ...CANCELLED },
+    data: { releaseAfter: new Date(now + KEEP_AFTER_CANCEL_MS) },
+  });
+  const due: { organizationId: string }[] = await prisma.orgVapiNumber.findMany({
+    where: { releaseAfter: { lte: new Date(now) }, ...CANCELLED },
+    select: { organizationId: true },
+  });
+  return due.map((row) => row.organizationId);
+}
+
 /**
  * Release the dedicated number of `orgId`, also one that was bought but never saved.
- * Idempotent: without a number it does nothing. Nor does it for a customer who is
- * neither deleted nor blocked: the number may not come back.
+ * Idempotent: without a number it does nothing. A number in use only goes when the
+ * customer is deleted, or was cancelled 30 days ago (D-024): it may not come back.
  */
 export async function releaseForOrg(orgId: string): Promise<{ released: boolean }> {
   return oneAtATime(orgId, async () => {
-    if (!(await isOrgBlocked(orgId))) {
+    const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
+    const live = row && row.status !== "RELEASED";
+    const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { gdprDeletedAt: true } });
+    const left =
+      !org ||
+      Boolean(org.gdprDeletedAt) ||
+      (live
+        ? (await prisma.orgVapiNumber.count({ where: { organizationId: orgId, releaseAfter: { lte: new Date() }, ...CANCELLED } })) > 0
+        : await isOrgBlocked(orgId));
+    if (!left) {
       logger.warn({ orgId }, "[numbers] not released: still a customer");
       return { released: false };
     }
-    const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
-    const live = row && row.status !== "RELEASED";
     const name = numberName(orgId);
     // Else we would call it released and go on paying for it.
     if (live && row.provider === "twilio" && !(await prisma.numberPurchase.count({ where: { name } }))) {
@@ -439,7 +472,8 @@ async function unsavedPoolNumbers(before = new Date()): Promise<string[]> {
 }
 
 /**
- * Customers whose number has to be given back: deleted ones, and blocked ones whose
+ * Customers whose number has to be given back: deleted ones, those cancelled 30 days
+ * ago, and blocked ones whose
  * purchase was never finished. Reports the other unfinished purchases (CAL-246).
  */
 export async function findLeftNumbers(): Promise<string[]> {
@@ -462,7 +496,7 @@ export async function findLeftNumbers(): Promise<string[]> {
 
   const waiting = [...unfinished.filter((id) => !blocked.has(id)), ...(await unsavedPoolNumbers(anHourAgo))];
   if (waiting.length) logger.error({ waiting }, "[numbers] bought or asked for, but not in use");
-  return [...new Set([...deleted.map((row) => row.organizationId), ...blocked])];
+  return [...new Set([...deleted.map((row) => row.organizationId), ...(await planReleases()), ...blocked])];
 }
 
 /**

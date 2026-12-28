@@ -186,7 +186,8 @@ describe.each(MATRIX)("%s, Stripe says %s", (event, stripeStatus, send, expected
       org !== "SUSPENDED" &&
       ((event === "checkout" && pays) || (["created active", "updated active"].includes(event) && stripeStatus === "active"));
     expect(provisions).toHaveLength(buys ? 1 : 0);
-    expect(sent.filter((s) => s === "release-number")).toHaveLength(event === "deleted" ? 1 : 0);
+    // The number goes 30 days later, by calling-service (D-024).
+    expect(sent.filter((s) => s.includes("release"))).toEqual([]);
     expect(sent).not.toContain("paymentFailed");
     const attaches =
       !event.startsWith("checkout") && event !== "deleted" && !["canceled", "incomplete_expired"].includes(stripeStatus);
@@ -618,7 +619,7 @@ describe("two subscriptions", () => {
     second("incomplete", 50);
     expect(await subEvent("deleted", "canceled")).toBe(200);
     expect(orgStatus()).toBe("CANCELED");
-    expect(sent).toEqual(["release-number"]);
+    expect(sent).toEqual([]);
   });
 
   it("the other one ends while we switch: the customer is cut off", async () => {
@@ -656,7 +657,7 @@ describe("a read from Stripe that fails: 500, no claim, and the redelivery does 
     ["updated, second read", "sub sub_1", 2, () => subEvent("updated", "active", "evt_f"), { org: "PAST_DUE" }, "ACTIVE", ["numbers/provision"]],
     ["checkout, first read", "sub sub_1", 1, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["numbers/provision"]],
     ["checkout, second read", "sub sub_1", 2, () => checkout("evt_f"), { org: "TRIAL" }, "ACTIVE", ["numbers/provision"]],
-    ["deleted, second read", "sub sub_1", 2, () => subEvent("deleted", "canceled", "evt_f"), { stripeStatus: "canceled" }, "CANCELED", ["release-number"]],
+    ["deleted, second read", "sub sub_1", 2, () => subEvent("deleted", "canceled", "evt_f"), { stripeStatus: "canceled" }, "CANCELED", []],
     ["payment_failed, first look", "invoice in_1", 1, () => paymentFailed("evt_f"), {}, "PAST_DUE", ["paymentFailed"]],
     ["payment_failed, second look", "invoice in_1", 2, () => paymentFailed("evt_f"), {}, "PAST_DUE", ["paymentFailed"]],
   ];

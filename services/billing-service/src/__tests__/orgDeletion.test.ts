@@ -468,19 +468,16 @@ describe("customer.subscription.deleted", () => {
     expect(releases()).toEqual(refusals ? [500, 200] : [200]);
   });
 
-  it("control, unmarked: the organisation is cancelled and the number call is the one made before", async () => {
+  it("control, unmarked: the organisation is cancelled and the number stays for now", async () => {
     seedOrg("a", false);
     stripeState.subs.set("sub_a", { status: "canceled", comment: null });
 
     expect(await subscriptionEvent("deleted", "a", "sub_a")).toBe(200);
-    await vi.waitFor(() => expect(outbound).toHaveLength(1));
     await settle();
 
     expect(db.row("organization", "a")!.status).toBe("CANCELED");
     expect(db.row("subscription", "dbsub-a")!.status).toBe("CANCELED");
-    expect(outbound.map((o) => [o.url, o.body])).toEqual([
-      ["http://calling.test/internal/release-number", { organizationId: "a" }],
-    ]);
+    expect(outbound).toEqual([]);
   });
 });
 

@@ -11,7 +11,8 @@ Follows the security review of CAL-228 (findings 2, 3, 5, 6, 8, 9, 11 and the re
 - **Pool:** adding a number first goes on with an interrupted purchase, one at a time.
 - **Blocked or deleted during a purchase:** the retry gives the number back.
 - **Every day at 05:30 UTC** a job releases the numbers of deleted customers, also those without a subscription, and unfinished purchases of blocked customers. Other unfinished purchases are reported in the log.
-- **A release checks the customer first:** someone who is neither deleted nor blocked keeps the number.
+- **Cancelled customers** (D-024): the daily job notes the date when it sees that the subscription has ended (`releaseAfter`, 30 days later). Someone who comes back keeps the number, and the date is forgotten. After 30 days it is given back. An overdue customer, or one suspended with a running subscription, keeps it.
+- **A release checks the customer first:** a number in use only goes if the customer is deleted, or was cancelled 30 days ago.
 - "Rotate" answers 409 while buying is off; adding a pool number answers 409 while another purchase is undecided.
 - The queue does one job at a time, because a purchase needs two database connections.
 
@@ -21,5 +22,5 @@ Adds a table, one empty column and four indexes. It changes no existing data. Th
 
 ## Not in this change
 
-- **Cancelled customers.** Kavinda decides when their number is given back. `OrgVapiNumber.releaseAfter` is there for it and isn't used yet. Until then a cancelled customer keeps the number, and we keep paying for it. Buying must not be turned on before this is decided.
+- Nobody tells a cancelled customer in advance that their number will go.
 - The real Twilio and Vapi were never asked. How late Twilio's list can be isn't known; ten minutes is my choice.

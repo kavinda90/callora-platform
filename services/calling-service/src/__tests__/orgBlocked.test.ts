@@ -374,11 +374,16 @@ describe("number purchase", () => {
     expect(h.vendor).toEqual([]);
   });
 
-  it.each(BLOCKED)("%s: its number can still be released", async (status) => {
+  it.each(BLOCKED)("%s: a number in use stays until its date, and then only goes if the subscription has ended", async (status) => {
     setStatus(status);
-    db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
-    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: true });
-    expect(h.vendor).toEqual(["vapi release"]);
+    await prisma.subscription.updateMany({ where: { organizationId: ORG }, data: { status: "CANCELED" } });
+    db.seed("orgVapiNumber", { id: "n1", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own", releaseAfter: null });
+    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: false });
+    expect(h.vendor).toEqual([]);
+    await prisma.orgVapiNumber.update({ where: { id: "n1" }, data: { releaseAfter: new Date(0) } });
+    const goes = status !== "PAST_DUE";
+    await expect(releaseForOrg(ORG)).resolves.toEqual({ released: goes });
+    expect(h.vendor).toEqual(goes ? ["vapi release"] : []);
   });
 
   it("a shared pool number, held by a SUSPENDED placeholder, still rotates", async () => {
