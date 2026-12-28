@@ -184,7 +184,11 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
   await check("connecting a calendar is signed for the caller's own organisation", async () => {
     const { text } = await send(a.token, `POST ${C}/calendar/connect`, { body: { provider: "GOOGLE", organizationId: org.b }, query: { organizationId: org.b } });
     const [body, signature] = new URL(JSON.parse(text).authorizeUrl).searchParams.get("state").split(".");
-    assert.equal(JSON.parse(Buffer.from(body, "base64url")).organizationId, org.a);
+    const claims = JSON.parse(Buffer.from(body, "base64url"));
+    assert.deepEqual([claims.organizationId, claims.provider], [org.a, "GOOGLE"]);
+    const outlook = await send(a.token, `POST ${C}/calendar/connect`, { body: { provider: "OUTLOOK" } });
+    const ofOutlook = new URL(JSON.parse(outlook.text).authorizeUrl).searchParams.get("state").split(".")[0];
+    assert.equal(JSON.parse(Buffer.from(ofOutlook, "base64url")).provider, "OUTLOOK");
     assert.equal(signature, createHmac("sha256", process.env.NEXTAUTH_SECRET).update(body).digest("base64url"), "how the state is signed has changed");
     await assertUntouched(text, "calendar/connect");
   });
@@ -201,7 +205,7 @@ await runIsolationCheck({
   prefix: "calling-isolation check",
   self: fileURLToPath(import.meta.url),
   service: "calling-service",
-  env: { DNC_HASH_PEPPER: "isolation-check-pepper", GOOGLE_CALENDAR_CLIENT_ID: "fake-client", VAPI_WEBHOOK_SECRET: "isolation-check-secret" },
+  env: { DNC_HASH_PEPPER: "isolation-check-pepper", GOOGLE_CALENDAR_CLIENT_ID: "fake-client", MICROSOFT_OAUTH_CLIENT_ID: "fake-client", VAPI_WEBHOOK_SECRET: "isolation-check-secret" },
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   asksForInternalToken: true,

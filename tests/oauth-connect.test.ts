@@ -2,8 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONNECT_COOKIES, finishConnection, startConnection } from "../shared/src/oauthConnect";
 import { keepConnectKey } from "../frontend/src/lib/connectKey";
+import { startGhlConnect } from "../frontend/src/app/actions/ghl";
+import { startCalendarConnect } from "../frontend/src/app/actions/call-config";
 
 const jar = vi.hoisted(() => ({ set: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchWithAuth: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+vi.mock("@/lib/api", () => api);
+vi.mock("@/lib/explained", () => ({ explained: () => undefined }));
+vi.mock("@/lib/connectKey", () => import("../frontend/src/lib/connectKey"));
 vi.mock("next/headers", () => ({ cookies: async () => jar }));
 
 beforeEach(() => {
@@ -72,6 +79,16 @@ describe.each([["ghl", 15], ["calendar", 10]] as const)("%s", (kind, minutes) =>
     await keepConnectKey(kind, { authorizeUrl: "https://vendor.test", browserKey: "k" });
     expect(jar.set.mock.calls[1][2]).toMatchObject({ secure: false });
   });
+});
+
+it.each([
+  ["ghl", () => startGhlConnect(), "/ghl/connect"],
+  ["calendar", () => startCalendarConnect("OUTLOOK"), "/call-config/calendar/connect"],
+] as const)("the page's action for %s keeps the key and gives the page only the address", async (kind, start, path) => {
+  api.fetchWithAuth.mockReset().mockResolvedValue({ authorizeUrl: "https://vendor.test", browserKey: "k" });
+  expect(await start()).toEqual({ authorizeUrl: "https://vendor.test" });
+  expect(api.fetchWithAuth.mock.calls[0][0]).toBe(path);
+  expect(jar.set.mock.calls).toEqual([[CONNECT_COOKIES[kind].name, "k", expect.objectContaining({ httpOnly: true })]]);
 });
 
 it("without an address or a key nothing is started", async () => {

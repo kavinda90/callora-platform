@@ -45,7 +45,7 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
   if (decoded === "other_browser") {
     return res.status(400).send("This connection was started in another browser. Close this page and start again from Callora.");
   }
-  // Once only.
+  // The browser needs it no more. The vendor takes each code only once.
   res.clearCookie(CONNECT_COOKIES.ghl.name, { path: CONNECT_COOKIES.ghl.path });
 
   try {

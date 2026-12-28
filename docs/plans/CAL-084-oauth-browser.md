@@ -9,7 +9,8 @@ account would then be connected to the wrong organisation.
   random key for the browser and puts only its hash in the signed `state`. `finishConnection` asks for both.
 - `POST /api/ghl/connect` and `POST /api/call-config/calendar/connect` also return `browserKey`. The server action stores it in a
   cookie and passes only the address on to the page (`frontend/src/lib/connectKey.ts`).
-- The cookie: `HttpOnly`, `SameSite=Lax`, `Secure` when the app runs on https, 15 minutes, and only for the path of its callback. The callback removes it.
+- The cookie: `HttpOnly`, `SameSite=Lax`, `Secure` when the app runs on https, 15 minutes, and only for the path of its callback. The callback removes it from the browser; the
+  server keeps no list of used links.
 - The `state` names its product, so one for a calendar can't be used for GoHighLevel.
 
 **Conditions.** The website and the callbacks share one host name, as in the Caddyfile. If they didn't, every connection would be refused.

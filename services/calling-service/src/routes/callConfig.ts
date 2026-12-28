@@ -69,7 +69,7 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
     return res.status(400).send("This connection was started in another browser. Close this page and start again from Callora.");
   }
   const provider = decoded.provider === "OUTLOOK" ? "OUTLOOK" : "GOOGLE";
-  // Once only.
+  // The browser needs it no more. The vendor takes each code only once.
   res.clearCookie(CONNECT_COOKIES.calendar.name, { path: CONNECT_COOKIES.calendar.path });
 
   try {
