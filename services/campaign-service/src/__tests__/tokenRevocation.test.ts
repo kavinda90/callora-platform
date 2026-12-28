@@ -121,7 +121,7 @@ async function expectNormalResponse(token = sign()): Promise<void> {
   const res = await send(token);
   expect(res.status).toBe(OK_STATUS);
   expect(res.body).toEqual({ success: true, jobId: expect.any(String), totalLeads: 1 });
-  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.updateMany"]]);
+  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.updateMany","auditLog.create"]]);
   expect(h.effects.queueAdd).toHaveBeenCalledTimes(1);
 }
 

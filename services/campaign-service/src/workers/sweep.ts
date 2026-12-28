@@ -60,7 +60,7 @@ async function sweepCampaigns(): Promise<void> {
   for (const c of running) {
     try {
       if (blocked.has(c.organizationId)) {
-        await pauseCampaign(c.id, c.organizationId, true);
+        await pauseCampaign(c.id, c.organizationId, "WORK_PAUSED_ORG_BLOCKED");
       } else if (c.jobId && Date.now() - c.updatedAt.getTime() >= SETTLE_MS && (await isDead(c.jobId))) {
         await stopRun(c.id, c.organizationId, c.jobId);
       }
@@ -149,7 +149,7 @@ async function sweepPostponed(): Promise<void> {
     for (const c of campaigns) {
       try {
         if (blocked.has(c.organizationId)) {
-          await pauseCampaign(c.id, c.organizationId, true, undefined, "COMPLETED");
+          await pauseCampaign(c.id, c.organizationId, "WORK_PAUSED_ORG_BLOCKED", undefined, "COMPLETED");
         } else if (active.has(c.organizationId)) {
           await startPostponed(c.id, c.organizationId);
         }

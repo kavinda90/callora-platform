@@ -148,3 +148,16 @@ describe.each(KINDS)("%s", (_name, model, path, running, pause) => {
     expect(await call("GET", path)).toMatchObject({ status: 200, body: { id: "x", pausedReason: null } });
   });
 });
+
+it("outreach counts the people whose result is unknown, only its own (CAL-167)", async () => {
+  db.seed("outreachSequence", { id: "x", organizationId: "a", status: "RUNNING", name: "n", deletedAt: null });
+  const person = (id: string, sequenceId: string, status: string, organizationId = "a") =>
+    db.seed("outreachRecipient", { id, sequenceId, organizationId, status });
+  person("1", "x", "UNKNOWN");
+  person("2", "x", "UNKNOWN");
+  person("3", "x", "ACTIVE");
+  person("4", "other", "UNKNOWN");
+  person("5", "x", "UNKNOWN", "b");
+  expect((await call("GET", "/outreach/x")).body.unknownRecipients).toBe(2);
+  expect((await call("GET", "/outreach/x", "b")).status).toBe(404);
+});

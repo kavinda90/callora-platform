@@ -1,3 +1,4 @@
+import { PausedReason } from "@/components/paused-reason";
 import { ApiError, fetchWithAuth } from "@/lib/api";
 import { getCampaignProgress } from "@/app/actions/campaign";
 import { CampaignControls } from "@/components/campaign-controls";
@@ -142,10 +143,12 @@ export default async function CampaignDetailPage({
  : `${postponedCount} calls are postponed. They start by themselves during calling hours.`}
  </p>
  )}
- {campaign.status === "STOPPED" && (
+ {campaign.status === "STOPPED" && !campaign.stopReason && (
  <p className="text-sm text-amber-700 mt-1">Stopped before finishing. Press Start to continue.</p>
  )}
  </div>
+
+ <PausedReason reason={campaign.stopReason} />
 
  {unknownCount > 0 && <UnknownResultsNotice count={unknownCount} />}
 

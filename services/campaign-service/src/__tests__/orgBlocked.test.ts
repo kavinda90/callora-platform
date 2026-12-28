@@ -577,7 +577,7 @@ describe.each(["ACTIVE", "TRIAL"])("weekly coaching digest, control %s", (status
 describe("pauseCampaign", () => {
   it("leaves another organisation's campaign alone", async () => {
     seedCampaign("a");
-    await pauseCampaign("camp-a", "b", true);
+    await pauseCampaign("camp-a", "b", "WORK_PAUSED_ORG_BLOCKED");
     expect(campaignStatus("a")).toBe("RUNNING");
     expect(audits()).toEqual([]);
   });
@@ -585,7 +585,7 @@ describe("pauseCampaign", () => {
   it("stands when the audit row can't be written", async () => {
     seedCampaign("a");
     db.failOnce("auditLog", "create");
-    await expect(pauseCampaign("camp-a", "a", true)).resolves.toBeUndefined();
+    await expect(pauseCampaign("camp-a", "a", "WORK_PAUSED_ORG_BLOCKED")).resolves.toBeUndefined();
     expect(campaignStatus("a")).toBe("PAUSED_QUOTA");
   });
 });

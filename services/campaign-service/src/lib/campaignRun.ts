@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { giveUp, prisma } from "@callora/shared";
 import { callQueue } from "./queue.js";
+import { recordRun, type RunStopAction } from "./stopReason.js";
 
 /** A call put off for the calling window or the best time. Dialable once due. */
 export const POSTPONED = "PENDING_CALL_WINDOW";
@@ -69,6 +70,7 @@ export async function startCampaignRun(
     data: { status: "RUNNING", jobId },
   });
   if (count === 0) return null;
+  await recordRun(campaignId, organizationId, "CAMPAIGN_RUN_STARTED");
   const data: CampaignCallJobData = {
     campaignId,
     organizationId,
@@ -85,11 +87,17 @@ export async function startCampaignRun(
 }
 
 /** STOPPED, but only while this run is still the current one. */
-export async function stopRun(campaignId: string, organizationId: string, jobId: string): Promise<void> {
-  await prisma.campaign.updateMany({
+export async function stopRun(
+  campaignId: string,
+  organizationId: string,
+  jobId: string,
+  action: RunStopAction = "WORK_STOPPED_INTERRUPTED",
+): Promise<void> {
+  const { count } = await prisma.campaign.updateMany({
     where: { id: campaignId, organizationId, jobId, status: "RUNNING" },
     data: { status: "STOPPED" },
   });
+  if (count > 0) await recordRun(campaignId, organizationId, action);
 }
 
 /** The request never reached the other service. */

@@ -23,6 +23,7 @@ import {
 } from "../lib/campaignRun.js";
 import { dueFollowUps, runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
 import { callQueue } from "../lib/queue.js";
+import { stopReason } from "../lib/stopReason.js";
 
 const router = express.Router();
 
@@ -156,6 +157,7 @@ router.get("/:id", async (req: Request, res: Response) => {
     );
     res.json({
       ...campaign,
+      stopReason: await stopReason(campaign),
       leads: campaign.leads.map((lead: (typeof campaign.leads)[number]) => ({
         ...lead,
         unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,

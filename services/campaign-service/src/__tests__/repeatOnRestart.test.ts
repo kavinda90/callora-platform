@@ -329,10 +329,12 @@ describe("worker: the answers of calling-service", () => {
   });
 
   it.each([
-    ["503 vendor_key_unavailable", reply(503, "vendor_key_unavailable"), 0],
-    ["429", reply(429, "quota_exceeded"), 0],
-    ["429 blocked", reply(429, "quota_exceeded", { blocked: true }), 1],
-  ])("%s: pauses the campaign", async (_label, response, audits) => {
+    ["503 vendor_key_unavailable", reply(503, "vendor_key_unavailable"), "WORK_PAUSED_CALLING_OFF"],
+    ["429", reply(429, "quota_exceeded"), "WORK_PAUSED_CALL_QUOTA"],
+    ["429 trial", reply(429, "trial_call_cap_exceeded"), "WORK_PAUSED_TRIAL_CALL_CAP"],
+    ["429 spending", reply(429, "spend_cap_exceeded"), "WORK_PAUSED_SPEND_CAP"],
+    ["429 blocked", reply(429, "quota_exceeded", { blocked: true }), "WORK_PAUSED_ORG_BLOCKED"],
+  ])("%s: pauses the campaign and records why", async (_label, response, action) => {
     seed();
     answer = response;
 
@@ -341,7 +343,7 @@ describe("worker: the answers of calling-service", () => {
     expect(requests).toHaveLength(1);
     expect(campaignStatus()).toBe("PAUSED_QUOTA");
     expect(leads()).toEqual(["NEW", "NEW", "NEW"]);
-    expect(db.rows("auditLog")).toHaveLength(audits);
+    expect(db.rows("auditLog").map((a) => a.action)).toEqual([action]);
   });
 
   it.each([
@@ -397,9 +399,14 @@ describe("worker: the answers of calling-service", () => {
     expect(updateData).toHaveBeenCalledWith(expect.objectContaining({ emptyRounds: 0 }));
   });
 
-  it("20 rounds that handle nothing: STOPPED, leads untouched", async () => {
+  it.each([
+    ["500", reply(500), "WORK_STOPPED_UNAVAILABLE"],
+    ["503 vendor_unavailable", reply(503, "vendor_unavailable"), "WORK_STOPPED_UNAVAILABLE"],
+    ["503 number_not_provisioned", reply(503, "number_not_provisioned"), "WORK_STOPPED_NO_NUMBER"],
+    ["503 no_available_number", reply(503, "no_available_number"), "WORK_STOPPED_NO_NUMBER"],
+  ])("20 rounds that handle nothing (%s): STOPPED with the reason, leads untouched", async (_label, response, action) => {
     seed();
-    answer = reply(500);
+    answer = response;
 
     await expect(run({ emptyRounds: 18 })).rejects.toThrow(DelayedError);
     expect(updateData).toHaveBeenCalledWith(expect.objectContaining({ emptyRounds: 19 }));
@@ -408,6 +415,7 @@ describe("worker: the answers of calling-service", () => {
     expect(moveToDelayed).not.toHaveBeenCalled();
     expect(campaignStatus()).toBe("STOPPED");
     expect(leads()).toEqual(["NEW", "NEW", "NEW"]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual([action]);
   });
 
   it("Vapi has too many calls at once: the run waits, however long that lasts", async () => {
@@ -617,6 +625,15 @@ describe("start", () => {
     capChecks.length = 0;
     expect((await api("POST", "camp-a/cancel")).status).toBe(200);
     expect(capChecks).toEqual([]);
+  });
+
+  it("the page gets the reason, until it is started again (CAL-167)", async () => {
+    seed("a", { status: "PAUSED_QUOTA" });
+    db.seed("auditLog", { id: "why", entity: "Campaign", entityId: "camp-a", organizationId: "a", action: "WORK_PAUSED_SPEND_CAP", createdAt: new Date(Date.now() - 1000) });
+    expect((await api("GET", "camp-a")).body.stopReason).toMatch(/spending limit/);
+    await api("POST", "camp-a/call");
+    expect((await api("GET", "camp-a")).body.stopReason).toBeNull();
+    expect(db.rows("auditLog").map((a) => a.action)).toContain("CAMPAIGN_RUN_STARTED");
   });
 
   it("a failed enqueue leaves it STOPPED and says nothing about why", async () => {

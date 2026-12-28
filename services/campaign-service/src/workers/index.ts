@@ -39,7 +39,7 @@ export const campaignCallsWorker = new Worker<any>(
         // Before the gate: a job refused a slot comes back, and a blocked
         // organisation's job must end here (CAL-124).
         if (await isOrgBlocked(data.organizationId)) {
-          await pauseCampaign(data.campaignId, data.organizationId, true);
+          await pauseCampaign(data.campaignId, data.organizationId, "WORK_PAUSED_ORG_BLOCKED");
           console.warn(`[worker] campaign ${data.campaignId} paused: organisation blocked`);
           return { status: "PAUSED_QUOTA", processed: 0 };
         }
