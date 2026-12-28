@@ -19,6 +19,7 @@ const guard = require("../_setup/network-guard.cjs");
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const CHILD_TIMEOUT_MS = 100_000;
 export const NOT_FOUND = 404;
+const SERVICES = ["auth", "campaign", "lead", "calling", "crm", "billing", "platform", "notification", "analytics"];
 
 function refuse(prefix, reason) {
   console.error(`${prefix}: FAILED: ${reason}`);
@@ -54,6 +55,8 @@ function parent({ prefix, self, env = {} }) {
       NEXTAUTH_SECRET: hex(),
       INTERNAL_SERVICE_TOKEN: hex(),
       SECRETS_BACKEND: "env",
+      // Not local, so a request to one needs a stand-in or fails the check.
+      ...Object.fromEntries(SERVICES.map((name) => [`${name.toUpperCase()}_SERVICE_URL`, `http://${name}.test`])),
       // Nothing listens there: no Redis is used, and none that happens to run is touched.
       REDIS_URL: "redis://127.0.0.1:1",
       ...env,
@@ -101,7 +104,7 @@ function muteRedisNoise() {
   }
 }
 
-async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst }) {
+async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst, sentFor }) {
   muteRedisNoise();
   const { prisma: db, signTenantAccessToken } = require("../../shared/dist/index.js");
   const { Prisma } = require("../../shared/dist/prisma/generated");
@@ -122,11 +125,13 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
   const unexpected = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
-    if (LOCAL_HOSTS.has(url.hostname)) return realFetch(input, init);
-    const answer = vendorAnswer?.(url);
+    const address = input instanceof Request ? input.url : String(input);
+    const url = URL.canParse(address) ? new URL(address) : null;
+    if (url && LOCAL_HOSTS.has(url.hostname)) return realFetch(input, init);
+    // A `Request` has its body and headers inside, where they aren't searched.
+    const answer = url && !(input instanceof Request) && vendorAnswer?.(url);
     if (!answer) {
-      unexpected.push(url.hostname);
+      unexpected.push(url?.hostname ?? "an address that can't be read");
       throw new Error("an unexpected vendor");
     }
     vendor.push(`${init?.method ?? "GET"} ${url.pathname}${url.search} ${JSON.stringify(init?.headers)} ${init?.body ?? ""}`);
@@ -149,7 +154,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     return {
       mark,
       token: signTenantAccessToken({ userId: id("user"), organizationId, email: `${mark}@example.test`, role: "ADMIN", tokenVersion: 0 }),
-      ids: { user: id("user"), ...ids },
+      ids: { user: id("user"), org: organizationId, ...ids },
     };
   }
 
@@ -165,8 +170,13 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
         );
       }),
     );
+    for (const [name, parent] of Object.entries(CHILDREN)) {
+      rows[name] = await delegate(name).findMany({ where: { [parent]: { organizationId } }, orderBy: { id: "asc" } });
+    }
     return rows;
   }
+  /** Tables that name no customer themselves. */
+  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest" };
   const changed = (before, after) => Object.keys(before).filter((name) => !isDeepStrictEqual(before[name], after[name]));
 
   async function cleanUp() {
@@ -225,6 +235,8 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     let before = await rowsOf(org.b);
     assert.ok(Object.values(before).flat().length >= 5, "customer B has rows to protect");
 
+    const ofB = (text) => text.includes(b.mark) || text.includes(org.b);
+
     /** After a request of A's: B's rows are as before, and nothing of B's was given to A. */
     async function assertUntouched(answer, asked) {
       await settle();
@@ -233,17 +245,20 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       const differs = changed(before, after);
       before = after; // One leak must not fail every case after it.
       assert.deepEqual(differs, [], "tables in which customer B's rows changed");
-      const ofB = (text) => text.includes(b.mark) || text.includes(org.b);
       assert.ok(!ofB(answer), `customer B's data is in the answer to ${asked}`);
       assert.ok(!ofB(JSON.stringify(await rowsOf(org.a))), "a row of customer A's names B or its data");
       assert.ok(!sent.some(ofB), "B's data or token was sent out for A");
     }
+    /** Another user of the same customer. */
+    const tokenOf = (who, userId, role) =>
+      signTenantAccessToken({ userId, organizationId: who.ids.org, email: `${userId}@example.test`, role, tokenVersion: 0 });
     // Whoever asks, naming another organisation must change nothing.
     const asB = { "x-organization-id": org.b, "x-org-id": org.b };
     const namingB = (request) => ({ ...request, query: { ...request.query, organizationId: org.b, orgId: org.b } });
 
-    await cases?.({ check, db, org, a, b, send, settle, vendor, assertUntouched });
+    await cases?.({ check, db, org, a, b, send, settle, vendor, assertUntouched, tokenOf });
     before = await rowsOf(org.b);
+    vendor.length = 0;
 
     for (const [n, [route, request, expected]] of routes.entries()) {
       await check(`A with B's ids: ${route} (${n + 1})`, async () => {
@@ -283,7 +298,8 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       });
     }
     if (vendorAnswer) {
-      await check("the stand-in saw B's data for B", () => assert.ok(vendor.some((sent) => sent.includes(b.mark)), "nothing of B's was sent"));
+      await check("the stand-in was asked for B", () =>
+        assert.ok(vendor.some(sentFor ? (sent) => sent.includes(sentFor(b)) : ofB), "nothing of B's was sent"));
     }
     assert.deepEqual(unexpected, [], "vendors without a stand-in");
     assert.deepEqual(guard.take(), [], "connections that would have left this machine");
@@ -318,7 +334,9 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
  * - `cleanUpFirst`: removes rows that name no organisation themselves.
  * - `unmarked`: GET routes whose answer holds nothing that names the customer.
  * - `vendorAnswer(url)`: the stand-in's answer, or nothing for a host that must not be called.
- * - `cases`: further cases, run before the requests.
+ *   `sentFor(b)`: what must be in something sent for B, if naming B isn't enough.
+ * - `cases`: further cases, run before the requests. One that only asks as A ends with `assertUntouched`;
+ *   what it doesn't check itself is taken as the new start.
  */
 export async function runIsolationCheck(options) {
   assertLocalDatabase(options.prefix);
