@@ -201,7 +201,10 @@ describe("what the page shows", () => {
     ["one with a price of no plan", () => void (h.sub.items.data = [h.sub.items.data[0]])],
   ])("%s: nothing to change", async (_what, arrange) => {
     arrange();
-    expect((await api("GET", "/plan")).body).toEqual({ current: null });
+    const { body } = await api("GET", "/plan");
+    expect(body.current).toBeNull();
+    // Only someone without a subscription may buy one here (CAL-264).
+    expect(body.choices.map((p: Row) => p.tier)).toEqual(_what === "no subscription" ? ["STARTER", "PRO", "ENTERPRISE"] : []);
     expect((await preview("ENTERPRISE")).status).toBe(409);
   });
 

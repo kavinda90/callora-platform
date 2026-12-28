@@ -293,4 +293,5 @@ _Feature proposals accepted for after launch go here._
 | CAL-255 | Someone who finished onboarding during the trial and paid later was sent through onboarding again, without their dashboard | bug | main session | PR of `cal-255-onboarding-after-paying` |
 | CAL-256 | Billing and three admin pages showed dark text on dark grey, seen in a browser on 2026-12-28: light colours, and "Dunning history" is now "Payment issues" | bug | main session | PR of `cal-255-onboarding-after-paying` |
 | CAL-258 | The payment page charges US dollars, not the visitor's currency with a conversion fee (D-027) | bug | main session | PR of `cal-258-us-dollars` |
+| CAL-264 | Found by the CAL-076 plan: no page let a customer choose and buy a first plan. The billing page now offers the plans and opens Stripe's page | bug | main session | PR of `cal-264-choose-plan` |
 | CAL-252 | `seed:plans` and `seed:admin` exist: they create the plans and the first admin on a new database | bug | main session | PR of `cal-252-seeds` |

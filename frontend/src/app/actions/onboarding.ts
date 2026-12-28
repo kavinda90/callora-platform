@@ -166,16 +166,3 @@ export async function saveCallerSettings(data: {
   revalidatePath("/dashboard");
   return { success: true };
 }
-
-export async function startCheckout(
-  tier: "STARTER" | "PRO" | "ENTERPRISE"
-): Promise<{ url: string }> {
-  const data = await fetchWithAuth("/billing/checkout", {
-    method: "POST",
-    body: JSON.stringify({ planTier: tier }),
-  });
-  if (!data?.url) {
-    throw new Error("Checkout URL not returned by billing service.");
-  }
-  return { url: data.url };
-}
