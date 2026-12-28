@@ -94,7 +94,7 @@ export default function RegisterPage() {
                 {[
                   "14-day free trial. No credit card required.",
                   "Sandbox mode — test end-to-end without spending a cent.",
-                  "Bidirectional CRM sync + real calendar booking.",
+                  "Built-in CRM and real calendar booking.",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-3">
                     <span

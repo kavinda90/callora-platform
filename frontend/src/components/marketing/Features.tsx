@@ -13,7 +13,7 @@ const FEATURES = [
   {
     icon: Brain,
     title: "Calling intelligence",
-    body: "Per-lead enrichment, predicted best-time-to-call, prompt A/B testing, and transcript-grounded objection handling — built in.",
+    body: "Per-lead enrichment, predicted best-time-to-call, and prompt A/B testing — built in.",
   },
   {
     icon: Search,
@@ -23,7 +23,7 @@ const FEATURES = [
   {
     icon: Workflow,
     title: "Mid-call AI tools",
-    body: "Books meetings, quotes pricing, sends follow-ups, escalates to a human — all during the live call.",
+    body: "Books meetings, quotes pricing, and escalates to a human — all during the live call.",
   },
   {
     icon: KanbanSquare,
@@ -38,7 +38,7 @@ const FEATURES = [
   {
     icon: Plug,
     title: "Native integrations",
-    body: "Calendars (Google and Outlook), webhooks, and metered billing — all built in.",
+    body: "Google Calendar and Outlook, so meetings land where you already work.",
   },
 ];
 

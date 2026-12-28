@@ -39,12 +39,11 @@ const TIERS = [
     price: null,
     blurb: "Volume and custom terms.",
     features: [
-      "Unlimited calls (PAYG)",
-      "Custom voice assistants",
+      "Calls and leads to fit your volume",
       "Dedicated success engineer",
     ],
     cta: "Talk to sales",
-    ctaHref: "/contact",
+    ctaHref: "mailto:sales@callora.ai",
     highlighted: false,
   },
 ];

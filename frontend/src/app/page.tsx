@@ -44,7 +44,7 @@ const FAQ_LD = [
   },
   {
     q: "Does it sound robotic?",
-    a: "Our voice models pass for human in 80%+ of calls. The AI also handles objections in real time using your past winning conversations as context, so it doesn't repeat the same line every call.",
+    a: "Our voice models pass for human in 80%+ of calls. The AI also handles objections in real time instead of reading the same line every call.",
   },
   {
     q: "What about compliance?",
@@ -52,7 +52,7 @@ const FAQ_LD = [
   },
   {
     q: "Can I bring my own data?",
-    a: "Yes — CSV upload for leads, webhooks, and Google Calendar / Outlook integration. The CRM is built in but plays nicely with what you already use.",
+    a: "Yes — CSV upload for leads, and Google Calendar / Outlook integration. The CRM is built in but plays nicely with what you already use.",
   },
   {
     q: "How is this priced?",
