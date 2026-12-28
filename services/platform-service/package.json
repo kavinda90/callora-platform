@@ -9,6 +9,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "start:worker": "node dist/worker.js",
+    "seed:plans": "node dist/seed/plans.js",
+    "seed:admin": "node dist/seed/admin.js",
     "test": "vitest run"
   },
   "dependencies": {

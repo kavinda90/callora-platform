@@ -31,7 +31,6 @@ What to collect from Redot Global before provisioning a real client.
 ## 5. Secrets to Generate
 - [ ] `NEXTAUTH_SECRET`
 - [ ] `PLATFORM_JWT_SECRET` (must differ from above)
-- [ ] `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`
 
 ## 6. Legal / Compliance
 - [ ] Terms of Service URL
@@ -64,7 +63,7 @@ What to collect from Redot Global before provisioning a real client.
 
 ## Provisioning Flow (once the above is ready)
 1. Deploy backend, frontend, admin app to production domains
-2. Run `npm run seed:admin` to create the super-admin
+2. Create the plans and the super-admin: see `docs/ops/CLIENT_ONBOARDING_CHECKLIST.md`
 3. Log in to admin app → create the client's `Organization`
 4. Create the client's first `User`; send them a password-reset link
 5. Client logs in, invites their team, creates first campaign
