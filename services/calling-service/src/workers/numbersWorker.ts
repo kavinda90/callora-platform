@@ -7,6 +7,7 @@ import {
   releaseForOrg,
   rotatePoolNumber,
   findPoolNumbersDueForRotation,
+  findLeftNumbers,
   getProvisioningMode,
   NumberPurchasesOffError,
 } from "../services/numberProvisioner.js";
@@ -58,6 +59,13 @@ export function startNumbersWorker(): Worker {
           }
           return { fannedOut: due.length };
         }
+        case "find-left": {
+          const left = await findLeftNumbers();
+          for (const orgId of left) {
+            await numbersQueue.add("release", { orgId }, { jobId: `release-${orgId}-${Date.now()}` });
+          }
+          return { released: left.length };
+        }
         case "reputation-scan": {
           // Wave F6 — daily carrier-feed pull + answer-rate decay scan.
           return await runReputationCheck();
@@ -66,7 +74,8 @@ export function startNumbersWorker(): Worker {
           throw new Error(`numbersWorker: unknown job ${job.name}`);
       }
     },
-    { connection: redisConnection, concurrency: 2 }
+    // One at a time: a purchase holds a database connection for its lock, and needs another.
+    { connection: redisConnection, concurrency: 1 }
   );
 
   watchWorker(worker, "calling-service");
@@ -90,6 +99,11 @@ export async function scheduleWeeklyPoolRotation(): Promise<void> {
       jobId: "rotate-pool:weekly",
     }
   );
+}
+
+/** Daily: numbers of customers who left, which nothing else gave back (CAL-246). */
+export async function scheduleLeftNumbers(): Promise<void> {
+  await numbersQueue.add("find-left", {}, { repeat: { pattern: "30 5 * * *" }, jobId: "find-left-daily" });
 }
 
 /**

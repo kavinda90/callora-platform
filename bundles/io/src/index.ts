@@ -96,13 +96,14 @@ app.listen(PORT, () => {
 // Boot workers AFTER server up.
 async function bootWorkers() {
   try {
-    const { startNumbersWorker, scheduleWeeklyPoolRotation } = await import(
+    const { startNumbersWorker, scheduleWeeklyPoolRotation, scheduleLeftNumbers } = await import(
       "@callora/calling-service/dist/workers/numbersWorker.js"
     );
     startNumbersWorker();
     scheduleWeeklyPoolRotation().catch((err) =>
       reportError("startup", "calling-service", err)
     );
+    scheduleLeftNumbers().catch((err) => reportError("startup", "calling-service", err));
     logger.info("[io] calling numbersWorker booted");
   } catch (err) {
     reportError("startup", "calling-service", err);

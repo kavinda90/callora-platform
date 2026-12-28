@@ -4,6 +4,7 @@ import { isOrgBlocked, prisma, serverError, describeVendorError } from "@callora
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
+import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
 import { requireInternalAuth } from "../middleware/internalAuth.js";
 import { resolvePromptForCall, recordPromptTrial } from "../services/promptResolver.js";
 import { CallClaimRefused } from "../services/callClaim.js";
@@ -70,6 +71,9 @@ router.post("/numbers/pool", async (req: Request, res: Response) => {
     if (err?.name === "NumberPurchasesOffError") {
       return res.status(409).json({ error: "number_purchases_off", message: err.message });
     }
+    if (err?.name === "NumberBusyError") {
+      return res.status(409).json({ error: "number_busy", message: "A number is still being bought. Try again in 10 minutes." });
+    }
     console.error("[/internal/numbers/pool] error:", describeVendorError(err));
     serverError(res, err);
   }
@@ -81,6 +85,9 @@ router.post("/numbers/pool", async (req: Request, res: Response) => {
  */
 router.post("/numbers/pool/:id/rotate", async (req: Request, res: Response) => {
   const { id } = req.params;
+  if (!NUMBER_PURCHASES_ENABLED) {
+    return res.status(409).json({ error: "number_purchases_off", message: "Phone numbers can't be bought yet" });
+  }
   const job = await numbersQueue.add(
     "rotate-one",
     { poolRowId: id },

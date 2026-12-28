@@ -102,12 +102,11 @@ export async function findNumbers(keys: TwilioKeys, by: { name: string } | { e16
     .filter((n) => ("name" in by ? n.name === by.name : n.e164 === by.e164));
 }
 
-/** Buys a local number, in `areaCode` if there is one, otherwise anywhere in the country. */
-export async function buyNumber(
+/** A free local number, in `areaCode` if there is one, otherwise anywhere in the country. */
+export async function searchNumber(
   keys: TwilioKeys,
-  { name, country, areaCode }: { name: string; country: "US" | "CA"; areaCode: string },
-): Promise<TwilioNumber> {
-  let e164: string | undefined;
+  { country, areaCode }: { country: "US" | "CA"; areaCode: string },
+): Promise<string> {
   for (const wanted of [{ AreaCode: areaCode }, {}]) {
     const found = await request<{ available_phone_numbers?: { phone_number: string }[] }>(
       keys,
@@ -115,10 +114,13 @@ export async function buyNumber(
       `AvailablePhoneNumbers/${country}/Local.json`,
       { method: "GET", params: { ...wanted, VoiceEnabled: true, ExcludeAllAddressRequired: true, PageSize: 5 } },
     );
-    e164 = found?.available_phone_numbers?.[0]?.phone_number;
-    if (e164) break;
+    const e164 = found?.available_phone_numbers?.[0]?.phone_number;
+    if (e164) return e164;
   }
-  if (!e164) throw new TwilioError(`Twilio has no local number in ${country}`);
+  throw new TwilioError(`Twilio has no local number in ${country}`);
+}
+
+export async function buyNumber(keys: TwilioKeys, { name, e164 }: { name: string; e164: string }): Promise<TwilioNumber> {
   const bought = await request<{ sid?: string; phone_number?: string }>(keys, "buyNumber", "IncomingPhoneNumbers.json", {
     method: "POST",
     data: new URLSearchParams({ PhoneNumber: e164, FriendlyName: name }),
