@@ -10,6 +10,7 @@
 import express, { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { prisma, reportError } from "@callora/shared";
+import { EMAIL_SEND_ORDER, mayBecome } from "../lib/emailStatus.js";
 import { turnOffOptionalEmails } from "../lib/ownEmails.js";
 import { upsertSuppression } from "../lib/suppression.js";
 
@@ -54,7 +55,10 @@ async function applyUnsubscribe(payload: UnsubPayload | OwnPayload): Promise<voi
   });
   if (payload.emailLogId) {
     await prisma.emailLog
-      .update({ where: { id: payload.emailLogId }, data: { status: "UNSUBSCRIBED" } })
+      .updateMany({
+        where: { id: payload.emailLogId, ...mayBecome(EMAIL_SEND_ORDER, "UNSUBSCRIBED") },
+        data: { status: "UNSUBSCRIBED" },
+      })
       .catch(() => {});
   }
   if (payload.sendId) {
@@ -63,7 +67,12 @@ async function applyUnsubscribe(payload: UnsubPayload | OwnPayload): Promise<voi
       // Counted once, also when the link is opened twice at the same time.
       const { count } = await prisma.emailSend.updateMany({
         where: { id: payload.sendId, unsubscribedAt: null },
-        data: { unsubscribedAt: new Date(), status: "UNSUBSCRIBED" },
+        data: { unsubscribedAt: new Date() },
+      });
+      // Never over a bounce or a complaint (CAL-044).
+      await prisma.emailSend.updateMany({
+        where: { id: payload.sendId, ...mayBecome(EMAIL_SEND_ORDER, "UNSUBSCRIBED") },
+        data: { status: "UNSUBSCRIBED" },
       });
       if (send && count) {
         await prisma.emailCampaign

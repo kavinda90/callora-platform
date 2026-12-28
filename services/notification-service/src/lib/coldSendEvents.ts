@@ -166,6 +166,18 @@ export async function applyColdSendPlan(
         });
       }
 
+      // Here, so that it doesn't matter who reports the click first: Resend or our own link.
+      if (plan.status === "CLICKED") {
+        const seq = await tx.coldSequence.findUnique({ where: { id: coldSend.sequenceId }, select: { stopOnClick: true } });
+        if (seq?.stopOnClick) {
+          // Not someone who has unsubscribed: REPLIED can be resumed.
+          await tx.coldRecipient.updateMany({
+            where: { id: coldSend.recipientId, status: { in: ["PENDING", "ACTIVE", "PAUSED"] } },
+            data: { status: "REPLIED", nextSendAt: null },
+          });
+        }
+      }
+
       await tx.coldSequence.update({
         where: { id: coldSend.sequenceId },
         data: { [plan.counter]: { increment: 1 } } as never,

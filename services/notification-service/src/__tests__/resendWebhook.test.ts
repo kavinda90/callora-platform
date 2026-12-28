@@ -745,11 +745,30 @@ describe("cold-send events", () => {
       expect(sendRow().deliveredAt).toBeInstanceOf(Date);
     });
 
-    it("an email whose sending isn't saved yet keeps its status, which that save looks for", async () => {
-      sendRow().status = "QUEUED";
-      await fakeDb.client.coldSend.updateMany({ where: { id: "cs-1" }, data: { status: "QUEUED" } });
+    it.each(["QUEUED", "UNKNOWN"])("an email that is %s keeps that status", async (status) => {
+      await fakeDb.client.coldSend.updateMany({ where: { id: "cs-1" }, data: { status } });
       await later("email.opened", "msg_1");
-      expect(sendRow()).toMatchObject({ status: "QUEUED", openedAt: expect.any(Date) });
+      expect(sendRow()).toMatchObject({ status, openedAt: expect.any(Date) });
+    });
+
+    it.each([
+      [true, "ACTIVE", "REPLIED"],
+      [false, "ACTIVE", "ACTIVE"],
+      [true, "UNSUBSCRIBED", "UNSUBSCRIBED"],
+    ])("a click that Resend reports: stop on click %s, %s becomes %s", async (stopOnClick, before, after) => {
+      await fakeDb.client.coldSequence.updateMany({ where: { id: "seq-1" }, data: { stopOnClick } });
+      await fakeDb.client.coldRecipient.updateMany({ where: { id: "rcpt-1" }, data: { status: before } });
+      await later("email.clicked", "msg_1");
+      expect(rcpt().status).toBe(after);
+    });
+
+    it("no other email or person changes", async () => {
+      fakeDb.seed("coldSend", { id: "cs-other", status: "SENT", providerMessageId: "other" });
+      fakeDb.seed("coldRecipient", { id: "rcpt-other", status: "ACTIVE" });
+      await fakeDb.client.coldSequence.updateMany({ where: { id: "seq-1" }, data: { stopOnClick: true } });
+      for (const [i, type] of ["email.clicked", "email.bounced"].entries()) await later(type, `msg_${i}`);
+      expect(fakeDb.rows("coldSend").find((r) => r.id === "cs-other")!.status).toBe("SENT");
+      expect(fakeDb.rows("coldRecipient").find((r) => r.id === "rcpt-other")!.status).toBe("ACTIVE");
     });
   });
 

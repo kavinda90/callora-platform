@@ -193,13 +193,14 @@ function execute(model: Model, method: Method, args: Args): unknown {
 }
 
 /** Like a PrismaPromise: nothing runs until it is awaited. */
-function lazy(run: () => unknown): PromiseLike<unknown> {
+function lazy(run: () => unknown): PromiseLike<unknown> & Pick<Promise<unknown>, "catch"> {
   let started: Promise<unknown> | undefined;
+  const start = () => (started ??= Promise.resolve().then(run));
   return {
     then(onFulfilled, onRejected) {
-      started ??= Promise.resolve().then(run);
-      return started.then(onFulfilled, onRejected);
+      return start().then(onFulfilled, onRejected);
     },
+    catch: ((onRejected) => start().catch(onRejected)) as Promise<unknown>["catch"],
   };
 }
 

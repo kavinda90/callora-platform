@@ -71,22 +71,8 @@ router.get("/click/:sendId/:hash", async (req: Request, res: Response) => {
     if (send) {
       const now = new Date();
       const plan = planColdSendEvent(send, "email.clicked", now);
-      const isFirstClick = plan !== null && (await applyColdSendPlan(send, plan, now));
-      if (!isFirstClick) {
+      if (!plan || !(await applyColdSendPlan(send, plan, now))) {
         await prisma.coldSend.update({ where: { id: sendId }, data: { clickCount: { increment: 1 } } });
-      } else {
-        // Optional stop-on-click handling.
-        const seq = await prisma.coldSequence.findUnique({
-          where: { id: send.sequenceId },
-          select: { stopOnClick: true },
-        });
-        if (seq?.stopOnClick) {
-          // Not someone who has unsubscribed: REPLIED can be resumed (CAL-044).
-          await prisma.coldRecipient.updateMany({
-            where: { id: send.recipientId, status: { in: ["PENDING", "ACTIVE", "PAUSED"] } },
-            data: { status: "REPLIED", nextSendAt: null },
-          });
-        }
       }
     }
   } catch {

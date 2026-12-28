@@ -35,8 +35,8 @@ describe("planColdSendEvent", () => {
     ["email.clicked", { clickedAt: null }, { clickedAt: NOW, clickCount: { increment: 1 } }, "totalClicked", null, null],
     ["email.bounced", { bouncedAt: null }, { bouncedAt: NOW }, "totalBounced", "BOUNCED", 2],
     ["email.complained", { complainedAt: null }, { complainedAt: NOW }, "totalComplained", "UNSUBSCRIBED", 10],
-    ["email.unsubscribed", { status: { notIn: ["QUEUED", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
-    ["contact.unsubscribed", { status: { notIn: ["QUEUED", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
+    ["email.unsubscribed", { status: { notIn: ["QUEUED", "UNKNOWN", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
+    ["contact.unsubscribed", { status: { notIn: ["QUEUED", "UNKNOWN", "BOUNCED", "COMPLAINED"] } }, { status: "BOUNCED" }, "totalUnsubscribed", "UNSUBSCRIBED", null],
   ])("%s -> guard, data, counter, stop, penalty", (type, guard, data, counter, stopRecipient, penalty) => {
     const status = type.endsWith("unsubscribed") ? "BOUNCED" : type.slice("email.".length).toUpperCase();
     expect(planColdSendEvent(row(), type, NOW)).toEqual({ guard, data, status, counter, stopRecipient, penalty });
