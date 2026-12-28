@@ -61,9 +61,13 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
  <div className="grid grid-cols-2 gap-4 text-sm">
  <div>
  <p className="text-xs font-medium text-ink-500 mb-1">Contact</p>
- <Link href={`/contacts/${deal.contact?.id}`} className="text-red-500 hover:text-red-700 ">
- {deal.contact?.businessName}
+ {deal.contact ? (
+ <Link href={`/contacts/${deal.contact.id}`} className="text-red-500 hover:text-red-700 ">
+ {deal.contact.businessName}
  </Link>
+ ) : (
+ <span className="text-ink-300 ">No contact</span>
+ )}
  {deal.contact?.phone && <p className="text-ink-500 text-xs">{deal.contact.phone}</p>}
  </div>
  <div>

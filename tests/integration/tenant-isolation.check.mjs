@@ -385,12 +385,17 @@ async function child() {
       const lead = await db.lead.create({ data: { ...own, campaignId: `${a.mark}-campaign`, contactId: b.ids.contact } });
       const task = await db.task.create({ data: links });
       const deal = await db.deal.create({ data: links });
+      const call = (leadId) => db.callLog.create({ data: { leadId, duration: 60, status: "COMPLETED", summary: "Old" } });
+      const booking = (contactId) =>
+        db.calendarBooking.create({ data: { organizationId: org.a, contactId, startAt: new Date(), endAt: new Date(Date.now() + 36e5) } });
+      const [oldCall, ownCall] = [await call(lead.id), await call(a.ids.lead)];
+      const [oldBooking, ownBooking] = [await booking(b.ids.contact), await booking(a.ids.contact)];
       // The newest lead that points at A's contact is one of B's.
       await db.lead.updateMany({ where: { organizationId: org.b, contactId: a.ids.contact }, data: { industry: b.mark } });
       const connection = await db.ghlConnection.findUnique({ where: { organizationId: org.a } });
       await db.ghlConnection.update({
         where: { organizationId: org.a },
-        data: { fieldMapJson: { contactFields: { f1: "lead.industry", f2: "contact.tags" }, defaultPipelineId: "pipe", stageMap: { WON: "won" } } },
+        data: { fieldMapJson: { contactFields: { f1: "lead.industry", f2: "contact.tags" }, defaultPipelineId: "pipe", stageMap: { WON: "won" }, defaultCalendarId: "cal" } },
       });
       const hidden = (row) => assert.deepEqual([row.contact ?? null, row.assignedTo], [null, null]);
       const get = async (route, request) => JSON.parse((await send(a.token, route, request)).text);
@@ -411,9 +416,29 @@ async function child() {
         await settle();
         assert.ok(vendor.some((sent) => sent.includes(a.mark)), "A's own tags weren't sent, so the next line proves nothing");
         assert.ok(!vendor.some((sent) => sent.includes(b.mark)), "a lead of B's was sent to A's GoHighLevel");
+
+        // What calling-service and campaign-service ask for after a call. These go on after the answer.
+        const push = async (what, body) => {
+          vendor.length = 0;
+          assert.equal((await send(null, `POST /internal/ghl/push/${what}`, { body: { organizationId: org.a, ...body } })).status, 202);
+          for (let seen = -1; seen !== vendor.length; ) {
+            seen = vendor.length;
+            await new Promise((done) => setTimeout(done, 150));
+          }
+          return vendor.join("\n");
+        };
+        const ghlContact = `${a.mark}-ghl-contact`;
+        const summary = await push("call-log", { callLogId: ownCall.id });
+        assert.ok(summary.includes(`${ghlContact}/notes`), "A's own call wasn't sent, so the next one proves nothing");
+        assert.ok(summary.includes('"f2"'), "the custom fields weren't sent after a call");
+        assert.ok((await push("booking", { bookingId: ownBooking.id })).includes(ghlContact), "A's own booking wasn't sent");
+        assert.equal(await push("call-log", { callLogId: oldCall.id }), "", "a call was sent to a contact of B's");
+        assert.equal(await push("booking", { bookingId: oldBooking.id }), "", "a booking was sent to a contact of B's");
       } finally {
         vendor.length = 0;
         await db.note.deleteMany({ where: { leadId: lead.id } });
+        await db.callLog.deleteMany({ where: { id: { in: [oldCall.id, ownCall.id] } } });
+        await db.calendarBooking.deleteMany({ where: { id: { in: [oldBooking.id, ownBooking.id] } } });
         await db.task.delete({ where: { id: task.id } });
         await db.deal.delete({ where: { id: deal.id } });
         await db.lead.delete({ where: { id: lead.id } });
