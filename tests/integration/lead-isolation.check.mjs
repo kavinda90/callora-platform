@@ -24,12 +24,16 @@ const ROUTES = [
   ["GET /api/v1/contacts", () => ({}), 200, 200],
   ["GET /api/v1/leads", () => ({}), 200, 200],
   ["GET /api/v1/deals", () => ({}), 200, 200],
-  // The page after a row of B's: empty for A.
+  // The page after a row of B's, then the one after the caller's own newest row.
   ["GET /api/v1/contacts", (it) => ({ query: { cursor: it.contact2 } }), 200, 200],
   ["GET /api/v1/leads", (it) => ({ query: { cursor: it.lead2 } }), 200, 200],
   ["GET /api/v1/deals", (it) => ({ query: { cursor: it.deal2 } }), 200, 200],
+  ["GET /api/v1/contacts", (_it, own) => ({ query: { cursor: own.contact2 } }), 200, 200],
+  ["GET /api/v1/leads", (_it, own) => ({ query: { cursor: own.lead2 } }), 200, 200],
+  ["GET /api/v1/deals", (_it, own) => ({ query: { cursor: own.deal2 } }), 200, 200],
 
   ["POST /api/leads/:id/intent", (it) => ({ ...lead(it), body: { kind: "FORM_FILL", organizationId: it.org } }), NOT_FOUND, 201],
+  ["POST /api/leads/:id/intent", (it, own) => ({ ...lead(own), body: { kind: "FORM_FILL", organizationId: it.org } }), 201, 201],
   ["POST /api/leads/:id/enrich", lead, NOT_FOUND, 200],
   ["PATCH /api/leads/:id/schedule-followup", (it) => ({ ...lead(it), body: { type: "PENDING_RETRY", scheduledAt: "2030-01-01T00:00:00Z" } }), NOT_FOUND, 200],
   // B has blocked this number already; that is no reason for A.
@@ -92,6 +96,13 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
       const after = await send(apiKey(a.mark), route, { query: { cursor: other, organizationId: org.b } });
       await assertUntouched(own.text + after.text, route);
     }
+  });
+
+  await check("a revoked API key opens nothing", async () => {
+    await db.publicApiKey.updateMany({ where: { organizationId: org.a }, data: { revokedAt: new Date() } });
+    const { status, text } = await send(apiKey(a.mark), "GET /api/v1/leads");
+    assert.equal(status, 401, text.slice(0, 200));
+    await assertUntouched(text, "a revoked key");
   });
 
   await check("A's lead with an old link to B's campaign: the campaign stays hidden", async () => {

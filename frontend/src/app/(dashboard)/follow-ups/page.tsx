@@ -111,7 +111,7 @@ export default async function FollowUpsPage() {
  </div>
  ) : (
  <div className="space-y-6">
- {Object.values(byCampaign).map(({ campaign, leads: campaignLeads }) => {
+ {Object.entries(byCampaign).map(([campaignId, { campaign, leads: campaignLeads }]) => {
  const dueCampaignLeads = campaignLeads.filter((lead: any) => {
  if (lead.status === "PENDING_RETRY" && lead.nextCallAt) return new Date(lead.nextCallAt) <= now;
  if (lead.status === "PENDING_FOLLOWUP" && lead.followUpAt) return new Date(lead.followUpAt) <= now;
@@ -120,7 +120,7 @@ export default async function FollowUpsPage() {
  const pendingCount = dueCampaignLeads.length;
 
  return (
- <div key={campaign?.id} className="bg-white border border-ink-200 rounded-xl overflow-hidden">
+ <div key={campaignId} className="bg-white border border-ink-200 rounded-xl overflow-hidden">
  {/* Campaign header */}
  <div className="flex items-center justify-between px-6 py-4 border-b border-ink-100 bg-ink-50 ">
  <div className="flex items-center gap-3">
