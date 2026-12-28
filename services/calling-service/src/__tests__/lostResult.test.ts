@@ -1000,3 +1000,20 @@ describe("startLostReports", () => {
     expect(call().status).toBe("COMPLETED");
   });
 });
+
+describe("a trial call dearer than planned (CAL-076)", () => {
+  const codes = () => h.reported.map((r) => (r[2] as { code?: string }).code);
+  it.each([
+    ["Spring", "TRIAL", 0.28, 1],
+    ["__DEMO__", "TRIAL", 0.28, 1],
+    ["Spring", "TRIAL", 0.27, 0],
+    ["Spring", "ACTIVE", 0.28, 0],
+  ])("%s, %s, $%d: reported %i times", async (name, status, cost, times) => {
+    seedCall("a", MIN);
+    await (db as any).organization.update({ where: { id: "a" }, data: { status } });
+    await (db as any).campaign.update({ where: { id: "camp-a" }, data: { name } });
+    expect(await report("call-a", { cost })).toBe(200);
+    await settle();
+    expect(codes().filter((c) => c === "TRIAL_CALL_COST")).toHaveLength(times);
+  });
+});

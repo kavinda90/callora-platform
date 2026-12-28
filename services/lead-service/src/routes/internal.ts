@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import {
   prisma,
-  assertWithinQuota,
+  assertWithinQuota, takeTrialLead,
   assertPlanLimitLeft,
   reserveSpend,
   reserveGemini,
@@ -263,6 +263,17 @@ router.post("/scrape", async (req: Request, res: Response) => {
       // Deleted while Google was searching (CAL-106). The daily erase catches the rest.
       if (await isOrgClosed(organizationId)) break;
 
+      // A trial's leads are counted before they are stored: 50 is all it gets (CAL-076).
+      const trial = leadsLeft !== null;
+      if (trial) {
+        try {
+          if (!(await takeTrialLead(organizationId))) break;
+        } catch (error) {
+          console.error("[lead-service] trial lead not counted, search ended:", { organizationId, code: describeVendorError(error).code });
+          break;
+        }
+      }
+
       const lead = await prisma.lead.create({
         data: {
           organizationId,
@@ -276,7 +287,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
       });
       created.push(lead.id);
       try {
-        await recordUsage(organizationId, "lead", 1);
+        if (!trial) await recordUsage(organizationId, "lead", 1);
       } catch (error) {
         // The other results are paid for: a failed count doesn't lose them (CAL-194).
         console.error("[lead-service] lead not counted:", { organizationId, code: describeVendorError(error).code });

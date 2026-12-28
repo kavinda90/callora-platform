@@ -736,7 +736,38 @@ test("a trial organisation gets 25 calls in its whole life, however many are ask
     ),
   );
   assert.equal(ctx.vendor.requests.length, 20);
-  assert.equal(await ctx.used(t), 20);
+  // The five of earlier are in it.
+  assert.equal(await ctx.used(t), 25);
+});
+
+test("a trial organisation gets 50 leads in its whole life, however many searches store at once", async (ctx) => {
+  const t = await ctx.seed({ leads: 1 });
+  await ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "TRIAL" } });
+  await ctx.db.usageRecord.create({
+    data: { organizationId: t.orgId, periodStart: new Date(2025, 0, 1), periodEnd: new Date(2025, 1, 1), leadsScraped: 40 },
+  });
+  const take = `const { takeTrialLead } = require(${JSON.stringify(join(BUILD, "shared/dist/quota/index.js"))});
+    const each = Array.from({ length: 15 }, () => takeTrialLead(process.env.ORG));
+    Promise.all(each).then((r) => { console.log("TAKEN " + r.filter(Boolean).length); process.exit(0); });`;
+  // Two processes, as two searches in two services would be.
+  const runs = await Promise.all(
+    [1, 2].map(
+      () =>
+        new Promise((resolve) => {
+          const child = spawn(process.execPath, ["-e", take], {
+            cwd: EMPTY_DIR,
+            env: { PATH: process.env.PATH, DATABASE_URL: ctx.dbUrl, ORG: t.orgId, NODE_ENV: "production" },
+          });
+          let out = "";
+          for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (out += d));
+          child.on("close", () => out.includes("TAKEN") || console.error(out.slice(-600)));
+          child.on("close", () => resolve(Number(/TAKEN (\d+)/.exec(out)?.[1] ?? NaN)));
+        }),
+    ),
+  );
+  assert.equal(runs[0] + runs[1], 10);
+  const { _sum } = await ctx.db.usageRecord.aggregate({ where: { organizationId: t.orgId }, _sum: { leadsScraped: true } });
+  assert.equal(_sum.leadsScraped, 50);
 });
 
 test("a follow-up run starts the calls and doesn't wait for or invent results", async (ctx) => {

@@ -134,6 +134,10 @@ export async function saveCallResult(
   const wordless = timer && status === "COMPLETED" && !transcript;
   const followUps = !wordless && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
 
+  if (first && owner && (result.vapiCostCents ?? 0) + TRIAL_LIMITS.lineCents > TRIAL_LIMITS.callCents) {
+    await reportCostlyTrialCall(owner.organizationId);
+  }
+
   // A demo gets the follow-up job only, which qualifies it once: no push,
   // embedding, prompt result or outreach (CAL-093, CAL-208).
   if (owner?.campaign?.name === "__DEMO__") {
@@ -160,10 +164,6 @@ export async function saveCallResult(
         });
       })
       .catch((err: unknown) => console.warn("[ghl push] call-log failed:", describeVendorError(err)));
-  }
-
-  if (first && owner && (result.vapiCostCents ?? 0) > TRIAL_LIMITS.callCents) {
-    await reportCostlyTrialCall(owner.organizationId);
   }
 
   // Wave F6 — post-call talk-ratio alert (AI over-talking detector).

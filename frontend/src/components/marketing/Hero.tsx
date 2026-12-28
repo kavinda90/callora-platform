@@ -2,29 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { HeroFade } from "./Reveal";
 
-type NowPlaying = {
-  initials: string;
-  name: string;
-  org: string;
-  status: string;
-  pill: string;
-};
-
-const NOW_PLAYING_DEFAULT: NowPlaying = {
-  initials: "SF",
-  name: "Sienna Fox",
-  org: "Brookline Dental",
-  status: "Qualifying · 02:14",
-  pill: "BOOKED →",
-};
-
-export function Hero({
-  liveCount = 14238,
-  nowPlaying = NOW_PLAYING_DEFAULT,
-}: {
-  liveCount?: number;
-  nowPlaying?: NowPlaying;
-} = {}) {
+export function Hero() {
   return (
     <section className="relative overflow-hidden bg-paper text-ink-900">
       {/* Soft red radial glow under the icon (lg+ only). */}
@@ -47,13 +25,9 @@ export function Hero({
         <div className="flex flex-col-reverse gap-14 lg:grid lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
           {/* —— LEFT —— */}
           <div>
-            <HeroFade delay={0.05}>
-              <LivePill count={liveCount} />
-            </HeroFade>
-
             <HeroFade delay={0.15} y={20}>
               <h1
-                className="mt-7 font-sans font-bold text-ink-900"
+                className="font-sans font-bold text-ink-900"
                 style={{
                   fontSize: "clamp(48px, 9vw, 96px)",
                   lineHeight: 0.95,
@@ -95,7 +69,7 @@ export function Hero({
             </HeroFade>
           </div>
 
-          {/* —— RIGHT —— (icon tile + waveform + now-playing); hidden on mobile/tablet */}
+          {/* —— RIGHT —— (icon tile + waveform); hidden on mobile/tablet */}
           <HeroFade delay={0.35} y={28} className="hidden lg:block">
             <div className="relative mx-auto grid w-full max-w-[560px] place-items-center">
               <div
@@ -122,7 +96,6 @@ export function Hero({
 
               <div className="relative mt-9 flex w-full flex-col items-center">
                 <Waveform />
-                <NowPlayingCard data={nowPlaying} />
               </div>
             </div>
           </HeroFade>
@@ -135,40 +108,6 @@ export function Hero({
 }
 
 /* ──────────────── Helpers ──────────────── */
-
-function LivePill({ count }: { count: number }) {
-  return (
-    <span
-      aria-live="polite"
-      className="inline-flex items-center gap-3 rounded-full border border-red-50 bg-white pl-2.5 pr-3 py-1.5"
-      style={{ boxShadow: "0 1px 0 rgba(11,13,16,.04)" }}
-    >
-      <LiveDot />
-      <span
-        className="font-mono uppercase text-red-500 tabular-nums max-[379px]:hidden"
-        style={{ fontSize: "12px", letterSpacing: "0.14em" }}
-      >
-        {count.toLocaleString()} calls placed today
-      </span>
-    </span>
-  );
-}
-
-function LiveDot() {
-  return (
-    <span className="relative inline-flex h-2 w-2">
-      <span
-        aria-hidden
-        className="absolute inset-0 animate-callora-pulse rounded-full"
-        style={{ background: "#34d399" }}
-      />
-      <span
-        className="relative h-2 w-2 rounded-full"
-        style={{ background: "#10b981" }}
-      />
-    </span>
-  );
-}
 
 function CTAPair() {
   return (
@@ -184,18 +123,10 @@ function CTAPair() {
         </span>
       </Link>
       <a
-        href="#demo"
+        href="#how-it-works"
         className="inline-flex items-center justify-center gap-2.5 px-4 py-3.5 text-[15px] font-semibold text-ink-900 sm:justify-start"
       >
-        <span
-          aria-hidden
-          className="grid h-7 w-7 place-items-center rounded-full bg-ink-100"
-        >
-          <svg width="11" height="11" viewBox="0 0 12 12">
-            <path d="M2 1.5v9l8-4.5z" fill="currentColor" />
-          </svg>
-        </span>
-        Watch the demo
+        See how it works
       </a>
     </div>
   );
@@ -255,47 +186,5 @@ function Waveform({
         );
       })}
     </svg>
-  );
-}
-
-function NowPlayingCard({ data }: { data: NowPlaying }) {
-  return (
-    <div
-      className="mt-5 flex w-full max-w-[460px] items-center gap-3.5 rounded-[14px] border border-ink-200 bg-white px-4 py-3.5"
-      style={{ boxShadow: "0 10px 28px -16px rgba(11,13,16,.18)" }}
-    >
-      <div
-        aria-hidden
-        className="grid h-10 w-10 place-items-center rounded-full bg-red-50 font-bold text-red-600"
-        style={{ fontSize: "13px" }}
-      >
-        {data.initials}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="text-[14px] font-semibold text-ink-900">
-            {data.name}
-          </span>
-          <span className="font-mono text-[10px] text-ink-500 truncate">
-            · {data.org}
-          </span>
-        </div>
-        <div className="mt-1 flex items-center gap-2">
-          <LiveDot />
-          <span
-            className="font-mono text-[11px] text-ink-600"
-            style={{ letterSpacing: "0.04em" }}
-          >
-            {data.status}
-          </span>
-        </div>
-      </div>
-      <div
-        className="rounded-md bg-red-50 px-2 py-1 font-mono text-[10px] font-semibold text-red-600"
-        style={{ letterSpacing: "0.1em" }}
-      >
-        {data.pill}
-      </div>
-    </div>
   );
 }

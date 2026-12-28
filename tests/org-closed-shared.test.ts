@@ -104,7 +104,7 @@ describe("assertWithinQuota", () => {
 
   it.each(KINDS)("%s: control, allowed when not marked", async (kind) => {
     await expect(assertWithinQuota(ORG, kind)).resolves.toHaveProperty("leadsLeft");
-    expect(h.db.written()).toContain("usageRecord.upsert");
+    expect(h.db.written()).toContain("usageRecord.createMany");
   });
 });
 
