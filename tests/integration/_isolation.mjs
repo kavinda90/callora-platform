@@ -133,7 +133,14 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     const url = URL.canParse(address) ? new URL(address) : null;
     if (url && LOCAL_HOSTS.has(url.hostname)) return realFetch(input, init);
     // A `Request` has its body and headers inside, where they aren't searched.
-    const answer = url && !(input instanceof Request) && vendorAnswer?.(url, init);
+    let answer;
+    try {
+      answer = url && !(input instanceof Request) && vendorAnswer?.(url, init);
+    } catch (err) {
+      // The service may swallow it, but the check must not.
+      unexpected.push(`${url.pathname}: ${err.message}`);
+      throw err;
+    }
     if (!answer) {
       unexpected.push(url?.hostname ?? "an address that can't be read");
       throw new Error("an unexpected vendor");
@@ -224,6 +231,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
       const res = await realFetch(url, {
         method,
+        signal: AbortSignal.timeout(20_000),
         headers: {
           ...(caller && { authorization: `Bearer ${caller}` }),
           ...(body !== undefined && !(body instanceof FormData) && { "content-type": "application/json" }),
