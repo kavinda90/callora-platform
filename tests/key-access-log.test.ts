@@ -69,12 +69,19 @@ async function settle(): Promise<void> {
 
 /** Fake the clock only, so that settle() still works. */
 function fakeClock(): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   vi.setSystemTime(new Date("2026-12-25T00:00:00Z"));
 }
-const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+/** Both clocks go on, as they do when time passes. */
+const advance = (ms: number) => vi.advanceTimersByTime(ms);
 
-const rows = () => db.create.mock.calls.map((c) => (c[0] as { data: unknown }).data);
+/** The rows written, without the time of the read, which must always be there. */
+const rows = () =>
+  db.create.mock.calls.map((c) => {
+    const { fetchedAt, ...rest } = (c[0] as { data: Record<string, unknown> }).data;
+    expect(fetchedAt).toBeInstanceOf(Date);
+    return rest;
+  });
 const row = (service: string, keyName: string, errorCode: string | null, backend = "db") => ({
   service,
   keyName,
@@ -325,6 +332,10 @@ describe("[4] the service is the one the caller names", () => {
     }
   });
 
+  it("the name of the service has no default", () => {
+    expect([getSecret.length, getSecretSync.length]).toEqual([2, 2]);
+  });
+
   it("shared/src/secrets never reads it", () => {
     const dir = join(__dirname, "..", "shared", "src", "secrets");
     const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
@@ -378,6 +389,7 @@ describe("[5] cached and shared reads are recorded per service", () => {
     db.findUnique.mockResolvedValue(stored());
     await getSecret(KEY, "lead-service");
     expect(getSecretSync(KEY, "billing-service")).toBe(VALUE);
+    await settle();
     expect(rows()).toStrictEqual([
       row("lead-service", KEY, null),
       row("billing-service", KEY, null),
@@ -587,11 +599,72 @@ describe("[8, 9] failed writes are retried, counted and logged", () => {
     await read();
     await read();
     expect(db.create).toHaveBeenCalledTimes(1);
+    // One write at a time: the next row waits, and no second connection is used.
     advance(WINDOW);
     await read();
-    expect(db.create).toHaveBeenCalledTimes(2);
+    expect(db.create).toHaveBeenCalledTimes(1);
     expect(await failureCount()).toBe(before);
     expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it("rows that waited are written in order, with the time of their read", async () => {
+    let finish!: () => void;
+    db.create.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({}))));
+    const times: number[] = [];
+    for (const service of ["lead-service", "crm-service", "billing-service"] as const) {
+      times.push(Date.now());
+      await getSecret(KEY, service);
+      advance(MINUTE);
+    }
+    await settle();
+    expect(db.create).toHaveBeenCalledTimes(1);
+    finish();
+    await settle();
+    expect(rows()).toStrictEqual([
+      row("lead-service", KEY, null), row("crm-service", KEY, null), row("billing-service", KEY, null),
+    ]);
+    expect(db.create.mock.calls.map((c) => (c[0] as { data: { fetchedAt: Date } }).data.fetchedAt.getTime())).toEqual(times);
+  });
+
+  it("when 200 rows wait, further ones are dropped, counted, and tried again later", async () => {
+    let finish!: () => void;
+    db.create.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({}))));
+    const before = await failureCount();
+    const names = Array.from({ length: 203 }, (_, i) => `${KEY}_${i}`);
+    for (const name of names) {
+      process.env[name] = VALUE;
+      await expect(getSecret(name, "lead-service")).resolves.toBe(VALUE);
+    }
+    await settle();
+    expect(db.create).toHaveBeenCalledTimes(1);
+    expect(await failureCount()).toBe(before + 2);
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(log.error.mock.calls[0][0]).toMatchObject({ errorName: "KeyAccessQueueFull" });
+    finish();
+    await settle();
+    expect(db.create).toHaveBeenCalledTimes(201);
+    for (const name of names) {
+      await getSecret(name, "lead-service");
+      delete process.env[name];
+    }
+    await settle();
+    expect(db.create).toHaveBeenCalledTimes(203);
+  });
+
+  it("a server clock that goes back doesn't stop the rows or the log lines", async () => {
+    await read();
+    vi.setSystemTime(Date.now() - 6 * 60 * MINUTE);
+    advance(WINDOW);
+    await read();
+    expect(rows()).toHaveLength(2);
+
+    db.create.mockRejectedValue(new Error("down"));
+    advance(WINDOW);
+    await read();
+    vi.setSystemTime(Date.now() - 6 * 60 * MINUTE);
+    advance(MINUTE);
+    await read();
+    expect(log.error).toHaveBeenCalledTimes(2);
   });
 
   it("a write that fails late does not remove a newer window", async () => {
