@@ -29,7 +29,7 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
     <section className="rounded-xl border border-ink-200 bg-white p-6 space-y-4">
       <div>
         <h2 className="text-xl font-semibold">Choose a plan</h2>
-        <p className="mt-1 text-sm text-ink-500">You pay on Stripe&apos;s page. Prices are in US dollars, plus tax where it applies.</p>
+        <p className="mt-1 text-sm text-ink-500">You pay on Stripe&apos;s page. Prices are in US dollars, plus tax and any charges by use.</p>
       </div>
       <ul className="grid gap-4 sm:grid-cols-2">
         {choices.map((plan) => (

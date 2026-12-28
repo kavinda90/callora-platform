@@ -189,6 +189,12 @@ const planId = () => db.rows("subscription")[0].planId;
 const actions = () => db.rows("auditLog").map((r) => r.action);
 
 describe("what the page shows", () => {
+  it("someone whose first payment wasn't completed is offered the plans again (CAL-264)", async () => {
+    h.sub.status = "incomplete_expired";
+    await (prisma as any).subscription.updateMany({ where: { organizationId: org }, data: { status: "INCOMPLETE" } });
+    expect((await api("GET", "/plan")).body.choices.map((p: Row) => p.tier)).toEqual(["STARTER", "PRO"]);
+  });
+
   it("the plan paid for, the others and their direction", async () => {
     const { body } = await api("GET", "/plan");
     expect(body).toMatchObject({ current: { tier: "PRO", amount: 14900, currency: "usd" }, interval: "month", scheduled: null, cancelsAt: null });
@@ -204,7 +210,7 @@ describe("what the page shows", () => {
     const { body } = await api("GET", "/plan");
     expect(body.current).toBeNull();
     // Only someone without a subscription may buy one here (CAL-264).
-    expect(body.choices.map((p: Row) => p.tier)).toEqual(_what === "no subscription" ? ["STARTER", "PRO", "ENTERPRISE"] : []);
+    expect(body.choices.map((p: Row) => p.tier)).toEqual(_what === "no subscription" ? ["STARTER", "PRO"] : []);
     expect((await preview("ENTERPRISE")).status).toBe(409);
   });
 
