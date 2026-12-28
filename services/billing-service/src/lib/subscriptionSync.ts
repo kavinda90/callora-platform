@@ -11,11 +11,11 @@ const MAX_ROUNDS = 4;
 
 /**
  * What the event may do to the organisation's status:
- * `checkout`, a completed checkout; `active`, a subscription event that itself
- * says active; `none`, anything else. Only the first two may set ACTIVE on a
- * cancelled organisation. None of them changes a suspended one.
+ * `checkout`, a completed checkout; `trial`, the same, found by asking Stripe; `active`, a subscription event that itself
+ * says active; `none`, anything else. Only `checkout` and `active` may set ACTIVE
+ * on a cancelled organisation. None of them changes a suspended one.
  */
-export type Activation = "checkout" | "active" | "none";
+export type Activation = "checkout" | "trial" | "active" | "none";
 
 export interface SyncResult {
   /** False if the customer is on another subscription and nothing was written. */
@@ -40,6 +40,8 @@ export function mapStripeStatus(s: string): "ACTIVE" | "TRIALING" | "PAST_DUE" |
       return "INCOMPLETE";
   }
 }
+
+const bought = (activation: Activation) => activation === "checkout" || activation === "trial";
 
 /** 0: over for good. 1: not paid for yet. 2: live. */
 function liveness(sub: Stripe.Subscription | null): 0 | 1 | 2 {
@@ -89,7 +91,7 @@ export async function syncSubscription(
   pricesBefore?: string[]
 ): Promise<SyncResult> {
   // Kept for the next rounds, which must then follow the price as well.
-  let purchase = activation === "checkout";
+  let purchase = bought(activation);
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const sub = await retrieveSubscription(subscriptionId);
     const row = await prisma.subscription.findUnique({
@@ -206,10 +208,10 @@ async function save(
     // saved meanwhile wins.
     const notSuspended = { ...organization, status: { not: "SUSPENDED" as const } };
 
-    if (status === "ACTIVE" || (status === "TRIALING" && activation === "checkout")) {
+    if (status === "ACTIVE" || (status === "TRIALING" && bought(activation))) {
       await tx.organization.updateMany({
         where:
-          activation === "none" ? { ...organization, status: { in: ["TRIAL", "PAST_DUE"] } } : notSuspended,
+          activation === "none" || activation === "trial" ? { ...organization, status: { in: ["TRIAL", "PAST_DUE"] } } : notSuspended,
         data: { status: "ACTIVE" },
       });
     } else if (status === "PAST_DUE") {
@@ -222,7 +224,7 @@ async function save(
       await tx.organization.updateMany({ where: notSuspended, data: { status: "CANCELED" } });
     }
 
-    if (activation === "checkout" && liveness(sub) !== 0) {
+    if (bought(activation) && liveness(sub) !== 0) {
       // The user has paid: onboarding continues with the AI caller. Not for someone who
       // finished it during the trial, or they would lose the dashboard (CAL-255).
       await tx.organization.updateMany({

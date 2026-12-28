@@ -279,3 +279,88 @@ describe("anyone else: Stripe isn't asked and nothing changes", () => {
     expect((await ask(body)).status).toBe(400);
   });
 });
+
+describe("a free trial's payment (CAL-076)", () => {
+  const find = async (body: unknown = { orgId: "a" }) => {
+    const { port } = server.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/internal/trial/payment`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, result: ((await res.json()) as Row).result };
+  };
+  const trial = (org: Row = {}, sub: Row = {}) => seed({ status: "TRIAL", onboardingStep: "complete", ...org }, { status: "TRIALING", stripeSubscriptionId: null, ...sub });
+
+  it.each(["TRIAL", "PAST_DUE"])("%s, paid but the event never came: opened, with the plan and one audit row", async (status) => {
+    trial({ status });
+    db.seed("plan", { id: "pro", tier: "PRO", stripePriceId: "price_pro" });
+    atStripe("sub_new", { status: "active", items: { data: [{ price: { id: "price_pro" } }] } } as Sub);
+    expect(await find()).toEqual({ status: 200, result: "paid" });
+    expect(db.row("organization", "a")).toMatchObject({ status: "ACTIVE", onboardingStep: "complete" });
+    expect(db.row("subscription", "row")).toMatchObject({ status: "ACTIVE", stripeSubscriptionId: "sub_new", planId: "pro" });
+    expect(await find()).toEqual({ status: 200, result: "not_trial" });
+    expect(db.rows("auditLog").filter((r) => r.action === "billing.trial.payment_found")).toHaveLength(1);
+  });
+
+  it.each<[string, string, () => void]>([
+    ["nothing at Stripe", "unpaid", () => trial()],
+    ["never been to the payment page", "unpaid", () => trial({}, { stripeCustomerId: null })],
+    ["a payment still open", "paying", () => { trial(); atStripe("sub_new", { status: "incomplete" }); }],
+    ["another organisation's subscription", "unpaid", () => { trial(); atStripe("sub_b", { status: "active", metadata: { organizationId: "b" } }); }],
+    ["being deleted", "not_trial", () => { trial({ gdprDeletedAt: new Date() }); atStripe("sub_new", { status: "active" }); }],
+    ["suspended", "not_trial", () => { trial({ status: "SUSPENDED" }); atStripe("sub_new", { status: "active" }); }],
+    ["a customer who owes money", "not_trial", () => { seed(); atStripe("sub_a", { status: "active" }); }],
+  ])("%s: %s, and nothing changes", async (_name, result, arrange) => {
+    arrange();
+    const before = db.row("organization", "a")!.status;
+    expect(await find()).toEqual({ status: 200, result });
+    expect(db.row("organization", "a")!.status).toBe(before);
+    expect(db.rows("auditLog")).toEqual([]);
+  });
+
+  it("one made by hand counts as paid, but opens nothing", async () => {
+    trial();
+    atStripe("sub_hand", { status: "active", metadata: {} });
+    expect((await find()).result).toBe("paid");
+    expect(db.row("organization", "a")!.status).toBe("TRIAL");
+  });
+
+  it("Stripe fails: 502 without its text; a bad body: 400", async () => {
+    trial();
+    stripe.fail.add("list");
+    expect(await find()).toEqual({ status: 502, result: undefined });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("STRIPE TEXT");
+    expect((await find({ orgId: { not: "a" } })).status).toBe(400);
+  });
+
+  it("the customer that a card was saved with counts too, and a subscription that was never finished", async () => {
+    trial({}, { status: "INCOMPLETE", stripeCustomerId: null });
+    db.seed("tenantProvisioning", { id: "prov", organizationId: "a", stripeCustomerId: "cus_a" });
+    atStripe("sub_new", { status: "active" });
+    expect((await find()).result).toBe("paid");
+    expect(db.row("organization", "a")!.status).toBe("ACTIVE");
+  });
+
+  it("deleted while Stripe is asked: cancelled and recorded once, not opened", async () => {
+    trial();
+    atStripe("sub_new", { status: "active" });
+    stripe.onList = () => void prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } });
+    expect((await find()).result).toBe("not_trial");
+    expect([db.row("organization", "a")!.status, stripe.cancelled]).toEqual(["TRIAL", ["sub_new"]]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual(["GDPR_LATE_SUBSCRIPTION_CANCELLED"]);
+  });
+
+  it("closed by an operator while Stripe is asked: stays closed", async () => {
+    trial();
+    atStripe("sub_new", { status: "active" });
+    stripe.onList = () => void prisma.organization.update({ where: { id: "a" }, data: { status: "CANCELED" } });
+    expect((await find()).result).toBe("paid");
+    expect(db.row("organization", "a")!.status).toBe("CANCELED");
+  });
+
+  it("a paused trial is never cancelled as overdue", async () => {
+    trial({ status: "PAST_DUE" });
+    expect((await ask()).body).toEqual({ result: "not_overdue" });
+  });
+});

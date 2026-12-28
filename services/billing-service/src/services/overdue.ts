@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { logger, prisma, reportError } from "@callora/shared";
+import { logger, neverPaid, prisma, reportError } from "@callora/shared";
 import { syncSubscription } from "../lib/subscriptionSync.js";
 import { cancelSubscription, listOpenSubscriptions, retrieveSubscription } from "./stripe.js";
 
@@ -14,7 +14,7 @@ const COMMENT = "Cancelled by Callora: overdue for 14 days (CAL-125)";
  */
 export type OverdueResult = "cancelled" | "paid" | "paying" | "not_overdue";
 
-/** Null unless the customer is overdue for 14 days, and not being deleted. */
+/** Null unless the customer is overdue for 14 days, and not being deleted. A paused trial owes nothing (CAL-076). */
 async function readOverdue(organizationId: string) {
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
@@ -22,17 +22,17 @@ async function readOverdue(organizationId: string) {
       status: true,
       updatedAt: true,
       gdprDeletedAt: true,
-      subscription: { select: { stripeSubscriptionId: true, stripeCustomerId: true } },
+      subscription: { select: { status: true, stripeSubscriptionId: true, stripeCustomerId: true } },
       provisioning: { select: { stripeCustomerId: true } },
     },
   });
   const cutoff = Date.now() - GRACE_DAYS * 24 * 60 * 60_000;
   const overdue = org && !org.gdprDeletedAt && org.status === "PAST_DUE" && org.updatedAt.getTime() < cutoff;
-  return overdue ? org : null;
+  return overdue && !(org.subscription && neverPaid(org.subscription)) ? org : null;
 }
 
 /** Everything the customer has at Stripe, the stored one last. It can be over; the others can't. */
-async function subscriptionsOf(
+export async function subscriptionsOf(
   organizationId: string,
   storedId: string | null,
   customerIds: Set<string>,

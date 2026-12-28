@@ -13,6 +13,7 @@ import {
   type MeterName,
 } from "../services/stripe.js";
 import { cancelOverdueSubscription } from "../services/overdue.js";
+import { findTrialPayment } from "../services/trialPayment.js";
 
 const router = express.Router();
 
@@ -166,6 +167,24 @@ router.post("/overdue/cancel-subscription", async (req: Request, res: Response) 
       ...stripeErrorForLog(err),
     });
     return res.status(502).json({ error: "cancel_failed" });
+  }
+});
+
+/**
+ * POST /internal/trial/payment  (CAL-076)
+ *
+ * Called by campaign-service before it pauses a trial that is over, and for paused
+ * ones. Opens the account if Stripe has a payment. Changes nothing for anyone who
+ * isn't on a free trial. Safe to repeat.
+ */
+router.post("/trial/payment", async (req: Request, res: Response) => {
+  const parsed = cancelSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  try {
+    return res.json({ result: await findTrialPayment(parsed.data.orgId) });
+  } catch (err) {
+    console.error("[/internal/trial/payment] failed:", { orgId: parsed.data.orgId, ...stripeErrorForLog(err) });
+    return res.status(502).json({ error: "check_failed" });
   }
 });
 

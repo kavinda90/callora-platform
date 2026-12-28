@@ -4,25 +4,30 @@ import { getOwed, type BlockedStatus, type OwedInvoice } from "@/app/actions/bil
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getPlanStatus } from "@/app/actions/plan";
 import BlockedActions from "./blocked-actions";
+import ChooseAfterTrial from "./choose-after-trial";
 import ClosedScreen from "./settings/data/closed-screen";
 
 /**
- * Stands in for the whole dashboard when the account is overdue or suspended.
+ * Stands in for the whole dashboard when the account is overdue or suspended, or
+ * the free trial is over (CAL-076).
  * (CAL-071) Rendered by the layout, never redirected to, so it can't loop.
  */
-export default function BlockedScreen({ status }: { status: BlockedStatus }) {
-  const overdue = status === "PAST_DUE";
+export default function BlockedScreen({ status, trialEnded = false }: { status: BlockedStatus; trialEnded?: boolean }) {
+  const overdue = status === "PAST_DUE" && !trialEnded;
 
   return (
     <ClosedScreen>
       <Card extra="p-6">
         <CircleAlert aria-hidden className="h-6 w-6 text-ink-500" />
         <h1 className="mt-3 text-2xl font-bold text-ink-900">
-          {overdue ? "Your payment is overdue" : "Your account is suspended"}
+          {trialEnded ? "Your free trial has ended" : overdue ? "Your payment is overdue" : "Your account is suspended"}
         </h1>
         <p className="mt-2 text-sm text-ink-700">
-          {overdue
+          {trialEnded
+            ? "Your data is safe. Choose a plan to go on. Your campaigns stay paused until you start them."
+            : overdue
             ? "Your organisation's account is past due, so the dashboard is paused for now."
             : "Your organisation's account has been suspended, so the dashboard is not available. Email us and we will look into it with you."}
         </p>
@@ -41,6 +46,12 @@ export default function BlockedScreen({ status }: { status: BlockedStatus }) {
           </Suspense>
         )}
 
+        {trialEnded && (
+          <Suspense fallback={<Skeleton className="mt-6 h-40 w-full" />}>
+            <PlanSection />
+          </Suspense>
+        )}
+
         <p className="mt-6 border-t border-ink-200 pt-4 text-sm text-ink-700">
           To reach a person, or to export or delete your organisation&apos;s data, email{" "}
           <a className="font-medium underline" href="mailto:hello@callora.ai">
@@ -50,6 +61,18 @@ export default function BlockedScreen({ status }: { status: BlockedStatus }) {
         </p>
       </Card>
     </ClosedScreen>
+  );
+}
+
+async function PlanSection() {
+  const plan = await getPlanStatus();
+  const choices = plan && !plan.current ? plan.choices : [];
+  if (choices.length) return <ChooseAfterTrial choices={choices} />;
+  return (
+    <p className="mt-6 text-sm font-medium text-ink-900">
+      Ask an admin of your organisation to sign in and choose a plan. If you are an admin, please try again in a few
+      minutes.
+    </p>
   );
 }
 

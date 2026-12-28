@@ -75,6 +75,8 @@ const AWAITS_CALLBACK = new Set([
   "$transaction",
   // calling-service/src/services/numberProvisioner.ts, inside a transaction (CAL-228).
   "oneAtATime",
+  // campaign-service/src/workers/trialExpiryWorker.ts: a transaction, awaited in a try (CAL-076).
+  "unlessChanged",
   // notification-service/src/lib/emailClaim.ts, inside a transaction (CAL-169).
   "claimEmails",
   "settleEmail",

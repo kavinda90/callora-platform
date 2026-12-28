@@ -482,7 +482,7 @@ describe("where the CAL-071 gates are used (source scan)", () => {
       "authenticateBilling",
       "services/billing-service/src/middleware/requireAuth.ts",
       "services/billing-service/src/routes/billing.ts",
-      ["GET /owed", "POST /portal", "POST /sync"],
+      ["GET /owed", "GET /plan", "POST /checkout", "POST /portal", "POST /sync"],
     ],
     [
       "requireAuthNotBlocked",

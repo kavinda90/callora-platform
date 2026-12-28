@@ -58,6 +58,7 @@ const ELSEWHERE = {
   "POST /internal/usage/report": INTERNAL,
   "POST /internal/deletion/cancel-subscription": INTERNAL,
   "POST /internal/overdue/cancel-subscription": INTERNAL,
+  "POST /internal/trial/payment": INTERNAL,
 };
 
 const TIERS = ["STARTER", "PRO", "ENTERPRISE"];

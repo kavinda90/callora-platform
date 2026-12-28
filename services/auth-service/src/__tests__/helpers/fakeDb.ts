@@ -61,6 +61,8 @@ function pick(row: Row | undefined, select?: Record<string, any>): Row | null {
 interface Relation {
   table: () => Table;
   foreignKey: string;
+  /** The key is on the other table: `organization.subscription`. */
+  reverse?: boolean;
 }
 
 class Table {
@@ -87,7 +89,7 @@ class Table {
     if (row && out && select) {
       for (const [name, rel] of Object.entries(this.relations)) {
         if (!select[name]) continue;
-        const parent = rel.table().rows.find((p) => p.id === row[rel.foreignKey]);
+        const parent = rel.table().rows.find((p) => (rel.reverse ? p[rel.foreignKey] === row.id : p.id === row[rel.foreignKey]));
         out[name] = pick(parent, select[name].select);
       }
     }
@@ -119,7 +121,10 @@ class Table {
 }
 
 export function createFakeDb() {
-  const organization = new Table(() => ({ status: "ACTIVE" }));
+  const subscription = new Table();
+  const organization = new Table(() => ({ status: "ACTIVE" }), {
+    subscription: { table: () => subscription, foreignKey: "organizationId", reverse: true },
+  });
   const tables = {
     user: new Table(() => ({ tokenVersion: 0, emailVerified: false, role: "MEMBER" }), {
       organization: { table: () => organization, foreignKey: "organizationId" },
@@ -129,7 +134,7 @@ export function createFakeDb() {
     creditLedger: new Table(),
     tenantProvisioning: new Table(),
     plan: new Table(),
-    subscription: new Table(),
+    subscription,
     passwordResetToken: new Table(() => ({ used: false })),
     publicApiKey: new Table(() => ({ revokedAt: null, lastUsedAt: null })),
     auditLog: new Table(),

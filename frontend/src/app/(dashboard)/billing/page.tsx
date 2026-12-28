@@ -5,6 +5,7 @@ import { getPlanStatus } from "@/app/actions/plan";
 import PaygBillingControls from "@/components/payg-billing-controls";
 import ChoosePlan from "@/components/choose-plan";
 import PlanControls from "@/components/plan-controls";
+import BlockedActions from "../blocked-actions";
 
 /**
  * Phase 5 Agent M7 — PAYG-first billing dashboard.
@@ -99,9 +100,13 @@ export default async function BillingPage({
       {plan?.current ? (
         <PlanControls plan={plan} />
       ) : success ? (
-        <p role="status" className="rounded-xl border border-ink-200 bg-white p-6 text-sm">
-          Thank you. Your plan starts as soon as Stripe confirms the payment, usually within a minute. Reload this page to see it.
-        </p>
+        <div className="space-y-4 rounded-xl border border-ink-200 bg-white p-6">
+          <p role="status" className="text-sm">
+            Thank you. Your plan starts as soon as Stripe confirms the payment, usually within a minute.
+          </p>
+          {/* Stripe's news of the payment can be late or lost, so the page asks for it. */}
+          <BlockedActions trial justPaid />
+        </div>
       ) : (
         plan && plan.choices.length > 0 && <ChoosePlan choices={plan.choices} />
       )}

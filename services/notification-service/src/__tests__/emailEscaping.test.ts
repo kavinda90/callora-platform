@@ -38,3 +38,8 @@ it("a link with a query is escaped once", () => {
     expect(html).toContain('href="https://app.test/b?x=1&amp;y=2"');
   }
 });
+
+it("the trial reminder names the price of the Starter plan (D-030)", () => {
+  const { html } = trialExpiryEmail("Kim", 7, "https://app.test/billing");
+  expect(html.match(/\$\d+/g)).toEqual(["$99"]);
+});

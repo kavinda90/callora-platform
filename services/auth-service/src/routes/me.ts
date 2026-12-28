@@ -17,7 +17,7 @@
  */
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma, describeVendorError } from "@callora/shared";
+import { prisma, describeVendorError, trialEnded } from "@callora/shared";
 import {
   requireAuthAnyOrgStatus,
   requireAuthNotBlocked,
@@ -63,7 +63,7 @@ router.get("/status", requireAuthAnyOrgStatus, async (req: Request, res: Respons
   const [org, dunning, ledger] = await Promise.all([
     prisma.organization.findUnique({
       where: { id: organizationId },
-      select: { status: true },
+      select: { status: true, subscription: { select: { status: true, stripeSubscriptionId: true } } },
     }),
     prisma.dunningState.findFirst({
       where: {
@@ -98,6 +98,8 @@ router.get("/status", requireAuthAnyOrgStatus, async (req: Request, res: Respons
 
   res.json({
     orgStatus: org?.status ?? null,
+    // Paused because the trial is over; nothing is owed (CAL-076).
+    trialEnded: !!org && trialEnded(org, org.subscription),
     dunning: dunning
       ? {
           status: dunning.status,

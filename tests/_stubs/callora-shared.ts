@@ -26,7 +26,7 @@ export const recordUsage = async (..._args: any[]) => undefined;
 export const assertWithinQuota = async (..._args: any[]) => ({ leadsLeft: null });
 export const takeTrialLead = async (..._args: any[]) => true;
 // CAL-076: the REAL trial limits; the module imports only types.
-export { TRIAL_LIMITS, neverPaid, onTrialMoney, trialUsage } from "../../shared/src/quota/trial";
+export { NEVER_PAID, TRIAL_LIMITS, neverPaid, onTrialMoney, trialEnded, trialUsage } from "../../shared/src/quota/trial";
 export const getSecret = async (name: string) => process.env[name] ?? "";
 export const getSecretSync = (name: string) => process.env[name] ?? "";
 export const clearSecretsCache = () => undefined;
