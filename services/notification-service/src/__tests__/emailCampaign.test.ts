@@ -1105,6 +1105,24 @@ describe("send, schedule, pause and resume", () => {
     expect((await api("DELETE", "/campaigns/c")).status).toBe(204);
   });
 
+  it("another organisation can't delete it", async () => {
+    seedCampaign(2, { status: "DRAFT" });
+    seedOrg("b");
+    const before = db.snapshot();
+    expect((await api("DELETE", "/campaigns/c", undefined, "b")).status).toBe(404);
+    expect(db.snapshot()).toEqual(before);
+  });
+
+  it("the job of a scheduled campaign that was deleted changes nothing", async () => {
+    const at = LATER();
+    seedCampaign(2, { status: "SCHEDULED", scheduledAt: at });
+    expect((await api("DELETE", "/campaigns/c")).status).toBe(204);
+    const before = db.snapshot();
+    await dispatch({ run: at.getTime(), scheduledAt: at.getTime() });
+    expect(db.snapshot()).toEqual(before);
+    expect(mailed()).toEqual([]);
+  });
+
   it("analytics counts the unknown results of the caller's campaign", async () => {
     seedCampaign(2);
     db.seed("emailSend",
