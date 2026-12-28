@@ -25,6 +25,16 @@ export function neverPaid(sub: SubState): boolean {
   return sub.status === "INCOMPLETE" || (sub.status === "TRIALING" && !sub.stripeSubscriptionId);
 }
 
+/** `neverPaid` as a filter on Subscription. */
+export const NEVER_PAID = {
+  OR: [{ status: "INCOMPLETE" }, { status: "TRIALING", stripeSubscriptionId: null }],
+} satisfies Prisma.SubscriptionWhereInput;
+
+/** Paused because the trial is over, and not because money is owed. */
+export function trialEnded(org: { status: OrgStatus }, sub: SubState | null | undefined): boolean {
+  return org.status === "PAST_DUE" && !!sub && neverPaid(sub);
+}
+
 /**
  * Whether the trial's limits apply. Also for a paused trial, because some work
  * after a call goes on while blocked. Never for ACTIVE: that is how an operator

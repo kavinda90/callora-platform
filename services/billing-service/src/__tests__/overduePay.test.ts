@@ -1269,6 +1269,25 @@ describe("the other billing routes", () => {
     expect(db.snapshot()).toEqual(before);
   });
 
+  it("an admin whose trial is over sees the plans and can buy one; the rest stays closed (CAL-076)", async () => {
+    db.seed("plan", { id: "plan_pro", tier: "PRO", name: "Pro", stripePriceId: "price_pro", priceCents: 29900, monthlyCallQuota: 2000, monthlyLeadQuota: 5000, active: true });
+    const ended = (role = "ADMIN") => {
+      const o = org({ role, subscriptionId: null });
+      void prisma.subscription.updateMany({ where: { organizationId: o.id }, data: { status: "TRIALING" } });
+      return o;
+    };
+    const o = ended();
+    for (const [route, body] of [...CLOSED, ...PLAN]) {
+      if (route === "POST /checkout" || route === "GET /plan") continue;
+      expect([route, (await request(route, body, o)).status]).toEqual([route, 402]);
+    }
+    expect((await request("GET /plan", undefined, o)).status).toBe(200);
+    expect((await request("GET /plan", undefined, ended("MEMBER"))).status).toBe(403);
+    expect(db.row("organization", o.id)!.status).toBe("PAST_DUE");
+    writesExpected = true;
+    expect(await request("POST /checkout", { planTier: "PRO" }, o)).toMatchObject({ status: 200, body: { url: "https://checkout.stripe.test/s" } });
+  });
+
   it.each(CLOSED)("control: %s works for an ACTIVE admin", async (route, body) => {
     writesExpected = true;
     db.seed("plan", { id: "plan_pro", tier: "PRO", stripePriceId: "price_pro" });

@@ -13,6 +13,7 @@ export type OrgStatus = "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELE
 export type StatusChange =
   | { ok: true; from: string; to: OrgStatus; subscriptionStatus: string | null }
   | { ok: false; reason: "not_found" | "not_suspended" | "org_closed" }
+  | { ok: false; reason: "trial_ended" }
   | { ok: false; reason: "subscription_mismatch"; subscriptionStatus: string };
 
 /** The status an organisation gets back, given what is stored about its subscription. */
@@ -32,6 +33,8 @@ interface Options {
   onlyIfSuspended?: boolean;
   /** The operator has seen that the subscription is overdue or cancelled and opens the app anyway. */
   confirm?: boolean;
+  /** With `to: "TRIAL"`: the trial ends this many days from now. It gives time, not more calls or leads (CAL-076). */
+  trialDays?: number;
   /** The record of the change, saved together with it. */
   audit: (change: Extract<StatusChange, { ok: true }>) => AuditParams;
 }
@@ -58,7 +61,7 @@ export async function changeOrgStatus(id: string, options: Options): Promise<Sta
 
     const subscription = await tx.subscription.findUnique({
       where: { organizationId: id },
-      select: { status: true },
+      select: { status: true, trialEndsAt: true },
     });
     const subscriptionStatus = subscription?.status ?? null;
     const to = options.to ?? statusAfterSuspension(subscriptionStatus, options.before ?? null);
@@ -66,6 +69,17 @@ export async function changeOrgStatus(id: string, options: Options): Promise<Sta
     const opens = to === "ACTIVE" || to === "TRIAL";
     if (opens && !options.confirm && (subscriptionStatus === "CANCELED" || subscriptionStatus === "PAST_DUE")) {
       return { ok: false, reason: "subscription_mismatch", subscriptionStatus };
+    }
+
+    if (options.to === "TRIAL") {
+      // The daily job would pause it again at once.
+      const over = !!subscription?.trialEndsAt && subscription.trialEndsAt.getTime() <= Date.now();
+      if (options.trialDays) {
+        const trialEndsAt = new Date(Date.now() + options.trialDays * 24 * 60 * 60_000);
+        await tx.subscription.updateMany({ where: { organizationId: id }, data: { trialEndsAt } });
+      } else if (over) {
+        return { ok: false, reason: "trial_ended" };
+      }
     }
 
     await tx.organization.update({ where: { id }, data: { status: to } });
@@ -84,6 +98,8 @@ export function refusal(result: Extract<StatusChange, { ok: false }>): { status:
       return { status: 409, body: { error: "Organization is not SUSPENDED" } };
     case "org_closed":
       return { status: 409, body: { error: "Organization is being deleted, or changed while saving" } };
+    case "trial_ended":
+      return { status: 409, body: { error: "trial_ended", message: "The trial is over. Say how many days to add." } };
     case "subscription_mismatch":
       return {
         status: 409,

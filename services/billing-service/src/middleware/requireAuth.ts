@@ -52,6 +52,9 @@ export const authenticate = tenantAuth({ admitOverdueAdmin: false });
  * For the routes an overdue customer needs in order to pay, and no others
  * (CAL-071): GET /owed, POST /portal and POST /sync. An ADMIN of a PAST_DUE
  * organisation gets in. Nothing behind it may start a charge.
+ *
+ * GET /plan and POST /checkout use it together with `refuseOverdue`: only someone
+ * whose trial is over gets in there, and pays on Stripe's own page (CAL-076).
  */
 export const authenticateBilling = tenantAuth({ admitOverdueAdmin: true });
 

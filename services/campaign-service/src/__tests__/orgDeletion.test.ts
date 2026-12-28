@@ -71,9 +71,12 @@ const DAY = 86_400_000;
 const requests: Array<{ url: string; body: Row }> = [];
 /** What billing-service does and answers when asked to cancel at Stripe. */
 let billing: (orgId: string) => Response = () => Response.json({ result: "cancelled" });
+/** What it answers when asked for a trial's payment (CAL-076). */
+let payment: (orgId: string) => Response = () => Response.json({ result: "unpaid" });
 vi.stubGlobal("fetch", async (url: any, init?: any) => {
   requests.push({ url: String(url), body: JSON.parse(init?.body ?? "{}") });
   if (String(url) === "http://billing.test/internal/overdue/cancel-subscription") return billing(requests.at(-1)!.body.orgId);
+  if (String(url) === "http://billing.test/internal/trial/payment") return payment(requests.at(-1)!.body.orgId);
   const qualify = String(url).endsWith("/internal/qualify");
   return new Response(JSON.stringify(qualify ? { interestScore: 90, summary: "keen", status: "QUALIFIED" } : { ok: true }), { status: 200 });
 });
@@ -90,6 +93,7 @@ beforeEach(() => {
   db.reset();
   requests.length = 0;
   billing = () => Response.json({ result: "cancelled" });
+  payment = () => Response.json({ result: "unpaid" });
   h.gemini.mockClear();
   h.progress.mockClear();
   consoleSpies.forEach((s) => s.mockClear());
@@ -227,7 +231,7 @@ describe("an organisation marked while a job is running", () => {
 
 describe("trial expiry", () => {
   const seedSub = (org: string, status: string, trialEndsAt: Date) =>
-    db.seed("subscription", { id: `sub-${org}`, organizationId: org, status, trialEndsAt });
+    db.seed("subscription", { id: `sub-${org}`, organizationId: org, status, trialEndsAt, stripeSubscriptionId: null, stripeCustomerId: null });
   /** For each of the three jobs, a marked organisation and its unmarked twin. */
   const marked = (id: string) => ({ gdprDeletedAt: id.startsWith("a") ? MARKED : null });
 
@@ -366,5 +370,72 @@ describe("trial expiry", () => {
     db.after("subscription", "findMany", () => db.after("subscription", "findMany", () => pay("b7")));
     await expect(run()).resolves.toMatchObject({ pastDued: 0 });
     expect(db.row("organization", "b7")!.status).toBe("ACTIVE");
+  });
+
+  // CAL-076
+  const over = (id: string, org: Row = {}, sub: Row = {}) => {
+    seedOrg(id, { status: "TRIAL", ...org });
+    db.seed("subscription", { id: `sub-${id}`, organizationId: id, status: "TRIALING", stripeSubscriptionId: null, stripeCustomerId: null, trialEndsAt: new Date(Date.now() - DAY), ...sub });
+  };
+  const states = (...ids: string[]) => ids.map((id) => db.row("organization", id)!.status);
+
+  it("a trial that is over is paused once, and never closed for it", async () => {
+    over("t1");
+    await expect(run()).resolves.toMatchObject({ pastDued: 1 });
+    await expect(run()).resolves.toMatchObject({ pastDued: 0 });
+    void prisma.organization.update({ where: { id: "t1" }, data: { updatedAt: new Date(Date.now() - 90 * DAY) } });
+    await expect(run()).resolves.toMatchObject({ canceled: 0 });
+    expect(states("t1")).toEqual(["PAST_DUE"]);
+    expect(rowsOf("auditLog", "t1").map((r) => [r.action, r.metadata])).toEqual([["ORG_STATUS_PAST_DUE", { reason: "trial_expired" }]]);
+  });
+
+  it("not paused: still running, at Stripe, active, suspended", async () => {
+    over("t1", {}, { trialEndsAt: new Date(Date.now() + 3 * DAY) });
+    over("t2", {}, { stripeSubscriptionId: "sub_x" });
+    over("t3", { status: "ACTIVE" }, { status: "ACTIVE" });
+    over("t4", { status: "SUSPENDED" });
+    await expect(run()).resolves.toMatchObject({ pastDued: 0 });
+    expect(states("t1", "t2", "t3", "t4")).toEqual(["TRIAL", "TRIAL", "ACTIVE", "SUSPENDED"]);
+  });
+
+  it.each<[string, () => Response]>([
+    ["paid", () => Response.json({ result: "paid" })],
+    ["paying", () => Response.json({ result: "paying" })],
+    ["an answer that makes no sense", () => new Response("<html>")],
+    ["a failure", () => Response.json({ error: "check_failed" }, { status: 502 })],
+    ["no answer", () => { throw new TypeError("fetch failed"); }],
+  ])("billing says %s: not paused, and the next one still is", async (_name, answer) => {
+    over("t1");
+    over("t2");
+    payment = (orgId) => (orgId === "t1" ? answer() : Response.json({ result: "unpaid" }));
+    await expect(run()).resolves.toMatchObject({ pastDued: 1 });
+    expect(states("t1", "t2")).toEqual(["TRIAL", "PAST_DUE"]);
+    expect(rowsOf("auditLog", "t1")).toEqual([]);
+  });
+
+  it.each<[string, () => void]>([
+    ["pays", () => pay("t1")],
+    ["gets more days", () => void prisma.subscription.updateMany({ where: { organizationId: "t1" }, data: { trialEndsAt: new Date(Date.now() + DAY) } })],
+    ["is suspended", () => void prisma.organization.update({ where: { id: "t1" }, data: { status: "SUSPENDED" } })],
+  ])("someone who %s after billing was asked isn't paused", async (_name, meanwhile) => {
+    over("t1");
+    payment = () => { meanwhile(); return Response.json({ result: "unpaid" }); };
+    await expect(run()).resolves.toMatchObject({ pastDued: 0 });
+    expect(states("t1")).not.toEqual(["PAST_DUE"]);
+    expect(rowsOf("auditLog", "t1")).toEqual([]);
+  });
+
+  it("if the audit row can't be saved, the trial isn't paused either", async () => {
+    over("t1");
+    db.failOnce("auditLog", "create");
+    await expect(run()).resolves.toMatchObject({ pastDued: 0 });
+    expect(states("t1")).toEqual(["TRIAL"]);
+  });
+
+  it("paused trials that have been to the payment page are looked up again, others aren't", async () => {
+    over("t1", { status: "PAST_DUE" }, { stripeCustomerId: "cus_1" });
+    over("t2", { status: "PAST_DUE" });
+    await run();
+    expect(requests.map((r) => r.body)).toEqual([{ orgId: "t1" }]);
   });
 });

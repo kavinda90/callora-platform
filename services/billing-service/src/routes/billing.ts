@@ -2,8 +2,9 @@ import express, { Request, Response } from "express";
 import { peekSpendCap } from "../spendCap.js";
 import type Stripe from "stripe";
 import { z } from "zod";
-import { prisma, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, describeVendorError, neverPaid } from "@callora/shared";
 import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
+import { refuseOverdue } from "../middleware/refuseOverdue.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
   createCheckoutSession,
@@ -33,6 +34,7 @@ import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
 import { applyRefund, declineTopup, grantTopup, recordTopupEvent } from "../lib/credits.js";
 import { topUp } from "../services/topup.js";
+import { findTrialPayment } from "../services/trialPayment.js";
 
 const router = express.Router();
 
@@ -102,8 +104,9 @@ async function sendNotification(template: string, to: string, organizationId: st
 router.post(
   "/checkout",
   jsonParser,
-  authenticate,
+  authenticateBilling,
   requireRole("ADMIN"),
+  refuseOverdue,
   orgRateLimit({ name: "billing-checkout", points: 10, duration: 60 }),
   async (req: Request, res: Response) => {
     const parsed = checkoutSchema.safeParse(req.body);
@@ -208,7 +211,9 @@ const invalidPlan = () => new PlanChangeRefused(400, "invalid_request", "Please 
 
 router.get(
   "/plan",
-  ...planAdmin,
+  authenticateBilling,
+  requireRole("ADMIN"),
+  refuseOverdue,
   orgRateLimit({ name: "billing-plan", points: 60, duration: 60 }),
   planRoute((_req, user) => getPlanStatus(user.organizationId))
 );
@@ -306,15 +311,19 @@ router.post(
       const [sub, before] = await Promise.all([
         prisma.subscription.findUnique({
           where: { organizationId },
-          select: { stripeSubscriptionId: true },
+          select: { stripeSubscriptionId: true, status: true },
         }),
         orgStatus(),
       ]);
-      if (!sub?.stripeSubscriptionId) return res.json({ synced: false, orgStatus: before });
-
       // Only the status is re-read. Attaching metered items and buying or releasing
       // a number stay with the webhook.
-      await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+      if (sub && neverPaid(sub)) {
+        // The event about a trial's payment can be late or lost (CAL-076).
+        if ((await findTrialPayment(organizationId)) !== "paid") return res.json({ synced: false, orgStatus: before });
+      } else {
+        if (!sub?.stripeSubscriptionId) return res.json({ synced: false, orgStatus: before });
+        await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+      }
 
       const after = await orgStatus();
       if (after !== before) {

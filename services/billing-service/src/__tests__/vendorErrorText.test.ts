@@ -44,6 +44,7 @@ vi.mock("@callora/shared", async () => {
           organization: { status: "ACTIVE" },
         }),
       },
+      organization: { findUnique: async () => ({ status: "ACTIVE", subscription: null }) },
       plan: { findUnique: async () => ({ tier: "STARTER", stripePriceId: "price_1" }) },
       subscription: {
         findUnique: async () => ({ stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1" }),

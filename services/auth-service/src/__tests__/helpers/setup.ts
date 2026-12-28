@@ -29,6 +29,7 @@ vi.mock("@callora/shared", async () => {
     prisma: fake.prisma,
     signTenantAccessToken: auth.signTenantAccessToken,
     checkTenantSession: auth.checkTenantSession,
+    trialEnded: (await vi.importActual<Pick<typeof import("@callora/shared"), "trialEnded">>("../../../../../shared/src/quota/trial")).trialEnded,
     LoginGuard: auth.LoginGuard,
     passwordChecks: auth.passwordChecks,
     isStrongPassword: auth.isStrongPassword,

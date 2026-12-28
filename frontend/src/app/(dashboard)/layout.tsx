@@ -67,7 +67,10 @@ export default async function DashboardLayout({
 
     // Overdue or suspended (CAL-071). Also without a redirect.
     const blocked = await getBlockedStatus();
-    if (blocked) return <BlockedScreen status={blocked} />;
+    if (blocked) {
+      const trialEnded = blocked === "PAST_DUE" && (await getBillingStatus())?.trialEnded === true;
+      return <BlockedScreen status={blocked} trialEnded={trialEnded} />;
+    }
     deletionKind = deletion.kind;
   }
 
@@ -75,7 +78,7 @@ export default async function DashboardLayout({
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
   const stored = storedBlock(deletionKind, billing?.orgStatus);
-  if (stored) return <BlockedScreen status={stored} />;
+  if (stored) return <BlockedScreen status={stored} trialEnded={stored === "PAST_DUE" && billing?.trialEnded === true} />;
 
   return (
     <ToastProvider>

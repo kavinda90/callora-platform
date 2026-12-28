@@ -200,3 +200,35 @@ it("neither route touches an organisation that is being deleted", async () => {
   expect(orgStatus()).toBe("SUSPENDED");
   expect(audits()).toEqual([]);
 });
+
+describe("TRIAL by hand (CAL-076)", () => {
+  const ended = () => {
+    seed("PAST_DUE", "TRIALING");
+    void prisma.subscription.updateMany({ where: {}, data: { trialEndsAt: new Date(Date.now() - 1000) } });
+  };
+  const endsIn = (id: string) => Math.round((db.row("subscription", `s-${id}`)!.trialEndsAt.getTime() - Date.now()) / 86_400_000) + 0;
+
+  it("with 14 days: open for 14 days, recorded, and only this customer", async () => {
+    ended();
+    expect((await patch({ status: "TRIAL", trialDays: 14 })).status).toBe(200);
+    expect([orgStatus(), endsIn("a"), orgStatus("b"), endsIn("b")]).toEqual(["TRIAL", 14, "PAST_DUE", 0]);
+    expect(audits()).toMatchObject([{ metadata: { from: "PAST_DUE", to: "TRIAL", trialDays: 14 } }]);
+  });
+
+  it("without days on a trial that is over: 409, nothing changes", async () => {
+    ended();
+    expect(await patch({ status: "TRIAL" })).toMatchObject({ status: 409, body: { error: "trial_ended" } });
+    expect([orgStatus(), audits()]).toEqual(["PAST_DUE", []]);
+  });
+
+  it.each([
+    { status: "TRIAL", trialDays: 0 },
+    { status: "TRIAL", trialDays: 31 },
+    { status: "TRIAL", trialDays: 1.5 },
+    { status: "ACTIVE", trialDays: 14 },
+  ])("refuses %o", async (body) => {
+    ended();
+    expect((await patch(body)).status).toBe(400);
+    expect(endsIn("a")).toBe(0);
+  });
+});
