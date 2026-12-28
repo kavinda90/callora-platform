@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 const h = vi.hoisted(() => {
   process.env.DNC_HASH_PEPPER = "test-pepper";
   const user = { id: "user-a", organizationId: "org-a", role: "ADMIN", tokenVersion: 0, emailVerified: true };
-  const state = { user: { ...user }, orgStatus: "ACTIVE", lookupError: null as Error | null, creator: { role: "ADMIN" } as { role: string } | null };
+  const state = { user: { ...user }, orgStatus: "ACTIVE", lookupError: null as Error | null, creator: { role: "ADMIN" } as { role: string } | null, scopes: ["read"], revokedAt: null as Date | null };
   const userFindUnique = vi.fn(async ({ where }: { where: { id: string } }) => {
     if (state.lookupError) throw state.lookupError;
     return where.id === state.user.id ? { ...state.user, organization: { status: state.orgStatus } } : null;
@@ -23,8 +23,8 @@ const h = vi.hoisted(() => {
         id: "key-1",
         organizationId: "org-a",
         createdById: "user-a",
-        revokedAt: null,
-        scopes: [],
+        revokedAt: state.revokedAt,
+        scopes: state.scopes,
         organization: { id: "org-a", status: "ACTIVE" },
         createdBy: state.creator,
       })),
@@ -82,6 +82,8 @@ beforeEach(() => {
   h.state.orgStatus = "ACTIVE";
   h.state.lookupError = null;
   h.state.creator = { role: "ADMIN" };
+  h.state.scopes = ["read"];
+  h.state.revokedAt = null;
   vi.clearAllMocks();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -107,6 +109,23 @@ describe("/api/v1 with a cal_ API key", () => {
     expect(await get("cal_abc123")).toEqual({ status: 401, body: { error: "invalid_api_key" } });
     expect(h.prisma.contact.findMany).not.toHaveBeenCalled();
     expect(h.meterAndCharge).not.toHaveBeenCalled();
+  });
+});
+
+describe("/api/v1 with a cal_ API key that may not read (CAL-267)", () => {
+  it.each([[["webhook"]], [["write"]], [[]]])("refuses scopes %j, not metered", async (scopes) => {
+    h.state.scopes = scopes;
+
+    expect(await get("cal_abc123")).toMatchObject({ status: 403, body: { error: "missing_scope" } });
+    expect(h.prisma.contact.findMany).not.toHaveBeenCalled();
+    expect(h.meterAndCharge).not.toHaveBeenCalled();
+  });
+
+  it("refuses a revoked key", async () => {
+    h.state.revokedAt = new Date();
+
+    expect(await get("cal_abc123")).toEqual({ status: 401, body: { error: "invalid_api_key" } });
+    expect(h.prisma.contact.findMany).not.toHaveBeenCalled();
   });
 });
 

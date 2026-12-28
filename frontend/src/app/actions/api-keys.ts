@@ -22,14 +22,12 @@ export async function listPublicApiKeys(): Promise<PublicApiKey[]> {
 /** An error thrown by an action reaches the browser without its text, so it is returned. */
 function refused(err: unknown, otherwise: string): { error: string } {
   unstable_rethrow(err);
-  if (err instanceof ApiError && err.status === 403) return { error: "Only an admin of your organisation can do this." };
-  return { error: (err instanceof ApiError && err.explanation) || otherwise };
+  if (!(err instanceof ApiError)) return { error: otherwise };
+  if (err.explanation) return { error: err.explanation };
+  return { error: err.status === 403 ? "Only an admin with a confirmed email address can do this." : otherwise };
 }
 
-export async function createPublicApiKey(input: {
-  name: string;
-  scopes: string[];
-}): Promise<{ created: PublicApiKey & { key: string } } | { error: string }> {
+export async function createPublicApiKey(input: { name: string }): Promise<{ created: PublicApiKey & { key: string } } | { error: string }> {
   try {
     const row = await fetchWithAuth("/developer/keys", { method: "POST", body: JSON.stringify(input) });
     revalidatePath("/settings/developers/api-keys");
@@ -45,6 +43,8 @@ export async function revokePublicApiKey(id: string): Promise<{ error?: string }
     revalidatePath("/settings/developers/api-keys");
     return {};
   } catch (err) {
+    // Revoked already, perhaps in another tab.
+    if (err instanceof ApiError && err.status === 404) return {};
     return refused(err, "The key couldn't be revoked, so it may still work. Please try again.");
   }
 }

@@ -309,7 +309,7 @@ app.use(
 );
 
 // Public API v1 — external integrations (Zapier-style). Auth is via the
-// tenant's publishable API key (`cal_*`), validated INSIDE lead-service.
+// tenant's secret API key (`cal_*`), validated INSIDE lead-service.
 // We deliberately do NOT run tenantAuth here (it would reject the api-key
 // bearer token); the gateway just rate-limits + proxies.
 app.use("/api/v1", apiLimiter, tenantProxy(LEAD_SERVICE_URL));
