@@ -86,7 +86,16 @@ async function request<T>(keys: TwilioKeys, what: string, path: string, config: 
 }
 
 interface Listed {
+  next_page_uri?: string | null;
   incoming_phone_numbers?: { sid: string; phone_number: string; friendly_name: string }[];
+}
+
+/** All numbers of the account, up to 1000. `complete` is false if there are more. */
+export async function listNumbers(keys: TwilioKeys): Promise<{ numbers: TwilioNumber[]; complete: boolean }> {
+  const list = await request<Listed>(keys, "listNumbers", "IncomingPhoneNumbers.json", { method: "GET", params: { PageSize: 1000 } });
+  if (!Array.isArray(list?.incoming_phone_numbers)) throw new TwilioError("Twilio answered without a list");
+  const numbers = list.incoming_phone_numbers.map((n) => ({ sid: n.sid, e164: n.phone_number, name: n.friendly_name }));
+  return { numbers, complete: !list.next_page_uri };
 }
 
 /** Our numbers with exactly this name, or with these digits. */

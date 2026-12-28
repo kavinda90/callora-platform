@@ -12,6 +12,8 @@ Follows the security review of CAL-228 (findings 2, 3, 5, 6, 8, 9, 11 and the re
 - **Blocked or deleted during a purchase:** the retry gives the number back.
 - **Every day at 05:30 UTC** a job releases the numbers of deleted customers, also those without a subscription, and unfinished purchases of blocked customers. Other unfinished purchases are reported in the log.
 - **Cancelled customers** (D-024): the daily job notes the date when it sees that the subscription has ended (`releaseAfter`, 30 days later). Someone who comes back keeps the number, and the date is forgotten. After 30 days it is given back. An overdue customer, or one suspended with a running subscription, keeps it.
+- **Moved by hand:** a number that another customer or pool row uses isn't taken out of Vapi.
+- **Late lists:** the same daily job reads Twilio's list and reports each of our numbers that no open purchase knows. It gives none of them back.
 - **A release checks the customer first:** a number in use only goes if the customer is deleted, or was cancelled 30 days ago.
 - "Rotate" answers 409 while buying is off; adding a pool number answers 409 while another purchase is undecided.
 - The queue does one job at a time, because a purchase needs two database connections.

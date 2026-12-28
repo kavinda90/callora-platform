@@ -362,7 +362,7 @@ describe("number purchase", () => {
     vi.mocked(numbersQueue.add).mockClear();
     db.seed("organization", { id: "gone", status: "ACTIVE", gdprDeletedAt: new Date() });
     db.seed("orgVapiNumber", { id: "n9", organizationId: "gone", status: "ACTIVE", vapiPhoneNumberId: "x" });
-    await expect(h.job!({ name: "find-left", data: {} })).resolves.toEqual({ released: 1 });
+    await expect(h.job!({ name: "find-left", data: {} })).resolves.toEqual({ released: 1, unknown: 0 });
     expect(vi.mocked(numbersQueue.add).mock.calls.map((c) => c.slice(0, 2))).toEqual([["release", { orgId: "gone" }]]);
   });
 

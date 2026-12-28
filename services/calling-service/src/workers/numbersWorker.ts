@@ -8,6 +8,7 @@ import {
   rotatePoolNumber,
   findPoolNumbersDueForRotation,
   findLeftNumbers,
+  reportUnknownNumbers,
   getProvisioningMode,
   NumberPurchasesOffError,
 } from "../services/numberProvisioner.js";
@@ -64,7 +65,8 @@ export function startNumbersWorker(): Worker {
           for (const orgId of left) {
             await numbersQueue.add("release", { orgId }, { jobId: `release-${orgId}-${Date.now()}` });
           }
-          return { released: left.length };
+          // Last: when Twilio can't be asked, the releases are queued all the same.
+          return { released: left.length, unknown: await reportUnknownNumbers() };
         }
         case "reputation-scan": {
           // Wave F6 — daily carrier-feed pull + answer-rate decay scan.

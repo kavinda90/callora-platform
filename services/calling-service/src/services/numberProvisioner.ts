@@ -38,7 +38,7 @@ import { callCountry, findBlockedOrgs, isOrgBlocked, logger, prisma } from "@cal
 import { UnrecoverableError } from "bullmq";
 import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
 import { assertVapiReady, findNumber, importNumber, releaseNumber as vapiReleaseNumber, type VapiNumber } from "./vapiClient.js";
-import { TwilioError, buyNumber, findNumbers, giveNumberBack, searchNumber, twilioKeys, type TwilioKeys, type TwilioNumber } from "./twilioClient.js";
+import { TwilioError, buyNumber, findNumbers, giveNumberBack, listNumbers, searchNumber, twilioKeys, type TwilioKeys, type TwilioNumber } from "./twilioClient.js";
 
 const DEFAULT_AREA_CODE = process.env.DEFAULT_AREA_CODE ?? "415";
 const DEFAULT_NUMBER_COST_CENTS = Number(
@@ -209,6 +209,15 @@ async function giveBack(name: string): Promise<void> {
   await closePurchase(purchase.id);
 }
 
+/** Takes the row's number out of Vapi, unless it was given to another customer by hand. */
+async function removeFromVapi(row: { id: string; vapiPhoneNumberId: string }): Promise<void> {
+  const others = await prisma.orgVapiNumber.count({
+    where: { id: { not: row.id }, vapiPhoneNumberId: row.vapiPhoneNumberId, status: { not: "RELEASED" } },
+  });
+  if (others) logger.error({ row: row.id }, "[numbers] left in Vapi: someone else uses this number");
+  else await vapiReleaseNumber(row.vapiPhoneNumberId);
+}
+
 async function pickAreaCodeForOrg(orgId: string): Promise<string> {
   // Best-effort: pick the most common area-code prefix among the org's
   // recent leads. Falls back to DEFAULT_AREA_CODE.
@@ -350,6 +359,7 @@ async function planReleases(): Promise<string[]> {
 export async function releaseForOrg(orgId: string): Promise<{ released: boolean }> {
   return oneAtATime(orgId, async () => {
     const row = await prisma.orgVapiNumber.findUnique({ where: { organizationId: orgId } });
+    if (row?.status === "POOL") throw new UnrecoverableError("A pool number isn't released, only replaced");
     const live = row && row.status !== "RELEASED";
     const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { gdprDeletedAt: true } });
     const left =
@@ -368,7 +378,7 @@ export async function releaseForOrg(orgId: string): Promise<{ released: boolean 
       throw new Error(`no purchase is saved for the number of org ${orgId}`);
     }
     await giveBack(name);
-    if (live) await vapiReleaseNumber(row.vapiPhoneNumberId);
+    if (live) await removeFromVapi(row);
     if (!live) return { released: false };
 
     await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
@@ -401,7 +411,6 @@ export async function rotatePoolNumber(poolRowId: string): Promise<void> {
 
     const since = (row.lastRotatedAt ?? row.provisionedAt).getTime();
     const newKey = `pool:${row.id}:${since}`;
-    const bought = await acquireNumber(newKey, row.areaCode ?? DEFAULT_AREA_CODE);
     // By the names it can have, not by its digits: Twilio may have sold those again.
     const old: Purchase[] = await prisma.numberPurchase.findMany({
       where: {
@@ -410,8 +419,14 @@ export async function rotatePoolNumber(poolRowId: string): Promise<void> {
         NOT: { name: numberName(newKey) },
       },
     });
+    // Before the purchase: the old number couldn't be given back after it.
+    const twilio = await twilioKeys();
+    if (twilio && old.some((p) => p.accountSid !== twilio.accountSid)) {
+      throw new Error("The old number was bought in another Twilio account than the one that is set");
+    }
+    const bought = await acquireNumber(newKey, row.areaCode ?? DEFAULT_AREA_CODE);
     for (const { name } of old) await giveBack(name);
-    await vapiReleaseNumber(row.vapiPhoneNumberId);
+    await removeFromVapi(row);
 
     await prisma.orgVapiNumber.update({
       where: { id: row.id },
@@ -456,11 +471,11 @@ export async function addPoolNumber(areaCode = DEFAULT_AREA_CODE): Promise<strin
   });
 }
 
-/** Pool numbers that were asked for at Twilio, but aren't in the pool. Without the prefix. */
-async function unsavedPoolNumbers(before = new Date()): Promise<string[]> {
+/** Numbers that were bought to add to the pool, but aren't in it. Without the prefix. */
+async function unsavedPoolNumbers(): Promise<string[]> {
   const prefix = numberName(POOL_ORG_PREFIX);
   const open: Purchase[] = await prisma.numberPurchase.findMany({
-    where: { givenBackAt: null, startedAt: { lte: before }, name: { startsWith: prefix } },
+    where: { givenBackAt: null, name: { startsWith: prefix } },
     orderBy: { startedAt: "asc" },
   });
   const suffixes = open.map((p) => p.name.slice(prefix.length));
@@ -494,7 +509,16 @@ export async function findLeftNumbers(): Promise<string[]> {
   const unfinished = buyers.filter((id) => !finished.has(id));
   const blocked = await findBlockedOrgs(unfinished);
 
-  const waiting = [...unfinished.filter((id) => !blocked.has(id)), ...(await unsavedPoolNumbers(anHourAgo))];
+  const pool: Purchase[] = await prisma.numberPurchase.findMany({
+    where: { givenBackAt: null, startedAt: { lt: anHourAgo }, name: { startsWith: numberName("pool:") } },
+  });
+  const inPool: { e164: string }[] = await prisma.orgVapiNumber.findMany({ where: { status: "POOL" }, select: { e164: true } });
+  const digits = new Set(inPool.map((row) => row.e164));
+
+  const waiting = [
+    ...unfinished.filter((id) => !blocked.has(id)),
+    ...pool.filter((p) => !p.e164 || !digits.has(p.e164)).map((p) => p.name.slice(PREFIX.length)),
+  ];
   if (waiting.length) logger.error({ waiting }, "[numbers] bought or asked for, but not in use");
   return [...new Set([...deleted.map((row) => row.organizationId), ...(await planReleases()), ...blocked])];
 }
@@ -546,4 +570,20 @@ export async function findPoolNumbersDueForRotation(): Promise<string[]> {
     select: { id: true },
   });
   return rows.map((r: { id: string }) => r.id);
+}
+
+/**
+ * Reports each of our numbers at Twilio that no open purchase knows: Twilio's list
+ * showed it too late, and we pay for it. Nothing is given back.
+ */
+export async function reportUnknownNumbers(): Promise<number> {
+  const twilio = await twilioKeys();
+  if (!twilio) return 0;
+  const { numbers, complete } = await listNumbers(twilio);
+  const open: Purchase[] = await prisma.numberPurchase.findMany({ where: { givenBackAt: null } });
+  const known = new Set(open.map((p) => p.twilioSid ?? p.name));
+  const unknown = numbers.filter((n) => n.name.startsWith(PREFIX) && !known.has(n.sid) && !known.has(n.name));
+  if (unknown.length) logger.error({ sids: unknown.map((n) => n.sid) }, "[numbers] paid for at Twilio, but no purchase is open");
+  if (!complete) logger.error("[numbers] Twilio has more than 1000 numbers: not all were checked");
+  return unknown.length;
 }

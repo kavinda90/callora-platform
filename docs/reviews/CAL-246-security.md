@@ -118,3 +118,9 @@ interrupted one is found again, and numbers of deleted customers are given back 
 Before you say yes to buying, five things are left. The most important: if someone moves a number to another customer by hand, deleting the first customer can stop the second one's calls.
 In two rare cases Callora could also pay for a number that nobody uses or hears about. And the rules that protect the shared numbers need tests, because a mistake there can't be undone.
 You also still have to decide when a cancelled customer's number is given back.
+
+## After the review (main session)
+
+- **Fixed on this branch:** 10.
+- **Fixed in the next PR (`cal-246b-cancelled-numbers`):** 1, 2, 3, 4, 5 (the daily job reports such a number and gives nothing back), 7 (a number in use now only goes if the customer is deleted, or was cancelled 30 days ago), and most of 9.
+- **Left:** 6 (no code calls a deletion off) as CAL-247, 8 with CAL-047, and from 9 the queue's concurrency, the pool route's 409 and the start of the daily job.
