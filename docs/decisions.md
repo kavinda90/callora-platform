@@ -2,6 +2,9 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-027 — 2026-12-28 — Everyone pays in US dollars
+Stripe's automatic currency conversion is off on the payment page. With it, a Canadian card was charged CA$298.34 for an upgrade that Callora showed as $200.00, with a 4% fee inside. Customers' banks may still add their own fee (CAL-258). — Kavinda
+
 ## D-026 — 2026-12-28 — API keys of former admins, no GoHighLevel at launch
 1. When someone loses the admin role, their API keys stop working at once and the customer's Zapier token is replaced. The page warns whoever makes the change (CAL-077).
 2. Callora launches without GoHighLevel. Its "Connect" button is replaced by a "coming soon" note, and the integration is finished after launch, with a real GoHighLevel account (CAL-239, CAL-030). — Kavinda

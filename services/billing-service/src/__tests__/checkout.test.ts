@@ -46,7 +46,7 @@ vi.mock("stripe", () => {
             if (known) return known;
             await hook("create");
             const n = h.sessions.length + 1;
-            const session = { id: `cs_${n}`, created: n, mode: p.mode, customer: p.customer, status: "open", url: `https://pay.test/${n}`, line_items: p.line_items };
+            const session = { id: `cs_${n}`, created: n, mode: p.mode, customer: p.customer, status: "open", url: `https://pay.test/${n}`, line_items: p.line_items, adaptive_pricing: p.adaptive_pricing };
             h.sessions.push(session);
             if (o?.idempotencyKey) h.keyed.set(o.idempotencyKey, { ...session });
             await hook("created");
@@ -264,4 +264,9 @@ describe("POST /checkout", () => {
     expect((await checkout()).body.url).toBe("https://pay.test/2");
     expect(open()).toEqual(["cs_x", "cs_2"]);
   });
+});
+
+it("the page charges US dollars, not the visitor's own currency (D-027)", async () => {
+  expect((await post("/checkout", { planTier: "STARTER" })).status).toBe(200);
+  expect(h.sessions).toMatchObject([{ adaptive_pricing: { enabled: false } }]);
 });

@@ -187,6 +187,10 @@ before go-live, once with the `STRIPE_METER_*` prices set:
    invoice is paid.
 5. While a lower plan is scheduled: cancel in the portal, and delete the organisation. Stripe doesn't document either.
 
+**US dollars only (D-027).** Give every plan and metered price in Stripe an amount in US dollars and in no other currency. In the
+live account's settings, also switch Adaptive Pricing off: Callora does so for its own payment pages, but not for payment links made
+by hand.
+
 **Done in Stripe's sandbox on 2026-12-28**, with events in the account's own newest version (`2026-12-16.endive`), all accepted:
 - 1 and 2, also with a metered price: the amount shown is the amount charged. Recorded usage isn't billed by an upgrade, nor lost
   when it is declined; it stays for the next invoice (CAL-209).
@@ -198,7 +202,11 @@ before go-live, once with the `STRIPE_METER_*` prices set:
 
 - Checkout in a browser: the account is active at once, on the plan paid for, with the card saved on the subscription.
 
-**Still to try there:** a card that needs 3-D Secure, and a real webhook endpoint.
+- A card that needs 3-D Secure: Checkout asks for the confirmation and works. An upgrade with a card that wants one every time is
+  refused with an explanation, and the plan stays.
+- A visitor from Canada is charged US dollars, without conversion (D-027).
+
+**Still to try there:** a real webhook endpoint.
 
 **Vapi's webhook (CAL-088).** Without this no call results and no spoken opt-outs arrive, so set it up before the first
 real call. In the Vapi dashboard:
