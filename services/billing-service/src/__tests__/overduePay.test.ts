@@ -103,7 +103,7 @@ const stripe = {
   requests: [] as Recorded[],
   /** "customer status" -> the list Stripe answers with. */
   invoices: new Map<string, { data: Row[]; has_more: boolean }>(),
-  subs: new Map<string, { status: string; period?: number; flip?: boolean }>(),
+  subs: new Map<string, { status: string; period?: number; customer?: string; metadata?: { organizationId: string }; flip?: boolean }>(),
   fail: [] as Array<{ match: (r: Recorded) => boolean; how: Failure }>,
   holds: [] as Array<{ match: (r: Recorded) => boolean; arrive: (release: () => void) => void }>,
 };
@@ -125,6 +125,7 @@ const subJson = (id: string) => {
     current_period_end: s.period ?? 1_900_000_000,
     cancellation_details: { comment: null },
     items: { object: "list", data: [] },
+    ...(s.customer && { customer: s.customer, metadata: s.metadata }),
   };
 };
 
@@ -142,6 +143,11 @@ function answerFor(r: Recorded): [number, unknown] {
   if (sub) return stripe.subs.has(sub[1]) ? [200, subJson(sub[1])] : missing;
   if (r.path === "/v1/billing_portal/sessions") {
     return [200, { id: "bps_1", object: "billing_portal.session", url: "https://portal.stripe.test/session" }];
+  }
+  const customer = r.params.get("customer");
+  if (r.path === "/v1/subscriptions" && customer && [...stripe.subs.values()].some((s) => s.customer === customer)) {
+    const ids = [...stripe.subs].filter(([, s]) => s.customer === customer).map(([id]) => id);
+    return [200, { object: "list", data: ids.map(subJson), has_more: false }];
   }
   if (r.method === "GET" && ["/v1/subscriptions", "/v1/checkout/sessions"].includes(r.path)) {
     // The page made by an earlier request is open.
@@ -885,6 +891,27 @@ describe.each(SYNC)("sync when Stripe says %s", (stripeStatus, expected) => {
     expect(db.rows("stripeWebhookEvent")).toEqual([]);
     expect(db.rows("tenantProvisioning")).toEqual(provisioning);
     expect(db.row("organization", o.id)!.onboardingStep).toBeUndefined();
+  });
+});
+
+describe("POST /sync for a free trial (CAL-076)", () => {
+  const trial = () => {
+    const o = org({ subscriptionId: null });
+    void (prisma as any).subscription.update({ where: { id: `dbsub-${o.id}` }, data: { status: "TRIALING" } });
+    return o;
+  };
+
+  it("paid, but the event never came: the account opens", async () => {
+    const o = trial();
+    stripe.subs.set("sub_paid", { status: "active", customer: `cus_sub_${o.id}`, metadata: { organizationId: o.id } });
+    expect(await sync(o)).toMatchObject({ status: 200, body: { synced: true, orgStatus: "ACTIVE" } });
+    expect(subStatus(o)).toBe("ACTIVE");
+    expect(db.rows("auditLog").map((r) => r.action)).toContain("billing.sync");
+  });
+
+  it("not paid: stays paused", async () => {
+    const o = trial();
+    expect(await sync(o)).toMatchObject({ status: 200, body: { synced: false, orgStatus: "PAST_DUE" } });
   });
 });
 

@@ -148,18 +148,24 @@ describe.each(["CANCELED", "PAST_DUE"])("opening the app with a %s subscription"
     ["unsuspend", unsuspend],
     ["patch", patch],
   ])("%s needs the operator's confirmation", async (_name, change) => {
-    for (const status of ["ACTIVE", "TRIAL"]) {
-      db.reset();
-      seed("SUSPENDED", subscription);
-      const res = await change({ status });
-      expect(res).toMatchObject({ status: 409, body: { error: "subscription_mismatch", subscriptionStatus: subscription } });
-      expect(orgStatus()).toBe("SUSPENDED");
-      expect(audits()).toEqual([]);
+    seed("SUSPENDED", subscription);
+    const res = await change({ status: "ACTIVE" });
+    expect(res).toMatchObject({ status: 409, body: { error: "subscription_mismatch", subscriptionStatus: subscription } });
+    expect(orgStatus()).toBe("SUSPENDED");
+    expect(audits()).toEqual([]);
 
-      expect((await change({ status, confirm: true })).status).toBe(200);
-      expect(orgStatus()).toBe(status);
-      expect(audits()[0].metadata).toMatchObject({ subscriptionStatus: subscription, confirmed: true });
-    }
+    expect((await change({ status: "ACTIVE", confirm: true })).status).toBe(200);
+    expect(orgStatus()).toBe("ACTIVE");
+    expect(audits()[0].metadata).toMatchObject({ subscriptionStatus: subscription, confirmed: true });
+  });
+
+  it.each([
+    ["unsuspend", unsuspend],
+    ["patch", patch],
+  ])("%s refuses a trial, also with confirmation (CAL-076)", async (_name, change) => {
+    seed("SUSPENDED", subscription);
+    expect(await change({ status: "TRIAL", confirm: true })).toMatchObject({ status: 409, body: { error: "trial_not_possible" } });
+    expect([orgStatus(), audits()]).toEqual(["SUSPENDED", []]);
   });
 });
 

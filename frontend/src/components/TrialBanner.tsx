@@ -41,7 +41,7 @@ export default async function TrialBanner() {
  </span>
  <Link
  href="/billing"
- className="rounded-md bg-amber-500 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+ className="rounded-md bg-amber-500 px-3 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-400"
  >
  Choose a plan
  </Link>

@@ -63,7 +63,7 @@ export default function StatusControls({
               value={trialDays}
               onChange={(e) => setTrialDays(e.target.value)}
             />{" "}
-            days. This gives time, not more calls or leads.
+            days. This gives time, not more calls or leads. Not for a customer who had a plan: use ACTIVE.
           </label>
         )}
         <Button

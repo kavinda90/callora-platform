@@ -1,5 +1,6 @@
 import { logger, neverPaid, prisma, reportError } from "@callora/shared";
 import { syncSubscription } from "../lib/subscriptionSync.js";
+import { cancelLateSubscription } from "./lateCancel.js";
 import { subscriptionsOf } from "./overdue.js";
 
 /**
@@ -39,9 +40,14 @@ export async function findTrialPayment(organizationId: string): Promise<TrialPay
   if (paid) {
     if (paid.id === sub.stripeSubscriptionId || paid.metadata?.organizationId === organizationId) {
       const customer = typeof paid.customer === "string" ? paid.customer : paid.customer.id;
-      await syncSubscription(organizationId, paid.id, "checkout", customer);
+      await syncSubscription(organizationId, paid.id, "trial", customer);
     }
-    const now = await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true } });
+    const now = await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true, gdprDeletedAt: true } });
+    if (now?.gdprDeletedAt) {
+      // Marked while we waited for Stripe: the deletion may have looked before this one was there.
+      await cancelLateSubscription(organizationId, paid.id);
+      return "not_trial";
+    }
     if (now?.status === "TRIAL" || now?.status === "PAST_DUE") {
       // Not one that our checkout made: only an operator can tell what it is for.
       logger.error({ organizationId, subscriptionId: paid.id }, "[billing] trial paid at Stripe but not opened here");

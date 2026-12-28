@@ -249,6 +249,15 @@ describe("trial expiry", () => {
     expect(loggedText()).not.toContain("owner@customer-a1.test");
   });
 
+  it("reminds nobody who is suspended, or whose trial is at Stripe (CAL-076)", async () => {
+    seedOrg("b7", { status: "SUSPENDED" });
+    seedOrg("b8", { status: "TRIAL" });
+    for (const id of ["b7", "b8"]) seedSub(id, "TRIALING", new Date(Date.now() + 6.5 * DAY));
+    void prisma.subscription.update({ where: { id: "sub-b8" }, data: { stripeSubscriptionId: "sub_x" } });
+    await expect(run()).resolves.toMatchObject({ sent: 0 });
+    expect(requests).toEqual([]);
+  });
+
   it("sends no reminder to an address nobody confirmed", async () => {
     seedOrg("b9", { status: "TRIAL" });
     seedSub("b9", "TRIALING", new Date(Date.now() + 6.5 * DAY));
@@ -435,7 +444,9 @@ describe("trial expiry", () => {
   it("paused trials that have been to the payment page are looked up again, others aren't", async () => {
     over("t1", { status: "PAST_DUE" }, { stripeCustomerId: "cus_1" });
     over("t2", { status: "PAST_DUE" });
+    over("t3", { status: "PAST_DUE" });
+    db.seed("tenantProvisioning", { id: "prov-t3", organizationId: "t3", stripeCustomerId: "cus_3" });
     await run();
-    expect(requests.map((r) => r.body)).toEqual([{ orgId: "t1" }]);
+    expect(requests.map((r) => r.body)).toEqual([{ orgId: "t1" }, { orgId: "t3" }]);
   });
 });

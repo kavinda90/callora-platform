@@ -14,6 +14,7 @@ export type StatusChange =
   | { ok: true; from: string; to: OrgStatus; subscriptionStatus: string | null }
   | { ok: false; reason: "not_found" | "not_suspended" | "org_closed" }
   | { ok: false; reason: "trial_ended" }
+  | { ok: false; reason: "trial_not_possible" }
   | { ok: false; reason: "subscription_mismatch"; subscriptionStatus: string };
 
 /** The status an organisation gets back, given what is stored about its subscription. */
@@ -66,6 +67,11 @@ export async function changeOrgStatus(id: string, options: Options): Promise<Sta
     const subscriptionStatus = subscription?.status ?? null;
     const to = options.to ?? statusAfterSuspension(subscriptionStatus, options.before ?? null);
 
+    // Someone who had a plan can't choose one while on a trial, and owes a payment after it.
+    if (options.to === "TRIAL" && (subscriptionStatus === "CANCELED" || subscriptionStatus === "PAST_DUE")) {
+      return { ok: false, reason: "trial_not_possible" };
+    }
+
     const opens = to === "ACTIVE" || to === "TRIAL";
     if (opens && !options.confirm && (subscriptionStatus === "CANCELED" || subscriptionStatus === "PAST_DUE")) {
       return { ok: false, reason: "subscription_mismatch", subscriptionStatus };
@@ -100,6 +106,8 @@ export function refusal(result: Extract<StatusChange, { ok: false }>): { status:
       return { status: 409, body: { error: "Organization is being deleted, or changed while saving" } };
     case "trial_ended":
       return { status: 409, body: { error: "trial_ended", message: "The trial is over. Say how many days to add." } };
+    case "trial_not_possible":
+      return { status: 409, body: { error: "trial_not_possible", message: "This customer had a plan before, so a trial isn't possible. Use ACTIVE to give access." } };
     case "subscription_mismatch":
       return {
         status: 409,

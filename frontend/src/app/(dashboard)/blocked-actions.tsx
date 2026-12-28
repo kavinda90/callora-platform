@@ -16,7 +16,7 @@ function checkMessage(result: SyncResult, trial: boolean): string | null {
     if (result.reason === "busy") return "You've checked a few times. Please wait a minute and try again.";
     return "We couldn't check with Stripe just now. Please try again in a minute.";
   }
-  if (result.orgStatus !== "PAST_DUE") return null;
+  if (result.orgStatus !== "PAST_DUE" && !(trial && result.orgStatus === "TRIAL")) return null;
   return result.synced || trial
     ? "Stripe hasn't confirmed the payment yet. Please try again in a minute."
     : "We can't check this one automatically. If you have paid, email hello@callora.ai and we will restore your access.";
