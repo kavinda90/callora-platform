@@ -182,7 +182,7 @@ router.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const r = await prisma.availabilityRule.updateMany({
       where: { id: req.params.id, organizationId },
-      data: req.body,
+      data: { ...req.body, updatedAt: new Date() }, // CAL-248: without a change, 0 are counted
     });
     if (!r.count) return res.status(404).json({ error: "not_found" });
     res.json({ ok: true });
@@ -248,7 +248,7 @@ router.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const r = await prisma.pricingItem.updateMany({
       where: { id: req.params.id, organizationId },
-      data: req.body,
+      data: { ...req.body, updatedAt: new Date() }, // CAL-248: without a change, 0 are counted
     });
     if (!r.count) return res.status(404).json({ error: "not_found" });
     res.json({ ok: true });
@@ -308,7 +308,7 @@ router.patch(
     const { organizationId } = (req as AuthRequest).user!;
     const r = await prisma.escalationRoute.updateMany({
       where: { id: req.params.id, organizationId },
-      data: req.body,
+      data: { ...req.body, updatedAt: new Date() }, // CAL-248: without a change, 0 are counted
     });
     if (!r.count) return res.status(404).json({ error: "not_found" });
     res.json({ ok: true });
@@ -392,7 +392,7 @@ router.patch("/prompts/:id", requireRole("ADMIN"), validateBody(promptVariantSch
   const { organizationId } = (req as AuthRequest).user!;
   const r = await prisma.promptVariant.updateMany({
     where: { id: req.params.id, organizationId },
-    data: req.body,
+    data: { ...req.body, updatedAt: new Date() }, // CAL-248: without a change, 0 are counted
   });
   if (!r.count) return res.status(404).json({ error: "not_found" });
   res.json({ ok: true });
@@ -598,7 +598,8 @@ router.patch(
     }
     const r = await prisma.localPresenceNumber.updateMany({
       where: { id: req.params.id, organizationId },
-      data: req.body,
+      // Its own organisation again: without anything to write, 0 are counted (CAL-248).
+      data: { ...req.body, organizationId },
     });
     if (!r.count) return res.status(404).json({ error: "not_found" });
     res.json({ ok: true });

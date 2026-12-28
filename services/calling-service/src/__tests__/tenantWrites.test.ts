@@ -51,6 +51,20 @@ beforeEach(() => {
 const number = (vapiPhoneNumberId: string) => ({ vapiPhoneNumberId, e164: "+14155550100", areaCode: "415" });
 const theirs = ["vapi-b-local", "vapi-b-main", "vapi-b-hosted", "vapi-b-legacy"];
 
+it.each([
+  ["availabilityRule", "/availability"],
+  ["pricingItem", "/pricing"],
+  ["escalationRoute", "/escalation"],
+  ["promptVariant", "/prompts"],
+  ["localPresenceNumber", "/local-presence"],
+])("%s: saving without a change works, another organisation's is still 404 (CAL-248)", async (model, path) => {
+  db.seed(model, { id: "own", organizationId: "org-a", name: "a" }, { id: "theirs", organizationId: "org-b", name: "b" });
+  expect((await call(router, "PATCH", `${path}/own`, {})).status).toBe(200);
+  expect(db.row(model, "own")).toMatchObject({ organizationId: "org-a", name: "a" });
+  expect((await call(router, "PATCH", `${path}/theirs`, {})).status).toBe(404);
+  expect(db.row(model, "theirs")).toEqual({ id: "theirs", organizationId: "org-b", name: "b" });
+});
+
 describe("local-presence numbers", () => {
   it.each(theirs)("POST refuses %s and saves nothing", async (id) => {
     const before = db.rows("localPresenceNumber");
