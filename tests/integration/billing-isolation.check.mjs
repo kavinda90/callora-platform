@@ -51,7 +51,7 @@ const ROUTES = [
 const INTERNAL = "internal: the caller names the organisation";
 const ELSEWHERE = {
   "GET /health": "no data",
-  "POST /api/billing/webhook": "no session: Stripe's signature",
+  "POST /api/billing/webhook": "no session: Stripe's signature (stripeWebhook.test.ts, stripeEvents.test.ts)",
   "POST /internal/spend-cap/check": INTERNAL,
   "POST /internal/spend-cap/release": INTERNAL,
   "GET /internal/spend-cap/:orgId": INTERNAL,
@@ -65,6 +65,9 @@ const plans = {};
 const madePlans = [];
 /** Subscriptions with a lower plan that hasn't started. */
 const scheduled = new Set();
+let subscribed = true;
+/** Checkout pages. */
+const pages = [];
 
 const price = (id) => ({
   id, active: true, currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
@@ -90,14 +93,22 @@ function stripe(url, init) {
   const asked = init?.method === "GET" ? url.searchParams : new URLSearchParams(String(init?.body ?? ""));
   const [resource, id, action] = url.pathname.replace("/v1/", "").split("/");
   const customer = asked.get("customer");
+  if (resource === "checkout" && action) {
+    const page = pages.find((p) => p.id === action);
+    page.status = "expired";
+    return page;
+  }
   switch (`${init?.method} ${resource}${id ? (["create_preview", "sessions"].includes(id) ? `/${id}` : "/:id") : ""}${action ? `/${action}` : ""}`) {
-    case "GET subscriptions": return list(subscription(customer.replace("customer", "subscription")));
+    case "GET subscriptions": return subscribed ? list(subscription(customer.replace("customer", "subscription"))) : list();
     case "GET subscriptions/:id":
     case "POST subscriptions/:id": return subscription(id);
     case "GET prices/:id": return price(id);
     case "GET invoices": return list({ id: `invoice-${customer}`, number: customer, status: asked.get("status"), amount_remaining: 1, currency: "usd", created: 1 });
     case "POST invoices/create_preview": return { amount_due: DUE, currency: "usd" };
-    case "GET checkout/sessions": return list();
+    case "GET checkout/sessions": return list(...pages.filter((p) => p.status === "open" && (!customer || p.customer === customer)));
+    case "POST checkout/sessions":
+      pages.push({ id: `page-${pages.length}`, mode: "subscription", status: "open", created: now(), customer, url: "https://checkout.test", asked });
+      return pages.at(-1);
     case "POST billing_portal/sessions": return { url: `https://portal.test/${customer}` };
     case "POST customers": return { id: `new-customer-of-${asked.get("metadata[organizationId]")}` };
     case "POST customers/:id": return { id };
@@ -180,6 +191,24 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
       assert.deepEqual(JSON.parse(text), answer);
     }
     await card(a.ids.card);
+  });
+
+  await check("a checkout page is the caller's own, and nobody else's is closed", async () => {
+    subscribed = false;
+    const others = { id: "page-of-b", mode: "subscription", status: "open", created: 1, customer: b.ids.customer };
+    pages.push(others);
+    const { status, text } = await send(a.token, `POST ${B}/checkout`, { body: { planTier: "PRO", organizationId: org.b }, query: { organizationId: org.b } });
+    subscribed = true;
+    assert.equal(status, 200, text);
+    assert.ok(text.includes("checkout.test"), text);
+    const { asked } = pages.at(-1);
+    assert.equal(asked.get("customer"), a.ids.customer);
+    // The webhook gives the plan to the organisation named here.
+    for (const key of ["client_reference_id", "metadata[organizationId]", "subscription_data[metadata][organizationId]"]) {
+      assert.equal(asked.get(key), org.a, key);
+    }
+    assert.equal(others.status, "open");
+    await assertUntouched(text, "checkout");
   });
 
   /** `fn` with these tables' Stripe customers missing for both; what it finds changed after that is A's doing. */
