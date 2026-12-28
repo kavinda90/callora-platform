@@ -24,6 +24,7 @@ import {
   PROM_CONTENT_TYPE,
   guardApp,
   reportError,
+  requireInternalToken,
   requireSigningSecrets,
   warnWeakPepper,
 } from "@callora/shared";
@@ -60,6 +61,9 @@ app.use(
   })
 );
 
+// Only our own services may use these, whichever of the three answers (CAL-082).
+app.use("/internal", requireInternalToken as unknown as RequestHandler);
+
 // ---- 1. RAW-BODY webhooks first (Stripe signature + Vapi HMAC) ----------
 mountStripeWebhook(app); // POST /api/billing/webhook (raw)
 mountVapiWebhook(app);   // POST /api/vapi/webhook   (raw, set inside router)
@@ -86,7 +90,7 @@ finishGuard();
 // imports, so that coldEmailBilling.ts, which reads it on load, keeps its old address.
 process.env.BILLING_SERVICE_URL ||= "http://localhost:" + PORT;
 
-requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "INTERNAL_SERVICE_TOKEN", "VAPI_WEBHOOK_SECRET"]);
+requireSigningSecrets(["NEXTAUTH_SECRET"], ["COLD_EMAIL_TRACK_SECRET", "VAPI_WEBHOOK_SECRET"], ["INTERNAL_SERVICE_TOKEN"]);
 warnWeakPepper();
 
 app.listen(PORT, () => {

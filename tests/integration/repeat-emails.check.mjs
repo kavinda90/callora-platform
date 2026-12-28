@@ -81,6 +81,8 @@ const jwt = require("jsonwebtoken");
 const hex = () => randomBytes(24).toString("hex");
 const SECRETS = {
   NEXTAUTH_SECRET: hex(),
+  // io refuses to start in production without it (CAL-082).
+  INTERNAL_SERVICE_TOKEN: hex(),
   DNC_HASH_PEPPER: hex(),
   VAPI_PRIVATE_KEY: `fake-vapi-${hex()}`,
   VAPI_PHONE_NUMBER_ID: "fake-phone-number",
