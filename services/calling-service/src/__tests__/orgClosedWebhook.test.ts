@@ -308,7 +308,7 @@ describe("ending the call (CAL-096)", () => {
     expect(dnc()).toEqual([LEAD_PHONE]);
   });
 
-  it.each(["This is Ann. Don't text our number again, press 2", "To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text"])(
+  it.each(["This is Ann. Don't text our number again, press 2", "To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text", "Pour ne plus recevoir d'appels, faites le 2"])(
     "a recorded menu does nothing: %s",
     async (words) => {
       await say(words);
@@ -320,6 +320,7 @@ describe("ending the call (CAL-096)", () => {
 
   it.each([
     "Please don't call me again and don't leave a message", "Stop calling and don't leave a message", "Take us off your list and don't leave a message",
+    "Ne m’appelez plus, et ne laissez pas de message", "Arrêtez de m'appeler",
   ])("a person who mentions a message is no recording: %s", async (words) => {
     await say(words);
     expect(axiosMock.post).toHaveBeenCalledTimes(1);
@@ -381,6 +382,12 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
   it("a person after a menu: listed", async () => {
     await report("Press 1 for sales\nUser: please stop calling me");
     expect(dnc()).toContain(LEAD_PHONE);
+  });
+
+  it("in French: listed (CAL-266)", async () => {
+    await report("Bonjour. Enlevez-moi de votre liste, s'il vous plaît.");
+    expect(dnc()).toContain(LEAD_PHONE);
+    expect(lead()).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
   });
 
   it("the number is gone from the lead and the report: the attempt's, then Vapi's", async () => {
