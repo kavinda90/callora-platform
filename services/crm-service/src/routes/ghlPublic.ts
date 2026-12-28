@@ -5,20 +5,19 @@
  *   POST /api/ghl-webhook          inbound events from GHL (signed)
  *
  * The OAuth callback validates an HMAC-signed `state` param so we can
- * trust the orgId. The webhook validates GHL's signature header (HMAC
+ * trust the orgId, and that the same browser started the connection. The webhook validates GHL's signature header (HMAC
  * SHA-256 over the raw body using GHL_WEBHOOK_SECRET).
  */
 
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
-import { prisma, getSecret, logger, isOrgClosed } from "@callora/shared";
+import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES } from "@callora/shared";
 import { errorCode, exchangeCodeForTokens } from "../services/ghlClient.js";
 import {
   ingestGhlContact,
   ingestGhlOpportunity,
   handleInboundMessage,
 } from "../services/ghlSync.js";
-import { verifyState } from "./ghl.js";
 
 // ---------------------------------------------------------------------
 // OAuth callback
@@ -41,8 +40,13 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
   if (typeof code !== "string" || typeof state !== "string" || !code || !state) {
     return res.status(400).send("Missing code or state");
   }
-  const decoded = verifyState(state);
-  if (!decoded) return res.status(400).send("Invalid or expired state");
+  const decoded = finishConnection("ghl", state, req.headers.cookie);
+  if (decoded === "invalid") return res.status(400).send("Invalid or expired state");
+  if (decoded === "other_browser") {
+    return res.status(400).send("This connection was started in another browser. Close this page and start again from Callora.");
+  }
+  // Once only.
+  res.clearCookie(CONNECT_COOKIES.ghl.name, { path: CONNECT_COOKIES.ghl.path });
 
   try {
     // Save no connection for an organisation that is being deleted (CAL-070).

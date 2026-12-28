@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchWithAuth } from "@/lib/api";
+import { keepConnectKey } from "@/lib/connectKey";
 import { explained } from "@/lib/explained";
 
 const BASE = "/call-config";
@@ -132,10 +133,11 @@ export async function listCalendarConnections() {
   return fetchWithAuth(`${BASE}/calendar/connections`);
 }
 export async function startCalendarConnect(provider: "GOOGLE" | "OUTLOOK") {
-  return fetchWithAuth(`${BASE}/calendar/connect`, {
+  const started = await fetchWithAuth(`${BASE}/calendar/connect`, {
     method: "POST",
     body: JSON.stringify({ provider }),
   });
+  return keepConnectKey("calendar", started);
 }
 export async function deleteCalendarConnection(id: string) {
   const r = await fetchWithAuth(`${BASE}/calendar/connections/${id}`, { method: "DELETE" });
