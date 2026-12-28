@@ -6,6 +6,11 @@ const router = express.Router();
 
 router.use(authenticate);
 
+/** A link stored before CAL-103 can name another customer's campaign: hide it (CAL-120). */
+function ownCampaign<T extends { organizationId: string; campaign: { organizationId: string } | null }>(lead: T) {
+  return lead.campaign?.organizationId === lead.organizationId ? lead : { ...lead, campaign: null };
+}
+
 // GET /leads?status=PENDING_RETRY,PENDING_FOLLOWUP (optional comma-separated filter)
 router.get("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
@@ -23,7 +28,7 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
       include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
-    res.json(leads);
+    res.json(leads.map(ownCampaign));
   } catch (error) {
     serverError(res, error);
   }
@@ -65,7 +70,7 @@ router.patch("/:id/schedule-followup", async (req: Request, res: Response) => {
       include: { campaign: true },
     });
 
-    res.json(updated);
+    res.json(ownCampaign(updated));
   } catch (error) {
     serverError(res, error);
   }
@@ -80,7 +85,7 @@ router.get("/:id", async (req: Request, res: Response) => {
       include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
     if (!lead) return res.status(404).json({ error: "Lead not found" });
-    res.json(lead);
+    res.json(ownCampaign(lead));
   } catch (error) {
     serverError(res, error);
   }

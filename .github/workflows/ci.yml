@@ -112,6 +112,10 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/campaign-isolation.check.mjs
 
+      - name: One customer can't read or change another's leads or blacklist
+        timeout-minutes: 2
+        run: node tests/integration/lead-isolation.check.mjs
+
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
         timeout-minutes: 4
