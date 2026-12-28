@@ -3,17 +3,17 @@ import { getAssignedNumber } from "@/app/actions/phone-number";
 
 /**
  * Settings → Phone Number card. Read-only. Shows the org's own outbound
- * number, or that calls use a shared one while it has none.
+ * number, or that it has none yet.
  */
 export default async function PhoneNumberCard() {
  const number = await getAssignedNumber();
 
- const display = !number ? "Unavailable" : number.e164 ?? "Shared number";
+ const display = !number ? "Unavailable" : number.e164 ?? "No number yet";
  const sub = !number
  ? "Your number can't be shown right now. Refresh in a moment."
  : number.e164
  ? "This number is yours alone."
- : "You don't have your own number yet. Your calls use a number that Callora customers share.";
+ : "You don't have your own number yet.";
 
  return (
  <Card extra="p-0">

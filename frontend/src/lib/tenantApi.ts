@@ -5,6 +5,7 @@ import { endSessionIfDead } from "@/lib/deadSession";
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
 /**
+ * Server only: for server actions and server components, never a client component.
  * A GET with the customer's own login, through the gateway. Null when signed out or
  * refused. Ends a dead session by redirecting, so callers must `unstable_rethrow`.
  */

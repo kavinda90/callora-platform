@@ -2,10 +2,14 @@
  * CAL-199: the phone number and the spending limits on the settings page come through
  * the gateway with the customer's own login, never from an internal route.
  */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAssignedNumber } from "../frontend/src/app/actions/phone-number";
 import { getSpendCap } from "../frontend/src/app/actions/spend-cap";
 
+const ROOT = resolve(__dirname, "..");
 const h = vi.hoisted(() => ({ session: null as null | { user?: object }, dead: false }));
 vi.mock("next/navigation", () => ({
   unstable_rethrow: (err: unknown) => {
@@ -42,6 +46,7 @@ describe.each([
     expect(String(url)).toMatch(path);
     expect(String(url)).not.toMatch(/internal|org1/);
     expect(init?.headers).toEqual({ Authorization: "Bearer token" });
+    expect(init?.cache).toBe("no-store");
   });
 
   it("is null when signed out, refused or unreachable", async () => {
@@ -67,13 +72,18 @@ it("a customer without a number of their own isn't the same as an error", async 
   expect(await getAssignedNumber()).toEqual({ e164: null });
 });
 
-it("nothing in the frontend uses an internal route or its token", async () => {
-  const { execFileSync } = await import("node:child_process");
-  const { resolve } = await import("node:path");
+it("the helper that holds the login is used by server actions only", () => {
+  const users = execFileSync("git", ["grep", "-lE", "lib/tenantApi|/tenantApi\"", "--", "frontend/src"], { cwd: ROOT, encoding: "utf8" });
+  const files = users.trim().split("\n");
+  expect(files.length).toBeGreaterThan(1);
+  for (const file of files) expect(readFileSync(resolve(ROOT, file), "utf8"), file).toMatch(/^"use server";/);
+});
+
+it("nothing in the frontend uses an internal route or its token", () => {
   let found = "";
   try {
     found = execFileSync("git", ["grep", "-nE", "/internal/|x-internal-token|INTERNAL_SERVICE_TOKEN", "--", "frontend/src"], {
-      cwd: resolve(__dirname, ".."), encoding: "utf8",
+      cwd: ROOT, encoding: "utf8",
     });
   } catch (err) {
     // 1: nothing found.

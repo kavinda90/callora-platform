@@ -4,7 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { tenantGet } from "@/lib/tenantApi";
 
 export interface AssignedNumber {
-  /** Null while the customer has no number of their own and calls use a shared one. */
+  /** Null while the customer has no number of their own. */
   e164: string | null;
 }
 
