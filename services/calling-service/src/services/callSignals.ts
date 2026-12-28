@@ -26,7 +26,7 @@ import { prisma, logger, isOrgClosed, phonesToBlock, reportError, describeVendor
 import axios from "axios";
 import { getCall } from "./vapiClient.js";
 import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
-import { isFrenchRecording } from "../lib/frenchOptOut.js";
+import { soundsRecordedInFrench, withoutFrenchMenus } from "../lib/frenchOptOut.js";
 import { controlUrl } from "../lib/vapiEvent.js";
 
 // ---------------------------------------------------------------------
@@ -154,7 +154,10 @@ async function appendToDnc(args: {
 /** A recorded greeting or menu, not a person: "to opt out of recording, press 2". */
 const RECORDING = /\bpress\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero|star|pound)\b|\b(?:after|at)\s+the\s+(?:tone|beep)\b|\bleave\s+(?:a|your|us\s+a)\s+(?:\w+\s+)?message\b|\byou(?:'ve|\s+have)\s+reached\b|\bif\s+this\s+is\s+an\s+emergency\b/i;
 const PERSONAL = /\b(?:call|calling|contact|contacting|text|phone)\s+(?:me|us)\b|\bmy\s+number\b|\bstop\s+calling\b|\b(?:take|remove)\s+(?:me|us)\b/i;
-const isRecording = (words: string): boolean => (RECORDING.test(words) && !PERSONAL.test(words)) || isFrenchRecording(words);
+const isRecording = (words: string): boolean =>
+  (RECORDING.test(words) && !PERSONAL.test(words)) ||
+  // A person's request in any language counts, next to words that a greeting has too.
+  (soundsRecordedInFrench(words) && !optOutReason(withoutFrenchMenus(words)));
 
 /** Why these words clearly are an opt-out, or null. */
 function optOutReason(words: string): string | null {

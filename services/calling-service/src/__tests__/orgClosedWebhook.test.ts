@@ -308,7 +308,8 @@ describe("ending the call (CAL-096)", () => {
     expect(dnc()).toEqual([LEAD_PHONE]);
   });
 
-  it.each(["This is Ann. Don't text our number again, press 2", "To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text", "Pour ne plus recevoir d'appels, faites le 2"])(
+  it.each(["This is Ann. Don't text our number again, press 2", "To opt out of recording, press 2", "You've reached the clinic. If this is an emergency, don't text", "Pour ne plus recevoir d'appels, faites le 2",
+    "Vous êtes bien chez Tremblay, laissez un message après le bip", "Pour être retiré de notre liste, pesez le 2", "Pour ne plus être appelé, appuyez sur l'étoile"])(
     "a recorded menu does nothing: %s",
     async (words) => {
       await say(words);
@@ -321,6 +322,8 @@ describe("ending the call (CAL-096)", () => {
   it.each([
     "Please don't call me again and don't leave a message", "Stop calling and don't leave a message", "Take us off your list and don't leave a message",
     "Ne m’appelez plus, et ne laissez pas de message", "Arrêtez de m'appeler",
+    "Vous êtes bien gentil mais enlevez mon nom de la liste", "Vous avez joint une résidence privée, cessez vos appels", "Vous avez joint Marc. Stop calling here", "Vous avez joint Marc, no me llame más",
+    "Ma boîte vocale est pleine de vos messages, enlevez mon nom de la liste", "Arrêtez vos appels et laissez un message",
   ])("a person who mentions a message is no recording: %s", async (words) => {
     await say(words);
     expect(axiosMock.post).toHaveBeenCalledTimes(1);
