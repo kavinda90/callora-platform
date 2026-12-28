@@ -56,7 +56,8 @@ router.get("/", async (req: Request, res: Response) => {
     const campaigns = await prisma.campaign.findMany({
       where: { organizationId },
       orderBy: { createdAt: "desc" },
-      include: { _count: { select: { leads: true } } },
+      // Only their own: a link stored before CAL-103 can name another customer's (CAL-120).
+      include: { _count: { select: { leads: { where: { organizationId } } } } },
     });
     res.json(campaigns);
   } catch (error) {
@@ -141,6 +142,7 @@ router.get("/:id", async (req: Request, res: Response) => {
       where: { id: req.params.id, organizationId },
       include: {
         leads: {
+          where: { organizationId },
           orderBy: { interestScore: "desc" },
           include: { calls: { select: CUSTOMER_CALL_FIELDS } },
         },
