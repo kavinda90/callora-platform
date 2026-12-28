@@ -82,8 +82,8 @@ export async function runFollowUps(
       continue;
     }
     if (outcome === "called") progress.processed++;
-    if (outcome === "blocked" || outcome === "quota") {
-      progress.stopped = outcome;
+    if (outcome === "blocked" || outcome === "quota" || outcome === "trial_cap" || outcome === "spend_cap") {
+      progress.stopped = outcome === "blocked" ? "blocked" : "quota";
       return;
     }
     if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable") {

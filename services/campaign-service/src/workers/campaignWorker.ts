@@ -16,6 +16,7 @@ import {
   callStates,
 } from "../lib/callWindow.js";
 import { prospectContext } from "../lib/prospectContext.js";
+import { recordStop, type PauseAction, type RunStopAction } from "../lib/stopReason.js";
 
 /**
  * Fire-and-forget campaign worker.
@@ -29,8 +30,8 @@ import { prospectContext } from "../lib/prospectContext.js";
  * is the lead still waiting on the attempt the run was made for.
  *
  *   - Quota exhaustion → campaign status PAUSED_QUOTA, return early.
- *   - Blocked organisation (overdue, suspended, cancelled) → the same, plus
- *     one audit row. A pause never replaces CANCELLED (CAL-124).
+ *   - Blocked organisation (overdue, suspended, cancelled) → the same.
+ *     Every pause and stop writes one audit row with its reason (CAL-167). A pause never replaces CANCELLED (CAL-124).
  *   - Cancelled, or started again → return without writing anything.
  *   - calling-service has no Vapi key → the same pause.
  *   - No lead is ever marked FAILED because of an exception. What could not be
@@ -59,12 +60,24 @@ type Outcome =
   | "called" // done with, and a call was made
   | "handled" // done with for this run
   | "leftover" // left as it is, to be tried again
+  | "no_number" // the same: there is no number to call from
   | "run_stopped"
   | "unavailable" // nothing was sent; the whole run waits
   | "busy" // the same, because Vapi has too many calls at once; never ends the run
   | "key_unavailable"
   | "blocked"
-  | "quota";
+  | "quota"
+  | "trial_cap"
+  | "spend_cap";
+
+/** These pause the campaign, for this reason. */
+const PAUSES: Partial<Record<Outcome, PauseAction>> = {
+  blocked: "WORK_PAUSED_ORG_BLOCKED",
+  quota: "WORK_PAUSED_CALL_QUOTA",
+  trial_cap: "WORK_PAUSED_TRIAL_CALL_CAP",
+  spend_cap: "WORK_PAUSED_SPEND_CAP",
+  key_unavailable: "WORK_PAUSED_CALLING_OFF",
+};
 
 /** Name and code only: an error's text can quote a phone number. */
 function safe(err: unknown): string {
@@ -83,10 +96,11 @@ export async function retryRound(
   job: Job<CampaignCallJobData>,
   token: string | undefined,
   handled: number,
+  why?: RunStopAction,
 ): Promise<{ status: "STOPPED"; processed: number }> {
   const emptyRounds = handled > 0 ? 0 : (job.data.emptyRounds ?? 0) + 1;
   if (emptyRounds >= MAX_EMPTY_ROUNDS) {
-    await stopRun(job.data.campaignId, job.data.organizationId, job.id as string);
+    await stopRun(job.data.campaignId, job.data.organizationId, job.id as string, why);
     return { status: "STOPPED", processed: handled };
   }
   await job.updateData({ ...job.data, emptyRounds });
@@ -95,13 +109,13 @@ export async function retryRound(
 
 /**
  * Stops a campaign where it is: PAUSED_QUOTA, leads untouched. A cancelled
- * campaign stays cancelled. For a blocked organisation the change is audited,
- * once however many jobs find it blocked (CAL-124).
+ * campaign stays cancelled. The change is audited with its reason, once however
+ * many jobs find the same (CAL-124, CAL-167).
  */
 export async function pauseCampaign(
   campaignId: string,
   organizationId: string,
-  blocked: boolean,
+  action: PauseAction,
   /** Given by a run, so that an old copy can't pause a newer one. */
   jobId?: string,
   /** Given by the sweep, to pause only a campaign that is still in this status. */
@@ -111,23 +125,7 @@ export async function pauseCampaign(
     where: { id: campaignId, organizationId, jobId, status: from ?? { notIn: ["CANCELLED", "PAUSED_QUOTA"] } },
     data: { status: "PAUSED_QUOTA" },
   });
-  if (!blocked || count === 0) return;
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "SYSTEM",
-        actorId: "campaign-worker",
-        organizationId,
-        targetOrganizationId: organizationId,
-        action: "WORK_PAUSED_ORG_BLOCKED",
-        entity: "Campaign",
-        entityId: campaignId,
-      },
-    });
-  } catch (err) {
-    // The pause stands: throwing here would end the campaign as FAILED.
-    reportError("job", "campaign-service", err);
-  }
+  if (count > 0) await recordStop(campaignId, organizationId, action);
 }
 
 /** Writes only while the lead still waits on the attempt this run was made for. */
@@ -320,7 +318,11 @@ export async function placeCall(
     return "handled";
   }
   // Over quota, or blocked (`blocked: true`).
-  if (resp.status === 429) return body?.blocked === true ? "blocked" : "quota";
+  if (resp.status === 429) {
+    if (body?.blocked === true) return "blocked";
+    if (error === "trial_call_cap_exceeded") return "trial_cap";
+    return error === "spend_cap_exceeded" ? "spend_cap" : "quota";
+  }
   if (resp.status === 409) {
     if (error === "run_stopped") return "run_stopped";
     if (error === "already_handled" || error === "duplicate") return "handled";
@@ -333,6 +335,7 @@ export async function placeCall(
   if (resp.status === 503 && error === "vendor_key_unavailable") return "key_unavailable";
 
   console.warn(`[campaignWorker] lead ${lead.id} left as it is: calling-service answered ${resp.status}`);
+  if (error === "number_not_provisioned" || error === "no_available_number") return "no_number";
   return "leftover";
 }
 
@@ -353,6 +356,7 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
 
   let handled = 0;
   let leftovers = 0;
+  let noNumber = false;
 
   try {
     for (let index = 0; index < leadIds.length; index++) {
@@ -373,8 +377,14 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       try {
         await assertWithinQuota(organizationId, "call");
       } catch (quotaErr: unknown) {
-        const { blocked, message } = quotaErr as { blocked?: unknown; message?: string };
-        await pauseCampaign(campaignId, organizationId, blocked === true, runId);
+        const { blocked, message, name } = quotaErr as { blocked?: unknown; message?: string; name?: string };
+        const action =
+          blocked === true
+            ? "WORK_PAUSED_ORG_BLOCKED"
+            : name === "QuotaExceededError"
+              ? "WORK_PAUSED_CALL_QUOTA"
+              : "WORK_PAUSED_CHECK_FAILED";
+        await pauseCampaign(campaignId, organizationId, action, runId);
         console.warn(
           `Campaign ${campaignId} paused at lead ${index}: ${blocked === true ? "organisation blocked" : message}`
         );
@@ -395,8 +405,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       }
 
       if (outcome === "run_stopped") return { status: "SUPERSEDED", processed: index };
-      if (outcome === "blocked" || outcome === "quota" || outcome === "key_unavailable") {
-        await pauseCampaign(campaignId, organizationId, outcome === "blocked", runId);
+      const pause = PAUSES[outcome];
+      if (pause) {
+        await pauseCampaign(campaignId, organizationId, pause, runId);
         console.warn(`[campaignWorker] campaign ${campaignId} paused: ${outcome}`);
         return { status: "PAUSED_QUOTA", processed: index };
       }
@@ -404,7 +415,8 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
         if (handled > 0) await job.updateData({ ...job.data, emptyRounds: 0 });
         return await handBack(job, token, RETRY_MS);
       }
-      if (outcome === "unavailable") return await retryRound(job, token, handled);
+      if (outcome === "unavailable") return await retryRound(job, token, handled, "WORK_STOPPED_UNAVAILABLE");
+      if (outcome === "no_number") noNumber = true;
       if (outcome === "handled" || outcome === "called") handled++;
       else leftovers++;
 
@@ -420,7 +432,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
     }
 
     if (stopping.aborted && leftovers > 0) await handBack(job, token, HAND_BACK_MS);
-    if (leftovers > 0) return await retryRound(job, token, handled);
+    if (leftovers > 0) {
+      return await retryRound(job, token, handled, noNumber ? "WORK_STOPPED_NO_NUMBER" : "WORK_STOPPED_UNAVAILABLE");
+    }
 
     await prisma.campaign.updateMany({
       where: { id: campaignId, organizationId, jobId: runId, status: "RUNNING" },

@@ -31,6 +31,13 @@ export default async function OutreachDetail({ params }: { params: Promise<{ id:
  <OutreachControls sequenceId={seq.id} status={seq.status} />
  </div>
  <PausedReason reason={seq.pausedReason} />
+ {seq.unknownRecipients > 0 && (
+ <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+ {seq.unknownRecipients === 1
+ ? "1 person: result unknown, may have been contacted. They get no further steps."
+ : `${seq.unknownRecipients} people: result unknown, may have been contacted. They get no further steps.`}
+ </p>
+ )}
  <OutreachBuilder sequenceId={seq.id} steps={seq.steps ?? []} status={seq.status} />
  </div>
  );

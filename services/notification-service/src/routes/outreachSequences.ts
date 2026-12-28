@@ -85,7 +85,11 @@ router.get("/:id", async (req: Request, res: Response) => {
     include: { steps: { orderBy: { order: "asc" } } },
   });
   if (!seq) return res.status(404).json({ error: "not_found" });
-  res.json({ ...seq, pausedReason: await pauseReason("OutreachSequence", seq) });
+  // Their last step may have gone out, so they get no later one (CAL-081).
+  const unknownRecipients = await prisma.outreachRecipient.count({
+    where: { sequenceId: seq.id, organizationId, status: "UNKNOWN" },
+  });
+  res.json({ ...seq, unknownRecipients, pausedReason: await pauseReason("OutreachSequence", seq) });
 });
 
 const stepBaseSchema = z.object({
