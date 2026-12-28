@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
-import { ownsReferences } from "../lib/ownership.js";
+import { ownLinks, ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
 
@@ -18,12 +18,12 @@ router.get("/", async (req: Request, res: Response) => {
         ...(stage ? { stage: String(stage) } : {}),
       },
       include: {
-        contact: { select: { id: true, businessName: true, phone: true } },
-        assignedTo: { select: { id: true, name: true, email: true } },
+        contact: { select: { id: true, businessName: true, phone: true, organizationId: true } },
+        assignedTo: { select: { id: true, name: true, email: true, organizationId: true } },
       },
       orderBy: { createdAt: "desc" },
     });
-    res.json(deals);
+    res.json(deals.map((deal: Parameters<typeof ownLinks>[1]) => ownLinks(organizationId, deal)));
   } catch (err) {
     serverError(res, err);
   }
@@ -36,11 +36,11 @@ router.get("/:id", async (req: Request, res: Response) => {
       where: { id: req.params.id, organizationId },
       include: {
         contact: true,
-        assignedTo: { select: { id: true, name: true, email: true } },
+        assignedTo: { select: { id: true, name: true, email: true, organizationId: true } },
       },
     });
     if (!deal) return res.status(404).json({ error: "Not found" });
-    res.json(deal);
+    res.json(ownLinks(organizationId, deal));
   } catch (err) {
     serverError(res, err);
   }

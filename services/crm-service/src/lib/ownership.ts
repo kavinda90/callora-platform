@@ -28,3 +28,24 @@ export async function ownsReferences(organizationId: string, refs: References): 
   ]);
   return results.every(Boolean);
 }
+
+type Linked = { organizationId: string } | null;
+
+/** A linked row for an answer: null if it belongs to someone else, else without its organisation. */
+function own(organizationId: string, row: Linked) {
+  if (!row || row.organizationId !== organizationId) return null;
+  const { organizationId: _own, ...rest } = row;
+  return rest;
+}
+
+/**
+ * Hides linked rows of another organisation, which links stored before CAL-103
+ * can still name (CAL-120). Select their `organizationId` with them.
+ */
+export function ownLinks(organizationId: string, row: { contact?: Linked; assignedTo?: Linked }) {
+  return {
+    ...row,
+    ...("contact" in row && { contact: own(organizationId, row.contact ?? null) }),
+    ...("assignedTo" in row && { assignedTo: own(organizationId, row.assignedTo ?? null) }),
+  };
+}

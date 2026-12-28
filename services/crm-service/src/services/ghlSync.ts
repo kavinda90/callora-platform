@@ -143,6 +143,11 @@ export async function ingestGhlContact(args: {
   }
 }
 
+/** A linked contact's id at GoHighLevel, unless an old wrong link names another organisation's (CAL-120). */
+function ownGhlId(organizationId: string, contact: { organizationId: string; ghlContactId: string | null } | null | undefined) {
+  return contact?.organizationId === organizationId ? contact.ghlContactId : null;
+}
+
 // ---------------------------------------------------------------------
 // OUT: push a CallLog summary as a contact note + status field bump
 // ---------------------------------------------------------------------
@@ -156,12 +161,12 @@ export async function pushCallLogNote(args: { organizationId: string; callLogId:
     where: { id: args.callLogId },
     include: {
       lead: {
-        include: { contact: { select: { id: true, ghlContactId: true } } },
+        include: { contact: { select: { organizationId: true, ghlContactId: true } } },
       },
     },
   });
   if (!call?.lead || call.lead.organizationId !== args.organizationId) return;
-  const ghlContactId = call.lead.contact?.ghlContactId;
+  const ghlContactId = ownGhlId(args.organizationId, call.lead.contact);
   if (!ghlContactId) return;
 
   const ev = await prisma.ghlSyncEvent.create({
@@ -417,10 +422,10 @@ export async function pushDeal(args: { organizationId: string; dealId: string })
 
   const deal = await prisma.deal.findUnique({
     where: { id: args.dealId },
-    include: { contact: { select: { ghlContactId: true } } },
+    include: { contact: { select: { organizationId: true, ghlContactId: true } } },
   });
   if (!deal || deal.organizationId !== args.organizationId) return;
-  const ghlContactId = deal.contact?.ghlContactId;
+  const ghlContactId = ownGhlId(args.organizationId, deal.contact);
   if (!ghlContactId) return;
 
   const stageId = fm.stageMap?.[deal.stage];
@@ -566,12 +571,12 @@ export async function pushNote(args: { organizationId: string; noteId: string })
   const note = await prisma.note.findUnique({
     where: { id: args.noteId },
     include: {
-      contact: { select: { ghlContactId: true } },
-      lead: { select: { contact: { select: { ghlContactId: true } } } },
+      contact: { select: { organizationId: true, ghlContactId: true } },
+      lead: { select: { contact: { select: { organizationId: true, ghlContactId: true } } } },
     },
   });
   if (!note || note.organizationId !== args.organizationId) return;
-  const ghlContactId = note.contact?.ghlContactId ?? note.lead?.contact?.ghlContactId ?? null;
+  const ghlContactId = ownGhlId(args.organizationId, note.contact) ?? ownGhlId(args.organizationId, note.lead?.contact);
   if (!ghlContactId) return;
 
   const ev = await prisma.ghlSyncEvent.create({
@@ -627,6 +632,7 @@ export async function pushContactCustomFields(args: { organizationId: string; co
     where: { id: args.contactId },
     include: {
       leads: {
+        where: { organizationId: args.organizationId },
         orderBy: { updatedAt: "desc" },
         take: 1,
         select: { score: true, scoreReason: true, industry: true, bestCallHourLocal: true, bestCallDow: true },

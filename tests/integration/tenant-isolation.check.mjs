@@ -378,6 +378,50 @@ async function child() {
       vendor.length = 0;
     }
 
+    // The other way round: A's own rows that already point at B's (CAL-120). Removed again before the requests below.
+    await check("A's rows with an old link to B's: B's contact, user and lead stay hidden", async () => {
+      const own = { organizationId: org.a, businessName: "Old", phone: "+14155552021" };
+      const links = { organizationId: org.a, contactId: b.ids.contact, assignedToId: b.ids.user, title: "Old" };
+      const lead = await db.lead.create({ data: { ...own, campaignId: `${a.mark}-campaign`, contactId: b.ids.contact } });
+      const task = await db.task.create({ data: links });
+      const deal = await db.deal.create({ data: links });
+      // The newest lead that points at A's contact is one of B's.
+      await db.lead.updateMany({ where: { organizationId: org.b, contactId: a.ids.contact }, data: { industry: b.mark } });
+      const connection = await db.ghlConnection.findUnique({ where: { organizationId: org.a } });
+      await db.ghlConnection.update({
+        where: { organizationId: org.a },
+        data: { fieldMapJson: { contactFields: { f1: "lead.industry", f2: "contact.tags" }, defaultPipelineId: "pipe", stageMap: { WON: "won" } } },
+      });
+      const hidden = (row) => assert.deepEqual([row.contact ?? null, row.assignedTo], [null, null]);
+      const get = async (route, request) => JSON.parse((await send(a.token, route, request)).text);
+      try {
+        hidden(await get("GET /api/deals/:id", { params: { id: deal.id } }));
+        hidden((await get("GET /api/deals")).find((d) => d.id === deal.id));
+        hidden((await get("GET /api/tasks")).find((t) => t.id === task.id));
+        // Its own links are still shown.
+        const mine = (await get("GET /api/deals")).find((d) => d.id === a.ids.deal);
+        assert.deepEqual([mine.contact.id, mine.assignedTo.id], [a.ids.contact, a.ids.user]);
+
+        vendor.length = 0;
+        assert.equal((await send(a.token, "PATCH /api/deals/:id", { params: { id: deal.id }, body: { stage: "WON" } })).status, 200);
+        assert.equal((await send(a.token, "POST /api/notes", { body: { content: "Old", leadId: lead.id } })).status, 201);
+        await settle();
+        assert.deepEqual(vendor, [], "sent to a contact of B's");
+        assert.equal((await send(a.token, "POST /api/ghl/sync/custom-fields/:contactId", { params: { contactId: a.ids.contact } })).status, 200);
+        await settle();
+        assert.ok(vendor.some((sent) => sent.includes(a.mark)), "A's own tags weren't sent, so the next line proves nothing");
+        assert.ok(!vendor.some((sent) => sent.includes(b.mark)), "a lead of B's was sent to A's GoHighLevel");
+      } finally {
+        vendor.length = 0;
+        await db.note.deleteMany({ where: { leadId: lead.id } });
+        await db.task.delete({ where: { id: task.id } });
+        await db.deal.delete({ where: { id: deal.id } });
+        await db.lead.delete({ where: { id: lead.id } });
+        await db.ghlConnection.update({ where: { organizationId: org.a }, data: { fieldMapJson: connection.fieldMapJson } });
+        Object.assign(before, await rowsOf(org.b));
+      }
+    });
+
     for (const [n, [route, request, expected]] of ROUTES.entries()) {
       await check(`A with B's ids: ${route} (${n + 1})`, async () => {
         const { status, text } = await send(a.token, route, request(b.ids, a.ids));
