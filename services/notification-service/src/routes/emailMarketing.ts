@@ -259,10 +259,10 @@ router.delete("/campaigns/:id", async (req: Request, res: Response) => {
         .status(409)
         .json({ error: "delete_forbidden", message: `Cannot delete a ${existing.status} campaign` });
     }
-    await prisma.emailCampaign.update({
-      where: { id: existing.id },
-      data: { deletedAt: new Date() },
-    });
+    // One that starts to send meanwhile stays: deleted, it couldn't be paused any more.
+    if (!(await changeCampaign(existing, { deletedAt: new Date() }))) {
+      return res.status(409).json({ error: "invalid_status" });
+    }
     await writeAuditLog(req, "EMAIL_CAMPAIGN_DELETE", "EmailCampaign", existing.id);
     res.status(204).end();
   } catch (err) {
