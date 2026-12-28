@@ -1,4 +1,4 @@
-import { Worker, Job } from "bullmq";
+import { UnrecoverableError, Worker, Job } from "bullmq";
 import { watchWorker } from "@callora/shared";
 import { redisConnection } from "../lib/queue.js";
 import { numbersQueue } from "../lib/numberQueue.js";
@@ -9,6 +9,7 @@ import {
   findPoolNumbersDueForRotation,
   findLeftNumbers,
   reportUnknownNumbers,
+  setupStopped,
   getProvisioningMode,
   NumberPurchasesOffError,
 } from "../services/numberProvisioner.js";
@@ -32,7 +33,14 @@ export function startNumbersWorker(): Worker {
             return await provisionDedicated(orgId, areaCode);
           } catch (err) {
             // Every signup and payment asks for one. Nothing is wrong.
-            if (err instanceof NumberPurchasesOffError) return { skipped: "number_purchases_off" };
+            if (err instanceof NumberPurchasesOffError) {
+              await setupStopped(orgId, null);
+              return { skipped: "number_purchases_off" };
+            }
+            if (err instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts?.attempts ?? 1)) {
+              // Its own failure must not hide the reason.
+              await setupStopped(orgId, "Your phone number could not be set up. Please try again.").catch(() => undefined);
+            }
             throw err;
           }
         }

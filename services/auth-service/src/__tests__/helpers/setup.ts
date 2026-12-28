@@ -25,6 +25,7 @@ vi.mock("@callora/shared", async () => {
   }
   return {
     internalHeaders: (await vi.importActual<Pick<typeof import("@callora/shared"), "internalHeaders">>("../../../../../shared/src/internal")).internalHeaders,
+    describeVendorError: (await vi.importActual<Pick<typeof import("@callora/shared"), "describeVendorError">>("../../../../../shared/src/observability/vendorError")).describeVendorError,
     prisma: fake.prisma,
     signTenantAccessToken: auth.signTenantAccessToken,
     checkTenantSession: auth.checkTenantSession,

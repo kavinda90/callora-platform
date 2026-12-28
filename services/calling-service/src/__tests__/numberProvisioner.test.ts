@@ -35,7 +35,9 @@ vi.mock("@callora/shared", async () => {
       get: (target, prop) => {
         if (prop !== "$transaction") return target[prop as string];
         return async (run: (tx: unknown) => Promise<unknown>, opts?: { timeout?: number }) => {
-          if (opts?.timeout) h.limits.push(opts.timeout);
+          // Only the lock's transaction has a time limit; the others save, and undo it if they fail.
+          if (!opts?.timeout) return target.$transaction(run);
+          h.limits.push(opts.timeout);
           const held: string[] = [];
           const tx = new Proxy(target, {
             get: (t, p) =>
@@ -65,7 +67,7 @@ vi.mock("@callora/shared", async () => {
 });
 
 import { prisma } from "@callora/shared";
-import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, reportUnknownNumbers, rotatePoolNumber } from "../services/numberProvisioner.js";
+import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, reportUnknownNumbers, rotatePoolNumber, setupStopped } from "../services/numberProvisioner.js";
 import { BUYING, TWILIO, numberVendors } from "./helpers/numberVendors";
 
 const db = prisma as any;
@@ -585,6 +587,61 @@ describe("the daily search for numbers nobody gave back", () => {
     await age(120);
     await expect(findLeftNumbers()).resolves.toEqual([]);
     expect(JSON.stringify(h.logs)).toMatch(/org_1.*415_.*not in use/);
+  });
+});
+
+describe("what onboarding is told (CAL-179)", () => {
+  const setup = () => db.rows("tenantProvisioning")[0];
+  beforeEach(() => db.seed("tenantProvisioning", { id: "tp", organizationId: "org_1", status: "PENDING", steps: { customer: "done" }, failureReason: null }));
+  // Nothing here may touch another customer, whatever their status.
+  const OTHERS = ["PENDING", "PROVISIONING", "FAILED", "READY"].map((status) => ({ id: `tp-${status}`, organizationId: `other-${status}`, status, vapiPhoneE164: "theirs" }));
+  beforeEach(() => db.seed("tenantProvisioning", ...OTHERS));
+  afterEach(() => expect(db.rows("tenantProvisioning").slice(1)).toEqual(OTHERS));
+
+  it("is saved together with the number, or not at all", async () => {
+    db.failOnce("organization", "update");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    expect([setup().status, own()]).toEqual(["PROVISIONING", undefined]);
+  });
+
+  it("a number that is being released isn't reported as ready", async () => {
+    await provisionDedicated("org_1", "415");
+    await db.tenantProvisioning.updateMany({ where: { id: "tp" }, data: { status: "FAILED" } });
+    await leave();
+    const [released, asked] = await Promise.allSettled([releaseForOrg("org_1"), provisionDedicated("org_1", "415")]);
+    expect([released.status, asked.status]).toEqual(["fulfilled", "rejected"]);
+    expect(setup().status).not.toBe("READY");
+  });
+
+  it("under way, then ready with the number, then free to start again after a release", async () => {
+    v.fail("vapi import");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    expect(setup().status).toBe("PROVISIONING");
+    const { e164, vapiPhoneNumberId } = await provisionDedicated("org_1", "415");
+    expect(setup()).toMatchObject({
+      status: "READY", vapiPhoneE164: e164, vapiPhoneNumberId,
+      steps: { customer: "done", phoneNumber: "done", assistant: "done", attach: "done" },
+    });
+    await leave();
+    await releaseForOrg("org_1");
+    expect(setup()).toMatchObject({ status: "PENDING", vapiPhoneE164: null, vapiPhoneNumberId: null });
+  });
+
+  it("a number that was there already counts as ready", async () => {
+    await provisionDedicated("org_1", "415");
+    await db.tenantProvisioning.updateMany({ where: { id: "tp" }, data: { status: "FAILED" } });
+    h.on.NUMBER_PURCHASES_ENABLED = false;
+    await provisionDedicated("org_1", "415");
+    expect(setup().status).toBe("READY");
+  });
+
+  it("failed only once the queue gives up, and never over a finished setup", async () => {
+    await setupStopped("org_1", "why");
+    expect(setup()).toMatchObject({ status: "FAILED", failureReason: "why" });
+    await provisionDedicated("org_1", "415");
+    await setupStopped("org_1", "why");
+    await setupStopped("org_1", null);
+    expect(setup()).toMatchObject({ status: "READY", failureReason: null });
   });
 });
 

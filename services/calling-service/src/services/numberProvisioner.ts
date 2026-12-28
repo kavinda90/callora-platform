@@ -223,6 +223,35 @@ async function removeFromVapi(row: { id: string; vapiPhoneNumberId: string }): P
   else await vapiReleaseNumber(row.vapiPhoneNumberId);
 }
 
+type Setup = Pick<typeof prisma, "tenantProvisioning">;
+
+/** Onboarding waits for this (CAL-179). Not every customer has a row. */
+async function numberReady(db: Setup, orgId: string, number: { vapiPhoneNumberId: string; e164: string }): Promise<void> {
+  const row = await db.tenantProvisioning.findUnique({ where: { organizationId: orgId }, select: { status: true, steps: true, vapiPhoneNumberId: true } });
+  if (!row || (row.status === "READY" && row.vapiPhoneNumberId === number.vapiPhoneNumberId)) return;
+  const steps = row.steps && typeof row.steps === "object" ? (row.steps as Record<string, string>) : {};
+  await db.tenantProvisioning.updateMany({
+    where: { organizationId: orgId },
+    data: {
+      status: "READY",
+      vapiPhoneNumberId: number.vapiPhoneNumberId,
+      vapiPhoneE164: number.e164,
+      failureReason: null,
+      provisionedAt: new Date(),
+      // The assistant is made for each call, so nothing is left to do after the number.
+      steps: { ...steps, phoneNumber: "done", assistant: "done", attach: "done" },
+    },
+  });
+}
+
+/** The queue has given up, or `null`: nothing was tried. The vendor's error is in the log, not on the page. */
+export async function setupStopped(orgId: string, failureReason: string | null): Promise<void> {
+  await prisma.tenantProvisioning.updateMany({
+    where: { organizationId: orgId, status: { in: failureReason ? ["PENDING", "PROVISIONING"] : ["PROVISIONING"] } },
+    data: { status: failureReason ? "FAILED" : "PENDING", failureReason },
+  });
+}
+
 async function pickAreaCodeForOrg(orgId: string): Promise<string> {
   // Best-effort: pick the most common area-code prefix among the org's
   // recent leads. Falls back to DEFAULT_AREA_CODE.
@@ -278,15 +307,20 @@ export async function provisionDedicated(
     return { vapiPhoneNumberId: row.vapiPhoneNumberId, e164: row.e164, alreadyProvisioned: true };
   };
   const existing = await active();
-  if (existing) return existing;
-  if (!NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
-  if (getProvisioningMode() === "byo") {
+  const told = !(await prisma.tenantProvisioning.count({ where: { organizationId: orgId, status: { not: "READY" } } }));
+  if (existing && told) return existing;
+  if (!existing && !NUMBER_PURCHASES_ENABLED) throw new NumberPurchasesOffError();
+  if (!existing && getProvisioningMode() === "byo") {
     throw new Error(`BYO number not configured for org ${orgId}`);
   }
 
   return oneAtATime(orgId, async () => {
     const meanwhile = await active();
-    if (meanwhile) return meanwhile;
+    if (meanwhile) {
+      // Under the lock: a release could be taking it away.
+      await numberReady(prisma, orgId, meanwhile);
+      return meanwhile;
+    }
 
     const org = await prisma.organization.findUnique({
       where: { id: orgId },
@@ -300,6 +334,11 @@ export async function provisionDedicated(
     // Unrecoverable, so the queue doesn't retry into a later payment (CAL-124).
     if (blocked) throw new UnrecoverableError(`org ${orgId} is blocked`);
 
+    await prisma.tenantProvisioning.updateMany({
+      where: { organizationId: orgId, status: { in: ["PENDING", "FAILED"] } },
+      data: { status: "PROVISIONING", failureReason: null },
+    });
+
     // The signup's area code, or the most common one among recent leads, or the default.
     const bought = await acquireNumber(orgId, areaCodeOverride ?? (await pickAreaCodeForOrg(orgId)));
     const data = {
@@ -312,7 +351,8 @@ export async function provisionDedicated(
       areaCode: bought.areaCode,
     };
     // Together: calls also read the organisation's own columns.
-    await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog"> & Setup) => {
+      await numberReady(tx, orgId, { vapiPhoneNumberId: bought.id, e164: bought.number });
       await tx.orgVapiNumber.upsert({
         where: { organizationId: orgId },
         create: { organizationId: orgId, ...data },
@@ -386,7 +426,12 @@ export async function releaseForOrg(orgId: string): Promise<{ released: boolean 
       if (purchase) assertSameAccount(await twilioKeys(), purchase);
     }
     if (live) {
-      await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog">) => {
+      await prisma.$transaction(async (tx: Pick<typeof prisma, "orgVapiNumber" | "organization" | "auditLog"> & Setup) => {
+        // PENDING: someone who comes back can start again.
+        await tx.tenantProvisioning.updateMany({
+          where: { organizationId: orgId, status: "READY" },
+          data: { status: "PENDING", vapiPhoneNumberId: null, vapiPhoneE164: null, provisionedAt: null },
+        });
         await tx.orgVapiNumber.update({
           where: { organizationId: orgId },
           data: { status: "RELEASED", releasedAt: new Date(), releaseAfter: null },
