@@ -124,12 +124,16 @@ export default async function FollowUpsPage() {
  {/* Campaign header */}
  <div className="flex items-center justify-between px-6 py-4 border-b border-ink-100 bg-ink-50 ">
  <div className="flex items-center gap-3">
+ {campaign ? (
  <Link
- href={`/campaigns/${campaign?.id}`}
+ href={`/campaigns/${campaign.id}`}
  className="text-sm font-semibold text-ink-900 hover:text-red-600 transition-colors"
  >
- {campaign?.name || "Unknown Campaign"}
+ {campaign.name}
  </Link>
+ ) : (
+ <span className="text-sm font-semibold text-ink-400 ">Unknown campaign</span>
+ )}
  <span className="text-xs text-ink-400 ">
  {campaignLeads.length} lead{campaignLeads.length !== 1 ? "s" : ""}
  </span>
