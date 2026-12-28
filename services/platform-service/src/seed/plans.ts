@@ -9,6 +9,7 @@
 import { parseArgs } from "node:util";
 import { prisma } from "@callora/shared";
 import { writeAuditOrThrow } from "../lib/audit.js";
+import { run, SeedError } from "./run.js";
 
 const PLANS = [
   { tier: "FREE", name: "Free", priceCents: 0, monthlyCallQuota: 25, monthlyLeadQuota: 50, seatLimit: 1 },
@@ -30,7 +31,7 @@ export async function seedPlans(args: string[]): Promise<string[]> {
       }
       const stripePriceId = prices[plan.tier];
       if (!stripePriceId || (plan.tier !== "FREE" && !/^price_\w+$/.test(stripePriceId))) {
-        throw new Error(`Give the Stripe price of ${plan.name}: --${plan.tier.toLowerCase()} price_…`);
+        throw new SeedError(`Give the Stripe price of ${plan.name}: --${plan.tier.toLowerCase()} price_…`);
       }
       await tx.plan.create({ data: { ...plan, stripePriceId } });
       await writeAuditOrThrow(tx, {
@@ -46,12 +47,4 @@ export async function seedPlans(args: string[]): Promise<string[]> {
   });
 }
 
-if (require.main === module) {
-  seedPlans(process.argv.slice(2))
-    .then((done) => console.log(done.join("\n")))
-    .catch((err: unknown) => {
-      console.error(`Nothing was changed. ${err instanceof Error ? err.message : "Unknown error"}`);
-      process.exitCode = 1;
-    })
-    .finally(() => prisma.$disconnect());
-}
+if (require.main === module) void run(seedPlans);
