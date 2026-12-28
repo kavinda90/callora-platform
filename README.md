@@ -28,8 +28,8 @@ frontend (3000), and the admin app (3001). Initial seed:
 # Migrations + seeds run via the campaign-service container, which bundles
 # @callora/shared (the canonical schema lives at shared/src/prisma/schema.prisma).
 docker compose exec campaign-service npx prisma migrate deploy --schema=node_modules/@callora/shared/src/prisma/schema.prisma
-docker compose exec platform-service npm run seed:plans
-docker compose exec platform-service npm run seed:admin   # super-admin user
+docker compose exec platform-service npm run seed:plans -- --starter price_... --pro price_...
+docker compose exec platform-service npm run seed:admin -- you@example.com   # super-admin user, shows the password once
 ```
 
 Health check:

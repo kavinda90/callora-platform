@@ -52,8 +52,8 @@ npx prisma generate
 ## 4. Seed plans + platform admin + backfill existing orgs
 
 ```bash
-npm run seed:plans
-npm run seed:admin
+npm run seed:plans -- --starter price_... --pro price_...
+npm run seed:admin -- you@example.com
 npm run backfill:subscriptions
 ```
 

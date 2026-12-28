@@ -32,9 +32,13 @@ These must be done before the next live customer attempt to sign up.
   Then recreate the io bundle: `sudo docker compose -f docker-compose.compact.yml -f docker-compose.prod.yml up -d io`. (`restart` keeps the old environment and does not load `.env` changes.)
 
 - [ ] **Seed Plan rows in the DB**
-  SSH and run inside the core container:
-  `sudo docker exec callora-core npm run seed:plans`
-  (One-shot; idempotent on re-run.)
+  On the server, with the two monthly prices from Stripe:
+  `sudo docker exec callora-edge node services/platform-service/dist/seed/plans.js --starter price_... --pro price_...`
+  Nobody can sign up before this. A plan that exists is left as it is; change it on the admin page **Plans**.
+
+- [ ] **Create the first admin**
+  `sudo docker exec callora-edge node services/platform-service/dist/seed/admin.js you@example.com`
+  It shows the password once: save it in your password manager. If it is lost, add `--reset-password`.
 
 - [x] `/billing/credits/{setup-intent,payment-method,topup}` exist (CAL-091). Onboarding still stops after paying until CAL-107 is done.
 
