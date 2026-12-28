@@ -70,24 +70,23 @@ function parent({ prefix, self, env = {} }) {
   console.log(`${prefix}: PASSED`);
 }
 
-/** Every route of an Express 4 app, as "METHOD /path". Fails on a handler it couldn't list. */
-function routesOf(app) {
+/** Every route of an Express 4 app, as "METHOD /path". Fails on a handler that it can't list, unless `middlewareOn` names its path. */
+function routesOf(app, middlewareOn) {
   const found = new Set();
   const visit = (stack, prefix) => {
     for (const layer of stack) {
       if (layer.route) {
         const path = (prefix + layer.route.path).replace(/\/+$/, "") || "/";
         for (const method of Object.keys(layer.route.methods)) found.add(`${method.toUpperCase()} ${path}`);
-      } else if (layer.name === "router") {
-        // "^\/api\/contacts\/?(?=\/|$)" → "/api/contacts"
-        const mount = layer.regexp.fast_slash
-          ? ""
-          : layer.regexp.source.replace("\\/?(?=\\/|$)", "").replace(/^\^/, "").replace(/\\\//g, "/").replace(/\\-/g, "-");
-        assert.match(mount, /^[\w/-]*$/, `can't read the mount path of a router: ${layer.regexp}`);
-        visit(layer.handle.stack, prefix + mount);
-      } else {
-        assert.ok(layer.name !== "mounted_app" && layer.regexp.fast_slash, `a handler on a path that isn't a route: ${layer.regexp}`);
+        continue;
       }
+      // "^\/api\/contacts\/?(?=\/|$)" → "/api/contacts"
+      const mount = layer.regexp.fast_slash
+        ? ""
+        : layer.regexp.source.replace("\\/?(?=\\/|$)", "").replace(/^\^/, "").replace(/\\\//g, "/").replace(/\\-/g, "-");
+      assert.match(mount, /^[\w/-]*$/, `can't read a mount path: ${layer.regexp}`);
+      if (layer.name === "router") visit(layer.handle.stack, prefix + mount);
+      else assert.ok(layer.name !== "mounted_app" && (!mount || middlewareOn.includes(prefix + mount)), `a handler on a path that isn't a route: ${prefix + mount}`);
     }
   };
   visit(app._router.stack, "");
@@ -104,7 +103,7 @@ function muteRedisNoise() {
   }
 }
 
-async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst, sentFor }) {
+async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, unmarked, noSession = [], prepare, cases, cleanUpFirst, sentFor, middlewareOn = [] }) {
   muteRedisNoise();
   const { prisma: db, signTenantAccessToken } = require("../../shared/dist/index.js");
   const { Prisma } = require("../../shared/dist/prisma/generated");
@@ -176,7 +175,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     return rows;
   }
   /** Tables that name no customer themselves. */
-  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest" };
+  const CHILDREN = { CallLog: "lead", CoachingInsight: "digest", NumberReputationCheck: "number", PromptShadowResult: "shadowRun" };
   const changed = (before, after) => Object.keys(before).filter((name) => !isDeepStrictEqual(before[name], after[name]));
 
   async function cleanUp() {
@@ -201,7 +200,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     await new Promise((done) => server.once("listening", done));
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    const actual = routesOf(app);
+    const actual = routesOf(app, middlewareOn);
     const listed = new Set([...routes.map(([route]) => route), ...Object.keys(elsewhere)]);
     await check(`every route of ${service} has a case`, () => {
       assert.ok(actual.size > 5, `only ${actual.size} routes found`);
@@ -222,10 +221,10 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
         method,
         headers: {
           ...(caller && { authorization: `Bearer ${caller}` }),
-          ...(body !== undefined && { "content-type": "application/json" }),
+          ...(body !== undefined && !(body instanceof FormData) && { "content-type": "application/json" }),
           ...headers,
         },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(body !== undefined && { body: body instanceof FormData ? body : JSON.stringify(body) }),
       });
       return { status: res.status, text: await res.text() };
     }
@@ -330,6 +329,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
  *   of A's also names B's organisation in the query and in headers. Whatever the status is, the answer
  *   is searched for B's data and B's rows are compared. Changes that another case needs come last.
  * - `elsewhere`: routes that aren't called, and why. `noSession`: routes that know their caller otherwise.
+ * - `middlewareOn`: paths with a handler that answers nothing itself or refuses everyone.
  * - `seed`: one customer's rows; returns the ids for `it`. `prepare`: rows that need both customers.
  * - `cleanUpFirst`: removes rows that name no organisation themselves.
  * - `unmarked`: GET routes whose answer holds nothing that names the customer.
