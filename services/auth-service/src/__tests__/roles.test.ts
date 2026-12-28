@@ -51,6 +51,27 @@ describe("developer API keys — role checks and tenant scoping", () => {
     expect(db.tables.publicApiKey.rows[0].revokedAt).toBeNull();
   });
 
+  it("lets nobody signed in as the customer create or revoke a key (CAL-267)", async () => {
+    const { user } = await seedUser({ role: "ADMIN" });
+    const operator = tokenFor(user, { claims: { impersonatedBy: "op-1" } });
+    await call(app, "POST", "/api/developer/keys", { token: tokenFor(user), body: { name: "K" } });
+
+    const made = await call(app, "POST", "/api/developer/keys", { token: operator, body: { name: "X" } });
+    const revoked = await call(app, "DELETE", `/api/developer/keys/${db.tables.publicApiKey.rows[0].id}`, { token: operator });
+
+    expect([made.status, revoked.status]).toEqual([403, 403]);
+    expect(db.tables.publicApiKey.rows).toHaveLength(1);
+    expect(db.tables.publicApiKey.rows[0].revokedAt).toBeNull();
+  });
+
+  it.each(["write", "webhook"])("refuses the scope %s, which does nothing", async (scope) => {
+    const { user } = await seedUser({ role: "ADMIN" });
+    const res = await call(app, "POST", "/api/developer/keys", { token: tokenFor(user), body: { name: "K", scopes: ["read", scope] } });
+
+    expect(res.status).toBe(400);
+    expect(db.tables.publicApiKey.rows).toHaveLength(0);
+  });
+
   it("forbids a MEMBER from revoking a key in their own tenant", async () => {
     const admin = await seedUser({ role: "ADMIN" });
     const member = await seedUser({ role: "MEMBER", orgId: admin.org.id });

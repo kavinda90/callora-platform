@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import PhoneNumberCard from "@/components/phone-number-card";
 import SpendCapCard from "@/components/spend-cap-card";
 import DataSettingsCard from "./data/data-settings-card";
+import ApiKeysCard from "./developers/api-keys-card";
 
 export default async function SettingsPage() {
  const session = await getServerSession(authOptions);
@@ -50,6 +51,7 @@ export default async function SettingsPage() {
  </div>
  </Card>
 
+ <ApiKeysCard />
  <DataSettingsCard />
  </div>
  </div>

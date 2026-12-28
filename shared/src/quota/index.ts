@@ -132,8 +132,8 @@ export async function assertWithinQuota(
 export async function takeTrialLead(organizationId: string): Promise<boolean> {
   const { id } = await getOrCreateUsage(organizationId);
   return prisma.$transaction(async (tx) => {
-    // Adding 0 locks the rows, so that the sum below stays true.
-    await tx.usageRecord.updateMany({ where: { organizationId }, data: { leadsScraped: { increment: 0 } } });
+    // So that the sum below stays true. Always in this order, or two searches block each other.
+    await tx.$queryRaw`SELECT 1 FROM "UsageRecord" WHERE "organizationId" = ${organizationId} ORDER BY "id" FOR UPDATE`;
     const { leads } = await trialUsage(tx, organizationId);
     if (leads >= TRIAL_LIMITS.leads) return false;
     await tx.usageRecord.update({ where: { id }, data: { leadsScraped: { increment: 1 } } });

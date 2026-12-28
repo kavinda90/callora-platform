@@ -312,7 +312,7 @@ function makeSeeder(db, dmmf, planId, passwordHash) {
         return {
           keyHash: hashApiKey(n ? `${apiKey(org)}${n}` : apiKey(org)),
           revokedAt: null,
-          scopes: ["leads:read"],
+          scopes: ["read"],
         };
       case "TenantWebhook":
       case "EmailAutomation":

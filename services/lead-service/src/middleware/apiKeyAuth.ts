@@ -97,6 +97,11 @@ export async function apiKeyAuth(
       res.status(401).json({ error: "invalid_api_key" });
       return;
     }
+    // Everything behind this only reads.
+    if (!row.scopes.includes("read")) {
+      res.status(403).json({ error: "missing_scope", message: "This API key may not read data. Create a new one." });
+      return;
+    }
     const orgStatus = row.organization?.status;
     if (orgStatus === "SUSPENDED" || orgStatus === "CANCELED") {
       res.status(402).json({ error: "org_blocked", status: orgStatus });
