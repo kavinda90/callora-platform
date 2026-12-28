@@ -120,6 +120,10 @@ jobs:
         timeout-minutes: 2
         run: node tests/integration/calling-isolation.check.mjs
 
+      - name: One customer can't see or change another's plan, card or credit
+        timeout-minutes: 2
+        run: node tests/integration/billing-isolation.check.mjs
+
       # Empties every table, so it runs after the checks that only add rows.
       - name: Deleting an organisation erases it and nothing else
         timeout-minutes: 4

@@ -133,7 +133,14 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     const url = URL.canParse(address) ? new URL(address) : null;
     if (url && LOCAL_HOSTS.has(url.hostname)) return realFetch(input, init);
     // A `Request` has its body and headers inside, where they aren't searched.
-    const answer = url && !(input instanceof Request) && vendorAnswer?.(url);
+    let answer;
+    try {
+      answer = url && !(input instanceof Request) && vendorAnswer?.(url, init);
+    } catch (err) {
+      // The service may swallow it, but the check must not.
+      unexpected.push(`${url.pathname}: ${err.message}`);
+      throw err;
+    }
     if (!answer) {
       unexpected.push(url?.hostname ?? "an address that can't be read");
       throw new Error("an unexpected vendor");
@@ -224,6 +231,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
       const res = await realFetch(url, {
         method,
+        signal: AbortSignal.timeout(20_000),
         headers: {
           ...(caller && { authorization: `Bearer ${caller}` }),
           ...(body !== undefined && !(body instanceof FormData) && { "content-type": "application/json" }),
@@ -355,7 +363,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
  * - `seed`: one customer's rows; returns the ids for `it`. `prepare`: rows that need both customers.
  * - `cleanUpFirst`: removes rows that name no organisation themselves.
  * - `unmarked`: GET routes whose answer holds nothing that names the customer.
- * - `vendorAnswer(url)`: the stand-in's answer, or nothing for a host that must not be called.
+ * - `vendorAnswer(url, init)`: the stand-in's answer, or nothing for a host that must not be called.
  *   `sentFor(b)`: what must be in something sent for B, if naming B isn't enough.
  * - `cases`: further cases, run before the requests. One that only asks as A ends with `assertUntouched`;
  *   what it doesn't check itself is taken as the new start.
