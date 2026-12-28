@@ -15,8 +15,11 @@
 // Deleting a whole organisation is covered by org-deletion.check.mjs.
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { NOT_FOUND, runIsolationCheck } from "./_isolation.mjs";
+
+const linksTo = (it) => ({ organizationId: it.org, contactId: it.contact, leadId: it.lead });
 
 const ROUTES = [
   // Lists, also when they are filtered by B's ids.
@@ -27,6 +30,9 @@ const ROUTES = [
   ["GET /api/tasks", (it) => ({ query: { contactId: it.contact } }), 200, 200],
   ["GET /api/tasks", (it) => ({ query: { leadId: it.lead } }), 200, 200],
   ["GET /api/deals", (it) => ({ query: { contactId: it.contact } }), 200, 200],
+  ["GET /api/tasks", () => ({ query: { completed: "false" } }), 200, 200],
+  ["GET /api/tasks", () => ({ query: { assignedToMe: "true" } }), 200, 200],
+  ["GET /api/deals", () => ({ query: { stage: "PROSPECT" } }), 200, 200],
   ["GET /api/webhooks", () => ({}), 200, 200],
   ["GET /api/webhooks/zapier/trigger-url", () => ({}), 200, 200],
   ["GET /api/privacy/status", () => ({}), 200, 200],
@@ -42,6 +48,9 @@ const ROUTES = [
   ["GET /api/deals/:id", (it) => ({ params: { id: it.deal } }), NOT_FOUND, 200],
   ["GET /api/webhooks/:id", (it) => ({ params: { id: it.webhook } }), NOT_FOUND, 200],
   ["GET /api/webhooks/:id/deliveries", (it) => ({ params: { id: it.webhook } }), NOT_FOUND, 200],
+  // The page after the newest delivery, and after one of B's.
+  ["GET /api/webhooks/:id/deliveries", (_it, own) => ({ params: { id: own.webhook }, query: { cursor: own.delivery } }), 200, 200],
+  ["GET /api/webhooks/:id/deliveries", (it, own) => ({ params: { id: own.webhook }, query: { cursor: it.delivery } }), 200, 200],
 
   // A's own contact, to which rows of B's point.
   ["GET /api/contacts/:id", (_it, own) => ({ params: { id: own.contact } }), 200, 200],
@@ -57,6 +66,12 @@ const ROUTES = [
   ["POST /api/deals", (it, own) => ({ body: { title: "New", contactId: own.contact, assignedToId: it.user } }), NOT_FOUND, 201],
   ["PATCH /api/tasks/:id", (it, own) => ({ params: { id: own.task }, body: { assignedToId: it.user } }), NOT_FOUND, 200],
   ["PATCH /api/deals/:id", (it, own) => ({ params: { id: own.deal }, body: { assignedToId: it.user } }), NOT_FOUND, 200],
+  // Own rows that are to move to B, or to B's contact and lead: the fields are ignored.
+  ["PATCH /api/contacts/:id", (it, own) => ({ params: { id: own.contact }, body: { businessName: own.word, organizationId: it.org } }), 200, 200],
+  ["PATCH /api/notes/:id", (it, own) => ({ params: { id: own.note }, body: { content: own.word, ...linksTo(it) } }), 200, 200],
+  ["PATCH /api/tasks/:id", (it, own) => ({ params: { id: own.task }, body: { title: own.word, ...linksTo(it) } }), 200, 200],
+  ["PATCH /api/deals/:id", (it, own) => ({ params: { id: own.deal }, body: { title: own.word, ...linksTo(it) } }), 200, 200],
+  ["PATCH /api/webhooks/:id", (it, own) => ({ params: { id: own.webhook }, body: { active: true, organizationId: it.org } }), 200, 200],
   ["POST /api/webhooks", () => ({ body: { url: "https://hook.example.test/new", events: ["DEAL_WON"] } }), 201, 201],
 
   // Changes. These routes answer 200 and change nothing.
@@ -99,10 +114,15 @@ const ELSEWHERE = {
   "GET /health": "no data",
   "DELETE /api/privacy/delete": "org-deletion.check.mjs",
   "GET /api/ghl-oauth/callback": "no session: a signed state names the organisation (oauthCallbackXss.test.ts)",
-  "POST /api/ghl-webhook": "no session: a signature (ghlWebhook.test.ts)",
-  "POST /internal/ghl/push/call-log": "internal: the caller names the organisation",
-  "POST /internal/ghl/push/booking": "internal: the caller names the organisation",
+  "POST /api/ghl-webhook": "no session: a signature (ghlWebhook.test.ts); its events are among the cases below",
+  "POST /internal/ghl/push/call-log": "internal: the caller names the organisation; among the cases below",
+  "POST /internal/ghl/push/booking": "internal: the caller names the organisation; among the cases below",
 };
+
+let plan;
+let madePlan;
+/** What GoHighLevel has to import. */
+let imported = [];
 
 async function seed({ db, organizationId, mark, id, phone }) {
   await db.campaign.create({ data: { id: id("campaign"), name: mark, organizationId } });
@@ -126,6 +146,24 @@ async function seed({ db, organizationId, mark, id, phone }) {
   await db.webhookDelivery.create({
     data: { id: id("delivery"), webhookId: id("webhook"), organizationId, event: "DEAL_WON", payload: { mark }, status: "FAILED" },
   });
+  await db.webhookDelivery.create({
+    data: { webhookId: id("webhook"), organizationId, event: "DEAL_WON", payload: { mark }, status: "FAILED", createdAt: new Date(Date.now() - 36e5) },
+  });
+  // The other parts of the export.
+  await db.callLog.create({ data: { id: id("call"), leadId: id("lead"), duration: 60, status: "COMPLETED", summary: mark } });
+  await db.emailLog.create({ data: { id: id("email"), organizationId, recipient: `${mark}@example.test`, subject: mark, status: "SENT" } });
+  await db.contactAttempt.create({
+    data: { id: id("attempt"), organizationId, channel: "CALL", stepKey: id("step"), destination: phone(0), leadId: id("lead") },
+  });
+  await db.blacklist.create({ data: { id: id("blocked"), organizationId, phoneNumber: phone(20), reason: mark } });
+  await db.usageRecord.create({ data: { id: id("usage"), organizationId, periodStart: new Date(), periodEnd: new Date() } });
+  plan ??= await db.plan.findFirst();
+  if (!plan) {
+    plan = await db.plan.create({ data: { tier: "FREE", name: "FREE", monthlyCallQuota: 1, monthlyLeadQuota: 1, seatLimit: 1, priceCents: 0, stripePriceId: id("price") } });
+    madePlan = plan.id;
+  }
+  // No Stripe customer: there is no stand-in for Stripe here.
+  await db.subscription.create({ data: { id: id("subscription"), organizationId, planId: plan.id, status: "ACTIVE" } });
   await db.ghlConnection.create({
     data: {
       id: id("ghl"), organizationId, ghlLocationId: id("location"), accessToken: id("token"), refreshToken: id("refresh"),
@@ -216,6 +254,91 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
     }
   });
 
+  await check("the export holds one of everything, so that a part without its filter shows", async () => {
+    const { status, text } = await send(b.token, "GET /api/privacy/export");
+    assert.equal(status, 200, text.slice(0, 200));
+    const { exportedAt, exportedBy, billingHistory, ...parts } = JSON.parse(text);
+    assert.ok(Object.keys(parts).length >= 14, Object.keys(parts).join());
+    for (const [name, part] of Object.entries(parts)) assert.ok(JSON.stringify(part).includes(b.mark), `${name} holds nothing of B's`);
+  });
+
+  // Both customers know the same people: the same number and the same ids at GoHighLevel.
+  await check("GoHighLevel's contacts, deals and replies reach only the customer they came for", async () => {
+    const both = [org.b, org.a];
+    const [phone, email] = ["+14155554001", "shared@example.test"];
+    for (const organizationId of both) {
+      const known = { organizationId, businessName: "Shared", phone, ghlContactId: "shared-contact" };
+      const contact = await db.contact.create({ data: known });
+      // Known to B with another number, so that A's reply can't be stopped through B's contact.
+      const second = organizationId === org.a ? { phone: "+14155554002", email } : { phone: "+14155554003", id: `${b.mark}-second` };
+      const { id: contactId } = await db.contact.create({ data: { ...known, ...second, ghlContactId: "shared-second" } });
+      // An old wrong link: a deal of B's with A's contact (CAL-120).
+      if (organizationId === org.a) await db.deal.create({ data: { organizationId: org.b, title: "Old link", contactId } });
+      await db.deal.create({ data: { organizationId, title: "Shared", contactId: contact.id, ghlOpportunityId: "shared-deal" } });
+      await db.outreachSequence.create({
+        data: {
+          organizationId, name: "Shared", personaFromName: "Shared", status: "RUNNING", stopOnReply: true,
+          recipients: { create: [{ organizationId, email, status: "ACTIVE" }, { organizationId, phone: "(415) 555-4002", status: "ACTIVE" }] },
+        },
+      });
+    }
+    await assertUntouched("", "").catch(() => {}); // B's new rows are the new start
+    const own = { organizationId: org.a };
+    /** Until the work after the answer is done. */
+    const until = async (what, done) => {
+      for (let n = 0; n < 60; n++) {
+        if (await done()) return;
+        await new Promise((next) => setTimeout(next, 50));
+      }
+      assert.fail(`${what}: nothing happened for A`);
+    };
+    const named = (businessName) => () => db.contact.count({ where: { ...own, businessName } });
+    const event = async (body) => {
+      const event = { locationId: `${a.mark}-location`, ...body };
+      const signature = createHmac("sha256", WEBHOOK_SECRET).update(JSON.stringify(event)).digest("hex");
+      const { status, text } = await send(null, "POST /api/ghl-webhook", { body: event }, { "x-ghl-signature": signature });
+      assert.equal(status, 202, text);
+    };
+    try {
+      // Found by its id, then by its number, then by a number that only B knows.
+      for (const [name, contact] of [["Imported 1", { id: "shared-contact", phone }], ["Imported 2", { id: "new-id", phone }], ["Imported 3", { id: "id-3", phone: "+14155554003" }]]) {
+        imported = [{ ...contact, companyName: name }];
+        const { status, text } = await send(a.token, "POST /api/ghl/bulk-import", { body: { maxPages: 1 } });
+        assert.equal(status, 200, text);
+        await until(name, named(name));
+        await assertUntouched(text, name);
+      }
+      await event({ type: "ContactUpdate", contact: { id: "new-id", phone, companyName: "From an event" } });
+      await until("ContactUpdate", named("From an event"));
+      await assertUntouched("", "ContactUpdate");
+
+      const deal = { id: "shared-deal", name: "Deal 1", pipelineId: "p", pipelineStageId: "s", contactId: "shared-second" };
+      await event({ type: "OpportunityUpdate", opportunity: deal });
+      await until("a known deal", () => db.deal.count({ where: { ...own, title: "Deal 1" } }));
+      await event({ type: "OpportunityCreate", opportunity: { ...deal, id: "new-deal", name: "Deal 2" } });
+      await until("a new deal", () => db.deal.count({ where: { ...own, title: "Deal 2" } }));
+      await assertUntouched("", "OpportunityUpdate");
+
+      // By the email address, and by the number, which is written differently.
+      await event({ type: "InboundMessage", contactId: "shared-second", messageType: "SMS", body: "Stop" });
+      await until("a reply", async () => (await db.outreachRecipient.count({ where: { ...own, status: "REPLIED" } })) === 2);
+      await assertUntouched("", "InboundMessage");
+    } finally {
+      imported = [];
+      const where = { organizationId: { in: both } };
+      await db.outreachSequence.deleteMany({ where });
+      await db.deal.deleteMany({ where: { ...where, OR: [{ ghlOpportunityId: { in: ["shared-deal", "new-deal"] } }, { title: "Old link" }] } });
+      await db.contact.deleteMany({ where: { ...where, ghlContactId: { in: ["shared-contact", "shared-second", "new-id", "id-3"] } } });
+      await assertUntouched("", "").catch(() => {}); // B's rows of this case are gone again
+    }
+  });
+
+  await check("the link that connects GoHighLevel names the caller's own organisation", async () => {
+    const { text } = await send(a.token, "POST /api/ghl/connect", { body: { organizationId: org.b }, query: { organizationId: org.b } });
+    const [state] = new URL(JSON.parse(text).authorizeUrl).searchParams.get("state").split(".");
+    assert.equal(JSON.parse(Buffer.from(state, "base64url")).organizationId, org.a);
+  });
+
   // A names B as its organisation in every place a route might look.
   for (const [route, body] of [
     ["POST /api/contacts", { businessName: "Injected", phone: "+14155553001" }],
@@ -235,19 +358,26 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
   }
 }
 
+const WEBHOOK_SECRET = "fake-webhook-secret";
+
 await runIsolationCheck({
   prefix: "tenant-isolation check",
   self: fileURLToPath(import.meta.url),
   service: "crm-service",
-  env: { GHL_CLIENT_ID: "fake-client", GHL_CLIENT_SECRET: "fake-secret" },
+  env: { GHL_CLIENT_ID: "fake-client", GHL_CLIENT_SECRET: "fake-secret", GHL_WEBHOOK_SECRET: WEBHOOK_SECRET },
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   noSession: ["DELETE /api/webhooks/zapier/unsubscribe", "POST /api/webhooks/zapier/subscribe"],
   unmarked: /calendars|pipelines|custom-fields/,
   vendorAnswer: (url) =>
-    /leadconnectorhq\.com$/.test(url.hostname) ? { calendars: [], pipelines: [], customFields: [], contacts: [] } : undefined,
+    /leadconnectorhq\.com$/.test(url.hostname) ? { calendars: [], pipelines: [], customFields: [], contacts: imported } : undefined,
   sentFor: (b) => `${b.mark}-token`,
   seed,
   prepare,
   cases,
+  cleanUpFirst: async ({ db, where }) => {
+    await db.callLog.deleteMany({ where: { lead: where } });
+    await db.subscription.deleteMany({ where });
+    if (madePlan) await db.plan.deleteMany({ where: { id: madePlan } });
+  },
 });
