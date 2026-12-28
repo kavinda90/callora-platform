@@ -322,7 +322,8 @@ describe("number purchase", () => {
     await expect(worker()).rejects.toBeInstanceOf(UnrecoverableError);
     await expect(provisionDedicated(ORG)).rejects.toThrow("is blocked");
     expect(h.vendor).toEqual([]);
-    expect(db.writes).toEqual([]);
+    // Only the onboarding page is told.
+    expect(db.writes).toEqual(["tenantProvisioning.updateMany"]);
   });
 
   it.each(ALLOWED)("control %s: a number is bought", async (status) => {
@@ -356,6 +357,26 @@ describe("number purchase", () => {
     }
     await scheduleWeeklyPoolRotation();
     expect(numbersQueue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("the last failed try, or buying that is off, ends the wait on the onboarding page", async () => {
+    const setup = () => db.row("tenantProvisioning", "tp")!.status;
+    const run = (attemptsMade: number) => h.job!({ name: "provision", data: { orgId: ORG }, attemptsMade, opts: { attempts: 5 } });
+    db.seed("tenantProvisioning", { id: "tp", organizationId: ORG, status: "PENDING", steps: {} });
+    numbers.fail("vapi import");
+    await expect(run(3)).rejects.toThrow();
+    expect(setup()).toBe("PROVISIONING");
+    numbers.fail("vapi import");
+    await expect(run(4)).rejects.toThrow();
+    expect(setup()).toBe("FAILED");
+    await prisma.tenantProvisioning.updateMany({ where: {}, data: { status: "PROVISIONING" } });
+    buying.NUMBER_PURCHASES_ENABLED = false;
+    try {
+      await run(0);
+    } finally {
+      buying.NUMBER_PURCHASES_ENABLED = true;
+    }
+    expect(setup()).toBe("PENDING");
   });
 
   it("the daily job queues a release for a deleted customer's number", async () => {

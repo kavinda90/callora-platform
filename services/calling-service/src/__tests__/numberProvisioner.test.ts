@@ -65,7 +65,7 @@ vi.mock("@callora/shared", async () => {
 });
 
 import { prisma } from "@callora/shared";
-import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, reportUnknownNumbers, rotatePoolNumber } from "../services/numberProvisioner.js";
+import { LOCK_MS, addPoolNumber, findLeftNumbers, pickPoolNumber, provisionDedicated, releaseForOrg, reportUnknownNumbers, rotatePoolNumber, setupStopped } from "../services/numberProvisioner.js";
 import { BUYING, TWILIO, numberVendors } from "./helpers/numberVendors";
 
 const db = prisma as any;
@@ -585,6 +585,41 @@ describe("the daily search for numbers nobody gave back", () => {
     await age(120);
     await expect(findLeftNumbers()).resolves.toEqual([]);
     expect(JSON.stringify(h.logs)).toMatch(/org_1.*415_.*not in use/);
+  });
+});
+
+describe("what onboarding is told (CAL-179)", () => {
+  const setup = () => db.rows("tenantProvisioning")[0];
+  beforeEach(() => db.seed("tenantProvisioning", { id: "tp", organizationId: "org_1", status: "PENDING", steps: { customer: "done" }, failureReason: null }));
+
+  it("under way, then ready with the number, then free to start again after a release", async () => {
+    v.fail("vapi import");
+    await expect(provisionDedicated("org_1", "415")).rejects.toThrow();
+    expect(setup().status).toBe("PROVISIONING");
+    const { e164, vapiPhoneNumberId } = await provisionDedicated("org_1", "415");
+    expect(setup()).toMatchObject({
+      status: "READY", vapiPhoneE164: e164, vapiPhoneNumberId,
+      steps: { customer: "done", phoneNumber: "done", assistant: "done", attach: "done" },
+    });
+    await leave();
+    await releaseForOrg("org_1");
+    expect(setup()).toMatchObject({ status: "PENDING", vapiPhoneE164: null, vapiPhoneNumberId: null });
+  });
+
+  it("a number that was there already counts as ready", async () => {
+    await provisionDedicated("org_1", "415");
+    await db.tenantProvisioning.updateMany({ where: {}, data: { status: "FAILED" } });
+    await provisionDedicated("org_1", "415");
+    expect(setup().status).toBe("READY");
+  });
+
+  it("failed only once the queue gives up, and never over a finished setup", async () => {
+    await setupStopped("org_1", "why");
+    expect(setup()).toMatchObject({ status: "FAILED", failureReason: "why" });
+    await provisionDedicated("org_1", "415");
+    await setupStopped("org_1", "why");
+    await setupStopped("org_1", null);
+    expect(setup()).toMatchObject({ status: "READY", failureReason: null });
   });
 });
 

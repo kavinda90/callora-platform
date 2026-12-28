@@ -118,12 +118,39 @@ it.each(STEPS)("POST /provisioning/%s refuses a deletion even if reported ACTIVE
   check.mockRestore();
 });
 
+describe("a retry (CAL-179)", () => {
+  const setupOf = (orgId: string) => db.tables.tenantProvisioning.rows.find((r) => r.organizationId === orgId)!;
+
+  it("is under way at once, so that the page waits, and a second click does nothing", async () => {
+    const { org, token } = await tenant("retry", "ACTIVE", "ADMIN", false);
+    setupOf(org.id).failureReason = "why";
+    expect((await post("retry", token)).status).toBe(200);
+    expect(setupOf(org.id)).toMatchObject({ status: "PROVISIONING", failureReason: null });
+    expect((await post("retry", token)).status).toBe(409);
+    expect(outgoing()).toHaveLength(1);
+  });
+
+  it("is failed again when it can't be queued", async () => {
+    const { org, token } = await tenant("retry", "ACTIVE", "ADMIN", false);
+    setupOf(org.id).failureReason = "why";
+    vi.mocked(fetch).mockRejectedValueOnce(new Error("down"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await post("retry", token)).status).toBe(502);
+    expect(setupOf(org.id)).toMatchObject({ status: "FAILED", failureReason: "why" });
+    quiet.mockRestore();
+  });
+});
+
 describe("the retry limiter comes after the gate", () => {
   it("still allows 5 retries an hour per organisation, and no more", async () => {
     const { org, token } = await tenant("retry", "ACTIVE", "ADMIN", false);
     const other = await tenant("retry", "ACTIVE", "ADMIN", false);
 
-    for (let i = 0; i < 5; i++) expect((await post("retry", token)).status).toBe(200);
+    const setup = db.tables.tenantProvisioning.rows.find((r) => r.organizationId === org.id)!;
+    for (let i = 0; i < 5; i++) {
+      expect((await post("retry", token)).status).toBe(200);
+      setup.status = "FAILED"; // as the worker leaves it
+    }
     const over = await post("retry", token);
 
     expect(over.status).toBe(429);

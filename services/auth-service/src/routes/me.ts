@@ -318,6 +318,13 @@ router.post(
       return res.status(409).json({ error: "RETRY_WINDOW_EXPIRED" });
     }
 
+    // First, or the page reads the old failure again and stops waiting (CAL-179).
+    const claim = await prisma.tenantProvisioning.updateMany({
+      where: { organizationId, status: "FAILED" },
+      data: { status: "PROVISIONING", failureReason: null },
+    });
+    if (!claim.count) return res.status(409).json({ error: "NOT_RETRYABLE", status: "PROVISIONING" });
+
     try {
       const { jobId } = await enqueueProvisioningViaCalling(organizationId);
       await writeAuditLog(
@@ -331,6 +338,10 @@ router.post(
     } catch (err: any) {
       // eslint-disable-next-line no-console
       console.error("[me] enqueueProvisioning retry failed:", describeVendorError(err));
+      await prisma.tenantProvisioning.updateMany({
+        where: { organizationId, status: "PROVISIONING" },
+        data: { status: "FAILED", failureReason: row.failureReason },
+      });
       res.status(502).json({ error: "PROVISIONING_ENQUEUE_FAILED" });
     }
   }
