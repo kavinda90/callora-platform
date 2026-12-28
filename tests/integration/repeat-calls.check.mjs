@@ -718,9 +718,13 @@ test("twenty leads with one number, asked for at the same moment, give one call"
   assert.equal(await ctx.used(t), 1);
 });
 
-test("a trial organisation gets twenty calls, however many are asked for at once", async (ctx) => {
+test("a trial organisation gets 25 calls in its whole life, however many are asked for at once", async (ctx) => {
   const t = await ctx.seed({ leads: 30, campaign: { status: "COMPLETED" } });
   await ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "TRIAL" } });
+  // Five of them in an earlier month (CAL-076).
+  await ctx.db.usageRecord.create({
+    data: { organizationId: t.orgId, periodStart: new Date(2025, 0, 1), periodEnd: new Date(2025, 1, 1), callsMade: 5 },
+  });
   await ctx.both();
   await Promise.all(
     t.leads.map((lead) =>

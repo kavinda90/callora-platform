@@ -211,6 +211,14 @@ export function createFakeDb() {
           .map((r) => shape(model, r, args));
       case "count":
         return found().length;
+      case "aggregate": {
+        // Sums only, and null for no rows, like Prisma.
+        const extra = Object.keys(args).filter((k) => !["_sum", "where"].includes(k));
+        if (!args._sum || extra.length) throw new Error(`fake db: unsupported aggregate on ${model}`);
+        const rows = found();
+        const sum = (f: string) => (rows.length ? rows.reduce((n, r) => n + (r[f] ?? 0), 0) : null);
+        return { _sum: Object.fromEntries(Object.keys(args._sum).map((f) => [f, sum(f)])) };
+      }
       case "groupBy": {
         // Distinct values of one field, without aggregates.
         const extra = Object.keys(args).filter((k) => !["by", "where"].includes(k));

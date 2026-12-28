@@ -81,7 +81,7 @@ describe("assertWithinQuota", () => {
   });
   it.each(OPEN)("%s: allows, and a full quota isn't reported as blocked", async (status) => {
     seed(status);
-    await expect(assertWithinQuota("org", "call")).resolves.toBeUndefined();
+    await expect(assertWithinQuota("org", "call")).resolves.toEqual({ leadsLeft: status === "TRIAL" ? 50 : null });
     await expect(assertWithinQuota("org", "call", 101)).rejects.toMatchObject({ status: 429, blocked: false });
   });
 });
@@ -118,5 +118,27 @@ describe("meterAndCharge", () => {
     await meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true });
     expect(used("emailsSent")).toBe(1);
     await expect(meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true })).rejects.toMatchObject({ blocked: false });
+  });
+});
+
+describe("a trial's limits are for its whole life (CAL-076)", () => {
+  const earlier = (callsMade: number, leadsScraped: number, organizationId = "org") =>
+    db.seed("usageRecord", { id: `old-${organizationId}`, organizationId, periodStart: new Date(2025, 0, 1), callsMade, leadsScraped });
+
+  it("counts every month, and says how many leads are left", async () => {
+    seed("TRIAL");
+    earlier(24, 45);
+    earlier(99, 99, "other");
+    await expect(assertWithinQuota("org", "call")).resolves.toEqual({ leadsLeft: 5 });
+    await expect(assertWithinQuota("org", "call", 2)).rejects.toMatchObject({ status: 429, trial: true, blocked: false });
+    await expect(assertWithinQuota("org", "lead", 5)).resolves.toEqual({ leadsLeft: 5 });
+    await expect(assertWithinQuota("org", "lead", 6)).rejects.toMatchObject({ trial: true });
+  });
+
+  it("a customer keeps the plan's monthly limits", async () => {
+    seed("ACTIVE");
+    earlier(5000, 5000);
+    await expect(assertWithinQuota("org", "call", 100)).resolves.toEqual({ leadsLeft: null });
+    await expect(assertWithinQuota("org", "call", 101)).rejects.toMatchObject({ trial: false });
   });
 });

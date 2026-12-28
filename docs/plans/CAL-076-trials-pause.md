@@ -349,3 +349,7 @@ Not urgent: how long the data of a paused trial is kept. Decide it with CAL-121.
 ## Log
 
 - 2026-12-28 architect: plan written.
+- 2026-12-28 Kavinda: yes to all three questions of section 9 (D-030).
+- 2026-12-28 main session: PR 1 built. Differences from the plan: the refusal of a trial has the scope `trial`; a trial that reaches the
+  plan's own limit inside the claim gets the trial's reason too; `POST /campaigns/:id/call` compares with the trial's calls left.
+  Vapi's documentation confirms `maxDurationSeconds` (10 to 43,200 seconds, 600 without it).

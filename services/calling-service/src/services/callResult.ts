@@ -3,7 +3,7 @@
  * the demo page's read, or the timer for lost reports. The same result may
  * arrive more than once, also at the same moment.
  */
-import { prisma, isOrgClosed, internalHeaders, type claimStep, describeVendorError } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, reportError, TRIAL_LIMITS, type claimStep, describeVendorError } from "@callora/shared";
 import { callOutcome } from "../lib/callOutcome.js";
 import type { VapiResult } from "../lib/vapiEvent.js";
 import { VapiService } from "./vapi.js";
@@ -35,6 +35,17 @@ const optOutOf = (vapiCallId: string, result: VapiResult) => ({
   eventPhone: result.customerNumber,
   voicemail: result.status === "VOICEMAIL",
 });
+
+/** The trial's $10 rests on the price of a call minute: say so when it has changed (CAL-076). */
+async function reportCostlyTrialCall(organizationId: string): Promise<void> {
+  try {
+    const org = await prisma.organization.findUnique({ where: { id: organizationId }, select: { status: true } });
+    if (org?.status !== "TRIAL") return;
+    reportError("job", "calling-service", Object.assign(new Error("trial call too expensive"), { code: "TRIAL_CALL_COST" }));
+  } catch (err) {
+    console.warn("[callResult] trial call cost not checked:", describeVendorError(err));
+  }
+}
 
 /**
  * Saves a result and does what follows from it. Throws where the report should be
@@ -149,6 +160,10 @@ export async function saveCallResult(
         });
       })
       .catch((err: unknown) => console.warn("[ghl push] call-log failed:", describeVendorError(err)));
+  }
+
+  if (first && owner && (result.vapiCostCents ?? 0) > TRIAL_LIMITS.callCents) {
+    await reportCostlyTrialCall(owner.organizationId);
   }
 
   // Wave F6 — post-call talk-ratio alert (AI over-talking detector).

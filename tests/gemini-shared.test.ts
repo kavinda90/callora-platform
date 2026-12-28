@@ -382,7 +382,10 @@ describe("the io bundle", () => {
       h.spendCap.mockReset().mockResolvedValue({ ok: true });
       try {
         await reserveSpend("a", 1);
-        expect(h.spendCap).toHaveBeenCalledWith("a", 1);
+        expect(h.spendCap).toHaveBeenLastCalledWith("a", 1, undefined);
+        // Or a trial's calls would use up its money for everything else (CAL-076).
+        await reserveSpend("a", 50, { action: "call" });
+        expect(h.spendCap).toHaveBeenLastCalledWith("a", 50, "call");
       } finally {
         await server.close();
       }

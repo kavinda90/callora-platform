@@ -153,5 +153,5 @@ it("no credential is marked as clear text", async () => {
   const { SECRET_CATALOG } = await import("../lib/secretCatalog.js");
   const shown = SECRET_CATALOG.filter((m) => m.cleartext).map((m) => m.key);
   expect(shown.filter((k) => /KEY|SECRET|PASS|TOKEN|USER/.test(k))).toEqual([]);
-  expect(shown).toHaveLength(16);
+  expect(shown).toHaveLength(15);
 });

@@ -15,6 +15,7 @@ import {
   phoneKey,
   type GeminiBudget,
   describeVendorError,
+  TRIAL_LIMITS,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
 import { PlacesService } from "../services/places.js";
@@ -221,15 +222,16 @@ router.post("/scrape", async (req: Request, res: Response) => {
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
     }
     // Also refuses a blocked or closed organisation.
-    await assertWithinQuota(organizationId, "lead");
+    const { leadsLeft } = await assertWithinQuota(organizationId, "lead");
+    const most = leadsLeft === null ? max : Math.min(max, leadsLeft);
     await assertPlanLimitLeft(organizationId, "PLACES");
     const places = new PlacesService();
     await places.assertAvailable();
     await reserveSpend(organizationId, SEARCH_CENTS);
 
     const query = `${keyword} in ${location}`;
-    const results = await places.findLeads(query, organizationId, max);
-    const limited = results.slice(0, max);
+    const results = await places.findLeads(query, organizationId, most);
+    const limited = results.slice(0, most);
 
     const created: string[] = [];
     let skipped = 0;
@@ -339,7 +341,13 @@ router.post("/scrape", async (req: Request, res: Response) => {
     return res.json({ created: created.length, skipped, leadIds: created });
   } catch (error: any) {
     if (error instanceof QuotaError) {
-      return res.status(402).json({ error: "quota_exceeded", message: error.message });
+      return res.status(402).json({
+        error: "quota_exceeded",
+        message: error.message,
+        ...(error.trial && {
+          explanation: `Your trial's ${TRIAL_LIMITS.leads} leads are used up. Choose a plan on the Billing page to find more.`,
+        }),
+      });
     }
     if (sendRefusal(res, error)) return;
     if (error instanceof VendorUnavailableError || error?.name === "VendorUnavailableError") {

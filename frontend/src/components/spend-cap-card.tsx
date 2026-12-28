@@ -90,7 +90,12 @@ export default async function SpendCapCard() {
  </div>
  </div>
  <div className="space-y-5 px-6 py-5">
- {cap ? (
+ {cap?.trial ? (
+ <p className="text-sm text-ink-700">
+ Your trial includes 25 calls of up to 2 minutes and 50 leads in total. Lead searches, AI and emails have a
+ limit too. A call that reaches 2 minutes ends by itself. Choose a plan on the Billing page to get more.
+ </p>
+ ) : cap ? (
  <>
  <ProgressBar
  label="Today"

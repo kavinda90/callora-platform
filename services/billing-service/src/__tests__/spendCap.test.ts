@@ -14,8 +14,20 @@ const mocks = vi.hoisted(() => {
   const store = new Map<string, any>();
   /** Rows locked by a transaction that is still running. */
   const locks = new Map<string, Promise<void>>();
+  /** Organisations that aren't here are ordinary customers. */
+  const orgs = new Map<string, any>();
+  const calls = new Map<string, number>();
+  const organization = {
+    findUnique: async ({ where }: any) =>
+      orgs.get(where.id) ?? { status: "ACTIVE", subscription: { status: "ACTIVE", stripeSubscriptionId: "sub_1" } },
+  };
+  const usageRecord = {
+    aggregate: async ({ where }: any) => ({ _sum: { callsMade: calls.get(where.organizationId) ?? null, leadsScraped: null } }),
+  };
   function txClient(done: Promise<void>) {
     return {
+      organization,
+      usageRecord,
       $queryRaw: async (sql: TemplateStringsArray, orgId: string) => {
         const text = sql.join("?");
         if (text.includes("lock_timeout")) return [];
@@ -53,20 +65,26 @@ const mocks = vi.hoisted(() => {
         end();
       }
     }),
+    organization,
     spendCap: {
       findUnique: async ({ where }: any) =>
         store.get(where.organizationId) ?? null,
     },
   };
-  return { prisma, store };
+  return { prisma, store, orgs, calls };
 });
 
-vi.mock("@callora/shared", () => ({ prisma: mocks.prisma }));
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("../../../../shared/src/quota/trial")),
+  prisma: mocks.prisma,
+}));
 
 import { assertSpendCap, releaseSpendCap, SpendCapExceededError, peekSpendCap } from "../spendCap.js";
 
 beforeEach(() => {
   mocks.store.clear();
+  mocks.orgs.clear();
+  mocks.calls.clear();
   mocks.prisma.$transaction.mockClear();
   process.env.DAILY_SPEND_CAP_DEFAULT_CENTS = "1000";
   process.env.MONTHLY_SPEND_CAP_DEFAULT_CENTS = "10000";
@@ -165,5 +183,104 @@ describe("releaseSpendCap (CAL-188)", () => {
     await releaseSpendCap("org_none", 10, new Date());
     expect(mocks.store.has("org_none")).toBe(false);
     for (const cents of [0, -5, 1.5, NaN]) await expect(releaseSpendCap("org_r", cents, new Date())).rejects.toThrow();
+  });
+});
+
+describe("a free trial (CAL-076)", () => {
+  const OURS = { status: "TRIALING", stripeSubscriptionId: null };
+  const trial = (id: string, status = "TRIAL", subscription: object = OURS) => mocks.orgs.set(id, { status, subscription });
+  const month = (id: string) => mocks.store.get(id).currentMonthCents;
+  /** As if everything so far had happened in January 2020. */
+  const longAgo = (id: string) =>
+    Object.assign(mocks.store.get(id), { lastDayResetAt: new Date(Date.UTC(2020, 0, 31)), lastMonthResetAt: new Date(Date.UTC(2020, 0, 1)) });
+
+  it("has $1.50 for searches, AI and emails: 150 cents pass, 151 don't", async () => {
+    trial("t");
+    await expect(assertSpendCap("t", 151)).rejects.toMatchObject({ scope: "trial", capCents: 150 });
+    await assertSpendCap("t", 150);
+    await expect(assertSpendCap("t", 1)).rejects.toBeInstanceOf(SpendCapExceededError);
+    expect(month("t")).toBe(150);
+  });
+
+  it("two checks at once that would each fit alone: one is refused", async () => {
+    trial("t");
+    const both = await Promise.allSettled([assertSpendCap("t", 100), assertSpendCap("t", 100)]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(month("t")).toBe(100);
+  });
+
+  it.each([
+    ["running", "TRIAL"],
+    ["paused", "PAST_DUE"],
+    ["suspended", "SUSPENDED"],
+  ])("%s: a new month gives nothing back", async (_name, status) => {
+    trial("t");
+    await assertSpendCap("t", 140);
+    longAgo("t");
+    trial("t", status);
+    await expect(assertSpendCap("t", 11)).rejects.toMatchObject({ scope: "trial" });
+    expect(await assertSpendCap("t", 10)).toMatchObject({ monthCents: 150, dayCents: 10 });
+    expect(await peekSpendCap("t")).toMatchObject({ trial: true, currentMonthCents: 150 });
+  });
+
+  it("a release is taken off in every month", async () => {
+    trial("t");
+    await assertSpendCap("t", 100);
+    longAgo("t");
+    await assertSpendCap("t", 10);
+    await releaseSpendCap("t", 10, new Date());
+    expect(month("t")).toBe(100);
+  });
+
+  it("calls are limited by their number and take nothing from the $1.50", async () => {
+    trial("t");
+    await assertSpendCap("t", 150);
+    mocks.calls.set("t", 24);
+    mocks.calls.set("other", 99);
+    await assertSpendCap("t", 50, "call");
+    expect(month("t")).toBe(150);
+    mocks.calls.set("t", 25);
+    await expect(assertSpendCap("t", 50, "call")).rejects.toMatchObject({ scope: "trial", capCents: 25 });
+  });
+
+  it.each(["call-trigger", "lead-scrape", "campaign-run"])("%s takes nothing from a trial", async (action) => {
+    trial("t");
+    await assertSpendCap("t", 100, action);
+    expect(month("t")).toBe(0);
+  });
+
+  it("an unknown action is counted", async () => {
+    trial("t");
+    await assertSpendCap("t", 100, "something-new");
+    expect(month("t")).toBe(100);
+  });
+
+  it.each([
+    ["a customer", "ACTIVE", { status: "ACTIVE", stripeSubscriptionId: "sub_1" }],
+    ["one who owes money", "PAST_DUE", { status: "PAST_DUE", stripeSubscriptionId: "sub_1" }],
+    ["a trial at Stripe", "ACTIVE", { status: "TRIALING", stripeSubscriptionId: "sub_1" }],
+    ["free access from an operator", "ACTIVE", OURS],
+  ])("%s: every action counts as before, and the month resets", async (_name, status, sub) => {
+    trial("c", status, sub);
+    mocks.calls.set("c", 500);
+    for (const action of [undefined, "call", "call-trigger", "lead-scrape", "campaign-run"]) await assertSpendCap("c", 100, action);
+    expect(month("c")).toBe(500);
+    longAgo("c");
+    expect(await assertSpendCap("c", 100, "call")).toMatchObject({ monthCents: 100 });
+    expect(await peekSpendCap("c")).toMatchObject({ trial: false, currentMonthCents: 100 });
+  });
+
+  it("paying gives the ordinary caps at once; an operator's lower cap counts, a higher one doesn't", async () => {
+    trial("t");
+    await assertSpendCap("t", 150);
+    mocks.orgs.delete("t");
+    expect(await assertSpendCap("t", 500)).toMatchObject({ monthCents: 650 });
+
+    trial("low");
+    await assertSpendCap("low", 1);
+    mocks.store.get("low").monthlyCapCents = 50;
+    await expect(assertSpendCap("low", 50)).rejects.toMatchObject({ capCents: 50 });
+    mocks.store.get("low").monthlyCapCents = 99_999;
+    await expect(assertSpendCap("low", 150)).rejects.toMatchObject({ capCents: 150 });
   });
 });

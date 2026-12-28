@@ -2,6 +2,13 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-030 — 2026-12-28 — How a trial stays under $10, and what the website may say
+1. A call during a free trial ends after 2 minutes. A trial keeps its 25 calls (CAL-076).
+2. A trial pauses after 14 days also if the customer bought credit. They keep the credit, and it is refunded on request.
+3. The trial reminder email names $99 instead of $49, and its customer quote is removed.
+4. The website loses its unproven claims, the invented call count, the made-up live call and "All systems operational" (CAL-262, CAL-263).
+5. A corrected privacy policy is drafted for the lawyer. It isn't published before the lawyer has agreed (CAL-263). — Kavinda
+
 ## D-029 — 2026-12-28 — Trials, invitations, website promises
 1. A free trial pauses after 14 days unless the customer picks a plan, and may cost Callora at most $10 in total (CAL-076, CAL-261).
 2. Team invitations are built next, with the email to the invited person (CAL-259). Until then there is one user per plan.

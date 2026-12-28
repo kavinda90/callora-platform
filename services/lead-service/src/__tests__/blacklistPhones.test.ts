@@ -62,7 +62,7 @@ const h = vi.hoisted(() => {
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: h.prisma,
-  assertWithinQuota: async () => undefined,
+  assertWithinQuota: async () => ({ leadsLeft: null }),
   assertPlanLimitLeft: async () => undefined,
   reserveSpend: async () => undefined,
   recordUsage: async () => undefined,

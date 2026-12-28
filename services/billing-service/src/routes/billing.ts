@@ -401,9 +401,9 @@ router.get(
 
 /** The limits and what is used of them, in fixed estimates: never what a call cost Callora (CAL-232). */
 router.get("/spend-cap", authenticate, async (req: Request, res: Response) => {
-  const { dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents } =
+  const { dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents, trial } =
     await peekSpendCap((req as AuthRequest).user!.organizationId);
-  res.json({ dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents });
+  res.json({ dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents, trial });
 });
 
 router.post(

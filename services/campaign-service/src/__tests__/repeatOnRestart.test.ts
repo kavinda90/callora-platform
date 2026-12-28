@@ -807,7 +807,7 @@ describe("postponed calls", () => {
     await postponed();
     await postponed({ status: "CANCELLED" }, "b");
     await sweep();
-    expect(capChecks).toEqual([{ orgId: "a", costCents: 100 }]);
+    expect(capChecks).toEqual([{ orgId: "a", costCents: 100, action: "campaign-run" }]);
   });
 
   it.each([

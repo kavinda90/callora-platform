@@ -9,6 +9,7 @@ import {
   parsePhone,
   reserveSpend,
   describeVendorError,
+  TRIAL_LIMITS,
 } from "@callora/shared";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
@@ -196,7 +197,7 @@ async function preflight(
 
 type Dial =
   | { sandbox: true; phone: string }
-  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string };
+  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; trial: boolean };
 
 /** Every check a dial must pass, read now. Nothing is claimed or charged here. */
 async function prepareDial(
@@ -220,13 +221,13 @@ async function prepareDial(
   // vapiCallId keeps the rest of the call-state pipeline identical.
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
-    select: { sandboxMode: true },
+    select: { sandboxMode: true, status: true },
   });
   if (org?.sandboxMode) return { sandbox: true, phone };
   assertCallingHours(phone, state);
 
   const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
-  return { sandbox: false, phone, phoneNumberId, systemPrompt };
+  return { sandbox: false, phone, phoneNumberId, systemPrompt, trial: org?.status === "TRIAL" };
 }
 
 /** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
@@ -238,7 +239,7 @@ const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
  */
 async function assertCanDial(organizationId: string): Promise<void> {
   await assertVapiReady();
-  await reserveSpend(organizationId, CALL_CENTS);
+  await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
 
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
@@ -251,6 +252,8 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: VAPI_TOOLS,
+    // Without it 25 calls could cost far more than a trial may (CAL-076).
+    maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : undefined,
   };
 }
 

@@ -14,6 +14,9 @@ import {
   refusalAnswer,
   reserveSpend,
   serverError,
+  onTrialMoney,
+  TRIAL_LIMITS,
+  trialUsage,
 } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import {
@@ -384,12 +387,13 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
     if (!force) {
       const sub = await prisma.subscription.findUnique({
         where: { organizationId },
-        include: { plan: true },
+        include: { plan: true, organization: { select: { status: true } } },
       });
-      const limit =
-        (sub?.plan?.maxCallsPerMonth ?? sub?.plan?.monthlyCallQuota ?? null) as
-          | number
-          | null;
+      // A trial's calls are for its whole life, not for a month (CAL-076).
+      const trial = !!sub && onTrialMoney(sub.organization, sub);
+      const limit = trial
+        ? TRIAL_LIMITS.calls
+        : ((sub?.plan?.maxCallsPerMonth ?? sub?.plan?.monthlyCallQuota ?? null) as number | null);
       if (limit !== null) {
         const now = new Date();
         const start = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -399,7 +403,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
           },
           select: { callsMade: true },
         });
-        const current = usage?.callsMade ?? 0;
+        const current = trial ? (await trialUsage(prisma, organizationId)).calls : (usage?.callsMade ?? 0);
         if (current + leads.length > limit) {
           return res.status(429).json({
             error: "QUOTA_WOULD_BE_EXCEEDED",
@@ -407,8 +411,9 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
             current,
             limit,
             requested: leads.length,
-            message:
-              "Starting this campaign would exceed your monthly call quota. Re-run with ?force=true to dispatch a partial run, or upgrade your plan.",
+            message: trial
+              ? "This campaign has more leads than your trial has calls left. Re-run with ?force=true to dispatch a partial run, or choose a plan."
+              : "Starting this campaign would exceed your monthly call quota. Re-run with ?force=true to dispatch a partial run, or upgrade your plan.",
           });
         }
       }
@@ -416,7 +421,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
 
     // Each call is checked too, but "started" must be true (D-016, CAL-180).
     try {
-      await reserveSpend(organizationId, RUN_RESERVATION_CENTS);
+      await reserveSpend(organizationId, RUN_RESERVATION_CENTS, { action: "campaign-run" });
     } catch (err) {
       const refusal = refusalAnswer(err);
       if (!refusal) throw err;

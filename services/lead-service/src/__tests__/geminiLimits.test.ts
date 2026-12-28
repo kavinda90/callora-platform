@@ -191,6 +191,17 @@ async function expectNoSearch(status: number, error: string, body: Row = {}) {
 }
 
 describe("a lead search", () => {
+  it("asks Google for no more leads than a trial has left in its whole life (CAL-076)", async () => {
+    seedOrg("a", { status: "TRIAL" });
+    db.seed("usageRecord", { id: "old", organizationId: "a", periodStart: new Date(2025, 0, 1), callsMade: 0, leadsScraped: 45 });
+    h.places.mockResolvedValue(places(20));
+    expect((await scrape()).body.created).toBe(5);
+
+    const res = await scrape();
+    expect(res).toMatchObject({ status: 402, body: { error: "quota_exceeded", explanation: expect.stringContaining("50 leads are used up") } });
+    expect(h.places).toHaveBeenCalledOnce();
+  });
+
   it("reserves 5 cents before Google, then 1 cent once for 20 lead scores", async () => {
     seedOrg("a");
     h.places.mockResolvedValue(places(20));
