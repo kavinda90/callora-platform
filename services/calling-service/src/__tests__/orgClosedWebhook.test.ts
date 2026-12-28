@@ -97,6 +97,18 @@ const TOOLS: [string, Record<string, unknown>, string[], string[]][] = [
   ["find_similar_calls", { query: "WORDS-query" }, ["callToolEvent.create"], ["gemini.embedContent"]],
 ];
 
+describe("book_meeting for a lead with an old link to another customer's contact (CAL-120)", () => {
+  it.each([["its own", ORG, "contact-1", 1], ["another customer's", "org-other", null, 0]])("%s contact", async (_whose, owner, contactId, deals) => {
+    seedToolData();
+    db.table("contact")[0].organizationId = owner;
+    expect((await tool("book_meeting", { startIso: "2027-01-05T10:00:00.000Z" })).result.ok).toBe(true);
+    await settle();
+    expect(db.table("task").map((t) => t.contactId)).toEqual([contactId]);
+    expect(db.table("calendarBooking").map((b) => b.contactId ?? null)).toEqual([contactId]);
+    expect(db.table("deal")).toHaveLength(deals);
+  });
+});
+
 describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
   beforeEach(seedToolData);
 

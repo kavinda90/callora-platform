@@ -65,7 +65,7 @@ async function sampleSourceCalls(args: {
         select: {
           industry: true,
           status: true,
-          contact: { select: { deals: { orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } },
+          contact: { select: { deals: { where: { organizationId: args.organizationId }, orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } },
         },
       },
     },

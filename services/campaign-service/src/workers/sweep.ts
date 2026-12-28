@@ -149,7 +149,12 @@ async function sweepPostponed(): Promise<void> {
     for (const c of campaigns) {
       try {
         if (blocked.has(c.organizationId)) {
-          await pauseCampaign(c.id, c.organizationId, "WORK_PAUSED_ORG_BLOCKED", undefined, "COMPLETED");
+          // Not for the lead of another customer that an old wrong link brings here (CAL-120).
+          const own = await prisma.lead.findFirst({
+            where: { campaignId: c.id, organizationId: c.organizationId, ...dueForSweep(), deletedAt: null },
+            select: { id: true },
+          });
+          if (own) await pauseCampaign(c.id, c.organizationId, "WORK_PAUSED_ORG_BLOCKED", undefined, "COMPLETED");
         } else if (active.has(c.organizationId)) {
           await startPostponed(c.id, c.organizationId);
         }
