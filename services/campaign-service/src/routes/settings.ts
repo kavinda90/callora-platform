@@ -171,7 +171,7 @@ router.get("/team", async (req: Request, res: Response) => {
 
 // PATCH /api/settings/team/:userId/role — ADMIN only
 router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
+  const { organizationId, userId: callerId } = (req as AuthRequest).user!;
   const { role } = req.body;
 
   if (!["ADMIN", "MEMBER", "VIEWER"].includes(role)) {
@@ -200,11 +200,42 @@ router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, re
   // Role checks across services trust the `role` claim in the JWT (valid for 7 days),
   // so a role change must revoke the user's existing tokens. Bumping tokenVersion makes
   // every requireAuth reject them; the user signs in again with the new role. (CAL-021)
-  const updated = await prisma.user.update({
-    where: { id: req.params.userId },
-    data: { role, tokenVersion: { increment: 1 } },
-    select: { id: true, name: true, email: true, role: true },
-  });
+  const losesAdmin = target.role === "ADMIN";
+  const updated = await prisma.$transaction(
+    async (tx: Pick<typeof prisma, "user" | "publicApiKey" | "organization" | "auditLog">) => {
+      const user = await tx.user.update({
+        where: { id: target.id },
+        data: { role, tokenVersion: { increment: 1 } },
+        select: { id: true, name: true, email: true, role: true },
+      });
+      if (losesAdmin) {
+        // Both work without signing in, so they would outlast the role (CAL-077).
+        const keys = await tx.publicApiKey.updateMany({
+          where: { organizationId, createdById: target.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        // A new token is made when an admin next opens the Zapier address.
+        const zapier = await tx.organization.updateMany({
+          where: { id: organizationId, zapierTriggerToken: { not: null } },
+          data: { zapierTriggerToken: null },
+        });
+        await tx.auditLog.create({
+          data: {
+            actorType: "TENANT_USER",
+            actorId: callerId,
+            organizationId,
+            targetOrganizationId: organizationId,
+            action: "ADMIN_ACCESS_REMOVED",
+            entity: "User",
+            entityId: target.id,
+            target: target.id,
+            metadata: { apiKeysRevoked: keys.count, zapierTokenReplaced: zapier.count > 0 },
+          },
+        });
+      }
+      return user;
+    }
+  );
 
   res.json(updated);
 });

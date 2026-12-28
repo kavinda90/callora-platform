@@ -85,9 +85,15 @@ export async function apiKeyAuth(
     const hash = hashApiKey(token);
     const row = await prisma.publicApiKey.findUnique({
       where: { keyHash: hash },
-      include: { organization: { select: { id: true, status: true } } },
+      include: {
+        organization: { select: { id: true, status: true } },
+        createdBy: { select: { role: true } },
+      },
     });
-    if (!row || row.revokedAt) {
+    // Only admins can make keys. One of a former admin counts as revoked, also if it was
+    // made before the role change revoked them, or in the same moment (CAL-077).
+    const formerAdmin = !!row?.createdBy && row.createdBy.role !== "ADMIN";
+    if (!row || row.revokedAt || formerAdmin) {
       res.status(401).json({ error: "invalid_api_key" });
       return;
     }

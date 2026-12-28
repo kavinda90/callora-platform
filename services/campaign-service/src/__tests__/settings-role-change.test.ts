@@ -17,10 +17,11 @@ const store = vi.hoisted(() => ({ users: [] as any[] }));
 vi.mock("@callora/shared", async () => {
   const matches = (u: any, where: any) =>
     Object.entries(where ?? {}).every(([k, v]) => u[k] === v);
-  return {
-    ...(await vi.importActual<object>("@callora/shared")),
-    prisma: {
-      organization: { update: vi.fn(async ({ data }: any) => data) },
+  const prisma: any = {
+      $transaction: vi.fn(async (work: any) => work(prisma)),
+      publicApiKey: { updateMany: vi.fn(async () => ({ count: 2 })) },
+      auditLog: { create: vi.fn(async () => ({})) },
+      organization: { update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => ({ count: 1 })) },
       user: {
         findFirst: vi.fn(async ({ where }: any) => store.users.find((u) => matches(u, where)) ?? null),
         count: vi.fn(async ({ where }: any) => store.users.filter((u) => matches(u, where)).length),
@@ -33,8 +34,8 @@ vi.mock("@callora/shared", async () => {
           return { id: u.id, name: u.name, email: u.email, role: u.role };
         }),
       },
-    },
   };
+  return { ...(await vi.importActual<object>("@callora/shared")), prisma };
 });
 
 // Auth is covered by auth-service tests; here the caller identity comes from a test header.
@@ -124,6 +125,36 @@ describe("PATCH /api/settings/team/:userId/role", () => {
     expect(res.status).toBe(200);
     expect(member.role).toBe("ADMIN");
     expect(member.tokenVersion).toBe(1);
+  });
+
+  it("takes the API keys and the Zapier token with the admin role (CAL-077)", async () => {
+    await patchRole(admin, admin2.id, "MEMBER");
+
+    expect(prisma.publicApiKey.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { organizationId: "org-1", createdById: "admin-2", revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(prisma.organization.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "org-1", zapierTriggerToken: { not: null } },
+      data: { zapierTriggerToken: null },
+    });
+    expect(prisma.auditLog.create).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        actorId: "admin-1",
+        targetOrganizationId: "org-1",
+        action: "ADMIN_ACCESS_REMOVED",
+        entityId: "admin-2",
+        metadata: { apiKeysRevoked: 2, zapierTokenReplaced: true },
+      }),
+    });
+  });
+
+  it.each(["ADMIN", "VIEWER"])("leaves keys and token alone when a member becomes %s", async (role) => {
+    expect((await patchRole(admin, member.id, role)).status).toBe(200);
+
+    expect(prisma.publicApiKey.updateMany).not.toHaveBeenCalled();
+    expect(prisma.organization.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("does nothing (and revokes nothing) when the role is unchanged", async () => {

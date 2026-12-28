@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 const h = vi.hoisted(() => {
   process.env.DNC_HASH_PEPPER = "test-pepper";
   const user = { id: "user-a", organizationId: "org-a", role: "ADMIN", tokenVersion: 0, emailVerified: true };
-  const state = { user: { ...user }, orgStatus: "ACTIVE", lookupError: null as Error | null };
+  const state = { user: { ...user }, orgStatus: "ACTIVE", lookupError: null as Error | null, creator: { role: "ADMIN" } as { role: string } | null };
   const userFindUnique = vi.fn(async ({ where }: { where: { id: string } }) => {
     if (state.lookupError) throw state.lookupError;
     return where.id === state.user.id ? { ...state.user, organization: { status: state.orgStatus } } : null;
@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
         revokedAt: null,
         scopes: [],
         organization: { id: "org-a", status: "ACTIVE" },
+        createdBy: state.creator,
       })),
       update: vi.fn(async () => ({})),
     },
@@ -80,15 +81,15 @@ beforeEach(() => {
   h.state.user = { ...h.user };
   h.state.orgStatus = "ACTIVE";
   h.state.lookupError = null;
+  h.state.creator = { role: "ADMIN" };
   vi.clearAllMocks();
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("/api/v1 with a cal_ API key", () => {
   it.each([
-    ["is still there", () => undefined],
-    ["has been demoted", () => void (h.state.user = { ...h.user, role: "VIEWER", tokenVersion: 1 })],
-    ["no longer exists", () => void (h.state.user = { ...h.user, id: "someone-else" })],
+    ["is still an admin", () => undefined],
+    ["no longer exists", () => void (h.state.creator = null)],
   ])("works, metered once and with no user lookup, when its creator %s", async (_label, change) => {
     change();
 
@@ -98,6 +99,14 @@ describe("/api/v1 with a cal_ API key", () => {
     expect(h.prisma.user.findUnique).not.toHaveBeenCalled();
     expect(h.meterAndCharge).toHaveBeenCalledTimes(1);
     expect(h.meterAndCharge).toHaveBeenCalledWith("org-a", "API_CALL", 1);
+  });
+
+  it.each(["MEMBER", "VIEWER"])("is refused and not metered when its creator is now a %s (CAL-077)", async (role) => {
+    h.state.creator = { role };
+
+    expect(await get("cal_abc123")).toEqual({ status: 401, body: { error: "invalid_api_key" } });
+    expect(h.prisma.contact.findMany).not.toHaveBeenCalled();
+    expect(h.meterAndCharge).not.toHaveBeenCalled();
   });
 });
 

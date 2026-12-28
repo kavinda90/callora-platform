@@ -104,15 +104,21 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
   };
 }
 
+const key = (db, name, organizationId, createdById) =>
+  db.publicApiKey.create({ data: { id: name, organizationId, name: "k", prefix: "cal_", keyHash: name, createdById } });
+
 const STRAY = "+14155552020";
 async function prepare({ db, org, a, b }) {
   // A lead of B's in A's campaign, from before links were checked (CAL-103). It could be called.
   await db.lead.create({ data: { businessName: b.mark, phone: STRAY, organizationId: org.b, campaignId: a.ids.campaign, consentGiven: true } });
+  // B's key and Zapier token must outlast a role change at A.
+  await key(db, `${b.mark}-key`, org.b, b.ids.user);
+  await db.organization.update({ where: { id: org.b }, data: { zapierTriggerToken: `zap_${b.mark}` } });
   // B blocked all of A's numbers.
   for (const phoneNumber of a.ids.phones) await db.blacklist.create({ data: { phoneNumber, organizationId: org.b, reason: b.mark } });
 }
 
-async function cases({ check, db, a, b, send, assertUntouched, tokenOf }) {
+async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
   const get = async (who, route, params) => {
     const { status, text } = await send(who.token, route, { params });
     assert.equal(status, 200, text.slice(0, 200));
@@ -148,6 +154,22 @@ async function cases({ check, db, a, b, send, assertUntouched, tokenOf }) {
     assert.equal(status, 200, text.slice(0, 200));
     assert.ok(text.includes(a.mark), "the member doesn't see A's digest, so the next line proves nothing");
     await assertUntouched(text, "GET /api/coaching/digests");
+  });
+
+  await check("someone who loses the admin role loses their API keys, and only theirs (CAL-077)", async () => {
+    const [own, others] = [`${a.mark}-former`, `${a.mark}-other`];
+    await db.user.create({ data: { id: own, email: `${own}@example.test`, password: "x", name: a.mark, role: "ADMIN", organizationId: org.a, emailVerified: true } });
+    await key(db, own, org.a, own);
+    await key(db, others, org.a, a.ids.user);
+    await db.organization.update({ where: { id: org.a }, data: { zapierTriggerToken: `zap_${a.mark}` } });
+
+    const { status, text } = await send(a.token, "PATCH /api/settings/team/:userId/role", { params: { userId: own }, body: { role: "MEMBER" } });
+    assert.equal(status, 200, text.slice(0, 200));
+    const revoked = async (id) => (await db.publicApiKey.findUnique({ where: { id } })).revokedAt !== null;
+    assert.deepEqual([await revoked(own), await revoked(others), await revoked(`${b.mark}-key`)], [true, false, false], "revoked keys");
+    const token = async (id) => (await db.organization.findUnique({ where: { id } })).zapierTriggerToken;
+    assert.deepEqual([await token(org.a), await token(org.b)], [null, `zap_${b.mark}`], "Zapier tokens");
+    assert.equal(await db.auditLog.count({ where: { organizationId: org.a, action: "ADMIN_ACCESS_REMOVED", entityId: own } }), 1);
   });
 
   await check("A's last admin stays, whoever is admin at B", async () => {

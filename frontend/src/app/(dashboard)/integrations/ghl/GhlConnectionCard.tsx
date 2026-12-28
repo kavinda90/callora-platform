@@ -1,8 +1,7 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
- startGhlConnect,
  patchGhlConnection,
  deleteGhlConnection,
 } from "@/app/actions/ghl";
@@ -32,20 +31,6 @@ export default function GhlConnectionCard({
 }) {
  const router = useRouter();
  const [pending, start] = useTransition();
- const [error, setError] = useState<string | null>(null);
-
- function connect() {
- setError(null);
- start(async () => {
- try {
- const r = await startGhlConnect();
- if (r?.authorizeUrl) window.location.href = r.authorizeUrl;
- else setError("No authorize URL returned");
- } catch (err) {
- setError((err as Error).message);
- }
- });
- }
 
  function toggle(field: keyof Pick<Connection, "syncContactsIn" | "syncCallLogsOut" | "syncBookingsOut">, value: boolean) {
  start(async () => {
@@ -72,17 +57,10 @@ export default function GhlConnectionCard({
  if (!initial) {
  return (
  <div className="rounded-lg border border-zinc-200 p-6 space-y-3">
+ <p className="text-sm font-semibold">Coming soon</p>
  <p className="text-sm text-zinc-600 ">
- Connect your GoHighLevel sub-account to sync contacts and push call results back automatically.
+ You can&apos;t connect GoHighLevel yet. We&apos;re finishing it, and you&apos;ll be able to connect your account here.
  </p>
- <Button
- onClick={connect}
- disabled={pending}
- className="bg-[#16182A] hover:bg-[#1f223a]"
- >
- {pending ? "Redirecting…" : "Connect GoHighLevel"}
- </Button>
- {error && <div className="text-xs text-red-500">{error}</div>}
  </div>
  );
  }
@@ -146,7 +124,6 @@ export default function GhlConnectionCard({
  </select>
  )}
  </div>
- {error && <div className="text-xs text-red-500">{error}</div>}
  </div>
  );
 }
