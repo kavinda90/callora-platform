@@ -86,7 +86,7 @@ export function TeamManager({
  setDemotion(null);
  }}
  title="Remove admin access?"
- message={`${demotion?.member.name || demotion?.member.email || "This person"} will be signed out. The API keys they created stop working at once, so any tool that uses one stops until an admin creates a new key. Your Zapier address is replaced too, so Zapier has to be connected again. Webhooks they added keep sending: check your webhook list.`}
+ message={`${demotion?.member.name || demotion?.member.email || "This person"} will be signed out. The API keys they created stop working at once, so any tool that uses one stops until an admin creates a new key. Your Zapier address stops working too. Webhooks they added, also through Zapier, keep sending: check your webhook list.`}
  confirmText="Remove admin access"
  danger
  />

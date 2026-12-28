@@ -12,18 +12,30 @@ import settingsRouter from "../routes/settings.js";
 
 type User = { id: string; organizationId: string; role: string; name: string; email: string; tokenVersion: number };
 
-const store = vi.hoisted(() => ({ users: [] as any[] }));
+const store = vi.hoisted(() => ({ users: [] as any[], open: false, outside: [] as string[] }));
 
 vi.mock("@callora/shared", async () => {
   const matches = (u: any, where: any) =>
     Object.entries(where ?? {}).every(([k, v]) => u[k] === v);
+  const inside = (what: string) => void (store.open || store.outside.push(what));
   const prisma: any = {
-      $transaction: vi.fn(async (work: any) => work(prisma)),
-      publicApiKey: { updateMany: vi.fn(async () => ({ count: 2 })) },
-      auditLog: { create: vi.fn(async () => ({})) },
-      organization: { update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => ({ count: 1 })) },
+      $transaction: vi.fn(async (work: any) => {
+        store.open = true;
+        try {
+          return await work(prisma);
+        } finally {
+          store.open = false;
+        }
+      }),
+      $queryRaw: vi.fn(async () => [{ id: "org-1" }]),
+      publicApiKey: { updateMany: vi.fn(async () => (inside("keys"), { count: 2 })) },
+      auditLog: { create: vi.fn(async () => (inside("audit"), {})) },
+      organization: { update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => (inside("zapier"), { count: 1 })) },
       user: {
-        findFirst: vi.fn(async ({ where }: any) => store.users.find((u) => matches(u, where)) ?? null),
+        findFirst: vi.fn(async ({ where }: any) => {
+          const found = store.users.find((u) => matches(u, where));
+          return found ? { ...found } : null;
+        }),
         count: vi.fn(async ({ where }: any) => store.users.filter((u) => matches(u, where)).length),
         update: vi.fn(async ({ where, data }: any) => {
           const u = store.users.find((x) => x.id === where.id);
@@ -142,19 +154,27 @@ describe("PATCH /api/settings/team/:userId/role", () => {
       data: expect.objectContaining({
         actorId: "admin-1",
         targetOrganizationId: "org-1",
-        action: "ADMIN_ACCESS_REMOVED",
+        action: "TEAM_ROLE_CHANGED",
         entityId: "admin-2",
-        metadata: { apiKeysRevoked: 2, zapierTokenReplaced: true },
+        metadata: { from: "ADMIN", to: "MEMBER", apiKeysRevoked: 2, zapierTokenRemoved: true },
       }),
     });
+    expect(store.outside, "written outside the transaction").toEqual([]);
   });
 
-  it.each(["ADMIN", "VIEWER"])("leaves keys and token alone when a member becomes %s", async (role) => {
+  it.each(["ADMIN", "VIEWER"])("leaves the Zapier token, but no old key, when a member becomes %s", async (role) => {
     expect((await patchRole(admin, member.id, role)).status).toBe(200);
 
-    expect(prisma.publicApiKey.updateMany).not.toHaveBeenCalled();
+    expect(prisma.publicApiKey.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.organization.updateMany).not.toHaveBeenCalled();
-    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller who lost the admin role while the request waited", async () => {
+    admin.role = "MEMBER";
+    const res = await patchRole({ ...admin, role: "ADMIN" }, admin2.id, "MEMBER");
+
+    expect(res.status).toBe(403);
+    expect(admin2.role).toBe("ADMIN");
   });
 
   it("does nothing (and revokes nothing) when the role is unchanged", async () => {

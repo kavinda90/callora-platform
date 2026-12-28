@@ -3,8 +3,10 @@
 Decided in D-026.
 
 ## Former admins
-- When someone loses the admin role, one transaction changes the role, signs them out, revokes the API keys they made, clears the
-  customer's Zapier token (a new one is made when an admin next opens the address) and writes `ADMIN_ACCESS_REMOVED` with counts, no names.
+- One transaction, under a lock on the customer's row, checks that the caller is still an admin and that one is left, changes the role,
+  signs the person out, revokes the API keys they made and writes `TEAM_ROLE_CHANGED` (roles and counts, no names). When the admin role is
+  lost, it also removes the customer's Zapier token; a new one is made when an admin next asks for the address, under the same lock.
+- A promotion revokes the person's old keys too, so that none from an earlier time as admin revives.
 - `apiKeyAuth` also refuses a key whose creator isn't an admin now. That covers keys of people who lost the role before this change, and a
   key made in the same moment. A key whose creator is gone still works: there is nobody whose role could say otherwise.
 - The team page asks first and says what stops.

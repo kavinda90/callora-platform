@@ -169,7 +169,22 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     assert.deepEqual([await revoked(own), await revoked(others), await revoked(`${b.mark}-key`)], [true, false, false], "revoked keys");
     const token = async (id) => (await db.organization.findUnique({ where: { id } })).zapierTriggerToken;
     assert.deepEqual([await token(org.a), await token(org.b)], [null, `zap_${b.mark}`], "Zapier tokens");
-    assert.equal(await db.auditLog.count({ where: { organizationId: org.a, action: "ADMIN_ACCESS_REMOVED", entityId: own } }), 1);
+    assert.equal(await db.auditLog.count({ where: { organizationId: org.a, action: "TEAM_ROLE_CHANGED", entityId: own } }), 1);
+  });
+
+  await check("two admins who remove each other at the same moment: one stays (CAL-077)", async () => {
+    const second = `${a.mark}-second`;
+    await db.user.create({ data: { id: second, email: `${second}@example.test`, password: "x", name: a.mark, role: "ADMIN", organizationId: org.a, emailVerified: true } });
+    for (let round = 0; round < 10; round++) {
+      await db.user.updateMany({ where: { id: { in: [a.ids.user, second] } }, data: { role: "ADMIN", tokenVersion: 0 } });
+      const remove = (by, whom) => send(tokenOf(a, by, "ADMIN"), "PATCH /api/settings/team/:userId/role", { params: { userId: whom }, body: { role: "VIEWER" } });
+      const statuses = (await Promise.all([remove(a.ids.user, second), remove(second, a.ids.user)])).map((r) => r.status);
+      assert.equal(statuses.filter((n) => n === 200).length, 1, `round ${round}: ${statuses}`);
+      assert.equal(await db.user.count({ where: { organizationId: org.a, role: "ADMIN" } }), 1, `round ${round}: admins left`);
+    }
+    // As before, for the checks after this one.
+    await db.user.updateMany({ where: { id: a.ids.user }, data: { role: "ADMIN", tokenVersion: 0 } });
+    await db.user.update({ where: { id: second }, data: { role: "VIEWER" } });
   });
 
   await check("A's last admin stays, whoever is admin at B", async () => {
