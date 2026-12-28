@@ -1092,6 +1092,19 @@ describe("send, schedule, pause and resume", () => {
     expect(campaign().status).toBe("SENT");
   });
 
+  it("a campaign that starts to send while it is being deleted stays (CAL-191)", async () => {
+    seedCampaign(2);
+    await prisma.emailCampaign.updateMany({ where: { id: "c" }, data: { status: "DRAFT" } });
+    db.after("emailCampaign", "findFirst", () =>
+      void prisma.emailCampaign.updateMany({ where: { id: "c" }, data: { status: "SENDING" } }));
+    expect((await api("DELETE", "/campaigns/c")).status).toBe(409);
+    expect(db.row("emailCampaign", "c")).toMatchObject({ status: "SENDING" });
+    expect(db.row("emailCampaign", "c")!.deletedAt ?? null).toBeNull();
+    expect(db.rows("auditLog").filter((r) => r.action === "EMAIL_CAMPAIGN_DELETE")).toEqual([]);
+    await prisma.emailCampaign.updateMany({ where: { id: "c" }, data: { status: "PAUSED" } });
+    expect((await api("DELETE", "/campaigns/c")).status).toBe(204);
+  });
+
   it("analytics counts the unknown results of the caller's campaign", async () => {
     seedCampaign(2);
     db.seed("emailSend",
