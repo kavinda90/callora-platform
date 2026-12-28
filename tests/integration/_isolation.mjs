@@ -225,6 +225,8 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
     let before = await rowsOf(org.b);
     assert.ok(Object.values(before).flat().length >= 5, "customer B has rows to protect");
 
+    const ofB = (text) => text.includes(b.mark) || text.includes(org.b);
+
     /** After a request of A's: B's rows are as before, and nothing of B's was given to A. */
     async function assertUntouched(answer, asked) {
       await settle();
@@ -233,7 +235,6 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       const differs = changed(before, after);
       before = after; // One leak must not fail every case after it.
       assert.deepEqual(differs, [], "tables in which customer B's rows changed");
-      const ofB = (text) => text.includes(b.mark) || text.includes(org.b);
       assert.ok(!ofB(answer), `customer B's data is in the answer to ${asked}`);
       assert.ok(!ofB(JSON.stringify(await rowsOf(org.a))), "a row of customer A's names B or its data");
       assert.ok(!sent.some(ofB), "B's data or token was sent out for A");
@@ -244,6 +245,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
 
     await cases?.({ check, db, org, a, b, send, settle, vendor, assertUntouched });
     before = await rowsOf(org.b);
+    vendor.length = 0;
 
     for (const [n, [route, request, expected]] of routes.entries()) {
       await check(`A with B's ids: ${route} (${n + 1})`, async () => {
@@ -283,7 +285,7 @@ async function child({ prefix, service, seed, routes, elsewhere, vendorAnswer, u
       });
     }
     if (vendorAnswer) {
-      await check("the stand-in saw B's data for B", () => assert.ok(vendor.some((sent) => sent.includes(b.mark)), "nothing of B's was sent"));
+      await check("the stand-in saw B's data for B", () => assert.ok(vendor.some(ofB), "nothing of B's was sent"));
     }
     assert.deepEqual(unexpected, [], "vendors without a stand-in");
     assert.deepEqual(guard.take(), [], "connections that would have left this machine");
