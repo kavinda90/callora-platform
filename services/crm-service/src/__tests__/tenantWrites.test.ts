@@ -100,6 +100,14 @@ describe.each([
     expect(everything()).toEqual(before);
   });
 
+  it("without a change: the caller's own is saved, another organisation's is still 404 (CAL-120)", async () => {
+    expect((await call(router, "PATCH", `/${kind}-a`, {})).status).toBe(200);
+    expect(db.row(kind, `${kind}-a`)).toMatchObject({ title: "a" });
+    const before = everything();
+    expect((await call(router, "PATCH", `/${kind}-b`, {})).status).toBe(404);
+    expect(everything()).toEqual(before);
+  });
+
   it("the caller's own changes", async () => {
     const res = await call(router, "PATCH", `/${kind}-a`, { title: "changed" });
     expect(res).toEqual({ status: 200, body: { success: true } });
