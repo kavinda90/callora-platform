@@ -326,12 +326,12 @@ describe("POST /internal/call", () => {
       assistant: { firstMessage: string; model: { tools: { type: string }[]; messages: { content: string }[] } };
     };
     // An assistant can have one such tool.
-    expect(assistant.model.tools.filter((t) => t.type === "endCall")).toHaveLength(1);
+    expect(assistant.model.tools.filter((t) => t.type === "endCall")).toEqual([{ type: "endCall" }]);
     expect(assistant.model.tools.filter((t) => t.type === "function").length).toBeGreaterThan(0);
     const [{ content }] = assistant.model.messages;
     expect(content.indexOf(SPEAKING_RULES)).toBeGreaterThan(0);
     expect(content.endsWith(SPEAKING_RULES)).toBe(true);
-    expect(content).toContain("one question at a time");
+    expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
     expect(assistant.firstMessage).not.toContain("is this from");
   });

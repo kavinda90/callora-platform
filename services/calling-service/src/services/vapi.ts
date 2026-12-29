@@ -244,11 +244,13 @@ async function assertCanDial(organizationId: string): Promise<void> {
 
 /** How to hold a phone conversation, after every customer's own instructions (CAL-282). */
 export const SPEAKING_RULES = `How to speak on this phone call:
-- Keep each turn to one or two short sentences, and ask one question at a time. Then wait for the answer.
+- Always say in full any notice that the instructions above require. Otherwise keep each turn to one or two short sentences.
+- Ask one question at a time. Then wait for the answer.
 - If they ask you something, answer that first, before you say or ask anything else.
 - React briefly to what they said before you move on. Don't repeat yourself.
-- When the conversation is over, end the call with the endCall tool. The word "goodbye" is spoken for you when the call ends, so don't say it yourself and don't say that you are ending the call.
-- If they ask you to stop or not to call again, confirm it in one short sentence and end the call.`;
+- End the call with the endCall tool as soon as the conversation is over: they said goodbye, aren't interested or have nothing else to ask. Never do so while they are asking something or have asked you to wait.
+- The word "goodbye" is spoken for you when the call ends, so don't say it yourself and don't say that you are ending the call.
+- If they ask you to stop or not to call again, say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.`;
 
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
   return {

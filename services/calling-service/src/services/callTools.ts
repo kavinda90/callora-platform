@@ -778,13 +778,10 @@ const ALL_TOOLS = [
 
 /**
  * Vapi's own tool, which it runs itself: without it only the person can hang up
- * (CAL-282). It has no message of ours, so Vapi says "Goodbye" in the call's language.
+ * (CAL-282). Vapi says "Goodbye" first. When to use it is in SPEAKING_RULES: Vapi's
+ * API schema has no description for this tool, and an unknown field could refuse the call.
  */
-export const HANG_UP_TOOL = {
-  type: "endCall",
-  description:
-    "Ends the call. Use it as soon as the conversation is over: they said goodbye, asked to stop or not to be called, aren't interested, or have nothing else to ask. Never use it while they are asking something or have asked you to wait.",
-} as const;
+export const HANG_UP_TOOL = { type: "endCall" } as const;
 
 export const VAPI_TOOLS = ALL_TOOLS.filter(
   (t) => TRANSCRIPT_SEARCH_ENABLED || t.function.name !== "find_similar_calls",
