@@ -4,6 +4,7 @@ import { getContacts } from "@/app/actions/contacts";
 import { Card } from "@/components/ui/card";
 import { MdContacts, MdSearch } from "react-icons/md";
 import { ContactsBulkList } from "@/components/contacts-bulk-list";
+import { ContactActions } from "@/components/contact-actions";
 import { Button } from "@/components/ui/button";
 import { Contact as ContactIcon } from "lucide-react";
 
@@ -40,9 +41,10 @@ export default async function ContactsPage({
  Contacts
  </h1>
  <p className="mt-1 text-sm text-ink-700">
- All businesses you&apos;ve reached out to.
+ The businesses you&apos;re in touch with.
  </p>
  </div>
+ <ContactActions mode="create" />
  </div>
 
  <div className="mt-5">

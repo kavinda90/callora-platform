@@ -86,6 +86,13 @@ it("a note and a task on a lead with the contact's number", async () => {
   expect((await history()).events.map((e) => e.sourceId)).toEqual(["task", "note"]);
 });
 
+it.each(["+14155550100", "4155550100", "14155550100"])("a lead stored as %s is found, whatever the contact's form", async (phone) => {
+  db.seed("contact", { id: "typed", organizationId: "a", phone: phone === PHONE ? "4155550100" : PHONE });
+  db.seed("lead", { id: "stored", organizationId: "a", contactId: null, phone });
+  seedCall("1", "stored", 1);
+  expect((await history("typed")).events.map((e) => e.sourceId)).toEqual(["1"]);
+});
+
 it("a contact without a phone number doesn't get the calls of leads without one", async () => {
   db.seed("contact", { id: "blank", organizationId: "a", phone: "" });
   db.seed("lead", { id: "blank-lead", organizationId: "a", contactId: null, phone: "" });

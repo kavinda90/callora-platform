@@ -76,8 +76,8 @@ const ROUTES = [
   ["PATCH /api/webhooks/:id", (it, own) => ({ params: { id: own.webhook }, body: { active: true, organizationId: it.org } }), 200, 200],
   ["POST /api/webhooks", () => ({ body: { url: "https://hook.example.test/new", events: ["DEAL_WON"] } }), 201, 201],
 
-  // Changes. These routes answer 200 and change nothing.
-  ["PATCH /api/contacts/:id", (it) => ({ params: { id: it.contact }, body: { businessName: "Changed" } }), 200, 200],
+  // Changes. The first routes for notes and tasks answer 200 and change nothing.
+  ["PATCH /api/contacts/:id", (it) => ({ params: { id: it.contact }, body: { businessName: "Changed" } }), NOT_FOUND, 200],
   ["PATCH /api/notes/:id", (it) => ({ params: { id: it.note }, body: { content: "Changed" } }), 200, 200],
   ["PATCH /api/tasks/:id/complete", (it) => ({ params: { id: it.task } }), 200, 200],
   ["PATCH /api/tasks/:id", (it) => ({ params: { id: it.task }, body: { title: "Changed" } }), NOT_FOUND, 200],
@@ -102,11 +102,11 @@ const ROUTES = [
   ["POST /api/ghl/sync/contacts/:ghlId", () => ({ params: { ghlId: "someone" } }), 200, 200],
   ["POST /api/ghl/bulk-import", () => ({ body: { maxPages: 1 } }), 200, 200],
 
-  // Deletes. The first four answer 200 and delete nothing of B's.
+  // Deletes. The first three answer 200 and delete nothing of B's.
   ["DELETE /api/notes/:id", (it) => ({ params: { id: it.note } }), 200, 200],
   ["DELETE /api/tasks/:id", (it) => ({ params: { id: it.task } }), 200, 200],
   ["DELETE /api/deals/:id", (it) => ({ params: { id: it.deal } }), 200, 200],
-  ["DELETE /api/contacts/:id", (it) => ({ params: { id: it.spareContact } }), 200, 200],
+  ["DELETE /api/contacts/:id", (it) => ({ params: { id: it.spareContact } }), NOT_FOUND, 200],
   ["DELETE /api/webhooks/:id", (it) => ({ params: { id: it.webhook } }), NOT_FOUND, 204],
   ["DELETE /api/ghl/connection", () => ({}), 204, 204],
 ];
@@ -352,6 +352,21 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
       await db.contact.deleteMany({ where: { ...where, ghlContactId: { in: ["shared-contact", "shared-second", "new-id", "id-3"] } } });
       await assertUntouched("", "").catch(() => {}); // B's rows of this case are gone again
     }
+  });
+
+  await check("a contact with deals stays, and the answer says why; without them its notes stay (CAL-281)", async () => {
+    const contact = await db.contact.create({ data: { organizationId: org.a, businessName: "Has a deal", phone: "+14155552031" } });
+    const links = { organizationId: org.a, contactId: contact.id };
+    const deal = await db.deal.create({ data: { title: "x", ...links } });
+    const note = await db.note.create({ data: { content: "x", authorId: a.ids.user, ...links } });
+    const remove = () => send(a.token, "DELETE /api/contacts/:id", { params: { id: contact.id } });
+    const refused = await remove();
+    assert.deepEqual([refused.status, JSON.parse(refused.text).error], [409, "contact_has_deals"]);
+    const again = await send(a.token, "POST /api/contacts", { body: { businessName: "Twice", phone: "415 555 2031" } });
+    assert.equal(again.status, 409);
+    await db.deal.delete({ where: { id: deal.id } });
+    assert.equal((await remove()).status, 200);
+    assert.equal((await db.note.delete({ where: { id: note.id } })).contactId, null);
   });
 
   await check("the link that connects GoHighLevel names the caller's own organisation", async () => {

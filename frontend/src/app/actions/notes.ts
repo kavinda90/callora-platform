@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchWithAuth } from "@/lib/api";
+import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
 
 export async function getNotes(params: { leadId?: string; contactId?: string }) {
@@ -16,10 +17,11 @@ export async function createNote(data: {
   leadId?: string;
   contactId?: string;
 }) {
-  const result = await fetchWithAuth("/notes", {
+  const result = await explained(fetchWithAuth("/notes", {
     method: "POST",
     body: JSON.stringify(data),
-  });
+  }));
+  if (result.explanation) return result;
   if (data.contactId) revalidatePath(`/contacts/${data.contactId}`);
   return result;
 }

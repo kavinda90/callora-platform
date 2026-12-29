@@ -40,10 +40,13 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@callora/shared", async () => {
-  const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession">>("@callora/shared");
+  const stub = await vi.importActual<typeof import("@callora/shared")>("@callora/shared");
   return {
     prisma: h.prisma,
     checkTenantSession: stub.checkTenantSession,
+    parsePhone: stub.parsePhone,
+    phoneKey: stub.phoneKey,
+    oldPhoneForms: stub.oldPhoneForms,
     meterAndCharge: h.effects.meterAndCharge,
     recordUsage: h.effects.recordUsage,
     assertWithinQuota: h.effects.assertWithinQuota,
@@ -57,7 +60,7 @@ import router from "../routes/contacts.js";
 const SECRET = "test-nextauth-secret-0123456789abcdef";
 const METHOD = "POST";
 const PATH = "/api/contacts";
-const BODY: unknown = { businessName: "Acme" };
+const BODY: unknown = { businessName: "Acme", phone: "+14155550100" };
 const OK_STATUS = 201;
 
 const app = express();
@@ -113,7 +116,7 @@ async function expectNormalResponse(token = sign()): Promise<void> {
   const res = await send(token);
   expect(res.status).toBe(OK_STATUS);
   expect(res.body).toEqual({ id: "contact-1", organizationId: "org-a" });
-  expect(ops()).toEqual(["user.findUnique", ...["contact.create"]]);
+  expect(ops()).toEqual(["user.findUnique", ...["contact.findFirst", "contact.create"]]);
 }
 
 beforeEach(() => {

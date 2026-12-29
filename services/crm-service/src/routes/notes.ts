@@ -1,9 +1,16 @@
 import express, { Request, Response } from "express";
+import { z } from "zod";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
+
+const content = z.string().trim().min(1, "Write a note first.").max(5000, "A note can have at most 5,000 characters.");
+const newNote = z.object({ content, type: z.enum(["NOTE", "CALL", "EMAIL", "STATUS_CHANGE"]).default("NOTE") });
+const changedNote = z.object({ content });
+const invalid = (res: Response, error: z.ZodError) =>
+  res.status(400).json({ error: "invalid_request", explanation: error.issues[0].message });
 
 router.use(authenticate);
 
@@ -28,15 +35,16 @@ router.get("/", async (req: Request, res: Response) => {
 
 router.post("/", async (req: Request, res: Response) => {
   const { organizationId, userId } = (req as AuthRequest).user!;
-  const { content, type, leadId, contactId } = req.body;
+  const { leadId, contactId } = req.body;
+  const parsed = newNote.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
   try {
     if (!(await ownsReferences(organizationId, { leadId, contactId }))) {
       return res.status(404).json({ error: "Not found" });
     }
     const note = await prisma.note.create({
       data: {
-        content,
-        type: type ?? "NOTE",
+        ...parsed.data,
         authorId: userId,
         organizationId,
         leadId: leadId ?? null,
@@ -54,11 +62,12 @@ router.post("/", async (req: Request, res: Response) => {
 
 router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { content } = req.body;
+  const parsed = changedNote.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
   try {
     const note = await prisma.note.updateMany({
       where: { id: req.params.id, organizationId },
-      data: { content },
+      data: parsed.data,
     });
     res.json(note);
   } catch (err) {
