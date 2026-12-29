@@ -30,6 +30,8 @@ async function callApi(token: string, method: "GET" | "POST", path: string) {
 
 export interface BillingStatus {
   orgStatus: string | null;
+  /** Paused because the free trial is over; nothing is owed. */
+  trialEnded?: boolean;
   dunning: {
     status: string;
     attempt: number;

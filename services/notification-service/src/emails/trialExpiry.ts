@@ -5,9 +5,7 @@ import {
   h1,
   bodyText,
   ctaButton,
-  divider,
   highlightBox,
-  quoteBlock,
   escapeHtml,
   E,
 } from "./_layout.js";
@@ -43,20 +41,15 @@ export function trialExpiryEmail(
     ${eyebrow(`${daysLeft} ${dayWord} left in your trial`, E.warning)}
     ${h1(`Don't lose your momentum, ${escapeHtml(safeName)}.`)}
     ${bodyText(
-      "Your Callora trial is almost over. Pick a plan today and you keep every transcript, recording, and campaign — no data lost.",
+      "Your Callora trial is almost over. Pick a plan today and you keep your campaigns, transcripts and contacts, and can go on calling.",
     )}
     <div style="margin-top:14px;">
       ${loss("AI outbound calling", "Active and scheduled campaigns will be paused immediately.")}
       ${loss("Lead discovery & qualification", "Prospect sourcing and AI scoring stop on day 0.")}
       ${loss("Call transcripts & history", "Existing data is safe, but new calls won't be logged.")}
     </div>
-    ${highlightBox("Plans start at <strong>$49/month</strong>. No setup fees. Cancel anytime.")}
+    ${highlightBox("Plans start at <strong>$99/month</strong>. No setup fees. Cancel anytime.")}
     <div style="text-align:center; margin-top:24px;">${ctaButton("Choose your plan →", upgradeUrl)}</div>
-    ${divider()}
-    ${quoteBlock(
-      "We replaced four tools with Callora and answered 38% more calls in the first month.",
-      "Maya R., Head of Ops · Northbridge",
-    )}
   `);
 
   return {

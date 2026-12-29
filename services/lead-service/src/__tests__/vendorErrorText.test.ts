@@ -28,7 +28,7 @@ vi.mock("@callora/shared", async () => {
     },
     logger: { info: log, warn: log, error: log, debug: log },
     meterAndCharge: async () => undefined,
-    assertWithinQuota: async () => undefined,
+    assertWithinQuota: async () => ({ leadsLeft: null }),
     isOrgClosed: async () => false,
     QuotaError: class extends Error {},
     setCircuitBreakerState: () => undefined,

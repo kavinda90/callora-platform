@@ -8,6 +8,8 @@ export interface SpendCap {
   currentDayCents: number;
   monthlyCapCents: number;
   currentMonthCents: number;
+  /** A trial has limits of its own, for its whole life. */
+  trial: boolean;
 }
 
 /**
@@ -23,6 +25,7 @@ export async function getSpendCap(): Promise<SpendCap | null> {
         currentDayCents: Number(data.currentDayCents ?? 0),
         monthlyCapCents: Number(data.monthlyCapCents ?? 0),
         currentMonthCents: Number(data.currentMonthCents ?? 0),
+        trial: data.trial === true,
       }
     );
   } catch (err) {

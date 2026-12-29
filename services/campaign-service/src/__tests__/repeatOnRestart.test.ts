@@ -627,6 +627,18 @@ describe("start", () => {
     expect(capChecks).toEqual([]);
   });
 
+  it("a trial with fewer calls left than leads is asked first; the start takes nothing from its money (CAL-076)", async () => {
+    seed("a", { status: "DRAFT" });
+    await prisma.organization.update({ where: { id: "a" }, data: { status: "TRIAL" } });
+    db.seed("plan", { id: "p", monthlyCallQuota: 1000, maxCallsPerMonth: null });
+    db.seed("subscription", { id: "s", organizationId: "a", planId: "p", status: "TRIALING", stripeSubscriptionId: null });
+    db.seed("usageRecord", { id: "old", organizationId: "a", periodStart: new Date(2025, 0, 1), callsMade: 23, leadsScraped: 0 });
+    expect(await api("POST", "camp-a/call")).toMatchObject({ status: 429, body: { current: 23, limit: 25, requested: 3 } });
+    expect(capChecks).toEqual([]);
+    expect((await api("POST", "camp-a/call?force=true")).status).toBe(200);
+    expect(capChecks).toEqual([expect.objectContaining({ orgId: "a", action: "campaign-run" })]);
+  });
+
   it("the page gets the reason, until it is started again (CAL-167)", async () => {
     seed("a", { status: "PAUSED_QUOTA" });
     db.seed("auditLog", { id: "why", entity: "Campaign", entityId: "camp-a", organizationId: "a", action: "WORK_PAUSED_SPEND_CAP", createdAt: new Date(Date.now() - 1000) });
@@ -807,7 +819,7 @@ describe("postponed calls", () => {
     await postponed();
     await postponed({ status: "CANCELLED" }, "b");
     await sweep();
-    expect(capChecks).toEqual([{ orgId: "a", costCents: 100 }]);
+    expect(capChecks).toEqual([{ orgId: "a", costCents: 100, action: "campaign-run" }]);
   });
 
   it.each([

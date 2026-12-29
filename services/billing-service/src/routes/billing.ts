@@ -2,8 +2,9 @@ import express, { Request, Response } from "express";
 import { peekSpendCap } from "../spendCap.js";
 import type Stripe from "stripe";
 import { z } from "zod";
-import { prisma, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, describeVendorError, neverPaid } from "@callora/shared";
 import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
+import { refuseOverdue } from "../middleware/refuseOverdue.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
 import {
   createCheckoutSession,
@@ -33,6 +34,8 @@ import { claimEvent, completeClaim, releaseClaim, type EventClaim } from "../lib
 import { priceIds, syncSubscription } from "../lib/subscriptionSync.js";
 import { applyRefund, declineTopup, grantTopup, recordTopupEvent } from "../lib/credits.js";
 import { topUp } from "../services/topup.js";
+import { cancelLateSubscription } from "../services/lateCancel.js";
+import { findTrialPayment } from "../services/trialPayment.js";
 
 const router = express.Router();
 
@@ -102,8 +105,9 @@ async function sendNotification(template: string, to: string, organizationId: st
 router.post(
   "/checkout",
   jsonParser,
-  authenticate,
+  authenticateBilling,
   requireRole("ADMIN"),
+  refuseOverdue,
   orgRateLimit({ name: "billing-checkout", points: 10, duration: 60 }),
   async (req: Request, res: Response) => {
     const parsed = checkoutSchema.safeParse(req.body);
@@ -208,7 +212,9 @@ const invalidPlan = () => new PlanChangeRefused(400, "invalid_request", "Please 
 
 router.get(
   "/plan",
-  ...planAdmin,
+  authenticateBilling,
+  requireRole("ADMIN"),
+  refuseOverdue,
   orgRateLimit({ name: "billing-plan", points: 60, duration: 60 }),
   planRoute((_req, user) => getPlanStatus(user.organizationId))
 );
@@ -306,15 +312,19 @@ router.post(
       const [sub, before] = await Promise.all([
         prisma.subscription.findUnique({
           where: { organizationId },
-          select: { stripeSubscriptionId: true },
+          select: { stripeSubscriptionId: true, status: true },
         }),
         orgStatus(),
       ]);
-      if (!sub?.stripeSubscriptionId) return res.json({ synced: false, orgStatus: before });
-
       // Only the status is re-read. Attaching metered items and buying or releasing
       // a number stay with the webhook.
-      await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+      if (sub && neverPaid(sub)) {
+        // The event about a trial's payment can be late or lost (CAL-076).
+        if ((await findTrialPayment(organizationId)) !== "paid") return res.json({ synced: false, orgStatus: before });
+      } else {
+        if (!sub?.stripeSubscriptionId) return res.json({ synced: false, orgStatus: before });
+        await syncSubscription(organizationId, sub.stripeSubscriptionId, "none");
+      }
 
       const after = await orgStatus();
       if (after !== before) {
@@ -401,9 +411,9 @@ router.get(
 
 /** The limits and what is used of them, in fixed estimates: never what a call cost Callora (CAL-232). */
 router.get("/spend-cap", authenticate, async (req: Request, res: Response) => {
-  const { dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents } =
+  const { dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents, trial } =
     await peekSpendCap((req as AuthRequest).user!.organizationId);
-  res.json({ dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents });
+  res.json({ dailyCapCents, currentDayCents, monthlyCapCents, currentMonthCents, trial });
 });
 
 router.post(
@@ -809,59 +819,6 @@ async function handlePaymentFailed(eventInvoice: Stripe.Invoice): Promise<SendAf
         billingUrl: `${process.env.TENANT_APP_ORIGIN || "http://localhost:3000"}/billing`,
       });
   }
-}
-
-// Stored by Stripe on a subscription we cancel here, so that a redelivery can
-// still write the audit row if the first attempt failed after cancelling.
-const LATE_CANCEL_COMMENT = "callora:organization-deleted";
-
-/**
- * A payment or subscription event for an organisation that is being deleted:
- * cancel that subscription and record it, so an operator can decide on a refund
- * (D-011). Throws on any failure, so the webhook answers 500 and Stripe delivers
- * the event again. The claim on the event is then removed (CAL-026), so a
- * redelivery is processed in full.
- */
-async function cancelLateSubscription(organizationId: string, subscriptionId?: string | null) {
-  // `isOrgClosed` is also true for an unknown organisation. Never cancel for one:
-  // the event may belong to another environment on the same Stripe account.
-  const org = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    select: { id: true },
-  });
-  if (!org) throw new Error(`unknown organization ${organizationId}`);
-  if (!subscriptionId) return;
-
-  let result;
-  try {
-    result = await cancelSubscription(subscriptionId, LATE_CANCEL_COMMENT);
-  } catch (err) {
-    console.error("[billing] late subscription cancel failed:", {
-      organizationId,
-      subscriptionId,
-      ...stripeErrorForLog(err),
-    });
-    // A plain error: the handler logs what it catches.
-    throw new Error("late subscription cancel failed");
-  }
-  if (!result.cancelledNow && result.comment !== LATE_CANCEL_COMMENT) return;
-
-  const action = "GDPR_LATE_SUBSCRIPTION_CANCELLED";
-  const recorded = await prisma.auditLog.findFirst({
-    where: { organizationId, action, target: subscriptionId },
-    select: { id: true },
-  });
-  if (recorded) return;
-  // Not writeAudit: that swallows errors, and this row must not be lost.
-  await prisma.auditLog.create({
-    data: {
-      actorType: "SYSTEM",
-      actorId: "stripe",
-      organizationId,
-      action,
-      target: subscriptionId,
-    },
-  });
 }
 
 /**

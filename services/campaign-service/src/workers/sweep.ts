@@ -83,7 +83,7 @@ async function withinSpendCap(organizationId: string): Promise<boolean> {
   const res = await fetch(`${BILLING_SERVICE_URL}/internal/spend-cap/check`, {
     method: "POST",
     headers: internalHeaders(),
-    body: JSON.stringify({ orgId: organizationId, costCents: RUN_RESERVATION_CENTS }),
+    body: JSON.stringify({ orgId: organizationId, costCents: RUN_RESERVATION_CENTS, action: "campaign-run" }),
     signal: AbortSignal.timeout(5_000),
   });
   if (res.ok) return true;

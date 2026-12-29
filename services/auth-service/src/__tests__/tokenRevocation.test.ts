@@ -151,4 +151,14 @@ describe("/api/me admits every org status with a current token (criterion 9)", (
     expect(res.status).toBe(200);
     expect(res.body.orgStatus).toBe(orgStatus);
   });
+
+  it.each([
+    ["PAST_DUE", "TRIALING", true],
+    ["PAST_DUE", "PAST_DUE", false],
+    ["TRIAL", "TRIALING", false],
+  ] as const)("%s with a subscription that is %s: trialEnded is %s (CAL-076)", async (orgStatus, status, trialEnded) => {
+    const s = await seedUser({ orgStatus });
+    await db.prisma.subscription.create({ data: { organizationId: s.org.id, status, stripeSubscriptionId: null } });
+    expect((await call(app, "GET", "/api/me/status", { token: sign(s) })).body.trialEnded).toBe(trialEnded);
+  });
 });

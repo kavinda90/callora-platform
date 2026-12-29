@@ -718,9 +718,13 @@ test("twenty leads with one number, asked for at the same moment, give one call"
   assert.equal(await ctx.used(t), 1);
 });
 
-test("a trial organisation gets twenty calls, however many are asked for at once", async (ctx) => {
+test("a trial organisation gets 25 calls in its whole life, however many are asked for at once", async (ctx) => {
   const t = await ctx.seed({ leads: 30, campaign: { status: "COMPLETED" } });
   await ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "TRIAL" } });
+  // Five of them in an earlier month (CAL-076).
+  await ctx.db.usageRecord.create({
+    data: { organizationId: t.orgId, periodStart: new Date(2025, 0, 1), periodEnd: new Date(2025, 1, 1), callsMade: 5 },
+  });
   await ctx.both();
   await Promise.all(
     t.leads.map((lead) =>
@@ -732,7 +736,38 @@ test("a trial organisation gets twenty calls, however many are asked for at once
     ),
   );
   assert.equal(ctx.vendor.requests.length, 20);
-  assert.equal(await ctx.used(t), 20);
+  // The five of earlier are in it.
+  assert.equal(await ctx.used(t), 25);
+});
+
+test("a trial organisation gets 50 leads in its whole life, however many searches store at once", async (ctx) => {
+  const t = await ctx.seed({ leads: 1 });
+  await ctx.db.organization.update({ where: { id: t.orgId }, data: { status: "TRIAL" } });
+  await ctx.db.usageRecord.create({
+    data: { organizationId: t.orgId, periodStart: new Date(2025, 0, 1), periodEnd: new Date(2025, 1, 1), leadsScraped: 40 },
+  });
+  const take = `const { takeTrialLead } = require(${JSON.stringify(join(BUILD, "shared/dist/quota/index.js"))});
+    const each = Array.from({ length: 15 }, () => takeTrialLead(process.env.ORG));
+    Promise.all(each).then((r) => { console.log("TAKEN " + r.filter(Boolean).length); process.exit(0); });`;
+  // Three processes, as three searches at once. They must not block each other either.
+  const runs = await Promise.all(
+    [1, 2, 3].map(
+      () =>
+        new Promise((resolve) => {
+          const child = spawn(process.execPath, ["-e", take], {
+            cwd: EMPTY_DIR,
+            env: { PATH: process.env.PATH, DATABASE_URL: ctx.dbUrl, ORG: t.orgId, NODE_ENV: "production" },
+          });
+          let out = "";
+          for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (out += d));
+          child.on("close", () => out.includes("TAKEN") || console.error(out.slice(-600)));
+          child.on("close", () => resolve(Number(/TAKEN (\d+)/.exec(out)?.[1] ?? NaN)));
+        }),
+    ),
+  );
+  assert.equal(runs.reduce((sum, taken) => sum + taken, 0), 10);
+  const { _sum } = await ctx.db.usageRecord.aggregate({ where: { organizationId: t.orgId }, _sum: { leadsScraped: true } });
+  assert.equal(_sum.leadsScraped, 50);
 });
 
 test("a follow-up run starts the calls and doesn't wait for or invent results", async (ctx) => {

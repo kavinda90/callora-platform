@@ -27,7 +27,7 @@ vi.mock("@/lib/tenantApi", () => import("../frontend/src/lib/tenantApi"));
 
 const answer = (status: number, body: unknown) =>
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
-const CAPS = { dailyCapCents: 1, currentDayCents: 2, monthlyCapCents: 3, currentMonthCents: 4 };
+const CAPS = { dailyCapCents: 1, currentDayCents: 2, monthlyCapCents: 3, currentMonthCents: 4, trial: false };
 
 beforeEach(() => {
   h.session = { user: { organizationId: "org1", accessToken: "token" } };

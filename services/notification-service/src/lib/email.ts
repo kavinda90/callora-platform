@@ -215,8 +215,8 @@ export async function sendTenantEmail(email: TenantEmail): Promise<void> {
   const askedAt = new Date();
   const cap = await sendCheck(assertColdEmailSpendCap(organizationId));
   if (!cap.ok) {
-    // As over the email quota, which is monthly too.
-    if (cap.scope === "monthly") return skip("SPEND_CAP", "spend_cap:monthly");
+    // As over the email quota, which is monthly too. A trial's never comes back.
+    if (cap.scope === "monthly" || cap.scope === "trial") return skip("SPEND_CAP", "spend_cap:monthly");
     throw new SpendCapWaitError(askedAt);
   }
   let unspent = true;

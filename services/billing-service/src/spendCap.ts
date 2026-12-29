@@ -1,4 +1,4 @@
-import { prisma } from "@callora/shared";
+import { onTrialMoney, prisma, TRIAL_LIMITS, trialUsage } from "@callora/shared";
 
 /**
  * Thrown when a spend-cap check would be violated. Other services should map
@@ -6,14 +6,14 @@ import { prisma } from "@callora/shared";
  */
 export class SpendCapExceededError extends Error {
   readonly orgId: string;
-  readonly scope: "daily" | "monthly";
+  readonly scope: "daily" | "monthly" | "trial";
   readonly capCents: number;
   readonly currentCents: number;
   readonly attemptedCents: number;
 
   constructor(
     orgId: string,
-    scope: "daily" | "monthly",
+    scope: "daily" | "monthly" | "trial",
     capCents: number,
     currentCents: number,
     attemptedCents: number
@@ -45,14 +45,25 @@ function startOfUtcMonth(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 }
 
+/** During a trial these are limited by the number of calls, leads or runs, not by money. */
+const NO_TRIAL_MONEY = new Set(["call-trigger", "lead-scrape", "campaign-run"]);
+
+const TRIAL_STATE = {
+  select: { status: true, subscription: { select: { status: true, stripeSubscriptionId: true } } },
+} as const;
+
 /**
  * Atomically check + reserve `costCents` against the org's spend cap.
  * Throws SpendCapExceededError on violation. Checks for one org wait for each
  * other on its row.
+ *
+ * A trial's month never ends: `otherCents` is for its whole life, and what `action`
+ * names takes nothing from it (CAL-076). For everyone else `action` means nothing.
  */
 export async function assertSpendCap(
   orgId: string,
-  costCents: number
+  costCents: number,
+  action?: string
 ): Promise<{ ok: true; dayCents: number; monthCents: number }> {
   if (!Number.isFinite(costCents) || costCents < 0) {
     throw new Error(`assertSpendCap: invalid costCents=${costCents}`);
@@ -91,7 +102,24 @@ export async function assertSpendCap(
       dayCents = 0;
       lastDayResetAt = dayStart;
     }
-    if (lastMonthResetAt < monthStart) {
+    const org = await tx.organization.findUnique({ where: { id: orgId }, ...TRIAL_STATE });
+    const trial = !!org && onTrialMoney(org, org.subscription);
+    if (trial && action === "call") {
+      // An operator's cap of 0 stops the calls too.
+      if (!cap.dailyCapCents) throw new SpendCapExceededError(orgId, "daily", 0, dayCents, costCents);
+      if (!cap.monthlyCapCents) throw new SpendCapExceededError(orgId, "monthly", 0, monthCents, costCents);
+      const { calls } = await trialUsage(tx, orgId);
+      if (calls >= TRIAL_LIMITS.calls) {
+        throw new SpendCapExceededError(orgId, "trial", TRIAL_LIMITS.calls, calls, 1);
+      }
+    }
+    if (trial && action && (action === "call" || NO_TRIAL_MONEY.has(action))) {
+      return { ok: true as const, dayCents, monthCents };
+    }
+    const monthlyCap = trial ? Math.min(cap.monthlyCapCents, TRIAL_LIMITS.otherCents) : cap.monthlyCapCents;
+
+    // Not for a trial. `releaseSpendCap` relies on the old date to find its month.
+    if (!trial && lastMonthResetAt < monthStart) {
       monthCents = 0;
       lastMonthResetAt = monthStart;
     }
@@ -108,11 +136,11 @@ export async function assertSpendCap(
         costCents
       );
     }
-    if (projectedMonth > cap.monthlyCapCents) {
+    if (projectedMonth > monthlyCap) {
       throw new SpendCapExceededError(
         orgId,
-        "monthly",
-        cap.monthlyCapCents,
+        trial ? "trial" : "monthly",
+        monthlyCap,
         monthCents,
         costCents
       );
@@ -163,6 +191,8 @@ export async function releaseSpendCap(orgId: string, costCents: number, reserved
  * Does NOT mutate counters.
  */
 export async function peekSpendCap(orgId: string) {
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, ...TRIAL_STATE });
+  const trial = !!org && onTrialMoney(org, org.subscription);
   const cap = await prisma.spendCap.findUnique({ where: { organizationId: orgId } });
   if (!cap) {
     const { daily, monthly } = defaultCaps();
@@ -172,6 +202,7 @@ export async function peekSpendCap(orgId: string) {
       monthlyCapCents: monthly,
       currentDayCents: 0,
       currentMonthCents: 0,
+      trial,
     };
   }
   const now = new Date();
@@ -183,6 +214,7 @@ export async function peekSpendCap(orgId: string) {
     monthlyCapCents: cap.monthlyCapCents,
     currentDayCents: cap.lastDayResetAt < dayStart ? 0 : cap.currentDayCents,
     currentMonthCents:
-      cap.lastMonthResetAt < monthStart ? 0 : cap.currentMonthCents,
+      !trial && cap.lastMonthResetAt < monthStart ? 0 : cap.currentMonthCents,
+    trial,
   };
 }

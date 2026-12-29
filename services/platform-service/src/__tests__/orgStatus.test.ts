@@ -148,18 +148,24 @@ describe.each(["CANCELED", "PAST_DUE"])("opening the app with a %s subscription"
     ["unsuspend", unsuspend],
     ["patch", patch],
   ])("%s needs the operator's confirmation", async (_name, change) => {
-    for (const status of ["ACTIVE", "TRIAL"]) {
-      db.reset();
-      seed("SUSPENDED", subscription);
-      const res = await change({ status });
-      expect(res).toMatchObject({ status: 409, body: { error: "subscription_mismatch", subscriptionStatus: subscription } });
-      expect(orgStatus()).toBe("SUSPENDED");
-      expect(audits()).toEqual([]);
+    seed("SUSPENDED", subscription);
+    const res = await change({ status: "ACTIVE" });
+    expect(res).toMatchObject({ status: 409, body: { error: "subscription_mismatch", subscriptionStatus: subscription } });
+    expect(orgStatus()).toBe("SUSPENDED");
+    expect(audits()).toEqual([]);
 
-      expect((await change({ status, confirm: true })).status).toBe(200);
-      expect(orgStatus()).toBe(status);
-      expect(audits()[0].metadata).toMatchObject({ subscriptionStatus: subscription, confirmed: true });
-    }
+    expect((await change({ status: "ACTIVE", confirm: true })).status).toBe(200);
+    expect(orgStatus()).toBe("ACTIVE");
+    expect(audits()[0].metadata).toMatchObject({ subscriptionStatus: subscription, confirmed: true });
+  });
+
+  it.each([
+    ["unsuspend", unsuspend],
+    ["patch", patch],
+  ])("%s refuses a trial, also with confirmation (CAL-076)", async (_name, change) => {
+    seed("SUSPENDED", subscription);
+    expect(await change({ status: "TRIAL", confirm: true })).toMatchObject({ status: 409, body: { error: "trial_not_possible" } });
+    expect([orgStatus(), audits()]).toEqual(["SUSPENDED", []]);
   });
 });
 
@@ -199,4 +205,36 @@ it("neither route touches an organisation that is being deleted", async () => {
   expect((await patch({ status: "ACTIVE", confirm: true })).status).toBe(409);
   expect(orgStatus()).toBe("SUSPENDED");
   expect(audits()).toEqual([]);
+});
+
+describe("TRIAL by hand (CAL-076)", () => {
+  const ended = () => {
+    seed("PAST_DUE", "TRIALING");
+    void prisma.subscription.updateMany({ where: {}, data: { trialEndsAt: new Date(Date.now() - 1000) } });
+  };
+  const endsIn = (id: string) => Math.round((db.row("subscription", `s-${id}`)!.trialEndsAt.getTime() - Date.now()) / 86_400_000) + 0;
+
+  it("with 14 days: open for 14 days, recorded, and only this customer", async () => {
+    ended();
+    expect((await patch({ status: "TRIAL", trialDays: 14 })).status).toBe(200);
+    expect([orgStatus(), endsIn("a"), orgStatus("b"), endsIn("b")]).toEqual(["TRIAL", 14, "PAST_DUE", 0]);
+    expect(audits()).toMatchObject([{ metadata: { from: "PAST_DUE", to: "TRIAL", trialDays: 14 } }]);
+  });
+
+  it("without days on a trial that is over: 409, nothing changes", async () => {
+    ended();
+    expect(await patch({ status: "TRIAL" })).toMatchObject({ status: 409, body: { error: "trial_ended" } });
+    expect([orgStatus(), audits()]).toEqual(["PAST_DUE", []]);
+  });
+
+  it.each([
+    { status: "TRIAL", trialDays: 0 },
+    { status: "TRIAL", trialDays: 31 },
+    { status: "TRIAL", trialDays: 1.5 },
+    { status: "ACTIVE", trialDays: 14 },
+  ])("refuses %o", async (body) => {
+    ended();
+    expect((await patch(body)).status).toBe(400);
+    expect(endsIn("a")).toBe(0);
+  });
 });

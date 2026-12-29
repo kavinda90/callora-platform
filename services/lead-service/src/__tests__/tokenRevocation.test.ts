@@ -34,7 +34,7 @@ const h = vi.hoisted(() => {
   const effects = {
     meterAndCharge: vi.fn(async () => undefined),
     recordUsage: vi.fn(async () => undefined),
-    assertWithinQuota: vi.fn(async () => undefined),
+    assertWithinQuota: vi.fn(async () => ({ leadsLeft: null })),
     enrichLead: vi.fn(async () => ({ industry: "dental" })),
     scoreLead: vi.fn(async () => ({ score: 80, reason: "fit" })),
     predictBestTime: vi.fn(async () => ({ hour: 10, dow: 2 })),

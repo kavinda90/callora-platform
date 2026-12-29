@@ -4,8 +4,7 @@ const mocks = vi.hoisted(() => {
   const prisma = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
-    callLog: { count: vi.fn() },
-    contactAttempt: { count: vi.fn().mockResolvedValue(0) },
+    usageRecord: { aggregate: vi.fn() },
     callLogUpsert: vi.fn(async () => ({ id: "log_1" })),
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },
@@ -19,7 +18,7 @@ const mocks = vi.hoisted(() => {
   };
   // The claim's transaction: the same mocks, plus the call log it writes.
   const $transaction = async (fn: (tx: unknown) => unknown) =>
-    fn({ ...prisma, callLog: { ...prisma.callLog, upsert: prisma.callLogUpsert } });
+    fn({ ...prisma, callLog: { upsert: prisma.callLogUpsert } });
   return {
     prisma: { ...prisma, $transaction },
     meterAndCharge: vi.fn().mockResolvedValue(undefined),
@@ -100,7 +99,7 @@ const dial = (svc: VapiService, organizationId: string) =>
 
 beforeEach(() => {
   mocks.prisma.organization.findUnique.mockReset();
-  mocks.prisma.callLog.count.mockReset();
+  mocks.prisma.usageRecord.aggregate.mockReset();
   mocks.prisma.lead.findFirst.mockReset();
   mocks.prisma.orgVapiNumber.findUnique.mockReset();
   mocks.prisma.lead.findFirst.mockResolvedValue({
@@ -111,52 +110,41 @@ beforeEach(() => {
   });
   mocks.prisma.orgVapiNumber.findUnique.mockResolvedValue(null);
   mocks.createCall.mockClear();
-  process.env.TRIAL_CALL_CAP = "20";
   process.env.DNC_HASH_PEPPER = "test-pepper";
   mocks.prisma.dNCEntry.findFirst.mockResolvedValue(null);
 });
 
+const used = (callsMade: number | null) =>
+  mocks.prisma.usageRecord.aggregate.mockResolvedValue({ _sum: { callsMade, leadsScraped: null } });
+const status = (value: string) => mocks.prisma.organization.findUnique.mockResolvedValue({ status: value });
+
 describe("trial-org call cap", () => {
-  it("blocks when a TRIAL org has reached the cap", async () => {
-    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
-    mocks.prisma.callLog.count.mockResolvedValue(20);
-
-    const svc = new VapiService();
-    await expect(
-      dial(svc, "org_trial")
-    ).rejects.toBeInstanceOf(TrialCallCapExceededError);
+  it.each([25, 26])("blocks a trial that has used %i calls", async (n) => {
+    status("TRIAL");
+    used(n);
+    await expect(dial(new VapiService(), "org_trial")).rejects.toBeInstanceOf(TrialCallCapExceededError);
     expect(mocks.createCall).not.toHaveBeenCalled();
+    // Every month, and only this organisation's.
+    expect(mocks.prisma.usageRecord.aggregate.mock.calls[0][0].where).toEqual({ organizationId: "org_trial" });
   });
 
-  it("counts calls that may have been made and have no log yet", async () => {
-    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
-    mocks.prisma.callLog.count.mockResolvedValue(19);
-    mocks.prisma.contactAttempt.count.mockResolvedValueOnce(1);
-
-    await expect(
-      dial(new VapiService(), "org_trial")
-    ).rejects.toBeInstanceOf(TrialCallCapExceededError);
-    expect(mocks.prisma.contactAttempt.count).toHaveBeenCalledWith({
-      where: { organizationId: "org_trial", channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] } },
-    });
-    expect(mocks.createCall).not.toHaveBeenCalled();
+  it.each([null, 5, 24])("allows a trial that has used %s calls", async (n) => {
+    status("TRIAL");
+    used(n);
+    expect((await dial(new VapiService(), "org_trial2")).vapiCallId).toBe("vapi_call_123");
+    expect(mocks.createCall.mock.calls[0][0]).toMatchObject({ maxDurationSeconds: 120 });
   });
 
-  it("allows when a TRIAL org is below the cap", async () => {
-    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL" });
-    mocks.prisma.callLog.count.mockResolvedValue(5);
-
-    const svc = new VapiService();
-    const out = await dial(svc, "org_trial2");
-    expect(out.vapiCallId).toBe("vapi_call_123");
+  it("doesn't limit anyone else", async () => {
+    status("ACTIVE");
+    used(9999);
+    expect((await dial(new VapiService(), "org_paid")).vapiCallId).toBe("vapi_call_123");
+    expect(mocks.createCall.mock.calls[0][0].maxDurationSeconds).toBeUndefined();
   });
 
-  it("does not enforce the cap on non-TRIAL orgs", async () => {
-    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "ACTIVE" });
-    mocks.prisma.callLog.count.mockResolvedValue(9999);
-
-    const svc = new VapiService();
-    const out = await dial(svc, "org_paid");
-    expect(out.vapiCallId).toBe("vapi_call_123");
+  it("a practice call is refused too once the calls are used", async () => {
+    mocks.prisma.organization.findUnique.mockResolvedValue({ status: "TRIAL", sandboxMode: true });
+    used(25);
+    await expect(dial(new VapiService(), "org_trial")).rejects.toBeInstanceOf(TrialCallCapExceededError);
   });
 });

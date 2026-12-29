@@ -21,6 +21,7 @@ export default function StatusControls({
   const [status, setStatus] = useState(currentStatus);
   const [planId, setPlanId] = useState(currentPlanId ?? "");
   const [busy, setBusy] = useState(false);
+  const [trialDays, setTrialDays] = useState("14");
 
   async function save(path: string, body: any) {
     setBusy(true);
@@ -51,9 +52,25 @@ export default function StatusControls({
             <option key={s}>{s}</option>
           ))}
         </select>
+        {status === "TRIAL" && (
+          <label className="text-sm text-ink-500">
+            ends in{" "}
+            <input
+              type="number"
+              min={1}
+              max={30}
+              className="w-16 rounded bg-ink-50 p-2 text-ink-900"
+              value={trialDays}
+              onChange={(e) => setTrialDays(e.target.value)}
+            />{" "}
+            days. This gives time, not more calls or leads. Not for a customer who had a plan: use ACTIVE.
+          </label>
+        )}
         <Button
           disabled={busy}
-          onClick={() => save(`/organizations/${orgId}/status`, { status })}
+          onClick={() =>
+            save(`/organizations/${orgId}/status`, status === "TRIAL" ? { status, trialDays: Number(trialDays) } : { status })
+          }
         >
           Apply Status
         </Button>

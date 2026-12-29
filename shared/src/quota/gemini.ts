@@ -19,11 +19,15 @@ export class SpendCapCheckError extends Error {
   readonly name = "SpendCapCheckError";
 }
 
-/** Reserves the amount in billing-service. There is no way to give it back. */
+/**
+ * Reserves the amount in billing-service. There is no way to give it back.
+ * `action` names what has a limit of its own during a trial ("call", "campaign-run"):
+ * it then takes nothing from the trial's money for everything else (CAL-076).
+ */
 export async function reserveSpend(
   organizationId: string,
   cents: number,
-  { timeoutMs = CAP_TIMEOUT_MS }: { timeoutMs?: number } = {}
+  { timeoutMs = CAP_TIMEOUT_MS, action }: { timeoutMs?: number; action?: "call" | "campaign-run" } = {}
 ): Promise<void> {
   // 0 passes in billing also once the cap is reached.
   if (!Number.isInteger(cents) || cents < 1) throw new SpendCapCheckError("Nothing to reserve");
@@ -39,7 +43,7 @@ export async function reserveSpend(
     const res = await fetch(`${baseUrl}/internal/spend-cap/check`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ orgId: organizationId, costCents: cents }),
+      body: JSON.stringify({ orgId: organizationId, costCents: cents, action }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.ok) return;
@@ -178,7 +182,7 @@ export function refusalAnswer(err: unknown): RefusalAnswer | null {
     return {
       status: 429,
       error: "spend_cap_exceeded",
-      explanation: "Your daily or monthly spend limit is reached.",
+      explanation: "Your spending limit is reached.",
     };
   }
   if (err instanceof SpendCapCheckError) {

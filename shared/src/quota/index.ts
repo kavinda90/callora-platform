@@ -1,5 +1,8 @@
 import type { OrgStatus, Prisma } from "../prisma/generated/index.js";
 import prisma from "../prisma/index.js";
+import { TRIAL_LIMITS, onTrialMoney, trialUsage } from "./trial.js";
+
+export * from "./trial.js";
 
 /**
  * True once an admin has confirmed deletion of the organisation (`gdprDeletedAt`
@@ -70,22 +73,25 @@ function currentPeriod(now = new Date()) {
 
 async function getOrCreateUsage(organizationId: string) {
   const { start, end } = currentPeriod();
-  return prisma.usageRecord.upsert({
-    where: { organizationId_periodStart: { organizationId, periodStart: start } },
-    update: {},
-    create: {
-      organizationId,
-      periodStart: start,
-      periodEnd: end,
-    },
+  const where = { organizationId_periodStart: { organizationId, periodStart: start } };
+  const existing = await prisma.usageRecord.findUnique({ where });
+  if (existing) return existing;
+  // Not an upsert: two first uses of a month at once would fail each other.
+  await prisma.usageRecord.createMany({
+    data: [{ organizationId, periodStart: start, periodEnd: end }],
+    skipDuplicates: true,
   });
+  const created = await prisma.usageRecord.findUnique({ where });
+  if (!created) throw new Error("usage record not created");
+  return created;
 }
 
+/** `leadsLeft`: what a trial may still add in its whole life; null for everyone else. */
 export async function assertWithinQuota(
   organizationId: string,
   kind: UsageKind,
   amount = 1
-) {
+): Promise<{ leadsLeft: number | null }> {
   const sub = await prisma.subscription.findUnique({
     where: { organizationId },
     include: { plan: true, organization: ORG_STATE },
@@ -96,6 +102,18 @@ export async function assertWithinQuota(
     throw new QuotaError("Organization is blocked", 402, true);
   }
 
+  let leadsLeft: number | null = null;
+  if (sub.organization && onTrialMoney(sub.organization, sub)) {
+    const used = await trialUsage(prisma, organizationId);
+    if (kind === "call" && used.calls + amount > TRIAL_LIMITS.calls) {
+      throw new QuotaError("The trial's calls are used up", 429, false, true);
+    }
+    if (kind === "lead" && used.leads + amount > TRIAL_LIMITS.leads) {
+      throw new QuotaError("The trial's leads are used up", 429, false, true);
+    }
+    leadsLeft = Math.max(0, TRIAL_LIMITS.leads - used.leads);
+  }
+
   const usage = await getOrCreateUsage(organizationId);
 
   if (kind === "call" && usage.callsMade + amount > sub.plan.monthlyCallQuota) {
@@ -104,6 +122,23 @@ export async function assertWithinQuota(
   if (kind === "lead" && usage.leadsScraped + amount > sub.plan.monthlyLeadQuota) {
     throw new QuotaError("Monthly lead quota exceeded", 429);
   }
+  return { leadsLeft };
+}
+
+/**
+ * Counts one lead of a trial before it is stored, or says that all are used up.
+ * Searches at the same moment wait for each other here. (CAL-076)
+ */
+export async function takeTrialLead(organizationId: string): Promise<boolean> {
+  const { id } = await getOrCreateUsage(organizationId);
+  return prisma.$transaction(async (tx) => {
+    // So that the sum below stays true. Always in this order, or two searches block each other.
+    await tx.$queryRaw`SELECT 1 FROM "UsageRecord" WHERE "organizationId" = ${organizationId} ORDER BY "id" FOR UPDATE`;
+    const { leads } = await trialUsage(tx, organizationId);
+    if (leads >= TRIAL_LIMITS.leads) return false;
+    await tx.usageRecord.update({ where: { id }, data: { leadsScraped: { increment: 1 } } });
+    return true;
+  });
 }
 
 export async function recordUsage(
@@ -128,8 +163,11 @@ export class QuotaError extends Error {
   status: number;
   /** Refused because of the organisation's status, not because of a limit. */
   readonly blocked: boolean;
-  constructor(message: string, status = 429, blocked = false) {
+  /** A trial has used up what it gets in its whole life: a new month doesn't help. */
+  readonly trial: boolean;
+  constructor(message: string, status = 429, blocked = false, trial = false) {
     super(message);
+    this.trial = trial;
     this.name = "QuotaError";
     this.status = status;
     this.blocked = blocked;

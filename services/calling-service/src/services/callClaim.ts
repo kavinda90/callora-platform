@@ -122,6 +122,19 @@ async function refuseTaken(tx: Tx, organizationId: string, stepKey: string): Pro
   throw new CallClaimRefused("already_handled", holder?.state);
 }
 
+/** Also reads the organisation's status: blocked or deleted rolls everything back. */
+async function takeUnits(tx: Tx, organizationId: string, units: number): Promise<void> {
+  try {
+    await chargeInTx(tx, organizationId, "VAPI_CALL", units);
+  } catch (err: unknown) {
+    // A trial's plan has the same limit. The reason to show is the trial's: a new month doesn't help.
+    const { name, blocked } = (err ?? {}) as { name?: unknown; blocked?: unknown };
+    if (name === "QuotaExceededError" && !blocked) await assertWithinTrialCap(organizationId, tx);
+    throw err;
+  }
+  await assertWithinTrialCap(organizationId, tx, units);
+}
+
 /** Null: a duplicate number, whose lead is now marked. That mark has to commit. */
 async function claimLead(
   tx: Tx,
@@ -193,9 +206,7 @@ async function claimLead(
     leadId,
   });
   if (!id) return refuseTaken(tx, organizationId, stepKey);
-  // Also reads the organisation's status: blocked or deleted rolls all of this back.
-  await chargeInTx(tx, organizationId, "VAPI_CALL", units);
-  await assertWithinTrialCap(organizationId, tx, 1);
+  await takeUnits(tx, organizationId, units);
   return {
     id,
     organizationId,
@@ -224,8 +235,7 @@ async function claimSingle(
     recipientId: extra.recipientId,
   });
   if (!id) return refuseTaken(tx, organizationId, stepKey);
-  await chargeInTx(tx, organizationId, "VAPI_CALL", units);
-  await assertWithinTrialCap(organizationId, tx, 1);
+  await takeUnits(tx, organizationId, units);
   return {
     id,
     organizationId,

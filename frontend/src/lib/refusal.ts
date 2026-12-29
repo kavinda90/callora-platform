@@ -7,7 +7,7 @@ export function refusalText(status: number, data: { error?: unknown; status?: un
     return "Too many requests at once. Please wait a minute and try again.";
   }
   if (status !== 402) return undefined;
-  if (data?.status === "PAST_DUE") return "An invoice is unpaid. An admin can pay it on the Billing page.";
+  if (data?.status === "PAST_DUE") return "Your account is paused. An admin can open it again on the Billing page.";
   if (data?.status === "SUSPENDED" || data?.status === "CANCELED") return "Your account isn't active. Please contact support.";
   return undefined;
 }

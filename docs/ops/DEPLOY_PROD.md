@@ -149,7 +149,7 @@ page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored).
 **The mail server's settings follow this too (CAL-074):** before the deploy, look at the five SMTP settings in the admin page. Save
 all of them there or none, since each one that is missing comes from `.env`. Send a test email after the deploy.
-`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`, `TRIAL_CALL_CAP`
+`VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`
 and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`,
 `SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $100 a day and $1,000 a month apply.
 
@@ -178,7 +178,12 @@ automatically, and that a customer whose payment event was blocked is let in aga
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
 Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Try these in Stripe's **test mode**
-before go-live, once with the `STRIPE_METER_*` prices set:
+before go-live, without the `STRIPE_METER_*` prices.
+
+**Leave `STRIPE_METER_*` unset on the live server.** With them, Callora adds charges for use to existing subscriptions
+without asking the customer, which D-031 doesn't allow (CAL-273).
+
+The tries:
 1. An upgrade: the amount charged is the amount shown, and the plan changes.
 2. An upgrade with a card that is declined (`4000 0000 0000 0341`): the plan stays, the invoice is void, and the account
    isn't overdue.

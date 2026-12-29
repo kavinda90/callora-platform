@@ -44,25 +44,28 @@ const statusSchema = z.object({
   reason: z.string().optional(),
   // Open the app although the subscription is overdue or cancelled (CAL-142).
   confirm: z.boolean().optional(),
-});
+  // How long the trial goes on from now (CAL-076).
+  trialDays: z.number().int().min(1).max(30).optional(),
+}).refine((v) => v.trialDays === undefined || v.status === "TRIAL");
 
 router.patch("/:id/status", async (req: Request, res: Response) => {
   const parsed = statusSchema.safeParse(req.body);
   if (!parsed.success)
     return res.status(400).json({ error: "Invalid status" });
 
-  const { status, reason, confirm } = parsed.data;
+  const { status, reason, confirm, trialDays } = parsed.data;
   const actor = (req as PlatformAuthRequest).platformUser!;
   const change = await changeOrgStatus(req.params.id, {
     to: status,
     confirm,
+    trialDays,
     audit: ({ from, to, subscriptionStatus }) => ({
       actorType: "PLATFORM",
       actorId: actor.id,
       organizationId: req.params.id,
       action: "org.status.change",
       target: req.params.id,
-      metadata: { from, to, reason, subscriptionStatus, confirmed: confirm === true },
+      metadata: { from, to, reason, subscriptionStatus, confirmed: confirm === true, trialDays },
     }),
   });
   if (change.ok !== true) {

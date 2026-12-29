@@ -9,8 +9,6 @@ import {
 } from "@/app/actions/api-keys";
 import { Button } from "@/components/ui/button";
 
-const SCOPES = ["read", "write", "webhook"];
-
 export default function ApiKeysClient({
  initial,
  error,
@@ -21,36 +19,48 @@ export default function ApiKeysClient({
  const [keys, setKeys] = useState<PublicApiKey[]>(initial);
  const [showCreate, setShowCreate] = useState(false);
  const [name, setName] = useState("");
- const [scopes, setScopes] = useState<string[]>(["read"]);
  const [revealed, setRevealed] = useState<string | null>(null);
+ const [problem, setProblem] = useState<string | null>(null);
  const [busy, startTransition] = useTransition();
-
- function toggleScope(s: string) {
- setScopes((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]));
- }
 
  async function onCreate(e: React.FormEvent) {
  e.preventDefault();
- if (!name || scopes.length === 0) return;
+ if (!name) return;
+ setProblem(null);
  startTransition(async () => {
  try {
- const created = await createPublicApiKey({ name, scopes });
+ const answer = await createPublicApiKey({ name });
+ if ("error" in answer) {
+ setProblem(answer.error);
+ return;
+ }
+ const { created } = answer;
  setKeys((arr) => [created, ...arr]);
  setRevealed(created.key);
  setName("");
- setScopes(["read"]);
  setShowCreate(false);
- } catch (err: any) {
+ } catch (err) {
  unstable_rethrow(err);
- alert(err.message);
+ setProblem("The key couldn't be created. Please try again.");
  }
  });
  }
 
  async function onRevoke(id: string) {
  if (!confirm("Revoke this key? Existing integrations will stop working immediately.")) return;
+ setProblem(null);
  startTransition(async () => {
- await revokePublicApiKey(id);
+ try {
+ const answer = await revokePublicApiKey(id);
+ if (answer.error) {
+ setProblem(answer.error);
+ return;
+ }
+ } catch (err) {
+ unstable_rethrow(err);
+ setProblem("The key couldn't be revoked, so it may still work. Please try again.");
+ return;
+ }
  setKeys((arr) => arr.map((k) => (k.id === id ? { ...k, revokedAt: new Date().toISOString() } : k)));
  });
  }
@@ -61,7 +71,7 @@ export default function ApiKeysClient({
  <div>
  <h1 className="text-2xl font-bold text-ink-900 ">API Keys</h1>
  <p className="text-sm text-ink-500">
- Bearer tokens for programmatic access to /api/v1/*.
+ A key lets a tool of yours read all your contacts, leads and deals. Keep it secret: never put it in a website or app.
  </p>
  </div>
  <Button onClick={() => setShowCreate((s) => !s)}>
@@ -69,6 +79,7 @@ export default function ApiKeysClient({
  </Button>
  </div>
 
+ {problem && <div role="alert" className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-700">{problem}</div>}
  {error && <div className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-700">{error}</div>}
 
  {revealed && (
@@ -108,21 +119,6 @@ export default function ApiKeysClient({
  placeholder="Zapier production"
  />
  </div>
- <div>
- <label className="mb-1 block text-sm font-medium">Scopes</label>
- <div className="flex gap-3">
- {SCOPES.map((s) => (
- <label key={s} className="flex items-center gap-1 text-sm">
- <input
- type="checkbox"
- checked={scopes.includes(s)}
- onChange={() => toggleScope(s)}
- />
- {s}
- </label>
- ))}
- </div>
- </div>
  <Button type="submit" disabled={busy}>
  Create
  </Button>
@@ -135,7 +131,6 @@ export default function ApiKeysClient({
  <tr>
  <th className="p-3 text-left">Name</th>
  <th className="p-3 text-left">Key</th>
- <th className="p-3 text-left">Scopes</th>
  <th className="p-3 text-left">Last used</th>
  <th className="p-3 text-left">Status</th>
  <th className="p-3 text-right">Actions</th>
@@ -144,7 +139,7 @@ export default function ApiKeysClient({
  <tbody>
  {keys.length === 0 && (
  <tr>
- <td colSpan={6} className="p-6 text-center text-ink-400">
+ <td colSpan={5} className="p-6 text-center text-ink-400">
  No API keys yet.
  </td>
  </tr>
@@ -153,7 +148,6 @@ export default function ApiKeysClient({
  <tr key={k.id} className="border-t">
  <td className="p-3">{k.name}</td>
  <td className="p-3 font-mono text-xs">{k.maskedKey}</td>
- <td className="p-3">{k.scopes.join(", ")}</td>
  <td className="p-3 text-xs text-ink-500">
  {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : "Never"}
  </td>
