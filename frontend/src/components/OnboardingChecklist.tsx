@@ -14,7 +14,7 @@ interface Item { key: string; label: string; done: boolean; href?: string }
 interface Checklist { sandboxMode: boolean; completed: number; total: number; items: Item[] }
 interface Template { id: string; slug: string; name: string; description: string; industry: string | null }
 
-export default function OnboardingChecklist() {
+export default function OnboardingChecklist({ isAdmin }: { isAdmin: boolean }) {
  const router = useRouter();
  const [pending, start] = useTransition();
  const [data, setData] = useState<Checklist | null>(null);
@@ -87,7 +87,7 @@ export default function OnboardingChecklist() {
  {!i.done && i.href && (
  <Link href={i.href} className="ml-auto text-xs text-red-500 hover:underline">Open →</Link>
  )}
- {i.key === "go_live" && data.sandboxMode && !i.done && (
+ {i.key === "go_live" && data.sandboxMode && !i.done && isAdmin && (
  <Button onClick={() => toggleSandbox(false)} disabled={pending} variant="link" size="sm" className="ml-auto h-auto p-0">Switch to live →</Button>
  )}
  </li>
@@ -116,7 +116,7 @@ export default function OnboardingChecklist() {
 
  {data.sandboxMode && (
  <p className="text-xs text-amber-700 ">
- Sandbox is on — calls won&apos;t actually dial and you won&apos;t be charged. Flip to live mode when you&apos;re ready.
+ Sandbox is on — calls won&apos;t actually dial and you won&apos;t be charged. {isAdmin ? "Flip to live mode when you're ready." : "An admin can switch to live mode."}
  </p>
  )}
  </div>

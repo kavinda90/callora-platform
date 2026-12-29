@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { prisma, findBlacklisted, phonesToBlock, PHONE_PROBLEMS, type ReadPhone, serverError } from "@callora/shared";
-import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -99,8 +99,8 @@ router.post("/", async (req: Request, res: Response) => {
   }
 });
 
-// DELETE /blacklist/:id
-router.delete("/:id", async (req: Request, res: Response) => {
+// DELETE /blacklist/:id. Admins only: afterwards the number can be called again. (CAL-269)
+router.delete("/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const entry = await prisma.blacklist.findUnique({

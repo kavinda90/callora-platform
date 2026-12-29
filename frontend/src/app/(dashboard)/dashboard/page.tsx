@@ -37,6 +37,8 @@ import {
  MdAdd,
  MdBarChart,
 } from "react-icons/md";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import OnboardingChecklist from "@/components/OnboardingChecklist";
 
 function timeAgo(date: string | Date) {
@@ -60,6 +62,7 @@ const ACTIVITY_COLOR: Record<string, string> = {
 };
 
 export default async function DashboardPage() {
+ const session = await getServerSession(authOptions);
  let stats: any = null;
  let activity: any[] = [];
 
@@ -92,7 +95,7 @@ export default async function DashboardPage() {
 
  return (
  <div>
- <OnboardingChecklist />
+ <OnboardingChecklist isAdmin={session?.user?.role === "ADMIN"} />
  {isBrandNew ? (
  <div className="mt-3 rounded-2xl border border-dashed border-ink-200 bg-white px-6 py-12 text-center">
  <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-500">

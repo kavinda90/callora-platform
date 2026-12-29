@@ -3,10 +3,8 @@ import { Hero } from "@/components/marketing/Hero";
 import { LogoStrip } from "@/components/marketing/LogoStrip";
 import { HowItWorks } from "@/components/marketing/HowItWorks";
 import { Features } from "@/components/marketing/Features";
-import { BeforeAfter } from "@/components/marketing/BeforeAfter";
 import { Pricing } from "@/components/marketing/Pricing";
 import { Compliance } from "@/components/marketing/Compliance";
-import { Testimonials } from "@/components/marketing/Testimonials";
 import { FAQ } from "@/components/marketing/FAQ";
 import { CTABanner } from "@/components/marketing/CTABanner";
 import { Footer } from "@/components/marketing/Footer";
@@ -30,10 +28,6 @@ export const metadata = {
       "Callora is a unified call & communications platform for modern teams.",
   },
 };
-
-// Testimonials hidden until real customer quotes are collected.
-// Set NEXT_PUBLIC_SHOW_TESTIMONIALS=1 in .env to re-enable.
-const SHOW_TESTIMONIALS = process.env.NEXT_PUBLIC_SHOW_TESTIMONIALS === "1";
 
 const SITE_URL = "https://coldcalling.redotglobal.agency";
 
@@ -114,10 +108,8 @@ export default function Home() {
         <LogoStrip />
         <HowItWorks />
         <Features />
-        <BeforeAfter />
         <Pricing />
         <Compliance />
-        {SHOW_TESTIMONIALS && <Testimonials />}
         <FAQ />
         <CTABanner />
       </main>

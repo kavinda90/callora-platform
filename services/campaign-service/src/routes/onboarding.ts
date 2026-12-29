@@ -10,7 +10,7 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@callora/shared";
-import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 
 const router = express.Router();
 router.use(authenticate);
@@ -88,7 +88,8 @@ router.get("/checklist", async (req: Request, res: Response) => {
 });
 
 const sandboxSchema = z.object({ enabled: z.boolean() });
-router.post("/sandbox", async (req: Request, res: Response) => {
+// Admins only: switched off, real calls start. (CAL-269)
+router.post("/sandbox", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const parsed = sandboxSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
