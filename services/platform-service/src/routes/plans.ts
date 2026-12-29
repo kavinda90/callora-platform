@@ -17,6 +17,8 @@ router.get("/", async (_req, res) => {
   res.json(plans);
 });
 
+const limit = z.number().int().min(0).max(2_000_000_000).nullable().optional();
+
 const upsertSchema = z.object({
   tier: z.enum(["FREE", "STARTER", "PRO", "ENTERPRISE"]),
   name: z.string().min(1),
@@ -25,6 +27,10 @@ const upsertSchema = z.object({
   monthlyLeadQuota: z.number().int().min(0),
   seatLimit: z.number().int().min(1),
   priceCents: z.number().int().min(0),
+  // Null: no limit. Left out: as it was (CAL-261).
+  maxPlacesPerMonth: limit,
+  maxGeminiTokensPerMonth: limit,
+  maxEmailsPerMonth: limit,
 });
 
 router.put("/:tier", requireSuperAdmin, async (req: Request, res: Response) => {

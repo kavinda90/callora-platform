@@ -274,11 +274,20 @@ describe("a lead search", () => {
     expect(h.billing).not.toHaveBeenCalled();
   });
 
-  it("results that pass the limit are recorded and returned; the next search is refused", async () => {
+  it("a search that finds nothing counts too: Google bills it (CAL-261)", async () => {
+    seedOrg("a", { placesLimit: 20 });
+    h.places.mockResolvedValue(places(0));
+    expect(await scrape()).toMatchObject({ status: 200, body: { created: 0 } });
+    expect(usage().placesScraped).toBe(20);
+    expect((await scrape()).status).toBe(429);
+    expect(h.places).toHaveBeenCalledTimes(1);
+  });
+
+  it("a search that passes the limit is recorded and answered; the next one is refused", async () => {
     seedOrg("a", { placesLimit: 5, places: 4 });
 
     expect(await scrape()).toMatchObject({ status: 200, body: { created: 3 } });
-    expect(usage().placesScraped).toBe(7);
+    expect(usage().placesScraped).toBe(24);
     await scored(3);
 
     expect((await scrape()).status).toBe(429);

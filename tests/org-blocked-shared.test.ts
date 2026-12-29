@@ -111,13 +111,22 @@ describe("meterAndCharge", () => {
     });
   }
 
-  it.each(BLOCKED)("evenIfBlocked, %s: our own email is recorded, within the limit", async (status) => {
+  it.each(BLOCKED)("evenIfBlocked, %s: our own email is recorded, also over the limit (CAL-261)", async (status) => {
     db.reset();
     db.seed("plan", { ...PLAN, maxEmailsPerMonth: 1 });
     seed(status);
     await meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true });
     expect(used("emailsSent")).toBe(1);
-    await expect(meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true })).rejects.toMatchObject({ blocked: false });
+    await meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true });
+    expect(used("emailsSent")).toBe(2);
+  });
+  it("the customer's own email is refused over the limit, and our own emails count towards it", async () => {
+    db.reset();
+    db.seed("plan", { ...PLAN, maxEmailsPerMonth: 1 });
+    seed("ACTIVE");
+    await meterAndCharge("org", "EMAIL", 1, { evenIfBlocked: true });
+    await expect(meterAndCharge("org", "EMAIL", 1)).rejects.toMatchObject({ kind: "EMAIL", blocked: false });
+    expect(used("emailsSent")).toBe(1);
   });
 });
 

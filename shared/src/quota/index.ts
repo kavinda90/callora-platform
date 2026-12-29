@@ -184,7 +184,7 @@ export class QuotaError extends Error {
 //
 // Counter / limit mapping:
 //   VAPI_CALL    → UsageRecord.callsMade      Plan.maxCallsPerMonth (falls back to monthlyCallQuota)
-//   PLACES       → UsageRecord.placesScraped  Plan.maxPlacesPerMonth
+//   PLACES       → UsageRecord.placesScraped  Plan.maxPlacesPerMonth (20 for each search)
 //   GEMINI_TOKEN → UsageRecord.aiTokens       Plan.maxGeminiTokensPerMonth
 //   EMAIL        → UsageRecord.emailsSent     Plan.maxEmailsPerMonth
 //
@@ -354,7 +354,9 @@ const CHARGED: Record<MeterKind, "before" | "after"> = {
  * pays for commits or rolls back with it. Throws `QuotaExceededError` over the
  * plan's limit. The kinds charged before the work are also refused, with
  * `blocked`, for a blocked organisation (CAL-124). The status is checked even
- * when `units` is 0. `evenIfBlocked` is only for our own email to the customer.
+ * when `units` is 0. `evenIfBlocked` is only for our own email to the customer: it
+ * is counted, but never refused because of the plan's limit, or a customer who sent
+ * many emails could no longer reset a password (CAL-261).
  */
 export async function chargeInTx(
   tx: Prisma.TransactionClient,
@@ -378,7 +380,7 @@ export async function chargeInTx(
   if (units <= 0) return;
 
   const mapping = KIND_MAP[kind];
-  const limit = mapping.resolveLimit(sub.plan);
+  const limit = evenIfBlocked ? null : mapping.resolveLimit(sub.plan);
   const { start, end } = currentPeriod();
   const period = { organizationId_periodStart: { organizationId, periodStart: start } };
 
