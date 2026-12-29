@@ -16,7 +16,8 @@ export function NoteForm({ contactId }: { contactId: string }) {
     setSaving(true);
     setError("");
     try {
-      await createNote({ content: content.trim(), contactId });
+      const result = await createNote({ content: content.trim(), contactId });
+      if (result.explanation) return setError(result.explanation);
       setContent("");
       router.refresh();
     } catch (err) {

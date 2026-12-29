@@ -45,6 +45,7 @@ vi.mock("@callora/shared", async () => {
     prisma: h.prisma,
     checkTenantSession: stub.checkTenantSession,
     parsePhone: stub.parsePhone,
+    phoneKey: stub.phoneKey,
     oldPhoneForms: stub.oldPhoneForms,
     meterAndCharge: h.effects.meterAndCharge,
     recordUsage: h.effects.recordUsage,

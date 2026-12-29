@@ -2,11 +2,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@callora/shared";
 import router from "../routes/contacts.js";
+import notesRouter from "../routes/notes.js";
 
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));
+vi.mock("../services/ghlSync.js", () => ({ pushNote: async () => {} }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
     req.user = { userId: "u", organizationId: "a", role: "MEMBER" };
@@ -21,8 +23,8 @@ const db = prisma as unknown as {
   rows(model: string): Row[];
   failOnce(model: string, op: string, error?: Error): void;
 };
-const call = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: Row }> =>
-  (await vi.importActual<any>("../../../../tests/_helpers/tenantDb")).call(router, method, path, body);
+const call = async (method: string, path: string, body?: unknown, on = router): Promise<{ status: number; body: Row }> =>
+  (await vi.importActual<any>("../../../../tests/_helpers/tenantDb")).call(on, method, path, body);
 const contacts = () => db.rows("contact");
 const failure = (code: string) => Object.assign(new Error("x"), { code });
 
@@ -40,6 +42,8 @@ it("a new contact is stored with its country code, and without empty fields", as
 
 it.each([
   [{ phone: "+14155550100" }, "Enter a name."],
+  [{ businessName: null, phone: "+14155550100" }, "Enter a name."],
+  [{ businessName: "A\0", phone: "+14155550100" }, "can't be stored"],
   [{ businessName: " ", phone: "+14155550100" }, "Enter a name."],
   [{ businessName: "Acme" }, "No phone number was entered."],
   [{ businessName: "Acme", phone: "hello" }, "This is not a phone number"],
@@ -82,4 +86,22 @@ it("deletes its own contact only, and says why one with deals can't go", async (
   expect(contacts()).toHaveLength(2);
   expect((await call("DELETE", "/a1")).status).toBe(200);
   expect(contacts().map((c) => c.id)).toEqual(["b1"]);
+});
+
+it("an email address is stored in small letters", async () => {
+  await call("POST", "/", { businessName: "Acme", phone: "+14155550100", email: " Sales@Example.test " });
+  expect(contacts()[1].email).toBe("sales@example.test");
+});
+
+it("a number that only looks the same without its country code is another one", async () => {
+  db.seed("contact", { id: "vienna", organizationId: "a", businessName: "Vienna", phone: "+4312345678" });
+  expect((await call("POST", "/", { businessName: "Manitoba", phone: "+1 431 234 5678" })).status).toBe(201);
+});
+
+it.each([[""], [" "], ["x".repeat(5001)], [{ a: 1 }], [undefined]])("a note with the text %j is refused", async (content) => {
+  db.seed("note", { id: "n", organizationId: "a", content: "old" });
+  expect((await call("POST", "/", { content }, notesRouter)).status).toBe(400);
+  expect((await call("PATCH", "/n", { content }, notesRouter)).status).toBe(400);
+  expect((await call("POST", "/", { content: "x", type: "OTHER" }, notesRouter)).status).toBe(400);
+  expect(db.rows("note")).toMatchObject([{ content: "old" }]);
 });

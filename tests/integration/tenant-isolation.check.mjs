@@ -76,7 +76,7 @@ const ROUTES = [
   ["PATCH /api/webhooks/:id", (it, own) => ({ params: { id: own.webhook }, body: { active: true, organizationId: it.org } }), 200, 200],
   ["POST /api/webhooks", () => ({ body: { url: "https://hook.example.test/new", events: ["DEAL_WON"] } }), 201, 201],
 
-  // Changes. These routes answer 200 and change nothing.
+  // Changes. The first routes for notes and tasks answer 200 and change nothing.
   ["PATCH /api/contacts/:id", (it) => ({ params: { id: it.contact }, body: { businessName: "Changed" } }), NOT_FOUND, 200],
   ["PATCH /api/notes/:id", (it) => ({ params: { id: it.note }, body: { content: "Changed" } }), 200, 200],
   ["PATCH /api/tasks/:id/complete", (it) => ({ params: { id: it.task } }), 200, 200],

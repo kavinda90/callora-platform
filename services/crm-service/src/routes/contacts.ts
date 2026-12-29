@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { oldPhoneForms, parsePhone, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
+import { oldPhoneForms, parsePhone, phoneKey, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -51,14 +51,15 @@ router.get("/:id", async (req: Request, res: Response) => {
   }
 });
 
-const text = (max: number) => z.string().trim().max(max, `Use at most ${max} characters.`);
+const text = (max: number) => z.string().trim().max(max, `Use at most ${max} characters.`).regex(/^[^\0]*$/, "This has a character that can't be stored.");
 /** Empty clears it. */
 const optional = (field: z.ZodString) =>
   z.preprocess((value) => (typeof value === "string" && !value.trim() ? null : value), field.nullish());
 const fields = {
   businessName: text(200).min(1, "Enter a name."),
   address: optional(text(500)),
-  email: optional(text(254).email("This is not an email address.")),
+  // In small letters, as campaigns and cold replies look for it.
+  email: optional(text(254).email("This is not an email address.").toLowerCase()),
 };
 const newContact = z.object({ ...fields, phone: z.unknown() });
 const changedContact = z.object({ ...fields, businessName: fields.businessName.optional() });
@@ -68,14 +69,14 @@ function refuse(res: Response, status: number, error: string, explanation: strin
 }
 const invalid = (res: Response, error: z.ZodError) => {
   const { path, message } = error.issues[0];
-  return refuse(res, 400, "invalid_request", path[0] === "businessName" && message === "Required" ? "Enter a name." : message);
+  return refuse(res, 400, "invalid_request", path[0] === "businessName" && /^(Required|Expected)/.test(message) ? "Enter a name." : message);
 };
 const codeOf = (err: unknown) => (err as { code?: unknown } | null)?.code;
 
-/** Every way this number can be stored: a lead has ten digits, GoHighLevel sends +1 (CAL-281). */
+/** Every way this number can be stored that isn't another number too: a lead has ten digits, GoHighLevel sends +1 (CAL-281). */
 function formsOf(phone: string): string[] {
   const read = parsePhone(phone);
-  return "problem" in read ? [phone] : [...new Set([phone, ...oldPhoneForms(read)])];
+  return "problem" in read ? [phone] : [...new Set([phone, ...oldPhoneForms(read).filter((form) => phoneKey(form) === read.e164)])];
 }
 
 const HISTORY_LIMIT = 50;

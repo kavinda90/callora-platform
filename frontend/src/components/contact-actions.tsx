@@ -37,8 +37,12 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  };
 
  try {
- const { businessName, address, email } = data;
- const result = contact ? await updateContact(contact.id, { businessName, address, email }) : await createContact(data);
+ // Only what was changed: an old address that is refused today doesn't stop a new name.
+ const changed: { businessName?: string; address?: string; email?: string } = {};
+ for (const key of ["businessName", "address", "email"] as const) {
+ if (data[key] !== (contact?.[key] ?? "")) changed[key] = data[key];
+ }
+ const result = contact ? await updateContact(contact.id, changed) : await createContact(data);
  if (result.explanation) return setError(result.explanation);
  router.refresh();
  setOpen(false);
@@ -52,7 +56,7 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
 
  async function handleDelete() {
  if (!contact) return;
- if (!confirm(`Delete ${contact.businessName}? Its calls, notes and tasks stay, but no longer belong to a contact. This cannot be undone.`)) return;
+ if (!confirm(`Delete ${contact.businessName}? Its calls, notes and tasks stay, but no longer belong to a contact. The email address stays on your email lists and in your sequences. This cannot be undone.`)) return;
  setLoading(true);
  setError("");
  try {
