@@ -149,5 +149,6 @@ export {
   DbSecretBackend,
 };
 export { encryptSecret, decryptSecret } from "./crypto.js";
+export { assertCanSeal, isSealedToken, sealToken, openToken, TOKEN_UNREADABLE } from "./tokens.js";
 export { BOOTSTRAP_SECRETS } from "./db.js";
 export type { SecretBackend };

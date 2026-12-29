@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
   };
 });
 
+process.env.SECRETS_ENCRYPTION_KEY = "ab".repeat(32);
 vi.mock("../../../../shared/src/prisma/index", async () => ({
   default: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
 }));

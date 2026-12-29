@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 
 const worker = vi.hoisted(() => ({ run: undefined as undefined | ((job: any) => Promise<unknown>) }));
 
+process.env.SECRETS_ENCRYPTION_KEY = "ab".repeat(32);
 vi.mock("@callora/shared", async () => (await import("./helpers/closedOrg")).sharedMock());
 vi.mock("../../../../shared/src/prisma/index.ts", async () => {
   const { db } = await import("./helpers/closedOrg");

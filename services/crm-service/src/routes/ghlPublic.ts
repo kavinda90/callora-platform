@@ -11,7 +11,7 @@
 
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
-import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES } from "@callora/shared";
+import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES, sealToken } from "@callora/shared";
 import { errorCode, exchangeCodeForTokens } from "../services/ghlClient.js";
 import {
   ingestGhlContact,
@@ -63,8 +63,8 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
         organizationId: decoded.organizationId,
         ghlLocationId: tokens.locationId,
         ghlCompanyId: tokens.companyId ?? null,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken: sealToken(tokens.accessToken),
+        refreshToken: sealToken(tokens.refreshToken),
         tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 60) * 1000),
         scope: tokens.scope,
         status: "ACTIVE",
@@ -72,8 +72,8 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
       update: {
         ghlLocationId: tokens.locationId,
         ghlCompanyId: tokens.companyId ?? null,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken: sealToken(tokens.accessToken),
+        refreshToken: sealToken(tokens.refreshToken),
         tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 60) * 1000),
         scope: tokens.scope,
         status: "ACTIVE",
