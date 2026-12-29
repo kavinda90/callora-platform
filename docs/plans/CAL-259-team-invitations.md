@@ -275,12 +275,13 @@ Unit tests:
 
 - 2026-12-28 architect: plan written
 - 2026-12-28 main session: Kavinda accepted all five recommendations (D-032); schema added
+- 2026-12-29 main session: part 1 reviewed (PASS WITH NOTES, recheck PASS). Part 2 built: the last-admin rule also covers removals, open deals someone owns move too, finished ones stay
 
 ## From the review of part 1
 
 **Part 2**
-- An unchanged assignee who was removed must not make `PATCH /api/tasks/:id` or `PATCH /api/deals/:id` fail: leave the field out of the check when it doesn't change.
-- A deal that is reopened while it belongs to someone removed: the page offers another person.
+- An unchanged assignee who was removed must not make `PATCH /api/tasks/:id` or `PATCH /api/deals/:id` fail: leave the field out of the check when it doesn't change. Done.
+- A deal that is reopened while it belongs to someone removed: the page offers another person. No page changes the assignee yet, so this is CAL-277.
 
 **Part 3**
 - Refuse an organisation without a subscription before `assertSeatAvailable`, which lets it pass.

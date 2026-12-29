@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import { z } from "zod";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, requireRole, AuthRequest } from "../middleware/requireAuth.js";
+import { changeRole, removeMember } from "../services/team.js";
 
 const router = express.Router();
 
@@ -169,70 +170,32 @@ router.get("/team", async (req: Request, res: Response) => {
   res.json(users);
 });
 
+const roleSchema = z.object({ role: z.enum(["ADMIN", "MEMBER", "VIEWER"]) });
+
 // PATCH /api/settings/team/:userId/role — ADMIN only
 router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId, userId: callerId } = (req as AuthRequest).user!;
-  const { role } = req.body;
-
-  if (!["ADMIN", "MEMBER", "VIEWER"].includes(role)) {
+  const parsed = roleSchema.safeParse(req.body);
+  if (!parsed.success) {
     return res.status(400).json({ error: "Invalid role. Must be ADMIN, MEMBER, or VIEWER" });
   }
+  const { status, body } = await changeRole({ organizationId, callerId, userId: req.params.userId }, parsed.data.role);
+  res.status(status).json(body);
+});
 
-  type Tx = Pick<typeof prisma, "$queryRaw" | "user" | "publicApiKey" | "organization" | "auditLog">;
-  const result = await prisma.$transaction(async (tx: Tx) => {
-    // One role change at a time per customer, or two admins could remove each other.
-    await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR NO KEY UPDATE`;
-    const caller = await tx.user.findFirst({ where: { id: callerId, organizationId, role: "ADMIN" }, select: { id: true } });
-    if (!caller) return { status: 403, body: { error: "Forbidden" } };
-    const target = await tx.user.findFirst({ where: { id: req.params.userId, organizationId } });
-    if (!target) return { status: 404, body: { error: "User not found" } };
-    // No change: don't revoke the user's sessions for nothing.
-    if (target.role === role) {
-      return { status: 200, body: { id: target.id, name: target.name, email: target.email, role: target.role } };
-    }
-    const losesAdmin = target.role === "ADMIN";
-    if (losesAdmin && (await tx.user.count({ where: { organizationId, role: "ADMIN" } })) <= 1) {
-      return { status: 400, body: { error: "Cannot demote the last admin" } };
-    }
-
-    // Role checks across services trust the `role` claim in the JWT (valid for 7 days),
-    // so a role change must revoke the user's existing tokens. Bumping tokenVersion makes
-    // every requireAuth reject them; the user signs in again with the new role. (CAL-021)
-    const user = await tx.user.update({
-      where: { id: target.id },
-      data: { role, tokenVersion: { increment: 1 } },
-      select: { id: true, name: true, email: true, role: true },
+// DELETE /api/settings/team/:userId — ADMIN only (CAL-259)
+router.delete("/team/:userId", requireRole("ADMIN"), async (req: Request, res: Response) => {
+  const user = (req as AuthRequest).user!;
+  // It can't be undone, and the record would name the customer's admin.
+  if ("impersonatedBy" in user) {
+    return res.status(403).json({
+      error: "IMPERSONATION_NOT_ALLOWED",
+      message: "People can't be removed while signed in as this customer.",
     });
-    // Keys and the Zapier token work without signing in, so they would outlast the role
-    // (CAL-077). On promotion too: a key left from an earlier time as admin must not revive.
-    const keys = await tx.publicApiKey.updateMany({
-      where: { organizationId, createdById: target.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    // A new token is made when an admin next asks for the Zapier address.
-    const zapier = losesAdmin
-      ? await tx.organization.updateMany({
-          where: { id: organizationId, zapierTriggerToken: { not: null } },
-          data: { zapierTriggerToken: null },
-        })
-      : { count: 0 };
-    await tx.auditLog.create({
-      data: {
-        actorType: "TENANT_USER",
-        actorId: callerId,
-        organizationId,
-        targetOrganizationId: organizationId,
-        action: "TEAM_ROLE_CHANGED",
-        entity: "User",
-        entityId: target.id,
-        target: target.id,
-        metadata: { from: target.role, to: role, apiKeysRevoked: keys.count, zapierTokenRemoved: zapier.count > 0 },
-      },
-    });
-    return { status: 200, body: user };
-  });
-
-  res.status(result.status).json(result.body);
+  }
+  const { organizationId, userId: callerId } = user;
+  const { status, body } = await removeMember({ organizationId, callerId, userId: req.params.userId });
+  res.status(status).json(body);
 });
 
 export default router;

@@ -1,5 +1,6 @@
 "use client";
 
+import { personName } from "@/lib/person-name";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { format, formatDistanceToNow } from "date-fns";
@@ -121,7 +122,7 @@ export function ActivityTimeline({ notes, contactId, leadId }: ActivityTimelineP
  <div className="flex items-center gap-2 flex-wrap">
  <span className="text-xs font-medium text-ink-500 ">{config.label}</span>
  <span className="text-xs text-ink-400 ">
- by {note.author?.name || note.author?.email}
+ by {personName(note.author)}
  </span>
  <span className="text-xs text-ink-300 ">·</span>
  <span className="text-xs text-ink-400 " title={format(new Date(note.createdAt), "PPpp")}>

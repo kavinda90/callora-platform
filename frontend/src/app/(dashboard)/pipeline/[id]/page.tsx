@@ -1,3 +1,4 @@
+import { personName } from "@/lib/person-name";
 import { fetchWithAuth } from "@/lib/api";
 import { notFound, unstable_rethrow } from "next/navigation";
 import Link from "next/link";
@@ -73,7 +74,7 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
  <div>
  <p className="text-xs font-medium text-ink-500 mb-1">Assigned To</p>
  <p className="text-ink-700 ">
- {deal.assignedTo?.name || deal.assignedTo?.email || <span className="text-ink-300 ">Unassigned</span>}
+ {personName(deal.assignedTo) || <span className="text-ink-300 ">Unassigned</span>}
  </p>
  </div>
  {deal.closeDate && (

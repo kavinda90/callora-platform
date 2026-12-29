@@ -74,8 +74,14 @@ router.post("/", async (req: Request, res: Response) => {
 
 router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { title, value, probability, stage, closeDate, notes, assignedToId } = req.body;
+  const { title, value, probability, stage, closeDate, notes, assignedToId: sentAssignee } = req.body;
   try {
+    // Sent back unchanged, it may be someone who has left the team since. Not written
+    // again either, or work that is moved at this moment would go back (CAL-259).
+    const unchanged =
+      typeof sentAssignee === "string" &&
+      (await prisma.deal.count({ where: { id: req.params.id, organizationId, assignedToId: sentAssignee } })) > 0;
+    const assignedToId = unchanged ? undefined : sentAssignee;
     if (!(await ownsReferences(organizationId, { assignedToId }))) {
       return res.status(404).json({ error: "Not found" });
     }
