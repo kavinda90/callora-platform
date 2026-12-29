@@ -14,7 +14,7 @@ const one = (model: string, local: string): Rel => ({ model, many: false, local,
 const back = (model: string, foreign: string, many = true): Rel => ({ model, many, local: "id", foreign });
 
 const RELATIONS: Record<string, Record<string, Rel>> = {
-  organization: { users: back("user", "organizationId"), leads: back("lead", "organizationId"), subscription: back("subscription", "organizationId", false), provisioning: back("tenantProvisioning", "organizationId", false) },
+  organization: { users: back("user", "organizationId"), campaigns: back("campaign", "organizationId"), contacts: back("contact", "organizationId"), usage: back("usageRecord", "organizationId"), leads: back("lead", "organizationId"), subscription: back("subscription", "organizationId", false), provisioning: back("tenantProvisioning", "organizationId", false) },
   user: { organization: one("organization", "organizationId") },
   subscription: { organization: one("organization", "organizationId"), plan: one("plan", "planId") },
   lead: {
@@ -133,6 +133,9 @@ export function createFakeDb() {
   /** Apply include / select, returning only what Prisma would return. */
   function shape(model: string, row: Row, args: Row = {}): Row {
     const nested = (name: string, spec: any): unknown => {
+      if (name === "_count") {
+        return Object.fromEntries(Object.entries(spec.select).map(([k, v]) => [k, (nested(k, v) as Row[]).length]));
+      }
       const rel = RELATIONS[model]?.[name];
       if (!rel) throw new Error(`fake db: unknown relation ${model}.${name}`);
       const opts: Row = spec === true ? {} : spec;

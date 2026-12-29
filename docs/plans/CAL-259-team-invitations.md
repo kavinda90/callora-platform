@@ -275,3 +275,15 @@ Unit tests:
 
 - 2026-12-28 architect: plan written
 - 2026-12-28 main session: Kavinda accepted all five recommendations (D-032); schema added
+
+## From the review of part 1
+
+**Part 2**
+- An unchanged assignee who was removed must not make `PATCH /api/tasks/:id` or `PATCH /api/deals/:id` fail: leave the field out of the check when it doesn't change.
+- A deal that is reopened while it belongs to someone removed: the page offers another person.
+
+**Part 3**
+- Refuse an organisation without a subscription before `assertSeatAvailable`, which lets it pass.
+- Call `assertSeatAvailable` while the organisation is locked. `reserved` counts unexpired invitations only, without the one that is being accepted or sent again.
+
+**Deploy:** the migration takes short locks on `User` and `Organization`, so run it at a quiet time.

@@ -199,3 +199,37 @@ describe("POST /api/auth/reset-password", () => {
     expect(db.tables.passwordResetToken.rows[0].token).not.toBe(token);
   });
 });
+
+describe("someone who was removed from the team (CAL-259)", () => {
+  const remove = (id: string) => void (db.tables.user.rows.find((u) => u.id === id)!.deletedAt = new Date());
+
+  it("can't sign in, and is told what an unknown address is told", async () => {
+    const { user } = await seedUser();
+    const signIn = (email: string) => call(app, "POST", "/api/auth/login", { body: { email, password: STRONG_PASSWORD } });
+    expect((await signIn(user.email)).status).toBe(200);
+    remove(user.id);
+    const res = await signIn(user.email);
+    expect(res.status).toBe(401);
+    expect(res).toEqual(await signIn("nobody@example.test"));
+  });
+
+  it("gets no reset link", async () => {
+    const { user } = await seedUser();
+    remove(user.id);
+    const sent = sentEmails.length;
+    const res = await call(app, "POST", "/api/auth/forgot-password", { body: { email: user.email } });
+    expect(res.status).toBe(200);
+    expect(sentEmails.length).toBe(sent);
+    expect(db.tables.passwordResetToken.rows).toHaveLength(0);
+  });
+
+  it("can't use a link that was sent before", async () => {
+    const { user } = await seedUser();
+    const token = await requestReset(user.email);
+    remove(user.id);
+    const before = { ...db.tables.user.rows.find((u) => u.id === user.id)! };
+    const res = await call(app, "POST", "/api/auth/reset-password", { body: { token, newPassword: NEW_PASSWORD } });
+    expect(res.status).toBe(400);
+    expect(db.tables.user.rows.find((u) => u.id === user.id)).toEqual(before);
+  });
+});

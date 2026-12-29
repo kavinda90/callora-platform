@@ -18,7 +18,7 @@ import {
   requireAuthAllowUnverified,
   AuthRequest,
 } from "../middleware/requireAuth.js";
-import { findAccount, normalizeEmail } from "../lib/account.js";
+import { findAccount, findActiveAccount, normalizeEmail } from "../lib/account.js";
 import { takeEmailBudget, takeResetBudget } from "../lib/emailBudget.js";
 import { loginGuard } from "../lib/loginGuard.js";
 
@@ -184,7 +184,7 @@ router.post("/login", async (req: Request, res: Response) => {
     if (!loginGuard.take(account, req.ip)) {
       return res.status(429).json({ error: "Too many attempts to sign in. Try again in an hour, or reset your password." });
     }
-    const user = await findAccount(email);
+    const user = await findActiveAccount(email);
     const isValid = await bcrypt.compare(password, user?.password ?? NO_ACCOUNT_HASH);
     if (!user || !isValid) return res.status(401).json({ error: "Invalid credentials" });
     loginGuard.succeeded(account, req.ip);
@@ -281,7 +281,7 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
   const email = String(req.body?.email ?? "");
   try {
     if (email) {
-      const user = await findAccount(email);
+      const user = await findActiveAccount(email);
       if (user && !user.emailVerified && takeEmailBudget(user.email)) {
         const v = newVerifyToken();
         await prisma.user.update({
@@ -349,7 +349,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
   const { email } = parsed.data;
 
   try {
-    const user = await findAccount(email);
+    const user = await findActiveAccount(email);
     // The same answer as for an unknown address.
     if (!user || !takeResetBudget(user)) {
       return res.json({ success: true });
@@ -410,7 +410,8 @@ router.post("/reset-password", async (req: Request, res: Response) => {
         // First, because it locks the user: of two resets at once, the second then
         // finds its link cancelled.
         const user = await tx.user.update({
-          where: { id: record.userId },
+          // Not for someone removed from their team since the link was sent (CAL-259).
+          where: { id: record.userId, deletedAt: null },
           data: { password: hashed, tokenVersion: { increment: 1 } },
         });
         const link = await tx.passwordResetToken.updateMany({
@@ -435,7 +436,7 @@ router.post("/reset-password", async (req: Request, res: Response) => {
 
     res.json({ success: true });
   } catch (error) {
-    if (error instanceof ResetLinkUsed) {
+    if (error instanceof ResetLinkUsed || (error as { code?: string })?.code === "P2025") {
       return res.status(400).json({ error: "Invalid or expired reset link" });
     }
     console.error("reset-password error:", (error as Error)?.name, (error as { code?: string })?.code);

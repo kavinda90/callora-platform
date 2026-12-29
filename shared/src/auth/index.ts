@@ -132,6 +132,7 @@ export async function checkTenantSession(
         organizationId: true,
         role: true,
         emailVerified: true,
+        deletedAt: true,
         organization: { select: { status: true, gdprDeletedAt: true } },
       },
     });
@@ -147,6 +148,8 @@ export async function checkTenantSession(
 
   if (
     !row?.organization ||
+    // Removed from the team (CAL-259); findUnique doesn't hide them.
+    row.deletedAt ||
     row.tokenVersion !== claims.tokenVersion ||
     row.organizationId !== claims.organizationId ||
     row.role !== claims.role

@@ -71,6 +71,19 @@ describe.each(ROUTES)("$name", ({ method, path, body, ok }) => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("refuses someone who was removed from the team, even if nothing else changed (CAL-259)", async () => {
+    const tenant = await seedTenant();
+    expect((await send(sign(tenant))).status).toBe(ok);
+    db.tables.user.rows.find((u) => u.id === tenant.user.id)!.deletedAt = new Date();
+    clearCalls();
+
+    const res = await send(sign(tenant));
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized: Token revoked" });
+    expect(prismaCalls()).toEqual(["user.findUnique"]);
+  });
+
   it("refuses org A's user naming org B, without querying org B", async () => {
     const a = await seedTenant();
     const b = await seedTenant();
