@@ -38,9 +38,9 @@ export const SECRET_CATALOG: SecretMeta[] = [
   { key: "STRIPE_PRICE_STARTER", group: "stripe", label: "Starter Plan Price ID", description: "Stripe price ID for STARTER tier.", required: true, cleartext: true },
   { key: "STRIPE_PRICE_PRO", group: "stripe", label: "Pro Plan Price ID", description: "Stripe price ID for PRO tier.", required: true, cleartext: true },
   { key: "STRIPE_PRICE_ENTERPRISE", group: "stripe", label: "Enterprise Plan Price ID", description: "Stripe price ID for ENTERPRISE tier.", required: false, cleartext: true },
-  { key: "STRIPE_METER_CALL_MINUTES", group: "stripe", label: "Meter: Call Minutes", description: "Stripe metered-billing meter ID.", required: true, cleartext: true },
-  { key: "STRIPE_METER_LEADS_QUALIFIED", group: "stripe", label: "Meter: Leads Qualified", description: "Stripe metered-billing meter ID.", required: true, cleartext: true },
-  { key: "STRIPE_METER_NUMBER_RENTAL", group: "stripe", label: "Meter: Number Rental", description: "Stripe metered-billing meter ID.", required: true, cleartext: true },
+  { key: "STRIPE_METER_CALL_MINUTES", group: "stripe", label: "Meter: Call Minutes", description: "Leave empty: charges for extra use need the customer\'s consent first.", required: false, cleartext: true },
+  { key: "STRIPE_METER_LEADS_QUALIFIED", group: "stripe", label: "Meter: Leads Qualified", description: "Leave empty: charges for extra use need the customer\'s consent first.", required: false, cleartext: true },
+  { key: "STRIPE_METER_NUMBER_RENTAL", group: "stripe", label: "Meter: Number Rental", description: "Leave empty: charges for extra use need the customer\'s consent first.", required: false, cleartext: true },
 
   // ---- SMTP ------------------------------------------------------------
   { key: "SMTP_HOST", group: "smtp", label: "SMTP Host", description: "e.g. smtp.resend.com", required: true, cleartext: true },
