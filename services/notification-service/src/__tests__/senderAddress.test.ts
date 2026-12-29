@@ -30,6 +30,7 @@ vi.mock("@callora/shared", async () => {
   const db = (await vi.importActual<Helper>("../../../../tests/_helpers/tenantDb")).createTenantDb();
   h.db = db;
   return {
+    customerAudit: (await vi.importActual<{ customerAudit: unknown }>("../../../../shared/src/customerAudit")).customerAudit,
     prisma: db.prisma,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     isOrgClosed: async () => false,

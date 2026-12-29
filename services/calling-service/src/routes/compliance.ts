@@ -78,6 +78,8 @@ router.delete("/dnc/:id", requireRole("ADMIN"), async (req: Request, res: Respon
     ]);
     res.status(204).end();
   } catch (err) {
+    // Another request deleted it first.
+    if ((err as { code?: unknown } | null)?.code === "P2025") return res.status(404).json({ error: "DNC entry not found" });
     serverError(res, err);
   }
 });
@@ -257,6 +259,8 @@ router.delete("/suppressions/:id", requireRole("ADMIN"), async (req: Request, re
     ]);
     res.status(204).end();
   } catch (err) {
+    // Another request deleted it first.
+    if ((err as { code?: unknown } | null)?.code === "P2025") return res.status(404).json({ error: "Suppression not found" });
     serverError(res, err);
   }
 });

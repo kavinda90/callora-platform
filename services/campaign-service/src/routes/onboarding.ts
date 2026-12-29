@@ -9,7 +9,7 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { customerAudit, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -94,26 +94,26 @@ router.post("/sandbox", requireRole("ADMIN"), async (req: Request, res: Response
   const { organizationId } = user;
   const parsed = sandboxSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  // Together: nobody goes live without a record of who did it. (CAL-274)
-  await prisma.$transaction([
-    prisma.organization.update({
-      where: { id: organizationId },
-      data: { sandboxMode: parsed.data.enabled },
-    }),
-    prisma.auditLog.create({
-      data: {
-        actorType: "TENANT_USER",
-        actorId: user.userId,
-        organizationId,
-        targetOrganizationId: organizationId,
-        action: "SANDBOX_MODE_CHANGED",
-        entity: "Organization",
-        entityId: organizationId,
-        metadata: { enabled: parsed.data.enabled, ...("impersonatedBy" in user && { byOperator: true }) },
-      },
-    }),
-  ]);
-  res.json({ ok: true, sandboxMode: parsed.data.enabled });
+  try {
+    // Together: nobody goes live without a record of who did it. (CAL-274)
+    await prisma.$transaction([
+      prisma.organization.update({
+        where: { id: organizationId },
+        data: { sandboxMode: parsed.data.enabled },
+      }),
+      prisma.auditLog.create({
+        data: {
+          ...customerAudit(user, { enabled: parsed.data.enabled }),
+          action: "SANDBOX_MODE_CHANGED",
+          entity: "Organization",
+          entityId: organizationId,
+        },
+      }),
+    ]);
+    res.json({ ok: true, sandboxMode: parsed.data.enabled });
+  } catch (err) {
+    serverError(res, err);
+  }
 });
 
 router.get("/templates", async (_req: Request, res: Response) => {

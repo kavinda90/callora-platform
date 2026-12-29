@@ -3,9 +3,10 @@
  * A name can be registered once, so one that nobody uses would keep its owner out.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { prisma, logger, describeVendorError } from "@callora/shared";
+import { customerAudit, prisma, logger, describeVendorError } from "@callora/shared";
 import { applyDomainRead, readDomain } from "./domainCheck.js";
 import { deleteResendDomain, ResendError } from "./resendClient.js";
+import type { ChangedBy } from "./domainStatus.js";
 import { heldByOperator, SENDER_HELD } from "./senderHold.js";
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -89,7 +90,7 @@ export async function undoRegistration(resendDomainId: string): Promise<void> {
  */
 async function releaseDomain(
   id: string,
-  actor: { actorType: string; actorId: string; cause: string },
+  actor: { actorType: string; actorId: string; cause: string; target?: string; metadata?: Record<string, unknown> },
   check: (tx: Tx, row: Row) => Promise<Refusal | null>,
   keepRow: (row: Row) => boolean = () => false,
 ): Promise<Refusal | null> {
@@ -111,12 +112,13 @@ async function releaseDomain(
         data: {
           actorType: actor.actorType,
           actorId: actor.actorId,
+          target: actor.target,
           organizationId: row.organizationId,
           targetOrganizationId: row.organizationId,
           action: "COLD_DOMAIN_DELETE",
           entity: "ColdEmailDomain",
           entityId: id,
-          metadata: { domain: row.domain, status: row.status, cause: actor.cause },
+          metadata: { ...actor.metadata, domain: row.domain, status: row.status, cause: actor.cause },
         },
       });
       return null;
@@ -141,9 +143,9 @@ async function hasHeldMailbox(tx: Tx, domainId: string): Promise<boolean> {
  * Null, or why nothing was deleted. Not a way out of a stop, and not one that has
  * sent: a new registration would start with a clean score (CAL-126 Q5, CAL-150).
  */
-export async function deleteOwnDomain(id: string, organizationId: string, userId: string): Promise<Refusal | null> {
-  return releaseDomain(id, { actorType: "TENANT_USER", actorId: userId, cause: "customer" }, async (tx, row) => {
-    if (row.organizationId !== organizationId) return NOT_FOUND;
+export async function deleteOwnDomain(id: string, user: ChangedBy): Promise<Refusal | null> {
+  return releaseDomain(id, { ...customerAudit(user), cause: "customer" }, async (tx, row) => {
+    if (row.organizationId !== user.organizationId) return NOT_FOUND;
     if (row.status === "SUSPENDED" || row.status === "COOLDOWN") {
       return { error: "domain_stopped", explanation: "This domain is stopped at the moment, so it can't be deleted. Contact us." };
     }

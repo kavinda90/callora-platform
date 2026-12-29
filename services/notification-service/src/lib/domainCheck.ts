@@ -13,6 +13,7 @@ import {
   cooldownEnd,
   isVerified,
   MIN_REPUTATION,
+  type ChangedBy,
   type DomainRead,
   type DomainStatus,
 } from "./domainStatus.js";
@@ -70,7 +71,7 @@ export async function applyDomainRead(
   remote: RemoteDomain,
   readAt: Date,
   by: "customer" | "operator" | "job",
-  userId?: string,
+  user?: ChangedBy,
 ): Promise<void> {
   const flags = flagsOf(remote);
   const data: Record<string, unknown> = { ...flags, lastVerifiedAt: readAt };
@@ -93,7 +94,7 @@ export async function applyDomainRead(
       if (!row.warmupStartedAt) data.warmupStartedAt = new Date();
     }
   }
-  await changeDomain(row, to, data, by, { userId, where });
+  await changeDomain(row, to, data, by, { user, where });
 }
 
 /**
@@ -104,7 +105,7 @@ export async function applyDomainRead(
 export async function verifyNow(
   row: CheckedDomain & { resendDomainId: string },
   by: "customer" | "operator",
-  userId?: string,
+  user?: ChangedBy,
 ): Promise<{ gone: boolean; dnsRecords: unknown[] } | null> {
   let remote: RemoteDomain;
   let readAt = new Date();
@@ -122,7 +123,7 @@ export async function verifyNow(
     );
     return null;
   }
-  await applyDomainRead(row, remote, readAt, by, userId);
+  await applyDomainRead(row, remote, readAt, by, user);
   return remote === "gone"
     ? { gone: true, dnsRecords: [] }
     : { gone: false, dnsRecords: remote.records };

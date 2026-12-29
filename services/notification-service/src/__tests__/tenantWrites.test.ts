@@ -29,6 +29,7 @@ vi.mock("@callora/shared", async () => {
   const db = helper.createTenantDb();
   h.db = db;
   return {
+    customerAudit: (await vi.importActual<{ customerAudit: unknown }>("../../../../shared/src/customerAudit")).customerAudit,
     // Switching an automation is one transaction; the shared fake has none.
     prisma: new Proxy(db.prisma as Record<string, unknown>, {
       get: (target, model: string) =>

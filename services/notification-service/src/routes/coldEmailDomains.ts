@@ -158,12 +158,13 @@ router.get("/:id", detailLimiter, async (req: Request, res: Response) => {
 });
 
 router.delete("/:id", adminOnly, verifyLimiter, async (req: Request, res: Response) => {
-  const { organizationId, userId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  const { organizationId } = user;
   const own = await prisma.coldEmailDomain.findFirst({ where: { id: req.params.id, organizationId }, select: { id: true } });
   if (!own) return res.status(404).json({ error: "not_found" });
   let refusal;
   try {
-    refusal = await deleteOwnDomain(own.id, organizationId, userId);
+    refusal = await deleteOwnDomain(own.id, user);
   } catch (err) {
     logResendFailure("delete", err, own.id);
     return res.status(502).json({
@@ -176,7 +177,8 @@ router.delete("/:id", adminOnly, verifyLimiter, async (req: Request, res: Respon
 });
 
 router.post("/:id/verify", verifyLimiter, async (req: Request, res: Response) => {
-  const { organizationId, userId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  const { organizationId } = user;
   try {
     const domain = await prisma.coldEmailDomain.findFirst({
       where: { id: req.params.id, organizationId },
@@ -187,7 +189,7 @@ router.post("/:id/verify", verifyLimiter, async (req: Request, res: Response) =>
       return res.status(409).json({ error: "missing_resend_domain_id" });
     }
 
-    const checked = await verifyNow({ ...domain, resendDomainId }, "customer", userId);
+    const checked = await verifyNow({ ...domain, resendDomainId }, "customer", user);
     if (!checked) {
       return res.status(502).json({
         error: "resend_verify_failed",

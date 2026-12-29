@@ -7,7 +7,7 @@
  * full platform-aware helper here.
  */
 import type { Request } from "express";
-import { prisma, describeVendorError } from "@callora/shared";
+import { customerAudit, prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
 /** The row itself, for a change that must not happen without it: save both in one transaction. */
@@ -18,20 +18,11 @@ export function auditRow(
   entityId?: string | null,
   diff?: Record<string, unknown>
 ) {
-  const metadata: Record<string, unknown> = {};
-  // Signed in as the customer. Which operator is in their own IMPERSONATE row.
-  if ("impersonatedBy" in tenantUser) metadata.byOperator = true;
-  if (diff && Object.keys(diff).length > 0) metadata.diff = diff;
-
   return {
-    actorType: "TENANT_USER",
-    actorId: tenantUser.userId,
-    organizationId: tenantUser.organizationId,
-    targetOrganizationId: tenantUser.organizationId,
+    ...customerAudit(tenantUser, diff && Object.keys(diff).length > 0 ? { diff } : {}),
     action,
     entity: entity ?? null,
     entityId: entityId ?? null,
-    metadata: (Object.keys(metadata).length ? metadata : null) as any,
   };
 }
 

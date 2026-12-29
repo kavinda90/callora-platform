@@ -20,13 +20,14 @@ const limited = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../middleware/orgRateLimit.js", () => ({ orgRateLimit: () => (_q: unknown, _s: unknown, next: () => void) => (limited.count++, next()) }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: "u", organizationId: req.headers["x-org"], role };
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role, ...operator };
     next();
   },
 }));
 
 type Row = Record<string, any>;
 let role = "ADMIN";
+let operator: Row = {};
 const db = prisma as unknown as {
   reset(): void;
   seed(model: string, ...rows: Row[]): void;
@@ -70,6 +71,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   role = "ADMIN";
+  operator = {};
   db.reset();
   db.onRaw(() => []);
   db.seed("organization", { id: "a", gdprDeletedAt: null }, { id: "b", gdprDeletedAt: null });
@@ -154,6 +156,14 @@ describe("a customer deletes a domain", () => {
     expect(asked).toEqual(["DELETE /domains/r-d"]);
     expect([ids(), db.rows("coldEmailSender")]).toEqual([[], []]);
     expect(db.rows("auditLog")).toMatchObject([{ action: "COLD_DOMAIN_DELETE", actorId: "u", organizationId: "a" }]);
+    expect(db.rows("auditLog")[0].metadata).not.toHaveProperty("byOperator");
+  });
+
+  it("the row says so if an operator did it (CAL-276)", async () => {
+    domain("d");
+    operator = { impersonatedBy: "p" };
+    expect((await call("DELETE", "/d")).status).toBe(204);
+    expect(db.rows("auditLog")).toMatchObject([{ actorId: "u", target: "operator:p", metadata: { domain: "d.test", byOperator: true } }]);
   });
 
   it.each([

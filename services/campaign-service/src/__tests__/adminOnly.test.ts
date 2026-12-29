@@ -22,7 +22,7 @@ import settings from "../routes/settings";
 
 type Row = Record<string, unknown>;
 // Its own type would leave tsc's rootDir.
-const db = prisma as unknown as { reset(): void; seed(model: string, row: Row): void; rows(model: string): Row[]; snapshot(): object };
+const db = prisma as unknown as { reset(): void; seed(model: string, row: Row): void; rows(model: string): Row[]; snapshot(): object; failOnce(model: string, op: string, error?: Error): void };
 const app = express().use(express.json(), router).use("/settings", settings);
 
 async function send(method: string, path: string, body?: object): Promise<number> {
@@ -64,6 +64,8 @@ it.each([[{}, undefined], [{ impersonatedBy: "p" }, true]])("records who did it,
   for (const row of rows) {
     expect(row).toMatchObject({ actorId: "u", organizationId: "a" });
     expect((row.metadata as Row | null | undefined)?.byOperator).toBe(byOperator);
+    // Which operator: for us only, the customer's route doesn't return it (CAL-276).
+    expect(row.target).toBe(byOperator && "operator:p");
     expect((row.metadata as Row).enabled).toBe(false);
     expect(JSON.stringify(row)).not.toContain("4155550100");
   }
@@ -79,4 +81,26 @@ it("an operator signed in as the customer can't remove people; the customer's ad
   h.operator = {};
   expect(await send("DELETE", "/settings/team/m")).toBe(200);
   expect(db.rows("user").find((r) => r.id === "m")!.deletedAt).toBeTruthy();
+});
+
+it("without a record nothing changes (CAL-276)", async () => {
+  h.role = "ADMIN";
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const before = db.snapshot();
+  db.failOnce("auditLog", "create");
+  expect(await change()).toEqual([500]);
+  expect(db.snapshot()).toEqual(before);
+});
+
+it("a role changed by an operator says so (CAL-276)", async () => {
+  db.seed("user", { id: "u", organizationId: "a", role: "ADMIN" });
+  db.seed("user", { id: "m", organizationId: "a", role: "MEMBER", tokenVersion: 0 });
+  for (const [operator, role, target] of [[{}, "VIEWER", "m"], [{ impersonatedBy: "p" }, "ADMIN", "operator:p"]] as const) {
+    Object.assign(h, { role: "ADMIN", operator });
+    expect(await send("PATCH", "/settings/team/m/role", { role })).toBe(200);
+    const row = db.rows("auditLog").at(-1)!;
+    expect(row).toMatchObject({ action: "TEAM_ROLE_CHANGED", actorId: "u", entityId: "m", target });
+    expect((row.metadata as Row).byOperator).toBe("impersonatedBy" in operator ? true : undefined);
+  }
+  h.operator = {};
 });

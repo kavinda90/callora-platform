@@ -1,4 +1,4 @@
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import { peekSpendCap } from "../spendCap.js";
 import type Stripe from "stripe";
 import { z } from "zod";
@@ -102,11 +102,19 @@ async function sendNotification(template: string, to: string, organizationId: st
   }
 }
 
+/** Paying, and the card that is charged: the same for an operator signed in as the customer (CAL-276). */
+function customerOnly(req: Request, res: Response, next: NextFunction) {
+  if (!("impersonatedBy" in (req as AuthRequest).user!)) return next();
+  const explanation = "Payments and cards can't be changed while signed in as this customer.";
+  res.status(403).json({ error: "IMPERSONATION_NOT_ALLOWED", explanation });
+}
+
 router.post(
   "/checkout",
   jsonParser,
   authenticateBilling,
   requireRole("ADMIN"),
+  customerOnly,
   refuseOverdue,
   orgRateLimit({ name: "billing-checkout", points: 10, duration: 60 }),
   async (req: Request, res: Response) => {
@@ -142,6 +150,7 @@ router.post(
   jsonParser,
   authenticateBilling,
   requireRole("ADMIN"),
+  customerOnly,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const sub = await prisma.subscription.findUnique({ where: { organizationId } });
@@ -421,6 +430,7 @@ router.post(
   jsonParser,
   authenticate,
   requireRole("ADMIN"),
+  customerOnly,
   async (req: Request, res: Response) => {
     const { organizationId, email } = (req as AuthRequest).user!;
 
@@ -447,6 +457,7 @@ router.post(
   jsonParser,
   authenticate,
   requireRole("ADMIN"),
+  customerOnly,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     const paymentMethodId = String(req.body?.paymentMethodId ?? "");
@@ -498,6 +509,7 @@ router.post(
   jsonParser,
   authenticate,
   requireRole("ADMIN"),
+  customerOnly,
   async (req: Request, res: Response) => {
     const parsed = topupSchema.safeParse(req.body);
     if (!parsed.success) {
