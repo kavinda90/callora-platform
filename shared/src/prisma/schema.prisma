@@ -93,6 +93,8 @@ model User {
   lastLoginAt    DateTime?
   ssoProvider    String?
   ssoSubject     String?
+  // Removed from the team (CAL-259). The row stays, as the author of their notes.
+  deletedAt      DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -108,6 +110,21 @@ model User {
   publicApiKeys  PublicApiKey[]
 
   @@index([ssoProvider, ssoSubject])
+}
+
+// Exists only while it is open: accepting or withdrawing deletes it (CAL-259).
+model TeamInvitation {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String // lower case
+  role           Role
+  tokenHash      String       @unique // SHA-256; the token itself is only in the email
+  invitedById    String // User.id, without a relation, like AuditLog.actorId
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, email])
 }
 
 model PasswordResetToken {
@@ -155,6 +172,7 @@ model Organization {
   creditLedger       CreditLedger?
   creditTransactions CreditTransaction[]
   users        User[]
+  teamInvitations TeamInvitation[]
   campaigns    Campaign[]
   leads        Lead[]
   blacklist    Blacklist[]

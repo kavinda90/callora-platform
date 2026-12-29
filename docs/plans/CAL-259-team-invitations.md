@@ -1,6 +1,6 @@
 # CAL-259: Team invitations
 
-needs-approval: the feature and its email are approved (D-029). Section 9 has five questions; the plan is written as if each recommendation is accepted.
+needs-approval: no. The feature and its email are approved (D-029), and so are all recommendations of section 9 (D-032).
 type: feature · owners: db-migration, backend-dev, frontend-dev, qa · migration: yes, additive
 
 Everything with a file and line was read in this worktree. Nothing was run.
@@ -274,3 +274,4 @@ Unit tests:
 ## Log
 
 - 2026-12-28 architect: plan written
+- 2026-12-28 main session: Kavinda accepted all five recommendations (D-032); schema added
