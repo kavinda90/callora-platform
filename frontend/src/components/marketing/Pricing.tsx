@@ -10,7 +10,7 @@ const TIERS = [
     features: [
       "500 calls / month",
       "1,000 leads / month",
-      "1 user",
+      "Up to 3 people",
       "Built-in CRM",
       "Call transcripts",
       "Email support",
@@ -26,7 +26,7 @@ const TIERS = [
     features: [
       "2,000 calls / month",
       "5,000 leads / month",
-      "1 user",
+      "Up to 10 people",
       "Everything in Starter",
       "Priority support",
     ],

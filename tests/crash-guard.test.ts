@@ -79,6 +79,8 @@ const AWAITS_CALLBACK = new Set([
   "unlessChanged",
   // campaign-service/src/services/team.ts: a transaction, returned to the route (CAL-259).
   "changeMember",
+  // auth-service/src/lib/invitations.ts: the same (CAL-259).
+  "asAdmin",
   // notification-service/src/lib/emailClaim.ts, inside a transaction (CAL-169).
   "claimEmails",
   "settleEmail",

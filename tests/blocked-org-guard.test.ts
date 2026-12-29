@@ -33,7 +33,8 @@ const NO_CUSTOMER = goesOn("not for a customer");
 const FILES: Record<string, Entry> = {
   "api-gateway/src/middleware/rateLimitOrg.ts": NO_CUSTOMER,
   "api-gateway/src/observability.ts": NO_CUSTOMER,
-  "auth-service/src/routes/auth.ts": OWN_EMAIL,
+  // Password and verification emails; an invitation is refused for a blocked customer first (CAL-259).
+  "auth-service/src/lib/notify.ts": OWN_EMAIL,
   "billing-service/src/routes/billing.ts": OWN_EMAIL,
   "billing-service/src/workers/dunningWorker.ts": OWN_EMAIL,
   "calling-service/src/services/calendarSync.ts": AFTER_CALL,
@@ -155,7 +156,7 @@ describe("/internal/send-email", () => {
   it("is called only for our own email to customers, never by calling-service (CAL-131)", () => {
     const callers = sources.map((f) => [f.replace("services/", ""), withoutComments(read(f)).match(/\/internal\/send-email\b/g)?.length ?? 0] as const);
     expect(Object.fromEntries(callers.filter(([, places]) => places))).toEqual({
-      "auth-service/src/routes/auth.ts": 1,
+      "auth-service/src/lib/notify.ts": 1,
       "billing-service/src/routes/billing.ts": 1,
       "billing-service/src/workers/dunningWorker.ts": 1,
       "campaign-service/src/workers/callCompletedWorker.ts": 1,
@@ -164,5 +165,10 @@ describe("/internal/send-email", () => {
       "platform-service/src/risk/anomalyWorker.ts": 1,
       "platform-service/src/routes/emails.ts": 1,
     });
+    // auth-service's helper: an invitation checks for a blocked customer itself.
+    expect(sources.filter((f) => /import[^;]*\bsendNotificationEmail\b/.test(read(f)))).toEqual([
+      "services/auth-service/src/routes/auth.ts",
+      "services/auth-service/src/routes/invitations.ts",
+    ]);
   });
 });

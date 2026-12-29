@@ -27,7 +27,7 @@ const PLANS: Plan[] = [
       "AI qualification",
       "Call transcripts",
       "Prompt testing",
-      "1 user",
+      "Up to 3 people",
       "Email support",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
@@ -39,6 +39,7 @@ const PLANS: Plan[] = [
     blurb: "2,000 calls/mo · 5,000 leads/mo",
     features: [
       "Everything in Starter",
+      "Up to 10 people",
       "Priority support",
       "More calls and leads",
     ],
@@ -65,7 +66,7 @@ const FAQS = [
   },
   {
     q: "What happens after my trial?",
-    a: "The trial lasts 14 days and includes 25 calls and 50 leads. After that, you'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
+    a: "The trial lasts 14 days, is for one person and includes 25 calls and 50 leads. After that, you'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
   },
   {
     q: "Can I cancel anytime?",

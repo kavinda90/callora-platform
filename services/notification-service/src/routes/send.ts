@@ -7,6 +7,7 @@ import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
 import { trialExpiryEmail } from "../emails/trialExpiry.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { verifyEmail } from "../emails/verifyEmail.js";
+import { teamInvitationEmail } from "../emails/teamInvitation.js";
 import { dunningEmail, type DunningEmailKey } from "../emails/dunning.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
 import { weeklyCoachingEmail } from "../emails/weeklyCoaching.js";
@@ -48,6 +49,8 @@ const templates: Record<string, (data: any) => Rendered> = {
     passwordResetEmail(data?.name ?? "", data?.resetUrl ?? ""),
   // data: { verifyUrl }
   verifyEmail: (data) => verifyEmail({ verifyUrl: data?.verifyUrl ?? "" }),
+  // data: { inviterEmail, acceptUrl }
+  teamInvitation: (data) => teamInvitationEmail({ inviterEmail: data?.inviterEmail ?? "", acceptUrl: data?.acceptUrl ?? "" }),
   // Wave F5 — weekly coaching digest. data shape matches weeklyCoachingEmail input.
   weeklyCoaching: (data) => weeklyCoachingEmail(data ?? {}),
   // data: { name, billingUrl }

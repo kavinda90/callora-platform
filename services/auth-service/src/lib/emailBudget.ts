@@ -8,6 +8,9 @@
  */
 const LIMIT = 5;
 const WINDOW_MS = 60 * 60 * 1000;
+/** Invitations to one mailbox in a day, from all organisations together (CAL-259). */
+const INVITATIONS = 3;
+const DAY_MS = 24 * WINDOW_MS;
 
 const sent = new Map<string, { count: number; resetAt: number }>();
 
@@ -23,16 +26,22 @@ function mailbox(email: string): string {
  * `accountId`: count for this account instead of its mailbox.
  */
 export function takeEmailBudget(email: string, accountId?: string): boolean {
-  const key = accountId ? `user:${accountId}` : mailbox(email);
+  return take(accountId ? `user:${accountId}` : mailbox(email), LIMIT, WINDOW_MS);
+}
+
+/** Of its own, so that invitations can't use up someone's password emails (CAL-259). */
+export const takeInvitationBudget = (email: string): boolean => take(`invitation:${mailbox(email)}`, INVITATIONS, DAY_MS);
+
+function take(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
   const entry = sent.get(key);
   if (entry && entry.resetAt > now) {
-    if (entry.count >= LIMIT) return false;
+    if (entry.count >= limit) return false;
     entry.count++;
     return true;
   }
   for (const [id, { resetAt }] of sent) if (resetAt <= now) sent.delete(id);
-  sent.set(key, { count: 1, resetAt: now + WINDOW_MS });
+  sent.set(key, { count: 1, resetAt: now + windowMs });
   return true;
 }
 
