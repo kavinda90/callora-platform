@@ -1,7 +1,6 @@
 import { platformFetch } from "@/lib/platformApi";
 import StatusControls from "./StatusControls";
 import AdminTools from "./AdminTools";
-import BillingModeControl from "./BillingModeControl";
 
 export default async function TenantDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -33,8 +32,6 @@ export default async function TenantDetail({ params }: { params: Promise<{ id: s
       </div>
 
       <StatusControls orgId={org.id} currentStatus={org.status} plans={plans} currentPlanId={org.subscription?.planId} />
-
-      <BillingModeControl orgId={org.id} currentBillingMode={org.billingMode} />
 
       <AdminTools orgId={org.id} />
 

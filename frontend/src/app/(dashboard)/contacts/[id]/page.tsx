@@ -13,7 +13,7 @@ export default async function ContactDetailPage({
  const { id } = await params;
  let contact: any = null;
  let error: string | null = null;
- let timeline: any = { events: [] };
+ let timeline: any = null;
 
  try {
  contact = await getContact(id);
@@ -21,7 +21,6 @@ export default async function ContactDetailPage({
  timeline = await getContactTimeline(id);
  } catch (err) {
   unstable_rethrow(err);
- timeline = { events: [] };
  }
  } catch (err: any) {
   unstable_rethrow(err);
@@ -69,7 +68,14 @@ export default async function ContactDetailPage({
 
  <div className="mt-8">
  <h2 className="mb-3 text-lg font-bold text-ink-900 ">Activity</h2>
- <Timeline events={timeline.events ?? []} />
+ {timeline ? (
+ <>
+ <Timeline events={timeline.events} />
+ {timeline.hasMore && <p className="mt-3 text-xs text-ink-500">Only the latest 50 entries are shown.</p>}
+ </>
+ ) : (
+ <p className="text-sm text-red-600">The history couldn&apos;t be loaded. Please reload the page.</p>
+ )}
  </div>
  </>
  )}

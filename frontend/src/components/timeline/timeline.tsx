@@ -11,7 +11,7 @@ import {
 import { callStatusText } from "@/lib/leadStatus";
 
 export type TimelineEvent = {
- type: "CALL" | "NOTE" | "TASK_COMPLETED" | "DEAL_STAGE_CHANGE" | "EMAIL_SENT";
+ type: "CALL" | "NOTE" | "TASK_COMPLETED" | "DEAL_CREATED" | "EMAIL_SENT";
  at: string;
  sourceId: string;
  payload: Record<string, any>;
@@ -21,7 +21,7 @@ const ICONS = {
  CALL: { Icon: MdPhone, color: "text-red-500" },
  NOTE: { Icon: MdNoteAlt, color: "text-ink-500" },
  TASK_COMPLETED: { Icon: MdCheckCircle, color: "text-emerald-600" },
- DEAL_STAGE_CHANGE: { Icon: MdSwapHoriz, color: "text-orange-500" },
+ DEAL_CREATED: { Icon: MdSwapHoriz, color: "text-orange-500" },
  EMAIL_SENT: { Icon: MdMail, color: "text-red-500" },
 } as const;
 
@@ -74,15 +74,9 @@ function TimelineBody({ event }: { event: TimelineEvent }) {
  </p>
  );
  case "TASK_COMPLETED":
+ case "DEAL_CREATED":
  return (
  <p className="mt-1 text-ink-700 ">{p.title}</p>
- );
- case "DEAL_STAGE_CHANGE":
- return (
- <p className="mt-1 text-ink-700 ">
- {p.fromStage ? `${p.fromStage} → ${p.toStage}` : `Created at ${p.toStage}`}
- {p.reason ? ` (${p.reason})` : ""}
- </p>
  );
  case "EMAIL_SENT":
  return (

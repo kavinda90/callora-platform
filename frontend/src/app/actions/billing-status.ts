@@ -81,34 +81,6 @@ export async function getBillingStatus(): Promise<BillingStatus | null> {
   }
 }
 
-/** Triggers stripe.invoices.pay() against the caller's open dunning state. */
-export async function payDunningNow(): Promise<{ paid: boolean; error?: string }> {
-  const session: any = await getServerSession(authOptions);
-  const token = session?.user?.accessToken;
-  if (!token) return { paid: false, error: "Not authenticated" };
-
-  const res = await fetch(`${API_URL}/billing/dunning/pay-now`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    cache: "no-store",
-    body: "{}",
-  });
-  await endSessionIfDead(res);
-  let data: any = null;
-  try {
-    data = await res.json();
-  } catch {
-    /* ignore */
-  }
-  if (!res.ok) {
-    return { paid: false, error: data?.error ?? `HTTP ${res.status}` };
-  }
-  return { paid: !!data?.paid };
-}
-
 const PORTAL_FAILED = "We couldn't open the billing portal. Please try again later.";
 
 /** Opens a Stripe Customer Portal session and returns its redirect URL. */

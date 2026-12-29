@@ -45,6 +45,7 @@ const ROUTES = [
 
   // One row, by id.
   ["GET /api/contacts/:id", (it) => ({ params: { id: it.contact } }), NOT_FOUND, 200],
+  ["GET /api/contacts/:id/timeline", (it) => ({ params: { id: it.contact } }), NOT_FOUND, 200],
   ["GET /api/deals/:id", (it) => ({ params: { id: it.deal } }), NOT_FOUND, 200],
   ["GET /api/webhooks/:id", (it) => ({ params: { id: it.webhook } }), NOT_FOUND, 200],
   ["GET /api/webhooks/:id/deliveries", (it) => ({ params: { id: it.webhook } }), NOT_FOUND, 200],
@@ -54,6 +55,7 @@ const ROUTES = [
 
   // A's own contact, to which rows of B's point.
   ["GET /api/contacts/:id", (_it, own) => ({ params: { id: own.contact } }), 200, 200],
+  ["GET /api/contacts/:id/timeline", (_it, own) => ({ params: { id: own.contact } }), 200, 200],
 
   // New rows that link to B's.
   ["POST /api/contacts", (it) => ({ body: { businessName: "New", phone: it.newPhone } }), 201, 201],
@@ -192,6 +194,19 @@ async function prepare({ db, org, a, b }) {
   await db.note.create({ data: { content: b.mark, authorId: b.ids.user, ...stray } });
   await db.task.create({ data: { title: b.mark, ...stray } });
   await db.deal.create({ data: { title: b.mark, ...stray } });
+
+  // For the history: B's lead has the phone number of A's contact, and B's email went to it.
+  const { phone } = await db.contact.findUnique({ where: { id: a.ids.contact } });
+  const lead = await db.lead.create({ data: { businessName: b.mark, phone, organizationId: org.b, campaignId: `${b.mark}-campaign` } });
+  await db.callLog.create({ data: { leadId: lead.id, duration: 60, status: "COMPLETED", summary: b.mark } });
+  await db.note.create({ data: { content: b.mark, authorId: b.ids.user, organizationId: org.b, leadId: lead.id } });
+  await db.task.create({ data: { title: b.mark, completed: true, completedAt: new Date(), ...stray } });
+  await db.emailCampaign.create({
+    data: {
+      organizationId: org.b, name: b.mark, subject: b.mark, htmlBody: "x", fromName: "x", fromEmail: "x@example.test",
+      sends: { create: { ...stray, email: "x@example.test", status: "SENT", sentAt: new Date() } },
+    },
+  });
 }
 
 async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouched }) {

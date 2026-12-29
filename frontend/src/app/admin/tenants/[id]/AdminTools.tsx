@@ -32,7 +32,7 @@ export default function AdminTools({ orgId }: { orgId: string }) {
     setCreditBusy(true);
     setCreditError(null);
     setCreditMsg(null);
-    const r = await platformPost(`/orgs/${orgId}/quota/credit`, {
+    const r = await platformPost(`/quota-credit/${orgId}`, {
       kind,
       units,
       reason,
