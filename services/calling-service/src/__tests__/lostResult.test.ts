@@ -855,7 +855,7 @@ describe("what the timer asks", () => {
     expect(h.get.mock.calls.length).toBe(5);
     h.post.mockResolvedValue({ data: { id: "new-call" } });
     await expect(
-      createCall({ phoneNumberId: "p", toNumber: PHONE.a, customerName: "x", firstMessage: "hi", systemPrompt: "s" }),
+      createCall({ phoneNumberId: "p", maxDurationSeconds: 60, toNumber: PHONE.a, customerName: "x", firstMessage: "hi", systemPrompt: "s" }),
     ).resolves.toEqual({ id: "new-call" });
     // The live turn's and the opt-out's read of a call.
     h.get.mockResolvedValue({ data: { status: "ended" } });

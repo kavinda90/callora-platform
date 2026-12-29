@@ -242,6 +242,9 @@ async function assertCanDial(organizationId: string): Promise<void> {
   await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
 
+/** The longest call on a paid plan (D-034). */
+const MAX_CALL_SECONDS = 300;
+
 /** How to hold a phone conversation, after every customer's own instructions (CAL-282). */
 export const SPEAKING_RULES = `How to speak on this phone call:
 - Always say in full any notice that the instructions above require. Otherwise keep each turn to one or two short sentences.
@@ -262,8 +265,8 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],
-    // Without it 25 calls could cost far more than a trial may (CAL-076).
-    maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : undefined,
+    // A long call costs more than its plan brings in (CAL-076, CAL-284).
+    maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : MAX_CALL_SECONDS,
   };
 }
 

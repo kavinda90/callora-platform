@@ -311,13 +311,12 @@ describe("POST /internal/call", () => {
 
   it.each([
     ["TRIAL", 120],
-    ["ACTIVE", undefined],
-  ])("%s: Vapi is told to end the call after %s seconds (CAL-076)", async (status, seconds) => {
+    ["ACTIVE", 300],
+  ])("%s: Vapi is told to end the call after %s seconds and to record nothing (CAL-076, CAL-283)", async (status, seconds) => {
     await db.organization.update({ where: { id: ORG }, data: { status } });
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     const { assistant } = h.post.mock.calls[0][1] as { assistant: object };
-    expect("maxDurationSeconds" in assistant).toBe(seconds !== undefined);
-    expect(assistant).toMatchObject(seconds ? { maxDurationSeconds: seconds } : {});
+    expect(assistant).toMatchObject({ maxDurationSeconds: seconds, artifactPlan: { recordingEnabled: false } });
   });
 
   it("the AI can hang up, and gets our speaking rules after the customer's own instructions (CAL-282)", async () => {
@@ -572,7 +571,7 @@ describe("what Vapi answers", () => {
     const refused = new Promise<never>((_ok, fail) => (refuse = () => fail(tooMany)));
     const accepted = new Promise((ok) => (accept = () => ok({ data: { id: "vapi-call-3" } })));
     h.post.mockReturnValueOnce(refused).mockReturnValueOnce(refused).mockReturnValueOnce(accepted);
-    const input = { phoneNumberId: "pn", toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
+    const input = { phoneNumberId: "pn", maxDurationSeconds: 60, toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
     const results = Promise.allSettled([createCall(input), createCall(input), createCall(input)]);
     await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(3));
     refuse();

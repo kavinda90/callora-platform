@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-034 — 2026-12-29 — No recordings, limits on call minutes, a second test call
+1. Vapi keeps no audio recording of any call (CAL-283). The written transcript stays; the lawyer is asked about it.
+2. Paid plans include 600 call minutes a month (Starter) and 2,000 (Pro). A call on a paid plan ends after 5 minutes at most (CAL-284).
+3. One more short test call to Kavinda's own phone, started by Kavinda. — Kavinda
+
 ## D-033 — 2026-12-29 — Deleted customers' data, limits per plan, contacts, downloads
 1. When a customer is deleted, these are erased at once: campaigns, deals, notes, emails, call analysis, their calls at Vapi and their saved card at Stripe. Kept without limit: opt-outs, and each call's time, length and outcome. Kept for a set time: proof of consent with the phone number 5 years; invoices, payments and the audit log 7 years; the email log 12 months (CAL-121). The lawyer still has to confirm the periods.
 2. Overdue, suspended and cancelled customers may download and delete their data (CAL-121).

@@ -139,7 +139,7 @@ describe("trial-org call cap", () => {
     status("ACTIVE");
     used(9999);
     expect((await dial(new VapiService(), "org_paid")).vapiCallId).toBe("vapi_call_123");
-    expect(mocks.createCall.mock.calls[0][0].maxDurationSeconds).toBeUndefined();
+    expect(mocks.createCall.mock.calls[0][0].maxDurationSeconds).toBe(300);
   });
 
   it("a practice call is refused too once the calls are used", async () => {

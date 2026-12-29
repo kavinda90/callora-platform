@@ -235,8 +235,8 @@ export interface CreateCallInput {
   // so the LLM can invoke them mid-call. Vapi POSTs each invocation to the
   // configured server URL (set on the Vapi account, not per call).
   tools?: ReadonlyArray<unknown>;
-  /** Vapi ends the call after this. Without it, after 600 seconds. */
-  maxDurationSeconds?: number;
+  /** Vapi ends the call after this. */
+  maxDurationSeconds: number;
   /** Our attempt id (40 characters at most). Webhooks carry it back as `call.name`. */
   name?: string;
 }
@@ -269,7 +269,9 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
               assistant: {
                 firstMessage: input.firstMessage,
                 serverMessages: SERVER_MESSAGES,
-                ...(input.maxDurationSeconds && { maxDurationSeconds: input.maxDurationSeconds }),
+                maxDurationSeconds: input.maxDurationSeconds,
+                // Vapi records every call unless told not to, and nobody on the call is told (CAL-283).
+                artifactPlan: { recordingEnabled: false },
                 model: {
                   provider: "openai",
                   model: "gpt-4o-mini",
