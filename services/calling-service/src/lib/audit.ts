@@ -21,6 +21,8 @@ export async function writeAuditLog(
   if (!tenantUser) return;
 
   const metadata: Record<string, unknown> = {};
+  // Signed in as the customer. Which operator is in their own IMPERSONATE row.
+  if ("impersonatedBy" in tenantUser) metadata.byOperator = true;
   if (diff && Object.keys(diff).length > 0) metadata.diff = diff;
 
   try {

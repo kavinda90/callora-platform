@@ -33,7 +33,8 @@ vi.mock("@callora/shared", async () => {
     // The real phone parser and Blacklist comparison (CAL-097).
     ...(await vi.importActual<object>("../../../../tests/_stubs/callora-shared")),
     prisma: new Proxy(db.prisma as Record<string, unknown>, {
-      get: (t, p: string) => (p === "$queryRaw" ? $queryRaw : t[p]),
+      get: (t, p: string) =>
+        p === "$queryRaw" ? $queryRaw : p === "$transaction" ? (steps: Promise<unknown>[]) => Promise.all(steps) : t[p],
     }),
     assertWithinQuota: h.assertWithinQuota,
     // CAL-174: the checks of a search, allowing everything (geminiLimits.test.ts has them).
