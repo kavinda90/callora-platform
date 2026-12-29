@@ -10,7 +10,8 @@ export interface References {
  * True when every ID given belongs to the organisation (CAL-103). Absent and
  * null mean "no link". Anything but a string is refused: Prisma would read
  * `{ set: "<id>" }` as an update operation. `findUnique` also finds soft-deleted
- * rows, so this checks ownership only.
+ * rows, so this checks ownership only, except that nobody who was removed from the
+ * team gets new work (CAL-259).
  */
 export async function ownsReferences(organizationId: string, refs: References): Promise<boolean> {
   const owns = async (
@@ -24,7 +25,7 @@ export async function ownsReferences(organizationId: string, refs: References): 
   const results = await Promise.all([
     owns(refs.contactId, (where) => prisma.contact.findUnique({ where, select })),
     owns(refs.leadId, (where) => prisma.lead.findUnique({ where, select })),
-    owns(refs.assignedToId, (where) => prisma.user.findUnique({ where, select })),
+    owns(refs.assignedToId, (where) => prisma.user.findUnique({ where: { ...where, deletedAt: null }, select })),
   ]);
   return results.every(Boolean);
 }

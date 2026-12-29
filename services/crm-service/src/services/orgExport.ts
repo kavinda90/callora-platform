@@ -35,7 +35,16 @@ const ENTITIES: Record<string, ReadPage> = {
         optionalEmailsOffAt: true,
         createdAt: true,
         updatedAt: true,
+        deletedAt: true,
       },
+      ...page,
+      ...includeDeleted,
+    }),
+  invitations: (organizationId, afterId) =>
+    prisma.teamInvitation.findMany({
+      where: { organizationId, id: { gt: afterId } },
+      // Not the hash of the link.
+      select: { id: true, email: true, role: true, invitedById: true, expiresAt: true, createdAt: true },
       ...page,
     }),
   contacts: (organizationId, afterId) =>

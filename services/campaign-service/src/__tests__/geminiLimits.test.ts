@@ -334,6 +334,15 @@ const runDigests = () => coachingDigestWorker({} as never);
 describe("weekly coaching digest", () => {
   beforeEach(userRows);
 
+  it("doesn't ask for people who were removed from the team (CAL-259)", async () => {
+    const asked: string[] = [];
+    db.onRaw((sql) => (asked.push(String(sql)), []));
+    seedCoaching("a");
+    noOrgWideDigest();
+    await runDigests();
+    expect(asked.some((sql) => /u\."deletedAt" IS NULL/.test(sql))).toBe(true);
+  });
+
   it("reserves a cent, counts the answer and emails the user", async () => {
     seedCoaching("a");
     h.gemini.mockImplementationOnce(async (input: unknown) => {

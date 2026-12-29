@@ -134,6 +134,12 @@ async function seed({ db, organizationId, mark, id, phone }) {
   await db.lead.create({
     data: { id: id("lead"), businessName: mark, phone: phone(10), organizationId, campaignId: id("campaign"), contactId: id("contact") },
   });
+  await db.teamInvitation.create({
+    data: {
+      id: id("invitation"), organizationId, email: `${mark.toLowerCase()}@invited.example.test`, role: "MEMBER",
+      tokenHash: id("invitation-hash"), invitedById: id("user"), expiresAt: new Date(Date.now() + 7 * 864e5),
+    },
+  });
   const links = { organizationId, contactId: id("contact") };
   await db.note.create({ data: { id: id("note"), content: mark, authorId: id("user"), leadId: id("lead"), ...links } });
   await db.task.create({ data: { id: id("task"), title: mark, assignedToId: id("user"), leadId: id("lead"), ...links } });

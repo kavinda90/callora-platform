@@ -18,7 +18,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -184,7 +184,7 @@ const CLASSIFIED = {
   erased: [
     "Organization", "User", "PasswordResetToken", "Contact", "Lead", "CallLog", "Campaign",
     "Deal", "Task", "Note", "PublicApiKey", "GhlConnection", "GhlSyncEvent",
-    "CalendarConnection", "Subscription", "ContactAttempt",
+    "CalendarConnection", "Subscription", "ContactAttempt", "TeamInvitation",
   ],
   stopped: [
     "EmailCampaign", "ColdSequence", "OutreachSequence", "EmailAutomation",
@@ -301,6 +301,7 @@ function makeSeeder(db, dmmf, planId, passwordHash) {
           role: ["ADMIN", "MEMBER", "VIEWER"][n],
           email: `${org}.user${n}@example.test`,
           password: passwordHash,
+          deletedAt: null,
           emailVerified: true,
           tokenVersion: 1,
           twoFAEnabled: true,
@@ -418,6 +419,15 @@ async function seed(db, dmmf, passwordHash) {
     }
     await row("DunningState", org, 2, { status: "SUSPENDED" });
     await row("Contact", org, 2, { email: null, address: null });
+    // Removed from the team earlier; their note keeps its author (CAL-259).
+    const removed = await row("User", org, 3, {
+      role: "VIEWER",
+      email: `removed+${randomUUID()}@callora.local`,
+      password: randomBytes(32).toString("hex"),
+      emailVerified: false,
+      deletedAt: PAST(9),
+    });
+    await row("Note", org, 2, { authorId: removed.id });
   }
   // Records that belong to everyone.
   await db.dncEntry.create({ data: { phoneE164: "+15550000001", source: "cal070" } });
@@ -494,6 +504,7 @@ function stopRule(table, row) {
 
 const DELETED_TABLES = new Set([
   "PasswordResetToken", "PublicApiKey", "GhlSyncEvent", "GhlConnection", "CalendarConnection", "ContactAttempt",
+  "TeamInvitation",
 ]);
 
 /** The "Part 1" column. Returns "delete", the new columns, or null. */
@@ -825,6 +836,21 @@ async function child() {
       assert.equal(exported.body.organization.id, ORGS.a);
       assert.ok(!exported.text.includes(ORGS.b) && !exported.text.includes("b.user"), "export holds B's data");
       assert.equal(exported.body.contacts._count, 3, "export includes soft-deleted contacts");
+
+      // Someone removed from the team: hidden from lists, still the author, and in the export (CAL-259).
+      const { default: shared } = require("../../shared/dist/prisma/index.js");
+      const inA = { organizationId: ORGS.a };
+      const removed = await shared.user.findFirst({ where: { ...inA, deletedAt: { not: null } } });
+      assert.equal(removed.name, "a~User~name~3");
+      assert.equal((await shared.user.findMany({ where: inA })).length, 3, "findMany shows a removed user");
+      assert.equal(await shared.user.count({ where: inA }), 3, "count includes a removed user");
+      assert.equal(await shared.user.findFirst({ where: { id: removed.id } }), null, "findFirst shows a removed user");
+      const note = await shared.note.findFirst({ where: { authorId: removed.id }, include: { author: true } });
+      assert.equal(note.author.name, removed.name, "a note lost its author");
+      assert.equal(exported.body.users._count, 4, "export includes removed users");
+      assert.ok(exported.text.includes(removed.email), "export lacks the removed user");
+      assert.equal(exported.body.invitations._count, 2, "export includes open invitations");
+      assert.ok(!/tokenHash/i.test(exported.text), "export holds the hash of an invitation link");
       stripe.calls.length = 0;
 
       // A member can store any text as a phone number; it must not block the deletion.

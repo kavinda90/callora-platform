@@ -106,7 +106,7 @@ class Table {
   async update({ where, data }: { where: Where; data: Row }) {
     this.log("update", { where, data });
     const row = this.rows.find((r) => matches(r, where));
-    if (!row) throw new Error(`update: record not found for ${JSON.stringify(where)}`);
+    if (!row) throw Object.assign(new Error(`update: record not found for ${JSON.stringify(where)}`), { code: "P2025" });
     return { ...applyData(row, data) };
   }
   async updateMany({ where, data }: { where: Where; data: Row }) {

@@ -15,3 +15,9 @@ export async function findAccount(email: unknown) {
   if (user || typed === lower) return user;
   return prisma.user.findUnique({ where: { email: lower } });
 }
+
+/** As `findAccount`, but nobody who was removed from their team (CAL-259). */
+export async function findActiveAccount(email: unknown) {
+  const user = await findAccount(email);
+  return user?.deletedAt ? null : user;
+}

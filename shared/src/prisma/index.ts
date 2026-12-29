@@ -15,6 +15,8 @@ const SOFT_DELETE_MODELS = new Set([
   "Campaign",
   "CallLog",
   "Blacklist",
+  // Removed from a team (CAL-259).
+  "User",
 ]);
 
 // findUnique / findUniqueOrThrow excluded — Prisma's strict where signature

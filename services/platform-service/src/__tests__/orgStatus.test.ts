@@ -57,7 +57,7 @@ async function call(method: string, path: string, body?: Row) {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify(body ?? {}),
+    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
   });
   return { status: res.status, body: (await res.json()) as Row };
 }
@@ -237,4 +237,16 @@ describe("TRIAL by hand (CAL-076)", () => {
     expect((await patch(body)).status).toBe(400);
     expect(endsIn("a")).toBe(0);
   });
+});
+
+it("the list and the page of a customer leave out who was removed from the team (CAL-259)", async () => {
+  seed("ACTIVE", null);
+  db.seed("user", { id: "u1", organizationId: "a", name: "Here", role: "ADMIN" });
+  db.seed("user", { id: "u2", organizationId: "a", name: "Gone", role: "VIEWER", deletedAt: new Date() });
+  const list = await call("GET", "/organizations");
+  expect(list.status).toBe(200);
+  expect((list.body as unknown as Row[]).find((o) => o.id === "a")!._count.users).toBe(1);
+  const page = await call("GET", "/organizations/a");
+  expect(page.status).toBe(200);
+  expect(page.body.users.map((u: Row) => u.id)).toEqual(["u1"]);
 });

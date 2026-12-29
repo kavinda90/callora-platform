@@ -80,6 +80,13 @@ describe.each(writes)("%s", (_name, router, method, path, body, kind) => {
     expect(everything()).toEqual(before);
   });
 
+  it.runIf(kind === "user")("someone removed from the caller's team is 404, and nothing changes (CAL-259)", async () => {
+    db.seed("user", { id: "user-gone", organizationId: "org-a", name: "Gone", deletedAt: new Date() });
+    const before = everything();
+    expect(await call(router, method, path, body("user-gone"))).toEqual({ status: 404, body: { error: "Not found" } });
+    expect(everything()).toEqual(before);
+  });
+
   it("the caller's own ID works", async () => {
     const res = await call(router, method, path, body(`${kind}-a`));
     expect(res.status).toBe(method === "POST" ? 201 : 200);

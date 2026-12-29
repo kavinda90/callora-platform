@@ -325,6 +325,7 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   // Holds the numbers and addresses that were contacted (CAL-081).
   await tx.contactAttempt.deleteMany({ where: { organizationId } });
   await tx.publicApiKey.deleteMany({ where: { organizationId } });
+  await tx.teamInvitation.deleteMany({ where: { organizationId } });
   await tx.ghlSyncEvent.deleteMany({ where: { organizationId } });
   await tx.ghlConnection.deleteMany({ where: { organizationId } });
   await tx.calendarConnection.deleteMany({ where: { organizationId } });

@@ -160,6 +160,7 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
          JOIN "User" u ON u.id = l."assignedToId" AND u."organizationId" = l."organizationId"
+          AND u."deletedAt" IS NULL
         WHERE l."organizationId" = ${org.id}
           AND c."createdAt" >= ${weekStart}
           AND c."createdAt" <  ${weekEnd}`;
