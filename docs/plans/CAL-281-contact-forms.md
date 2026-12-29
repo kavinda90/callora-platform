@@ -14,3 +14,16 @@ A deal needs a contact, and customers had no way to get one: the forms existed b
 - Changes of contacts aren't in the audit log (CAL-278).
 
 No migration. Deploy crm-service (core) and the frontend together.
+
+## Part 2: a qualified lead becomes a contact
+
+Approved by Kavinda on 2026-12-29 (D-033).
+
+- When a call's verdict makes a lead `QUALIFIED`, lead-service links it to the customer's contact with the same number, however the number is stored, or
+  adds a contact with the lead's name, number and address (`services/lead-service/src/services/leadContact.ts`).
+- An existing contact and an existing link aren't changed. Demo calls, leads without a readable number and organisations being deleted get none.
+- No email, call or automation starts. A failure is logged without personal data, and the verdict stays.
+- Leads that qualified before this change stay as they are.
+
+Not in here: `coldReplyWorker` stores a contact without a number as an empty text, and only one per customer can have that. It needs a migration
+(`Contact.phone` optional).
