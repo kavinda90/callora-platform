@@ -23,7 +23,11 @@ Approved by Kavinda on 2026-12-29 (D-033).
   adds a contact with the lead's name, number and address (`services/lead-service/src/services/leadContact.ts`).
 - An existing contact and an existing link aren't changed. Demo calls, leads without a readable number and organisations being deleted get none.
 - No email, call or automation starts. A failure is logged without personal data, and the verdict stays.
-- Leads that qualified before this change stay as they are.
+- Someone who opts out at that moment isn't linked.
+- Leads that qualified before this change stay as they are. A contact that the customer deleted comes back if its lead is called and qualifies again.
+- The link also makes older code work for the same customer that never had a linked lead: a booking adds a deal, an email address heard in a call is stored
+  if the contact has none, and a connected GoHighLevel account gets the call's summary if it knows the contact. Test that with a linked lead before CAL-199
+  is deployed.
 
 Not in here: `coldReplyWorker` stores a contact without a number as an empty text, and only one per customer can have that. It needs a migration
 (`Contact.phone` optional).

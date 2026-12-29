@@ -1,4 +1,4 @@
-import { describeVendorError, isOrgClosed, logger, oldPhoneForms, parsePhone, phoneKey, prisma } from "@callora/shared";
+import { describeVendorError, isOrgClosed, logger, parsePhone, phoneKey, prisma } from "@callora/shared";
 
 /**
  * A qualified lead becomes a contact of the customer, or is linked to the one
@@ -6,20 +6,27 @@ import { describeVendorError, isOrgClosed, logger, oldPhoneForms, parsePhone, ph
  * call or automation starts here. Never throws: the verdict is already saved.
  */
 export async function linkContact(leadId: string, organizationId: string): Promise<void> {
+  // Not for someone who has opted out since the verdict.
+  const where = { id: leadId, organizationId, contactId: null, status: "QUALIFIED", doNotCall: false };
   try {
     const lead = await prisma.lead.findFirst({
-      where: { id: leadId, organizationId },
-      select: { businessName: true, phone: true, address: true, contactId: true, campaign: { select: { name: true } } },
+      where,
+      select: { businessName: true, phone: true, address: true, campaign: { select: { name: true } } },
     });
     // A demo call is made to the customer's own phone.
-    if (!lead || lead.contactId || lead.campaign?.name === "__DEMO__") return;
+    if (!lead || lead.campaign?.name === "__DEMO__") return;
     const number = parsePhone(lead.phone);
     if ("problem" in number) return;
 
-    // Every way this number may be stored that isn't another number too.
-    const phone = { in: [...new Set([number.e164, ...oldPhoneForms(number).filter((form) => phoneKey(form) === number.e164)])] };
-    const find = () =>
-      prisma.contact.findFirst({ where: { organizationId, phone }, orderBy: { createdAt: "asc" }, select: { id: true, deletedAt: true } });
+    // However it is written. The last two digits only narrow down what is read.
+    const find = async () => {
+      const similar = await prisma.contact.findMany({
+        where: { organizationId, phone: { endsWith: number.e164.slice(-2) } },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, phone: true, deletedAt: true },
+      });
+      return similar.find((c: { phone: string }) => phoneKey(c.phone) === number.e164);
+    };
 
     let contact = await find();
     if (!contact) {
@@ -28,7 +35,7 @@ export async function linkContact(leadId: string, organizationId: string): Promi
       try {
         contact = await prisma.contact.create({
           data: { organizationId, businessName: lead.businessName, phone: number.e164, address: lead.address },
-          select: { id: true, deletedAt: true },
+          select: { id: true, phone: true, deletedAt: true },
         });
       } catch (err: unknown) {
         // Added by another request meanwhile.
@@ -38,7 +45,7 @@ export async function linkContact(leadId: string, organizationId: string): Promi
     }
     if (!contact || contact.deletedAt) return;
     // A link made meanwhile stays.
-    await prisma.lead.updateMany({ where: { id: leadId, organizationId, contactId: null }, data: { contactId: contact.id } });
+    await prisma.lead.updateMany({ where, data: { contactId: contact.id } });
   } catch (err: unknown) {
     // No name, number or error text: Prisma's can repeat the values.
     logger.error({ organizationId, leadId, code: describeVendorError(err).code }, "[lead-service] qualified lead has no contact");

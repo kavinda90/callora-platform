@@ -123,6 +123,8 @@ function seedLead(org: string, status = "CALLED", interestScore = 0) {
     status,
     interestScore,
     notes: "the customer's own",
+    doNotCall: false,
+    contactId: null,
   });
 }
 
@@ -466,7 +468,7 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
     expectNothingPrivateLogged();
   });
 
-  it.each([PHONE, "4155550123", "14155550123"])("links the contact that has the number as %s, and doesn't change it", async (phone) => {
+  it.each([PHONE, "4155550123", "14155550123", "(415) 555-0123"])("links the contact that has the number as %s, and doesn't change it", async (phone) => {
     seedLead("a");
     const theirs = { id: "c1", organizationId: "a", businessName: "Their name", phone, deletedAt: null };
     db.seed("contact", theirs);
@@ -495,6 +497,7 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
   it.each([
     ["isn't qualified", () => void h.gemini.mockResolvedValue(answer(2, false))],
     ["asked not to be called", () => set({ status: "DO_NOT_CALL" })],
+    ["has just opted out", () => db.after("lead", "updateMany", () => db.after("lead", "updateMany", () => void set({ doNotCall: true })))],
     ["has no readable number", () => set({ phone: "ask for Bob" })],
     ["is a demo call", () => { db.seed("campaign", { id: "demo", organizationId: "a", name: "__DEMO__" }); return set({ campaignId: "demo" }); }],
   ])("makes none for a lead that %s", async (_why, prepare) => {
@@ -507,11 +510,29 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
 
   it("another request adds the contact at the same moment: it is linked", async () => {
     seedLead("a");
-    db.after("contact", "findFirst", () => db.seed("contact", { id: "c2", organizationId: "a", businessName: "x", phone: PHONE, deletedAt: null }));
+    db.after("contact", "findMany", () => db.seed("contact", { id: "c2", organizationId: "a", businessName: "x", phone: PHONE, deletedAt: null }));
     db.failOnce("contact", "create", Object.assign(new Error(`Unique ${PHONE}`), { code: "P2002" }));
     await qualify();
     expect(contacts()).toHaveLength(1);
     expect(lead()?.contactId).toBe("c2");
+  });
+
+  it("someone who opts out, or a link made, while the contact is made: the lead isn't linked", async () => {
+    for (const [change, contactId] of [[{ doNotCall: true }, null], [{ contactId: "mine" }, "mine"]] as const) {
+      db.reset();
+      seedOrg("a");
+      seedLead("a");
+      db.after("contact", "create", () => void set(change));
+      await qualify();
+      expect(lead()?.contactId ?? null).toBe(contactId);
+    }
+  });
+
+  it("the organisation is deleted while Gemini answers: no contact is made", async () => {
+    seedLead("a");
+    db.after("contact", "findMany", () => void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }));
+    await qualify();
+    expect(contacts()).toEqual([]);
   });
 
   it("a failure keeps the verdict and logs nothing private", async () => {
