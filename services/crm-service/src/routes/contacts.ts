@@ -100,7 +100,11 @@ router.get("/:id/timeline", async (req: Request, res: Response) => {
 
     type Entry = { type: string; at: Date; sourceId: string; payload: Record<string, unknown> };
     const events: Entry[] = [];
-    for (const { id, createdAt, ...payload } of calls) events.push({ type: "CALL", at: createdAt, sourceId: id, payload });
+    for (const { id, createdAt, summary, ...call } of calls) {
+      // Until an outreach call has a result, its summary is our own note to match it by.
+      const payload = { ...call, summary: summary?.startsWith("__outreach_recipient__:") ? null : summary };
+      events.push({ type: "CALL", at: createdAt, sourceId: id, payload });
+    }
     for (const { id, createdAt, ...payload } of notes) events.push({ type: "NOTE", at: createdAt, sourceId: id, payload });
     for (const { id, completedAt, title } of tasks) events.push({ type: "TASK_COMPLETED", at: completedAt!, sourceId: id, payload: { title } });
     for (const { id, createdAt, title } of deals) events.push({ type: "DEAL_CREATED", at: createdAt, sourceId: id, payload: { title } });

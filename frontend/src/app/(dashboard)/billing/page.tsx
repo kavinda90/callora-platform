@@ -12,8 +12,7 @@ import BlockedActions from "../blocked-actions";
  *
  * Replaces the old plan-list / Stripe-Portal-only page. Subscription
  * subroutes (dunning, portal, upgrade) keep their own URLs so this page
- * focuses on what every PAYG tenant needs: balance, top-up,
- * auto-recharge.
+ * focuses on what every PAYG tenant needs: plan, balance and top-up.
  */
 
 function dollars(cents: number): string {

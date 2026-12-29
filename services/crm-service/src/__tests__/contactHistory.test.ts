@@ -69,6 +69,10 @@ it("nothing of another customer's, of other people or deleted", async () => {
   db.seed("task", { ...theirs, id: "6", leadId: null, title: "x", completed: true, completedAt: at(1) });
   db.seed("note", { id: "9", organizationId: "a", contactId: null, leadId: "own-stranger", deletedAt: null, content: "x", createdAt: at(1) });
   db.seed("deal", { ...theirs, id: "7", title: "x" });
+  const deleted = { organizationId: "a", contactId: "c", leadId: null, createdAt: at(1), deletedAt: at(2) };
+  db.seed("note", { ...deleted, id: "10", content: "x" });
+  db.seed("task", { ...deleted, id: "11", title: "x", completed: true, completedAt: at(1) });
+  db.seed("deal", { ...deleted, id: "12", title: "x" });
   db.seed("emailCampaign", { id: "ec", organizationId: "b", subject: "x" });
   db.seed("emailSend", { id: "8", organizationId: "b", contactId: "c", campaignId: "ec", status: "SENT", sentAt: at(1) });
   expect(await history()).toEqual({ status: 200, events: [], hasMore: false });
@@ -87,6 +91,11 @@ it("a contact without a phone number doesn't get the calls of leads without one"
   db.seed("lead", { id: "blank-lead", organizationId: "a", contactId: null, phone: "" });
   seedCall("1", "blank-lead", 1);
   expect((await history("blank")).events).toEqual([]);
+});
+
+it("our own note on a running outreach call isn't shown", async () => {
+  seedCall("1", "own-linked", 1, { status: "INITIATED", summary: "__outreach_recipient__:r1\nprompt: internal" });
+  expect((await history()).events[0].payload).toEqual({ status: "INITIATED", duration: 60, summary: null });
 });
 
 it("the latest 50, and says that there are more", async () => {

@@ -52,7 +52,7 @@ export default async function PipelinePage() {
  </div>
  <h2 className="font-sans text-lg font-semibold text-ink-900">Your pipeline is empty</h2>
  <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
- Deals are created automatically from qualified contacts. They&apos;ll appear here in the right stage.
+ A deal belongs to a contact. New deals appear here in their stage.
  </p>
  <Button asChild className="mt-5">
  <Link href="/contacts">View contacts</Link>
@@ -67,9 +67,9 @@ export default async function PipelinePage() {
  ))}
  </div>
 
- {/* Bulk list (Phase 2 Agent 7) — table view with multi-select. */}
+ {/* The same deals as a table. */}
  <div className="space-y-2">
- <h2 className="text-sm font-semibold text-ink-700 ">All deals (bulk)</h2>
+ <h2 className="text-sm font-semibold text-ink-700 ">All deals</h2>
  <DealsBulkList deals={deals} />
  </div>
  </>

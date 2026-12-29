@@ -94,7 +94,7 @@ export default async function ContactsPage({
  </div>
  <h2 className="font-sans text-lg font-semibold text-ink-900">No contacts yet</h2>
  <p className="mx-auto mt-2 max-w-[40ch] text-sm text-ink-500">
- Qualified leads automatically become contacts. Run a campaign and qualified prospects will appear here.
+ A contact keeps the calls, notes, tasks and deals of one business together.
  </p>
  <Button asChild className="mt-5">
  <Link href="/campaigns/new">Run a campaign</Link>

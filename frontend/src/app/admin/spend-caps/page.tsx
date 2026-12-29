@@ -39,7 +39,7 @@ export default async function SpendCapsPage({ searchParams }: Props) {
       <h1 className="text-3xl font-bold mb-6">Spend Cap Overrides</h1>
 
       <form
-        action="/spend-caps"
+        action="/admin/spend-caps"
         method="get"
         className="mb-6 bg-white rounded-xl p-4 flex gap-2 items-end"
       >
@@ -56,7 +56,7 @@ export default async function SpendCapsPage({ searchParams }: Props) {
           Load
         </Button>
         {orgId && (
-          <Link href="/spend-caps" className="text-ink-500 hover:text-ink-900 text-sm">
+          <Link href="/admin/spend-caps" className="text-ink-500 hover:text-ink-900 text-sm">
             Clear
           </Link>
         )}

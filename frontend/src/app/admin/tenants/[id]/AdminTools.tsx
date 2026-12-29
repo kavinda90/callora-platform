@@ -105,6 +105,8 @@ export default function AdminTools({ orgId }: { orgId: string }) {
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Reason (audit log)"
+            required
+            maxLength={500}
             className="w-full bg-ink-50 p-2 rounded"
           />
           <Button

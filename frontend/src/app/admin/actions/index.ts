@@ -44,7 +44,7 @@ export async function updateSpendCapAction(formData: FormData) {
     method: "PATCH",
     body: JSON.stringify(body),
   });
-  revalidatePath(`/spend-caps`);
+  revalidatePath(`/admin/spend-caps`);
 }
 
 /* ------------------------------------------------------------------ */

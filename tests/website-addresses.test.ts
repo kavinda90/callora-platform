@@ -37,7 +37,7 @@ const CALLERS: Record<string, { path: number; method?: string; methodArg?: numbe
   tenantGet: { path: 0 },
   // Used in one file each.
   "actions/plan.ts call": { path: 1, methodArg: 0, prefix: "/billing" },
-  "actions/gdpr.ts getJson": { path: 0 },
+  "actions/gdpr.ts getJson": { path: 0, method: "GET" },
   "actions/team.ts sendInvitation": { path: 0, method: "POST" },
   "actions/team.ts withLink": { path: 0, method: "POST", prefix: "/auth/invitations/" },
   "tenants/[id]/StatusControls.tsx save": { path: 0, method: "PATCH", prefix: "/platform" },
@@ -56,10 +56,10 @@ const BY_HAND: Record<string, [string, string]> = {
 /** Never called: auth-service has neither, and the login page shows neither (CAL-279). */
 const NOT_BUILT = ["POST /api/auth/2fa/login", "POST /api/auth/sso/exchange"];
 
-const files = execFileSync("git", ["ls-files", "frontend/src/**/*.ts", "frontend/src/**/*.tsx"], { cwd: ROOT, encoding: "utf8" })
+const files = execFileSync("git", ["ls-files", "frontend/src"], { cwd: ROOT, encoding: "utf8" })
   .trim()
   .split("\n")
-  .filter((file) => !file.includes("__tests__"));
+  .filter((file) => /\.tsx?$/.test(file) && !file.includes("__tests__"));
 
 function callsIn(file: string): { calls: Call[]; unread: string[] } {
   const source = ts.createSourceFile(file, readFileSync(join(ROOT, file), "utf8"), ts.ScriptTarget.Latest, true);
@@ -116,7 +116,9 @@ function callsIn(file: string): { calls: Call[]; unread: string[] } {
     const given = caller.methodArg !== undefined ? node.arguments[caller.methodArg] : undefined;
     if (given && ts.isStringLiteralLike(given)) method = given.text;
     const options = node.arguments[caller.path + 1];
-    if (!caller.method && options && ts.isObjectLiteralExpression(options)) {
+    if (!caller.method && !given && options) {
+      // `method` could be hidden in a variable or a spread.
+      if (!ts.isObjectLiteralExpression(options) || options.properties.some(ts.isSpreadAssignment)) return void unread.push(`${where} options`);
       const set = options.properties.find((p) => p.name?.getText() === "method");
       if (set) {
         if (!ts.isPropertyAssignment(set) || !ts.isStringLiteralLike(set.initializer)) return void unread.push(`${where} method`);
