@@ -44,6 +44,9 @@ export const OPT_OUT = new RegExp(
     "\\bblock(?:ing|ed)?\\s+(?:you\\b|(?:this|your|my|the)\\s+(?:phone\\s+)?(?:number|calls?)\\b)",
     `\\bdiscontinue\\s+(?:\\w+\\s+){0,3}${CONTACT}\\b`,
     "\\b(?:stop|quit|don'?t|do\\s+not|not\\s+to|never)\\s+reach(?:ing)?\\s+out\\b",
+    // CAL-282: "I never want to hear from you again", "never try this number again". Not "if I don't hear from you".
+    "\\b(?:don'?t|do\\s+not|never|not)\\s+(?:ever\\s+)?(?:want|wanna|wish|care|like|need)\\s+(?:to\\s+)?(?:ever\\s+)?hear\\s+from\\s+(?:you|your|this|any(?:one|body|\\s+of\\s+you))\\b",
+    "\\b(?:don'?t|do\\s+not|never|stop|quit)\\s+(?:ever\\s+)?(?:try(?:ing)?|us(?:e|ing)|dial(?:l?ing)?|reach(?:ing)?)\\s+(?:this|my|our)\\s+(?:\\w+\\s+)?(?:number|phone|line|cell)\\b",
     // Spanish. No word boundary next to an accent: JavaScript has none there.
     "\\bno\\s+(?:me|nos)\\s+(?:vuelvan?\\s+a\\s+)?(?:llam(?!o\\b)|molest|contact)\\w*|\\bno\\s+llam(?:e|es|en)\\b|\\bno\\s+(?:vuelvan?\\s+a\\s+llamar|llamen?\\s+m[aá]s|m[aá]s\\s+llamadas|quier\\w+\\s+(?:m[aá]s\\s+)?llamadas)",
     "\\bdej[ea]n?\\s+de\\s+(?:llamar|molestar)|\\b(?:qu[ií]t|b[oó]rr|elim[ií]n|s[aá]qu)\\w*\\s+(?:de\\s+(?:la|su)\\s+lista|mi\\s+n[uú]mero)",

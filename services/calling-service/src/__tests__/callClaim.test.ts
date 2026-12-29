@@ -91,6 +91,7 @@ import internalRouter from "../routes/internal.js";
 import webhookRouter from "../routes/webhook.js";
 import { busy, createCall } from "../services/vapiClient.js";
 import { claimCall, settleAccepted, settleReleased } from "../services/callClaim.js";
+import { SPEAKING_RULES } from "../services/vapi.js";
 
 type Row = Record<string, any>;
 interface FakeDb {
@@ -317,6 +318,22 @@ describe("POST /internal/call", () => {
     const { assistant } = h.post.mock.calls[0][1] as { assistant: object };
     expect("maxDurationSeconds" in assistant).toBe(seconds !== undefined);
     expect(assistant).toMatchObject(seconds ? { maxDurationSeconds: seconds } : {});
+  });
+
+  it("the AI can hang up, and gets our speaking rules after the customer's own instructions (CAL-282)", async () => {
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as {
+      assistant: { firstMessage: string; model: { tools: { type: string }[]; messages: { content: string }[] } };
+    };
+    // An assistant can have one such tool.
+    expect(assistant.model.tools.filter((t) => t.type === "endCall")).toEqual([{ type: "endCall" }]);
+    expect(assistant.model.tools.filter((t) => t.type === "function").length).toBeGreaterThan(0);
+    const [{ content }] = assistant.model.messages;
+    expect(content.indexOf(SPEAKING_RULES)).toBeGreaterThan(0);
+    expect(content.endsWith(SPEAKING_RULES)).toBe(true);
+    expect(content).toContain("Ask one question at a time");
+    expect(content).toContain("endCall");
+    expect(assistant.firstMessage).not.toContain("is this from");
   });
 
   it("a trial's 25th call goes out and its 26th is refused, whatever the month and the other organisations", async () => {
