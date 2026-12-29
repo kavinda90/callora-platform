@@ -9,8 +9,8 @@
  *   2. behaviour: every exported middleware of every `requireAuth.ts` is run
  *      against the rejection cases, with the real shared check and a fake DB.
  *
- * Not covered: a route mounted with no middleware, or a JWT library hidden
- * behind a wrapper. Both stay with review.
+ * Not covered: a JWT library hidden behind a wrapper; that stays with review. A
+ * route mounted with no middleware: see open-routes.test.ts.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -64,6 +64,8 @@ const guarded = services.filter((s) => !NOT_TENANT_FACING.has(s));
 
 /** Files that may import a JWT library or call `verifyTenantToken`, and why. */
 const TOKEN_HANDLERS: Record<string, string> = {
+  "shared/src/auth/index.ts": "the shared check itself",
+  "shared/src/index.ts": "exports it",
   "services/api-gateway/src/middleware/tenantAuth.ts": "signature check only; each service checks again",
   "services/platform-service/src/middleware/platformAuth.ts": "platform JWTs, not tenant logins",
   "services/platform-service/src/routes/impersonate.ts": "signs impersonation tokens",
@@ -107,14 +109,11 @@ function* sourceFiles(dir: string): Generator<string> {
 }
 
 function productionSources() {
-  return ["services", "bundles"].flatMap((base) =>
-    readdirSync(join(ROOT, base)).flatMap((pkg) =>
-      [...sourceFiles(join(ROOT, base, pkg, "src"))].map((file) => ({
-        path: relative(ROOT, file),
-        source: readFileSync(file, "utf8"),
-      }))
-    )
-  );
+  const packages = ["services", "bundles"].flatMap((base) => readdirSync(join(ROOT, base)).map((pkg) => join(base, pkg)));
+  return [...packages, "shared"]
+    .flatMap((pkg) => [...sourceFiles(join(ROOT, pkg, "src"))])
+    .map((file) => ({ path: relative(ROOT, file), source: readFileSync(file, "utf8") }))
+    .filter(({ path }) => !path.startsWith("shared/src/prisma/generated/"));
 }
 
 describe("tenant tokens are only accepted through the shared check (source scan)", () => {
