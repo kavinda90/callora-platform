@@ -52,6 +52,7 @@ vi.mock("../services/stripe.js", () => {
       stripe.calls.push(`cancel ${id}`);
       return { cancelledNow: true, comment: null };
     },
+    removePaymentMethods: async (customer: string) => void stripe.calls.push(`cards ${customer}`),
     retrieveSubscription: async (id: string) => read("sub", id),
     // As Stripe: without the cancelled ones.
     listOpenSubscriptions: async (customer: string) => {

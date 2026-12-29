@@ -107,6 +107,8 @@ interface StripeSub {
 }
 const stripeState = {
   subs: new Map<string, StripeSub>(),
+  /** Card id -> customer. */
+  cards: new Map<string, string>(),
   requests: [] as Array<{ method: string; path: string; params: URLSearchParams }>,
   fail: new Map<string, number | "drop">(), // "METHOD /path-prefix" -> status
 };
@@ -147,6 +149,15 @@ const fakeStripe = http.createServer((req, res) => {
         ([, s]) => s.customer === url.searchParams.get("customer") && s.status !== "canceled"
       );
       return send(200, { object: "list", has_more: false, data: open.map(([id, s]) => subJson(id, s)) });
+    }
+    if (url.pathname === "/v1/payment_methods") {
+      const mine = [...stripeState.cards].filter(([, customer]) => customer === url.searchParams.get("customer"));
+      return send(200, { object: "list", has_more: false, data: mine.map(([id]) => ({ id, object: "payment_method" })) });
+    }
+    const detached = /^\/v1\/payment_methods\/([^/]+)\/detach$/.exec(url.pathname);
+    if (detached) {
+      if (!stripeState.cards.delete(detached[1])) return error(404, "invalid_request_error", "resource_missing");
+      return send(200, { id: detached[1], object: "payment_method", customer: null });
     }
     const subPath = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname);
     if (subPath) {
@@ -230,6 +241,7 @@ function seedOrg(id: string, marked: boolean) {
 beforeEach(() => {
   db.reset();
   stripeState.subs.clear();
+  stripeState.cards.clear();
   stripeState.requests.length = 0;
   stripeState.fail.clear();
   outbound.length = 0;
@@ -318,7 +330,7 @@ describe.each([
   ["checkout.session.completed", (org: string, eventId?: string) => checkout(org, eventId)],
   ["customer.subscription.created", (org: string, eventId?: string) => subscriptionEvent("created", org, undefined, eventId)],
   ["customer.subscription.updated", (org: string, eventId?: string) => subscriptionEvent("updated", org, undefined, eventId)],
-])("%s", (_name, send) => {
+])("%s", (name, send) => {
   beforeEach(() => {
     stripeState.subs.set("sub_late_a", { status: "active", comment: null });
     stripeState.subs.set("sub_b", { status: "active", comment: null });
@@ -332,7 +344,9 @@ describe.each([
     expect(await send("a")).toBe(200);
     await settle();
 
-    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_late_a"]);
+    // A payment page may have saved a card as well.
+    const cards = name === "checkout.session.completed" ? ["GET /v1/payment_methods"] : [];
+    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_late_a", ...cards]);
     expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
     expect(stripeState.subs.get("sub_b")!.status).toBe("active");
     expect(outbound).toEqual([]);
@@ -541,6 +555,30 @@ describe("POST /internal/deletion/cancel-subscription", () => {
     expectCleanLogs();
   });
 
+  it("removes every saved card, also of the customer from the sign-up, and no one else's (CAL-121)", async () => {
+    seedOrg("a", true);
+    db.seed("tenantProvisioning", { id: "t", organizationId: "a", stripeCustomerId: "cus_a_signup" });
+    for (const [id, customer] of [["pm_1", "cus_a"], ["pm_2", "cus_a"], ["pm_3", "cus_a_signup"], ["pm_b", "cus_b"]]) {
+      stripeState.cards.set(id, customer);
+    }
+    expect((await cancel("a")).status).toBe(200);
+    expect([...stripeState.cards.keys()]).toEqual(["pm_b"]);
+    // The subscription first: nothing may charge a card that is being removed.
+    const calls = stripeCalls();
+    expect(calls.indexOf("DELETE /v1/subscriptions/sub_a")).toBeLessThan(calls.indexOf("POST /v1/payment_methods/pm_1/detach"));
+  });
+
+  it.each([["GET /v1/payment_methods"], ["POST /v1/payment_methods"]])("502 when %s fails, and a retry removes the card", async (request) => {
+    seedOrg("a", true);
+    stripeState.cards.set("pm_1", "cus_a");
+    stripeState.fail.set(request, 500);
+    expect((await cancel("a")).status).toBe(502);
+    expectCleanLogs();
+    stripeState.fail.clear();
+    expect((await cancel("a")).status).toBe(200);
+    expect(stripeState.cards.size).toBe(0);
+  });
+
   it("409 for an unmarked organisation, with no Stripe request", async () => {
     seedOrg("a", false);
     expect((await cancel("a")).status).toBe(409);
@@ -565,7 +603,7 @@ describe("POST /internal/deletion/cancel-subscription", () => {
     seedOrg("b", true);
     const res = await cancel("a");
     expect(res).toEqual({ status: 200, body: { cancelled: true } });
-    expect(stripeCalls()).toEqual(["GET /v1/subscriptions", "DELETE /v1/subscriptions/sub_a"]);
+    expect(stripeCalls()).toEqual(["GET /v1/subscriptions", "DELETE /v1/subscriptions/sub_a", "GET /v1/payment_methods"]);
     expect(stripeState.subs.get("sub_b")!.status).toBe("active");
     expect(db.writes).toEqual([]);
   });
