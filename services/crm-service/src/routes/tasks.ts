@@ -71,7 +71,11 @@ router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   const { title, description, dueDate, assignedToId } = req.body;
   try {
-    if (!(await ownsReferences(organizationId, { assignedToId }))) {
+    // Sent back unchanged, it may be someone who has left the team since (CAL-259).
+    const unchanged =
+      typeof assignedToId === "string" &&
+      (await prisma.task.count({ where: { id: req.params.id, organizationId, assignedToId } })) > 0;
+    if (!unchanged && !(await ownsReferences(organizationId, { assignedToId }))) {
       return res.status(404).json({ error: "Not found" });
     }
     const { count } = await prisma.task.updateMany({

@@ -30,6 +30,7 @@ vi.mock("@callora/shared", async () => {
       $queryRaw: vi.fn(async () => [{ id: "org-1" }]),
       publicApiKey: { updateMany: vi.fn(async () => (inside("keys"), { count: 2 })) },
       auditLog: { create: vi.fn(async () => (inside("audit"), {})) },
+      teamInvitation: { deleteMany: vi.fn(async () => (inside("invitations"), { count: 0 })) },
       organization: { update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => (inside("zapier"), { count: 1 })) },
       user: {
         findFirst: vi.fn(async ({ where }: any) => {
@@ -156,7 +157,7 @@ describe("PATCH /api/settings/team/:userId/role", () => {
         targetOrganizationId: "org-1",
         action: "TEAM_ROLE_CHANGED",
         entityId: "admin-2",
-        metadata: { from: "ADMIN", to: "MEMBER", apiKeysRevoked: 2, zapierTokenRemoved: true },
+        metadata: { from: "ADMIN", to: "MEMBER", apiKeysRevoked: 2, zapierTokenRemoved: true, invitationsWithdrawn: 0 },
       }),
     });
     expect(store.outside, "written outside the transaction").toEqual([]);

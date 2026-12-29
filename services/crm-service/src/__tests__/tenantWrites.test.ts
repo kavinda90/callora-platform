@@ -115,6 +115,14 @@ describe.each([
     expect(everything()).toEqual(before);
   });
 
+  it("an unchanged assignee who has left the team doesn't stop the change (CAL-259)", async () => {
+    db.seed("user", { id: "user-gone", organizationId: "org-a", name: "Gone", deletedAt: new Date() });
+    db.seed(kind, { id: "theirs", organizationId: "org-a", contactId: "contact-a", title: "a", assignedToId: "user-gone" });
+    const res = await call(router, "PATCH", "/theirs", { title: "changed", assignedToId: "user-gone" });
+    expect(res.status).toBe(200);
+    expect(db.row(kind, "theirs")).toMatchObject({ title: "changed", assignedToId: "user-gone" });
+  });
+
   it("the caller's own changes", async () => {
     const res = await call(router, "PATCH", `/${kind}-a`, { title: "changed" });
     expect(res).toEqual({ status: 200, body: { success: true } });

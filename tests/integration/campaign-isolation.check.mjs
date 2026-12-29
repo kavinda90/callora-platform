@@ -52,6 +52,7 @@ const ROUTES = [
   ["POST /api/settings", () => ({ body: {} }), 410, 410],
   ["PATCH /api/settings/team/:userId/role", (it) => ({ params: { userId: it.user }, body: { role: "ADMIN" } }), NOT_FOUND, 200],
   ["PATCH /api/settings/team/:userId/role", (it) => ({ params: { userId: it.colleague }, body: { role: "VIEWER" } }), NOT_FOUND, 200],
+  ["DELETE /api/settings/team/:userId", (it) => ({ params: { userId: it.leaver } }), NOT_FOUND, 200],
 ];
 
 const ELSEWHERE = { "GET /health": "no data" };
@@ -66,6 +67,9 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
   await db.organization.update({ where: { id: organizationId }, data: text });
   await db.user.create({
     data: { id: id("colleague"), email: `${mark}-2@example.test`, password: "x", name: mark, role: "MEMBER", organizationId, emailVerified: true },
+  });
+  await db.user.create({
+    data: { id: id("leaver"), email: `${mark}-3@example.test`, password: "x", name: mark, role: "MEMBER", organizationId, emailVerified: true },
   });
   for (const what of ["campaign", "due"]) await db.campaign.create({ data: { id: id(what), name: mark, organizationId } });
   await db.lead.create({
@@ -99,7 +103,7 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
     where: { slug: template }, update: {}, create: { slug: template, name: "Template", description: "x", sampleScript: "x" },
   });
   return {
-    campaign: id("campaign"), due: id("due"), scorecard: id("scorecard"), digest: id("digest"), colleague: id("colleague"),
+    campaign: id("campaign"), due: id("due"), scorecard: id("scorecard"), digest: id("digest"), colleague: id("colleague"), leaver: id("leaver"),
     newPhone: phone(99), template, phones: [phone(10), phone(11), phone(12)],
   };
 }
@@ -185,6 +189,106 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     // As before, for the checks after this one.
     await db.user.updateMany({ where: { id: a.ids.user }, data: { role: "ADMIN", tokenVersion: 0 } });
     await db.user.update({ where: { id: second }, data: { role: "VIEWER" } });
+  });
+
+  await check("removing an admin ends their access and moves their open work; B's stays (CAL-259)", async () => {
+    const gone = `${a.mark}-gone`;
+    const email = `${gone}@example.test`;
+    const user = { name: a.mark, password: "x", emailVerified: true };
+    await db.user.create({ data: { ...user, id: gone, email, role: "ADMIN", organizationId: org.a } });
+    await key(db, gone, org.a, gone);
+    await db.passwordResetToken.create({ data: { userId: gone, token: `${gone}-reset`, expiresAt: new Date(Date.now() + DAY) } });
+    await db.organization.update({ where: { id: org.a }, data: { zapierTriggerToken: `zap_${a.mark}` } });
+    const invite = (organizationId, invitedById, n) =>
+      db.teamInvitation.create({
+        data: { organizationId, invitedById, email: `${gone}-${n}@example.test`, role: "MEMBER", tokenHash: `${gone}-${n}`, expiresAt: new Date(Date.now() + DAY) },
+      });
+    await invite(org.a, gone, "theirs");
+    await invite(org.a, a.ids.user, "others");
+    // The same person's id on rows of B's, from before links were checked: not A's to move.
+    const work = async (organizationId, prefix) => {
+      const row = { organizationId, title: prefix, assignedToId: gone };
+      await db.contact.create({ data: { id: `${prefix}-contact`, organizationId, businessName: prefix, phone: `${prefix}-phone`, ownerId: gone } });
+      await db.task.create({ data: { ...row, id: `${prefix}-open` } });
+      await db.task.create({ data: { ...row, id: `${prefix}-done`, completed: true } });
+      const deal = { ...row, ownerId: gone, contactId: `${prefix}-contact` };
+      await db.deal.create({ data: { ...deal, id: `${prefix}-open` } });
+      await db.deal.create({ data: { ...deal, id: `${prefix}-won`, stage: "WON" } });
+      await db.lead.create({
+        data: { id: `${prefix}-lead`, businessName: prefix, organizationId, campaignId: organizationId === org.a ? a.ids.campaign : b.ids.campaign, assignedToId: gone },
+      });
+    };
+    const [mine, theirs] = [`${a.mark}-work`, `${b.mark}-work`];
+    await work(org.a, mine);
+    await work(org.b, theirs);
+    await db.note.create({ data: { id: `${gone}-note`, content: a.mark, authorId: gone, contactId: `${mine}-contact`, organizationId: org.a } });
+
+    const old = tokenOf(a, gone, "ADMIN");
+    assert.equal((await send(old, "GET /api/settings/team")).status, 200, "the admin can't sign in, so the 401 below proves nothing");
+    const { status, text } = await send(a.token, "DELETE /api/settings/team/:userId", { params: { userId: gone } });
+    assert.equal(status, 200, text.slice(0, 200));
+    assert.deepEqual(JSON.parse(text).moved, { tasks: 1, deals: 1, leads: 1, contacts: 1 });
+    assert.equal((await send(old, "GET /api/settings/team")).status, 401, "the old session");
+
+    const row = await db.user.findUnique({ where: { id: gone } });
+    assert.ok(row.deletedAt && row.name === a.mark && row.role === "VIEWER" && !row.emailVerified && row.password !== "x");
+    assert.match(row.email, /^removed\+/);
+    const team = (await get(a, "GET /api/settings/team")).map((u) => u.id);
+    assert.ok(team.includes(a.ids.user) && !team.includes(gone), "the list");
+    assert.equal(await db.passwordResetToken.count({ where: { userId: gone } }), 0, "reset links");
+    assert.ok((await db.publicApiKey.findUnique({ where: { id: gone } })).revokedAt, "their key");
+    assert.equal((await db.publicApiKey.findUnique({ where: { id: `${b.mark}-key` } })).revokedAt, null, "B's key");
+    const token = async (id) => (await db.organization.findUnique({ where: { id } })).zapierTriggerToken;
+    assert.deepEqual([await token(org.a), await token(org.b)], [null, `zap_${b.mark}`], "Zapier tokens");
+    const open = await db.teamInvitation.findMany({ where: { tokenHash: { startsWith: gone } } });
+    assert.deepEqual(open.map((i) => i.tokenHash), [`${gone}-others`], "invitations");
+
+    const holders = async (prefix) => {
+      const of = (model, what) => db[model].findUnique({ where: { id: `${prefix}-${what}` } });
+      const [task, done, deal, won, lead, contact] = await Promise.all([
+        of("task", "open"), of("task", "done"), of("deal", "open"), of("deal", "won"), of("lead", "lead"), of("contact", "contact"),
+      ]);
+      return [task.assignedToId, deal.assignedToId, deal.ownerId, lead.assignedToId, contact.ownerId, done.assignedToId, won.assignedToId, won.ownerId];
+    };
+    const me = a.ids.user;
+    assert.deepEqual(await holders(mine), [me, me, me, me, me, gone, gone, gone], "A's work");
+    assert.deepEqual(await holders(theirs), Array(8).fill(gone), "B's rows");
+    const note = await db.note.findUnique({ where: { id: `${gone}-note` }, include: { author: true } });
+    assert.equal(note.author.name, a.mark, "the note's author");
+    assert.equal(await db.auditLog.count({ where: { organizationId: org.a, action: "TEAM_MEMBER_REMOVED", entityId: gone } }), 1);
+
+    assert.equal((await send(a.token, "DELETE /api/settings/team/:userId", { params: { userId: gone } })).status, 404, "a second time");
+    await db.user.create({ data: { ...user, id: `${gone}-new`, email, organizationId: org.b, name: b.mark } });
+    await db.user.delete({ where: { id: `${gone}-new` } });
+    for (const model of ["note", "task", "deal", "lead"]) await db[model].deleteMany({ where: { id: { startsWith: theirs } } });
+    await db.contact.delete({ where: { id: `${theirs}-contact` } });
+  });
+
+  await check("two admins who remove each other, or one removes and the other demotes: one stays (CAL-259)", async () => {
+    for (let round = 0; round < 10; round++) {
+      const rival = `${a.mark}-rival${round}`;
+      await db.user.create({ data: { id: rival, email: `${rival}@example.test`, password: "x", name: a.mark, role: "ADMIN", organizationId: org.a, emailVerified: true } });
+      const remove = (by, whom) => send(tokenOf(a, by, "ADMIN"), "DELETE /api/settings/team/:userId", { params: { userId: whom } });
+      const demote = (by, whom) => send(tokenOf(a, by, "ADMIN"), "PATCH /api/settings/team/:userId/role", { params: { userId: whom }, body: { role: "VIEWER" } });
+      const statuses = (await Promise.all([remove(a.ids.user, rival), (round % 2 ? demote : remove)(rival, a.ids.user)])).map((r) => r.status);
+      assert.equal(statuses.filter((n) => n === 200).length, 1, `round ${round}: ${statuses}`);
+      assert.equal(await db.user.count({ where: { organizationId: org.a, role: "ADMIN", deletedAt: null } }), 1, `round ${round}: admins left`);
+      // As before, for the next round.
+      await db.user.update({
+        where: { id: a.ids.user },
+        data: { role: "ADMIN", tokenVersion: 0, deletedAt: null, emailVerified: true },
+      });
+      await db.user.update({ where: { id: rival }, data: { role: "VIEWER", deletedAt: new Date() } });
+    }
+  });
+
+  await check("nobody removes themselves, and only an admin removes others (CAL-259)", async () => {
+    const route = "DELETE /api/settings/team/:userId";
+    assert.equal((await send(a.token, route, { params: { userId: a.ids.user } })).status, 400);
+    const member = `${a.mark}-member`;
+    await db.user.create({ data: { id: member, email: `${member}@example.test`, password: "x", name: a.mark, role: "MEMBER", organizationId: org.a, emailVerified: true } });
+    assert.equal((await send(tokenOf(a, member, "MEMBER"), route, { params: { userId: a.ids.user } })).status, 403);
+    assert.equal(await db.user.count({ where: { id: { in: [a.ids.user, member] }, deletedAt: null } }), 2);
   });
 
   await check("A's last admin stays, whoever is admin at B", async () => {
