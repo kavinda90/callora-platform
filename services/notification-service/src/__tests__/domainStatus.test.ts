@@ -131,7 +131,7 @@ vi.mock("../lib/snds.js", async (original) => ({ ...(await original<object>()), 
 vi.mock("../lib/webhookEmit.js", () => ({ emitTenantEvent: async () => undefined }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: `user-${req.headers["x-org"]}`, organizationId: req.headers["x-org"], role: "ADMIN" };
+    req.user = { userId: `user-${req.headers["x-org"]}`, ...(req.headers["x-operator"] && { impersonatedBy: req.headers["x-operator"] }), organizationId: req.headers["x-org"], role: "ADMIN" };
     next();
   },
 }));
@@ -580,6 +580,12 @@ describe.each(["customer", "operator"] as const)("%s verify", (who) => {
       },
     ]);
   });
+});
+
+it("a customer's verify says so if one of our operators pressed it (CAL-276)", async () => {
+  seedDomain("d", { status: "PENDING_DNS" });
+  await request("POST", "/domains/d/verify", undefined, { ...as("a"), "x-operator": "p" });
+  expect(audits()).toMatchObject([{ actorId: "user-a", target: "operator:p", metadata: { byOperator: true, cause: "customer" } }]);
 });
 
 // ---------------------------------------------------------------------------

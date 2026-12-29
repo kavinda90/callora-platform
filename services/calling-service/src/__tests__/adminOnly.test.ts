@@ -79,3 +79,12 @@ it("without a record nothing changes (CAL-276)", async () => {
   expect(await change()).toEqual([500, 500]);
   expect(db.snapshot()).toEqual(before);
 });
+
+it("two requests at once: the later one gets a 404 (CAL-276)", async () => {
+  h.role = "ADMIN";
+  const gone = Object.assign(new Error("gone"), { code: "P2025" });
+  db.failOnce("dNCEntry", "delete", gone);
+  db.failOnce("emailSuppression", "delete", gone);
+  expect(await change()).toEqual([404, 404]);
+  expect(db.rows("auditLog")).toEqual([]);
+});

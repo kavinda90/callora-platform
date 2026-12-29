@@ -116,7 +116,7 @@ vi.mock("stripe", () => {
 
 import { createApp } from "../app.js";
 
-const db = prisma as unknown as { reset(): void; seed(m: string, r: Row): void; rows(m: string): Row[]; failOnce(m: string, op: string): void; onRaw(fn: (sql: string, values: unknown[]) => unknown): void };
+const db = prisma as unknown as { reset(): void; seed(m: string, r: Row): void; rows(m: string): Row[]; failOnce(m: string, op: string): void; snapshot(): object; onRaw(fn: (sql: string, values: unknown[]) => unknown): void };
 let base = "";
 let close: () => void;
 beforeAll(async () => {
@@ -422,9 +422,16 @@ describe("refused", () => {
   });
 
   it("an operator signed in as the customer", async () => {
-    for (const [path, body] of [["/plan/change", { planTier: "STARTER", kind: "downgrade" }], ["/plan/keep", {}]] as const) {
+    const before = db.snapshot();
+    const paths = [
+      ["/plan/change", { planTier: "STARTER", kind: "downgrade" }], ["/plan/keep", {}], ["/checkout", { planTier: "STARTER" }], ["/portal", {}],
+      ["/credits/setup-intent", {}], ["/credits/payment-method", { paymentMethodId: "pm_1" }],
+      ["/credits/topup", { amountCents: 500, key: "7b0c4f3e-8a55-4a0e-9d0e-0d6c1f1e2a3b" }],
+    ] as const;
+    for (const [path, body] of paths) {
       expect((await api("POST", path, body, "ADMIN", { impersonatedBy: "op-1" })).status, path).toBe(403);
     }
+    expect(db.snapshot()).toEqual(before);
     expect(h.calls).toEqual([]);
   });
 

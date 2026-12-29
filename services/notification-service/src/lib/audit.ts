@@ -16,7 +16,7 @@ export async function writeAuditLog(
   try {
     await prisma.auditLog.create({
       data: {
-        ...(tenantUser ? customerAudit(tenantUser, details) : { actorType: "SYSTEM", actorId: "system", metadata: details as object }),
+        ...(tenantUser ? customerAudit(tenantUser, details) : { actorType: "SYSTEM", actorId: "system", ...("diff" in details && { metadata: details as object }) }),
         action,
         entity: entity ?? null,
         entityId: entityId ?? null,

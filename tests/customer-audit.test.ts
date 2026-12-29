@@ -1,8 +1,11 @@
 /** CAL-276: every service's audit helper marks an operator, and the customer never learns which one. */
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { customerAudit } from "../shared/src/customerAudit";
+
+const h = vi.hoisted(() => ({ create: vi.fn(async (_row: { data: Record<string, unknown> }) => undefined) }));
+vi.mock("@callora/shared", async (original) => ({ ...(await original<object>()), prisma: { auditLog: { create: h.create } } }));
 
 const user = { userId: "u", organizationId: "a" };
 
@@ -23,14 +26,30 @@ it("the customer's route doesn't return `target`", () => {
   expect(source).not.toMatch(/\btarget:/);
 });
 
+const auditLogs = ["auth", "crm", "calling", "notification"].map((name) => `services/${name}-service/src/lib/audit.ts`);
+it.each(auditLogs)("%s passes the mark on", async (path) => {
+  const { writeAuditLog } = await import(`../${path}`);
+  h.create.mockClear();
+  await writeAuditLog({ user: { ...user, impersonatedBy: "op-1" } }, "X", "Y", "id", { a: 1 });
+  await writeAuditLog({ user }, "X");
+  expect(h.create.mock.calls.map(([{ data }]) => [data.target, data.metadata])).toEqual([
+    ["operator:op-1", { diff: { a: 1 }, byOperator: true }],
+    [undefined, undefined],
+  ]);
+});
+
 it("rows in a customer's name go through the helper", () => {
-  const files = execFileSync("git", ["ls-files", "services/*/src/**/*.ts"], { encoding: "utf8" }).trim().split("\n");
-  const own = files.filter((f) => !f.includes("__tests__") && /actorType: "TENANT_USER"/.test(readFileSync(f, "utf8")));
-  // Each of these refuses operators, or runs without a signed-in user. `domainStatus` uses the helper if it has one.
+  const files = execFileSync("git", ["ls-files", "services", "bundles"], { encoding: "utf8" }).trim().split("\n");
+  const own = files.filter((f) => /\/src\/.*\.ts$/.test(f) && !f.includes("__tests__") && /actorType: *["'`]TENANT/.test(readFileSync(f, "utf8")));
   expect(own).toEqual([
+    // These refuse operators, or run without a signed-in user.
     "services/auth-service/src/lib/invitations.ts",
     "services/auth-service/src/routes/developerKeys.ts",
+    // Customers don't see these rows.
+    "services/billing-service/src/lib/credits.ts",
+    "services/billing-service/src/routes/billing.ts",
     "services/crm-service/src/services/orgDeletion.ts",
+    // Uses the helper if it knows the user.
     "services/notification-service/src/lib/domainStatus.ts",
   ]);
 });

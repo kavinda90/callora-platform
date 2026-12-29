@@ -57,8 +57,7 @@ export default async function AuditLogPage({
  Audit log
  </h1>
  <p className="mt-1 text-sm text-ink-700">
- Every mutation (create / update / delete / status change) on your
- organisation's data, in reverse chronological order.
+ Important changes in your organisation, newest first. Not every change is recorded.
  </p>
  </div>
 
