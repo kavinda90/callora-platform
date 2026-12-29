@@ -31,6 +31,7 @@ const ERASED = [
   "Lead scores and enrichment, and contact tags",
   "Availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your organisation's name and AI caller settings",
+  "Your saved payment card",
 ];
 
 const KEPT: [string, string][] = [
@@ -43,7 +44,7 @@ const KEPT: [string, string][] = [
     "as proof of consent and opt-outs",
   ],
   [
-    "Invoices, billing and usage records, and your saved payment card",
+    "Invoices, billing and usage records",
     "financial records",
   ],
   [
@@ -55,7 +56,7 @@ const KEPT: [string, string][] = [
 
 const NOT_YET_ERASED = [
   "Your email sending domains, sender names and addresses, and the record of your phone number",
-  "Call recordings and copies held by our calling provider",
+  "Calls, recordings and transcripts held by our calling provider, which we ask it to delete within a few days",
   "Copies of emails and replies held by our email provider",
   "Backup copies",
 ];

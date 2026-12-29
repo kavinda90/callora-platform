@@ -8,7 +8,7 @@ import {
 } from "../spendCap.js";
 import {
   reportUsage,
-  cancelSubscription, listOpenSubscriptions,
+  cancelSubscription, listOpenSubscriptions, removePaymentMethods,
   stripeErrorForLog,
   type MeterName,
 } from "../services/stripe.js";
@@ -112,6 +112,8 @@ const cancelSchema = z.object({ orgId: z.string().min(1) });
 /**
  * POST /internal/deletion/cancel-subscription  (CAL-070)
  *
+ * Also removes the saved cards (CAL-121), once nothing can charge them any more.
+ *
  * Called by crm-service while deleting an organisation. There is no login on this
  * route, so it does nothing unless the organisation is already marked for
  * deletion (`gdprDeletedAt`). Deliberately not `isOrgClosed`, which is also true
@@ -140,6 +142,13 @@ router.post("/deletion/cancel-subscription", async (req: Request, res: Response)
       for (const open of await listOpenSubscriptions(sub.stripeCustomerId)) ids.add(open.id);
     }
     for (const id of ids) await cancelSubscription(id);
+    const setup = await prisma.tenantProvisioning.findUnique({
+      where: { organizationId: orgId },
+      select: { stripeCustomerId: true },
+    });
+    for (const customer of new Set([sub?.stripeCustomerId, setup?.stripeCustomerId])) {
+      if (customer) await removePaymentMethods(customer);
+    }
     return res.json({ cancelled: true });
   } catch (err) {
     console.error("[/internal/deletion/cancel-subscription] failed:", {
