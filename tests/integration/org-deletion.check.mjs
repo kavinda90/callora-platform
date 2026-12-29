@@ -184,7 +184,7 @@ const CLASSIFIED = {
   erased: [
     "Organization", "User", "PasswordResetToken", "Contact", "Lead", "CallLog", "Campaign",
     "Deal", "Task", "Note", "PublicApiKey", "GhlConnection", "GhlSyncEvent",
-    "CalendarConnection", "Subscription", "ContactAttempt",
+    "CalendarConnection", "Subscription", "ContactAttempt", "TeamInvitation",
   ],
   stopped: [
     "EmailCampaign", "ColdSequence", "OutreachSequence", "EmailAutomation",
@@ -494,6 +494,7 @@ function stopRule(table, row) {
 
 const DELETED_TABLES = new Set([
   "PasswordResetToken", "PublicApiKey", "GhlSyncEvent", "GhlConnection", "CalendarConnection", "ContactAttempt",
+  "TeamInvitation",
 ]);
 
 /** The "Part 1" column. Returns "delete", the new columns, or null. */

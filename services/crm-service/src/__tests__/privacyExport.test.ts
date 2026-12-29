@@ -19,7 +19,7 @@ type Args = {
 const h = vi.hoisted(() => {
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   const MODELS = [
-    "user", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "contactAttempt", "blacklist",
+    "user", "teamInvitation", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "contactAttempt", "blacklist",
   ];
   const rows: Record<string, Row[]> = {};
   const queries: { model: string; args: Args }[] = [];
@@ -121,7 +121,7 @@ describe("GET /export", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-disposition")).toContain("attachment");
       const names = [
-        "users", "contacts", "leads", "deals", "tasks", "notes", "campaigns", "callLogs", "emailLogs", "blacklist",
+        "users", "invitations", "contacts", "leads", "deals", "tasks", "notes", "campaigns", "callLogs", "emailLogs", "blacklist",
       ];
       for (const name of names) {
         expect(body[name].items.map((r) => r.id), name).toEqual(make(n).map((r) => r.id));
@@ -151,7 +151,7 @@ describe("GET /export", () => {
   it("includes soft-deleted rows of every model that has them", async () => {
     await (await get()).text();
     const without = h.queries.filter((q) => !q.args._includeDeleted).map((q) => q.model);
-    expect(without.sort()).toEqual(["contactAttempt", "emailLog", "user"]);
+    expect(without.sort()).toEqual(["contactAttempt", "emailLog", "teamInvitation"]);
   });
 
   it("asks for a call's columns without what it cost us (CAL-232)", async () => {

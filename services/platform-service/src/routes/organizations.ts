@@ -16,7 +16,7 @@ router.get("/", async (_req: Request, res: Response) => {
   const orgs = await prisma.organization.findMany({
     include: {
       subscription: { include: { plan: true } },
-      _count: { select: { users: true, campaigns: true, leads: true } },
+      _count: { select: { users: { where: { deletedAt: null } }, campaigns: true, leads: true } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -29,6 +29,8 @@ router.get("/:id", async (req: Request, res: Response) => {
     include: {
       subscription: { include: { plan: true } },
       users: {
+        // A relation isn't filtered by itself: leave out who was removed.
+        where: { deletedAt: null },
         select: { id: true, email: true, name: true, role: true, createdAt: true },
       },
       usage: { orderBy: { periodStart: "desc" }, take: 12 },

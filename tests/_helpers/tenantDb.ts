@@ -42,7 +42,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   callLog: { lead: one("lead", "leadId") },
 };
 
-const SOFT_DELETE = new Set(["lead", "contact", "deal", "task", "note", "campaign", "callLog", "blacklist"]);
+const SOFT_DELETE = new Set(["lead", "contact", "deal", "task", "note", "campaign", "callLog", "blacklist", "user"]);
 
 const isObject = (v: unknown): v is Row =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);

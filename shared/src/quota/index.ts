@@ -27,11 +27,12 @@ const BLOCKED: Record<OrgStatus, boolean> = {
   CANCELED: true,
 };
 
-const ORG_STATE = { select: { status: true, gdprDeletedAt: true } } as const;
+export const ORG_STATE = { select: { status: true, gdprDeletedAt: true } } as const;
 
 type OrgState = { status: OrgStatus; gdprDeletedAt: Date | null };
 
-const isBlocked = (org: OrgState): boolean => Boolean(org.gdprDeletedAt) || BLOCKED[org.status];
+/** `isOrgBlocked` for a row read with `ORG_STATE`, for example under a lock. */
+export const isBlocked = (org: OrgState): boolean => Boolean(org.gdprDeletedAt) || BLOCKED[org.status];
 
 /**
  * True for an organisation that is overdue, suspended, cancelled, deleted or
@@ -294,10 +295,13 @@ const KIND_MAP: Record<MeterKind, KindMapping> = {
  *
  * Safe to call from inside a transaction by passing the tx client as the
  * second arg — falls back to the global prisma client otherwise.
+ *
+ * `reserved`: places that are already promised, by open invitations (CAL-259).
  */
 export async function assertSeatAvailable(
   organizationId: string,
-  client: typeof prisma | any = prisma
+  client: typeof prisma | any = prisma,
+  reserved = 0
 ): Promise<void> {
   const sub = await client.subscription.findUnique({
     where: { organizationId },
@@ -309,7 +313,7 @@ export async function assertSeatAvailable(
   if (!sub) return;
   const limit = sub.plan.seatLimit;
   if (limit == null) return;
-  const current = await client.user.count({ where: { organizationId } });
+  const current = (await client.user.count({ where: { organizationId } })) + reserved;
   if (current + 1 > limit) {
     throw new SeatLimitExceededError(current, limit);
   }
