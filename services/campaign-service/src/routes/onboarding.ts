@@ -90,13 +90,29 @@ router.get("/checklist", async (req: Request, res: Response) => {
 const sandboxSchema = z.object({ enabled: z.boolean() });
 // Admins only: switched off, real calls start. (CAL-269)
 router.post("/sandbox", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  const { organizationId } = user;
   const parsed = sandboxSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  await prisma.organization.update({
-    where: { id: organizationId },
-    data: { sandboxMode: parsed.data.enabled },
-  });
+  // Together: nobody goes live without a record of who did it. (CAL-274)
+  await prisma.$transaction([
+    prisma.organization.update({
+      where: { id: organizationId },
+      data: { sandboxMode: parsed.data.enabled },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorType: "TENANT_USER",
+        actorId: user.userId,
+        organizationId,
+        targetOrganizationId: organizationId,
+        action: "SANDBOX_MODE_CHANGED",
+        entity: "Organization",
+        entityId: organizationId,
+        metadata: { enabled: parsed.data.enabled, ...("impersonatedBy" in user && { byOperator: true }) },
+      },
+    }),
+  ]);
   res.json({ ok: true, sandboxMode: parsed.data.enabled });
 });
 

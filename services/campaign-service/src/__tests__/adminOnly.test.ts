@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { AddressInfo } from "node:net";
 import express, { type NextFunction, type Request, type Response } from "express";
 
-const h = vi.hoisted(() => ({ role: "ADMIN" }));
+const h = vi.hoisted(() => ({ role: "ADMIN", operator: {} as object }));
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
@@ -11,7 +11,7 @@ vi.mock("@callora/shared", async () => ({
 vi.mock("../middleware/requireAuth.js", async (original) => ({
   ...(await original<object>()),
   authenticate: (req: Request, _res: Response, next: NextFunction) => {
-    (req as Request & { user: unknown }).user = { userId: "u", organizationId: "a", role: h.role };
+    (req as Request & { user: unknown }).user = { userId: "u", organizationId: "a", role: h.role, ...h.operator };
     next();
   },
 }));
@@ -52,4 +52,18 @@ it.each(["MEMBER", "VIEWER"])("a %s can't", async (role) => {
   const before = db.snapshot();
   expect(await change()).toEqual([403]);
   expect(db.snapshot()).toEqual(before);
+});
+
+it.each([[{}, undefined], [{ impersonatedBy: "p" }, true]])("records who did it, and if it was an operator: %j", async (operator, byOperator) => {
+  Object.assign(h, { role: "ADMIN", operator });
+  await change();
+  h.operator = {};
+  const rows = db.rows("auditLog");
+  expect(rows.map((r) => r.action)).toEqual(["SANDBOX_MODE_CHANGED"]);
+  for (const row of rows) {
+    expect(row).toMatchObject({ actorId: "u", organizationId: "a" });
+    expect((row.metadata as Row | null | undefined)?.byOperator).toBe(byOperator);
+    expect((row.metadata as Row).enabled).toBe(false);
+    expect(JSON.stringify(row)).not.toContain("4155550100");
+  }
 });

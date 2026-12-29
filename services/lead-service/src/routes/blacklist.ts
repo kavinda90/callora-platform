@@ -101,14 +101,30 @@ router.post("/", async (req: Request, res: Response) => {
 
 // DELETE /blacklist/:id. Admins only: afterwards the number can be called again. (CAL-269)
 router.delete("/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  const { organizationId } = user;
   try {
     const entry = await prisma.blacklist.findUnique({
       where: { id: req.params.id, organizationId },
     });
     if (!entry) return res.status(404).json({ error: "Not found" });
 
-    await prisma.blacklist.delete({ where: { id: req.params.id } });
+    // Together, and without the number. (CAL-274)
+    await prisma.$transaction([
+      prisma.blacklist.delete({ where: { id: req.params.id, organizationId } }),
+      prisma.auditLog.create({
+        data: {
+          actorType: "TENANT_USER",
+          actorId: user.userId,
+          organizationId,
+          targetOrganizationId: organizationId,
+          action: "BLACKLIST_REMOVED",
+          entity: "Blacklist",
+          entityId: entry.id,
+          ...("impersonatedBy" in user && { metadata: { byOperator: true } }),
+        },
+      }),
+    ]);
     res.json({ success: true });
   } catch (error) {
     serverError(res, error);
