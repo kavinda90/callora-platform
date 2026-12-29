@@ -279,8 +279,12 @@ async function cases({ check, db, org, a, b, send, settle, vendor, assertUntouch
     const { status, text } = await send(b.token, "GET /api/privacy/export");
     assert.equal(status, 200, text.slice(0, 200));
     const { exportedAt, exportedBy, billingHistory, ...parts } = JSON.parse(text);
-    assert.ok(Object.keys(parts).length >= 14, Object.keys(parts).join());
-    for (const [name, part] of Object.entries(parts)) assert.ok(JSON.stringify(part).includes(b.mark), `${name} holds nothing of B's`);
+    // The other parts: org-deletion.check.mjs fills every table for two customers and looks through the whole file.
+    const filled = [
+      "organization", "subscription", "usage", "users", "invitations", "contacts", "leads", "deals", "tasks", "notes", "campaigns",
+      "callLogs", "emailLogs", "contactAttempts", "blacklist", "webhooks", "webhookDeliveries", "ghlConnections", "ghlSyncEvents",
+    ];
+    for (const name of filled) assert.ok(JSON.stringify(parts[name] ?? "").includes(b.mark), `${name} holds nothing of B's`);
   });
 
   // Both customers know the same people: the same number and the same ids at GoHighLevel.

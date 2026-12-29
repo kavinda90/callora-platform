@@ -851,6 +851,14 @@ async function child() {
       assert.ok(exported.text.includes(removed.email), "export lacks the removed user");
       assert.equal(exported.body.invitations._count, 2, "export includes open invitations");
       assert.ok(!/tokenHash/i.test(exported.text), "export holds the hash of an invitation link");
+      // CAL-121: each kind has the customer's rows (every table is seeded), and no secret.
+      for (const [name, part] of Object.entries(exported.body)) {
+        if (part?._entity && name !== "billingHistory") assert.ok(part._count > 0, `export: nothing under ${name}`);
+      }
+      const others = /(^|[^a-z0-9])b~\w+~\w+/i;
+      assert.ok(!others.test(exported.text), `export holds a row of B's: ${others.exec(exported.text)?.[0]}`);
+      const secrets = /~(zapierTriggerToken|secret|keyHash|accessToken|refreshToken|unsubToken|errorMessage|password)~|zap-a/;
+      assert.ok(!secrets.test(exported.text), `export holds a secret: ${secrets.exec(exported.text)?.[0]}`);
       stripe.calls.length = 0;
 
       // Before CAL-281 any text could be stored as a phone number; it must not block the deletion.

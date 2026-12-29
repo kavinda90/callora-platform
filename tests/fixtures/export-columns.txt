@@ -1,0 +1,57 @@
+Organization: id, name, status, aiCallerName, aiCallerCompany, aiCallerPhone, aiSystemPrompt, onboardingStep, sandboxMode, templatesSeededAt, obFirstCampaignAt, obFirstCallAt, obFirstQualifiedAt, obInvitedTeamAt, vapiPhoneNumberId, vapiPhoneNumber, gdprDeletedAt, billingMode, createdAt, updatedAt
+Subscription: id, organizationId, planId, status, stripeCustomerId, stripeSubscriptionId, trialEndsAt, currentPeriodEnd, createdAt, updatedAt
+EmailLog: id, organizationId, recipient, subject, template, status, providerMessageId, error, createdAt
+Campaign: id, name, type, prompt, status, jobId, organizationId, createdAt, updatedAt, maxRetryAttempts, retryDelayHours, followUpDelayDays, deletedAt
+Contact: id, businessName, phone, address, email, tags, ownerId, organizationId, createdAt, updatedAt, deletedAt, ghlContactId
+Lead: id, businessName, address, phone, notes, status, interestScore, campaignId, organizationId, createdAt, updatedAt, callAttempts, nextCallAt, followUpAt, enrichmentJson, enrichedAt, score, scoreReason, scoredAt, bestCallHourLocal, bestCallDow, industry, contactId, assignedToId, consentGiven, consentTimestamp, consentSource, consentIpAddress, doNotCall, doNotCallReason, doNotCallAt, state, timezone, deletedAt
+Note: id, content, type, authorId, leadId, contactId, organizationId, createdAt, updatedAt, deletedAt
+Task: id, title, description, dueDate, completed, completedAt, assignedToId, leadId, contactId, organizationId, createdAt, updatedAt, deletedAt
+Deal: id, title, value, probability, stage, closeDate, notes, contactId, assignedToId, ownerId, organizationId, createdAt, updatedAt, deletedAt, ghlOpportunityId, ghlPipelineId, ghlPipelineStageId
+DealHistory: id, dealId, organizationId, fromStage, toStage, changedById, reason, createdAt
+DunningState: id, organizationId, invoiceId, subscriptionId, attempt, status, firstFailedAt, nextActionAt, lastEmailSentAt, resolvedAt, amountDueCents, currency, createdAt, updatedAt
+DNCEntry: id, phoneHash, organizationId, source, reason, createdAt
+EmailSuppression: id, email, organizationId, reason, source, createdAt
+EmailCampaign: id, organizationId, name, subject, previewText, htmlBody, textBody, status, scheduledAt, sentAt, fromName, fromEmail, replyTo, totalRecipients, totalSent, totalDelivered, totalOpened, totalClicked, totalBounced, totalUnsubscribed, totalComplained, createdById, createdAt, updatedAt, deletedAt
+EmailRecipientList: id, organizationId, name, description, memberCount, createdAt, updatedAt, deletedAt
+EmailRecipientListMember: id, listId, contactId, email, source, subscribedAt, unsubscribedAt
+EmailSend: id, campaignId, contactId, organizationId, email, status, providerMessageId, sentAt, deliveredAt, openedAt, clickedAt, bouncedAt, complainedAt, unsubscribedAt, failedAt, createdAt
+EmailTemplate: id, organizationId, name, subject, htmlBody, textBody, category, isDefault, createdAt, updatedAt, deletedAt
+EmailAutomation: id, organizationId, name, trigger, active, sequence, stats, createdAt, updatedAt, deletedAt
+EmailAutomationRun: id, automationId, organizationId, contactId, triggeredAt, currentStep, status, context
+Blacklist: id, phoneNumber, reason, organizationId, createdAt, deletedAt
+TenantWebhook: id, organizationId, url, events, active, createdAt, updatedAt, deletedAt
+WebhookDelivery: id, webhookId, organizationId, event, payload, status, responseCode, responseBody, attempts, lastAttemptAt, createdAt
+PublicApiKey: id, organizationId, name, prefix, scopes, lastUsedAt, createdById, createdAt, revokedAt
+CreditLedger: id, organizationId, balanceCents, lifetimeAddedCents, lifetimeSpentCents, autoRechargeEnabled, autoRechargeThresholdCents, autoRechargeAmountCents, lastAutoRechargeAt, lowBalanceAlertSentAt, createdAt, updatedAt
+CreditTransaction: id, ledgerId, organizationId, kind, amountCents, balanceAfterCents, ref, createdAt
+OrgVapiNumber: id, organizationId, vapiPhoneNumberId, e164, provider, status, provisionedAt, releasedAt, spamScore, lastRotatedAt, areaCode, releaseAfter
+SpendCap: id, organizationId, dailyCapCents, monthlyCapCents, currentDayCents, currentMonthCents, lastDayResetAt, lastMonthResetAt
+ColdEmailDomain: id, domain, region, organizationId, status, spfVerified, dkimVerified, dmarcVerified, lastVerifiedAt, warmupStartedAt, dailyCapCurrent, dailyCapTarget, warmupRampPerDay, dayOfYearCounter, sentToday, reputationScore, consecutiveBadDays, cooldownUntil, rotationWeight, createdAt, updatedAt
+ColdEmailSender: id, domainId, fromEmail, fromName, replyToEmail, signatureHtml, status, dailyCap, dayOfYearCounter, sentToday, lastSentAt, createdAt, updatedAt
+ColdSequence: id, organizationId, name, status, personaFromName, personaReplyTo, personaSignatureHtml, sendingDays, sendingStartHour, sendingEndHour, defaultTimezone, stopOnReply, stopOnClick, throttlePerHour, totalRecipients, totalSent, totalDelivered, totalOpened, totalClicked, totalReplied, totalBounced, totalUnsubscribed, totalComplained, launchedAt, createdAt, updatedAt, deletedAt
+ColdSequenceStep: id, sequenceId, order, waitDays, subjectTemplate, bodyTemplate, textBodyTemplate, useAiOpener, threadWithPrev, createdAt, updatedAt
+ColdRecipient: id, sequenceId, organizationId, email, contactId, leadId, vars, assignedSenderId, threadId, status, currentStep, nextSendAt, verificationResult, createdAt, updatedAt
+AvailabilityRule: id, organizationId, weekday, startTime, endTime, slotMinutes, minLeadMinutes, timezone, active, createdAt, updatedAt
+CalendarBooking: id, organizationId, leadId, contactId, taskId, dealId, callLogId, startAt, endAt, bookedByCallId, notes, status, createdAt, updatedAt, externalProvider, externalCalendarId, externalEventId, syncStatus
+PromptVariant: id, organizationId, industry, persona, name, body, status, weight, trials, connected, qualified, booked, promotedAt, createdAt, updatedAt
+PromptTrial: id, organizationId, variantId, callLogId, vapiCallId, leadId, industry, persona, outcome, attributedAt, createdAt
+GhlConnection: id, organizationId, ghlLocationId, ghlCompanyId, tokenExpiresAt, scope, installedByEmail, status, fieldMapJson, syncContactsIn, syncCallLogsOut, syncBookingsOut, statusFieldId, lastSyncedAt, createdAt, updatedAt
+GhlSyncEvent: id, organizationId, direction, eventType, externalId, internalId, status, payloadJson, createdAt, processedAt
+CoachingDigest: id, organizationId, userId, weekStartUtc, status, callsTotal, callsConnected, callsQualified, callsBooked, avgDurationSec, orgQualifiedRate, topQuartileRate, headline, summary, generatedAt, emailedAt, createdAt
+CoachingInsight: id, digestId, kind, title, body, evidenceJson, rank, createdAt
+LocalPresenceNumber: id, organizationId, vapiPhoneNumberId, e164, areaCode, state, status, lastUsedAt, callsLast30d, spamScore, provisionedAt, releasedAt, answerRate7d, cnamLabel, cnamRegisteredAt, lastReputationAt, reputationProvider, reputationFlags, quarantinedAt, quarantineReason
+CallSignal: id, organizationId, callLogId, vapiCallId, kind, label, snippet, sentimentScore, action, occurredAt
+CalendarConnection: id, organizationId, provider, accountEmail, tokenExpiresAt, calendarId, scope, status, lastSyncedAt, createdAt, updatedAt
+PricingItem: id, organizationId, sku, name, description, priceCents, currency, tags, active, createdAt, updatedAt
+EscalationRoute: id, organizationId, phoneE164, label, weekdays, startTime, endTime, timezone, priority, active, createdAt, updatedAt
+CallToolEvent: id, organizationId, callLogId, vapiCallId, toolName, argsJson, resultJson, durationMs, createdAt
+LeadIntentEvent: id, leadId, organizationId, kind, weight, metadata, occurredAt
+OutreachSequence: id, organizationId, name, status, personaFromName, personaReplyTo, personaSignatureHtml, sendingDays, sendingStartHour, sendingEndHour, defaultTimezone, stopOnReply, stopOnCallBooked, totalRecipients, totalSent, totalReplied, totalBooked, launchedAt, createdAt, updatedAt, deletedAt
+OutreachStep: id, sequenceId, order, kind, waitDays, subjectTemplate, bodyTemplate, textBodyTemplate, useAiOpener, threadWithPrev, callPrompt, callMaxDurationSec, createdAt, updatedAt
+OutreachRecipient: id, sequenceId, organizationId, email, phone, contactId, leadId, vars, status, currentStep, nextActionAt, lastEmailSendId, lastCallLogId, createdAt, updatedAt
+ColdReply: id, sequenceId, recipientId, organizationId, sendId, fromEmail, subject, bodyText, bodyHtml, classification, summary, taskId, dealId, receivedAt, classifiedAt, handled
+ColdSend: id, sequenceId, recipientId, stepId, organizationId, senderId, email, subject, bodyHtml, status, providerMessageId, threadId, sentAt, deliveredAt, openedAt, openCount, clickedAt, clickCount, bouncedAt, complainedAt, failedAt, skipReason, createdAt
+PromptShadowRun: id, organizationId, variantId, daysBack, filterIndustry, filterPersona, sampleSize, status, totalRuns, estBooked, estQualified, estRejected, estNoChange, createdAt, startedAt, completedAt
+PromptShadowResult: id, shadowRunId, sourceCallLogId, estOutcome, reason, actualOutcome, createdAt
+CallScorecard: id, organizationId, callLogId, leadId, userId, promptVariantId, score, pacingScore, interruptionScore, objectionScore, confirmationScore, followThroughScore, critique, flaggedForReview, scoredAt
+ContactAttempt: id, organizationId, channel, stepKey, destination, campaignId, leadId, recipientId, state, units, vendorId, claimedAt, settledAt
