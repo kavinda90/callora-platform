@@ -54,7 +54,7 @@ const PLANS: Plan[] = [
       "Dedicated success manager",
       "Calls and leads to fit your volume",
     ],
-    cta: { label: "Contact Sales", href: "mailto:sales@callora.ai" },
+    cta: { label: "Contact Sales", href: "mailto:hello@callora.ai" },
   },
 ];
 

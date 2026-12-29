@@ -16,7 +16,7 @@ const COLUMNS = [
     title: "Company",
     links: [
       { label: "About Redot Global", href: "https://redot.global" },
-      { label: "Contact sales", href: "mailto:hello@callora.com" },
+      { label: "Contact sales", href: "mailto:hello@callora.ai" },
     ],
   },
   {

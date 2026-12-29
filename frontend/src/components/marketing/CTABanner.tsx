@@ -54,7 +54,7 @@ export function CTABanner() {
                   <ArrowRight size={16} strokeWidth={2} />
                 </BtnLink>
                 <BtnLink
-                  href="mailto:hello@callora.com"
+                  href="mailto:hello@callora.ai"
                   variant="paper"
                   shape="pill"
                   size="lg"

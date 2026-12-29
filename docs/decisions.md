@@ -2,6 +2,10 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-031 — 2026-12-28 — One contact address; extra usage only with consent
+1. The contact address everywhere is hello@callora.ai (CAL-263).
+2. Customers may pay for calls and leads on top of their plan, but only after they have agreed to it. How they agree and what it costs is still open. Until it is built, calls and leads stop at the plan's limit, and the website says so (CAL-273). — Kavinda
+
 ## D-030 — 2026-12-28 — How a trial stays under $10, and what the website may say
 1. A call during a free trial ends after 2 minutes. A trial keeps its 25 calls (CAL-076).
 2. A trial pauses after 14 days also if the customer bought credit. They keep the credit, and it is refunded on request.

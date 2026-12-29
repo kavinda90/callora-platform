@@ -43,7 +43,7 @@ const TIERS = [
       "Dedicated success manager",
     ],
     cta: "Talk to sales",
-    ctaHref: "mailto:sales@callora.ai",
+    ctaHref: "mailto:hello@callora.ai",
     highlighted: false,
   },
 ];
