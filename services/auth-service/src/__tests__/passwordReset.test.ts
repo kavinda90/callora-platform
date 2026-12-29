@@ -223,6 +223,17 @@ describe("someone who was removed from the team (CAL-259)", () => {
     expect(db.tables.passwordResetToken.rows).toHaveLength(0);
   });
 
+  it("gets no new verification email", async () => {
+    const { user } = await seedUser({ emailVerified: false });
+    remove(user.id);
+    const row = () => ({ ...db.tables.user.rows.find((u) => u.id === user.id)! });
+    const [before, sent] = [row(), sentEmails.length];
+    const res = await call(app, "POST", "/api/auth/resend-verification", { body: { email: user.email } });
+    expect(res.status).toBe(200);
+    expect(sentEmails.length).toBe(sent);
+    expect(row()).toEqual(before);
+  });
+
   it("can't use a link that was sent before", async () => {
     const { user } = await seedUser();
     const token = await requestReset(user.email);

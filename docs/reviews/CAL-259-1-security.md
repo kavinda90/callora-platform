@@ -100,3 +100,22 @@ Nothing blocks the merge. Before part 2 goes live, sign-in should check the "rem
 | 4 | In the plan, part 3. |
 | 5 | In the pull request: deploy at a quiet time. |
 | 6 | In the plan, part 2. |
+
+## Recheck
+
+**Verdict: PASS.** Commit 725cbda, 2026-12-29. Findings 1, 2 and 3 are fixed. One new low note, nothing to do before the merge. I read the change and its tests and ran nothing.
+
+| Question | Result |
+|---|---|
+| Finding 1 | Fixed. The session check refuses the mark by itself, for every service. Sign-in, resending the verification email and asking for a reset link treat a removed person as unknown. A reset link that was stored during the removal no longer works |
+| Can the new `P2025` handling hide another failure? | No. Only the update of the user can raise it here, when the user is missing or removed, and then the link really is invalid. The other writes are `updateMany`, which don't raise it. Lost connections, timeouts, deadlocks and unique-key errors have other codes and still give 500 and a log line. The transaction is rolled back |
+| Answer for a removed person and an unknown address | The same at sign-in, resend and forgot password, and no email or email allowance is used |
+| Timing | No new difference. Sign-in compares against the same stand-in hash as for an unknown address. That is better than before: the random text that part 2 stores as the password isn't a bcrypt hash and would have been refused faster. Resend and forgot password stop at the same point as for an unknown address |
+| Using an old reset link | Same status and text as an unknown link. It takes longer, because the password is hashed first, but only someone who holds a real link can see that, as with a link used twice at once |
+| Sign-up | Still finds removed people, which is right: the address is unique in the database. Part 2 frees it by replacing it |
+| Finding 2 | Fixed, in the join itself |
+| Finding 3 | Fixed. The tests cover the four assignee routes, and the list, count and page for operators. Each uses a removed user of the same organisation |
+
+**New, low:** `services/auth-service/src/routes/auth.ts:284`. Resending the verification email to a removed person has no test; the other sign-in changes do. *Fix, with part 2:* one case with an unverified, removed user: no email and no new code.
+
+The coaching test only looks for the condition in the SQL text. That is enough for this small change.
