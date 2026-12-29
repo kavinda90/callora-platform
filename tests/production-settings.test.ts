@@ -22,7 +22,10 @@ describe.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s", (
 
   it("every program gets the address for error reports (CAL-123)", () => {
     const programs = file.includes("compact") ? [...BUNDLES, "frontend"] : BUNDLES;
-    for (const name of programs) expect(settings(file, name).SENTRY_DSN, name).toBe("${SENTRY_DSN:-}");
+    for (const name of programs) {
+      expect(settings(file, name).SENTRY_DSN, name).toBe("${SENTRY_DSN:-}");
+      expect(settings(file, name).SENTRY_TRACES_SAMPLE_RATE, name).toBe("${SENTRY_TRACES_SAMPLE_RATE:-0}");
+    }
   });
 
   it("core and io know where lead-service is", () => {

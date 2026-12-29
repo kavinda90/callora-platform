@@ -63,6 +63,36 @@ describe("the filter", () => {
     });
   });
 
+  it("a page's address in a stack frame loses its private parts, a package's name stays", () => {
+    const frames = [
+      { filename: "https://app.test/contacts?q=PRIVATE#PRIVATE", abs_path: "https://app.test/a%40PRIVATE.test/x", lineno: 1 },
+      { filename: "/repo/node_modules/@sentry/node/build/index.js", vars: { a: "PRIVATE" } },
+      { filename: "<anonymous>" },
+    ];
+    const event = scrubEvent({ exception: { values: [{ type: "Error", value: "boom", stacktrace: { frames } }] } });
+    expect(event?.exception.values[0]).toEqual({
+      type: "Error",
+      value: "boom",
+      stacktrace: {
+        frames: [
+          { filename: "https://app.test/contacts", abs_path: "https://app.test/[masked]/x", lineno: 1 },
+          { filename: "/repo/node_modules/@sentry/node/build/index.js" },
+          { filename: "<anonymous>" },
+        ],
+      },
+    });
+  });
+
+  it("a database error keeps its kind, not its text", () => {
+    const event = scrubEvent({
+      message: "Invalid `prisma.contact.create()` invocation: PRIVATE",
+      logentry: { message: "Invalid `prisma.x()` PRIVATE", params: ["PRIVATE"] },
+      exception: { values: [{ type: "PrismaClientValidationError", value: "PRIVATE" }, { type: "Error", value: "Invalid `prisma.lead.update()`: PRIVATE" }] },
+    });
+    expect(JSON.stringify(event)).not.toContain("PRIVATE");
+    expect(event?.exception.values[0]).toEqual({ type: "PrismaClientValidationError", value: "[database error]" });
+  });
+
   it.each([
     ["POST /dnc/%2B14155550123", "POST /dnc/[masked]"],
     ["GET /dnc/+1 (415) 555-0123/x", "GET /dnc/[masked]/x"],

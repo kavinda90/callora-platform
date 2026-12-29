@@ -65,6 +65,19 @@ function safeUrl(value: unknown): string | undefined {
   return value.split(/[?#]/, 1)[0].split("/").map(maskSegment).join("/");
 }
 
+/** Where a line of code is. For code of the page itself, a browser gives the page's whole address. */
+function safeFile(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const mask = (part: string): string => (part.startsWith("@") ? part : maskSegment(part)); // "@sentry" is a package
+  return value.split(/[?#]/, 1)[0].split("/").map(mask).join("/");
+}
+
+/** The database client quotes the whole query, with its values. */
+function safeText(text: unknown, type?: unknown): unknown {
+  const fromDatabase = /^PrismaClient/.test(String(type)) || (typeof text === "string" && /prisma/i.test(text));
+  return fromDatabase ? "[database error]" : text;
+}
+
 /** One span: also for `beforeSendSpan`, which can't drop a span. */
 export function scrubSpan<T extends object>(span: T): T {
   const s = span as Fields;
@@ -105,10 +118,16 @@ function scrub(e: Fields): void {
   }
   if (Array.isArray(e.spans)) e.spans.forEach((span: unknown) => isFields(span) && scrubSpan(span));
   const exceptions = isFields(e.exception) && Array.isArray(e.exception.values) ? e.exception.values : [];
-  for (const { stacktrace } of exceptions.filter(isFields)) {
+  if (e.message !== undefined) e.message = safeText(e.message);
+  if (e.logentry !== undefined) e.logentry = { message: safeText(isFields(e.logentry) ? e.logentry.message : undefined) };
+  for (const exception of exceptions.filter(isFields)) {
+    exception.value = safeText(exception.value, exception.type);
+    const { stacktrace } = exception;
     const frames = isFields(stacktrace) && Array.isArray(stacktrace.frames) ? stacktrace.frames : [];
-    // The values of local variables.
-    for (const frame of frames.filter(isFields)) delete frame.vars;
+    for (const frame of frames.filter(isFields)) {
+      delete frame.vars; // the values of local variables
+      for (const key of ["filename", "abs_path"]) if (key in frame) frame[key] = safeFile(frame[key]);
+    }
   }
 }
 
