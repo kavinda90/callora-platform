@@ -14,6 +14,7 @@ import {
   NumberPurchasesOffError,
 } from "../services/numberProvisioner.js";
 import { NUMBER_PURCHASES_ENABLED } from "../lib/numberPurchases.js";
+import { eraseCallsAtVapi } from "../services/deletedCalls.js";
 import { runReputationCheck } from "../services/numberReputation.js";
 
 const QUEUE = "numbers";
@@ -76,6 +77,8 @@ export function startNumbersWorker(): Worker {
           // Last: when Twilio can't be asked, the releases are queued all the same.
           return { released: left.length, unknown: await reportUnknownNumbers() };
         }
+        case "erase-calls":
+          return await eraseCallsAtVapi();
         case "reputation-scan": {
           // Wave F6 — daily carrier-feed pull + answer-rate decay scan.
           return await runReputationCheck();
@@ -111,9 +114,10 @@ export async function scheduleWeeklyPoolRotation(): Promise<void> {
   );
 }
 
-/** Daily: numbers of customers who left, which nothing else gave back (CAL-246). */
+/** Daily: numbers of customers who left (CAL-246). Hourly: deleted customers' calls at Vapi (CAL-121). */
 export async function scheduleLeftNumbers(): Promise<void> {
   await numbersQueue.add("find-left", {}, { repeat: { pattern: "30 5 * * *" }, jobId: "find-left-daily" });
+  await numbersQueue.add("erase-calls", {}, { repeat: { pattern: "15 * * * *" }, jobId: "erase-calls-hourly" });
 }
 
 /**

@@ -425,6 +425,12 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   await tx.ghlSyncEvent.deleteMany({ where: { organizationId } });
   await tx.ghlConnection.deleteMany({ where: { organizationId } });
   await tx.calendarConnection.deleteMany({ where: { organizationId } });
+  // Typed in by the customer; Callora bought none of them.
+  await tx.localPresenceNumber.deleteMany({ where: { organizationId } });
+  await tx.tenantProvisioning.updateMany({
+    where: { organizationId, OR: [{ defaultPaymentMethodId: { not: null } }, { failureReason: { not: null } }] },
+    data: { defaultPaymentMethodId: null, failureReason: null },
+  });
 
   await tx.subscription.updateMany({
     where: { organizationId, status: { not: "CANCELED" } },

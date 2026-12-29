@@ -99,7 +99,7 @@ function muteRedisNoise() {
 
 const refusedConnections = [];
 /** `open`: what Stripe lists for a customer. Listings are not recorded in `calls`. */
-const stripe = { mode: "ok", calls: [], held: [], open: [], port: 0 };
+const stripe = { mode: "ok", calls: [], held: [], open: [], cards: [], port: 0 };
 
 function guardNetwork() {
   const connect = net.Socket.prototype.connect;
@@ -147,6 +147,11 @@ function fakeStripe(req, res) {
       const data = stripe.open.map((id) => ({ id, object: "subscription", status: "active" }));
       return stripeAnswer(res, 200, { object: "list", data, has_more: false });
     }
+    if (req.method === "GET" && req.url.startsWith("/v1/payment_methods?")) {
+      const mine = new URL(req.url, "http://stripe").searchParams.get("customer") === "cus_a";
+      const data = (mine ? stripe.cards : []).map((id) => ({ id, object: "payment_method" }));
+      return stripeAnswer(res, 200, { object: "list", data, has_more: false });
+    }
     stripe.calls.push(`${req.method} ${req.url.split("?")[0]}`);
     const id = req.url.split("?")[0].split("/")[3];
     const subscription = (status) => ({ id, object: "subscription", status });
@@ -185,7 +190,8 @@ const CLASSIFIED = {
     "Organization", "User", "PasswordResetToken", "Contact", "Lead", "CallLog", "Campaign",
     "Deal", "Task", "Note", "PublicApiKey", "GhlConnection", "GhlSyncEvent",
     "CalendarConnection", "Subscription", "ContactAttempt", "TeamInvitation",
-    "DealHistory", "CalendarBooking", "AvailabilityRule", "EscalationRoute", "PricingItem",
+    "TenantProvisioning",
+    "DealHistory", "LocalPresenceNumber", "NumberReputationCheck", "CalendarBooking", "AvailabilityRule", "EscalationRoute", "PricingItem",
     "TenantWebhook", "WebhookDelivery", "EmailCampaign", "EmailRecipientList", "EmailCampaignList",
     "EmailRecipientListMember", "EmailSend", "EmailTemplate", "EmailAutomation", "EmailAutomationRun",
     "ColdSequence", "ColdSequenceStep", "ColdRecipient", "ColdSend", "ColdReply",
@@ -202,8 +208,7 @@ const CLASSIFIED = {
   ],
   // Erased once the vendor confirms: the rest of CAL-121. Domains: domainRelease.ts.
   later: [
-    "TenantProvisioning", "OrgVapiNumber", "LocalPresenceNumber", "NumberReputationCheck",
-    "ColdEmailDomain", "ColdEmailSender", "ColdEmailDomainReputation",
+    "OrgVapiNumber", "ColdEmailDomain", "ColdEmailSender", "ColdEmailDomainReputation",
   ],
   // No organizationId, directly or through a relation.
   notTenant: [
@@ -598,6 +603,10 @@ function eraseRule(table, row) {
       if (row.deletedAt === null) Object.assign(patch, { deletedAt: NOW, updatedAt: NOW });
       return Object.keys(patch).length ? patch : null;
     }
+    case "TenantProvisioning":
+      return row.defaultPaymentMethodId === null && row.failureReason === null
+        ? null
+        : { defaultPaymentMethodId: null, failureReason: null, updatedAt: NOW };
     case "Subscription":
       return row.status === "CANCELED" ? null : { status: "CANCELED", updatedAt: NOW };
     default:
@@ -613,6 +622,7 @@ const PARENTS = {
   OutreachStep: ["OutreachSequence", "sequenceId"],
   CoachingInsight: ["CoachingDigest", "digestId"],
   PromptShadowResult: ["PromptShadowRun", "shadowRunId"],
+  NumberReputationCheck: ["LocalPresenceNumber", "numberId"],
 };
 /** Opted out: one of a list, one of a campaign, and three by a cold sequence's status, unread reply or marker. */
 const ERASED_ROWS = { AuditLog: 2, EmailSuppression: 5 };
@@ -806,6 +816,7 @@ async function child() {
     await seed(db, dmmf, passwordHash);
     stripe.mode = "ok";
     stripe.open = [];
+    stripe.cards = [];
     stripe.calls.length = 0;
     delayed.length = 0;
     process.env.BILLING_SERVICE_URL = servers.billing;
@@ -907,6 +918,7 @@ async function child() {
       await db.contact.create({ data: { organizationId: ORGS.a, businessName: "blocker", phone: `deleted:${other}` } });
       // Paid for before the one we have stored.
       stripe.open = ["sub_a", "sub_a_first"];
+      stripe.cards = ["pm_a", "pm_a_old"];
 
       const before = await snapshot(db);
       const res = await deleteOrg(a[0], { reason: "closing down" });
@@ -926,7 +938,8 @@ async function child() {
       assert.equal(res.body.anonymisationHash, done.metadata.anonymisationHash);
       assert.equal(res.body.success, true);
       assert.ok(NOW(res.body.gdprDeletedAt.replace("Z", "")), "gdprDeletedAt in the response");
-      assert.deepEqual(stripe.calls, ["DELETE /v1/subscriptions/sub_a", "DELETE /v1/subscriptions/sub_a_first"]);
+      assert.deepEqual(stripe.calls, ["DELETE /v1/subscriptions/sub_a", "DELETE /v1/subscriptions/sub_a_first",
+        "POST /v1/payment_methods/pm_a/detach", "POST /v1/payment_methods/pm_a_old/detach"]);
       assert.equal(delayed.length, 1, "a later erase pass is scheduled");
 
       // The kept records, named: identical for both organisations.

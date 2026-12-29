@@ -61,6 +61,26 @@ export function publicStripeMessage(err: unknown): string {
   return "The payment provider could not process this request. Please try again.";
 }
 
+/** Removes every saved card and other means of payment. Invoices and payments stay (D-033). */
+export async function removePaymentMethods(stripeCustomerId: string): Promise<void> {
+  const s = await ensureStripe();
+  const gone = (err: unknown) => (err as { code?: unknown })?.code === "resource_missing";
+  const ids: string[] = [];
+  try {
+    for await (const { id } of s.paymentMethods.list({ customer: stripeCustomerId, limit: 100 })) ids.push(id);
+  } catch (err) {
+    if (gone(err)) return;
+    throw err;
+  }
+  for (const id of ids) {
+    try {
+      await timeVendorCall("stripe", "paymentMethods.detach", () => s.paymentMethods.detach(id));
+    } catch (err) {
+      if (!gone(err)) throw err;
+    }
+  }
+}
+
 /**
  * Cancel a subscription of an organisation that is being deleted (CAL-070).
  * Safe to repeat: if Stripe rejects the request, the subscription is looked up,
