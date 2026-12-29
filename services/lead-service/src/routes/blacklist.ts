@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { prisma, findBlacklisted, phonesToBlock, PHONE_PROBLEMS, type ReadPhone, serverError } from "@callora/shared";
+import { customerAudit, prisma, findBlacklisted, phonesToBlock, PHONE_PROBLEMS, type ReadPhone, serverError } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -114,19 +114,17 @@ router.delete("/:id", requireRole("ADMIN"), async (req: Request, res: Response) 
       prisma.blacklist.delete({ where: { id: req.params.id, organizationId } }),
       prisma.auditLog.create({
         data: {
-          actorType: "TENANT_USER",
-          actorId: user.userId,
-          organizationId,
-          targetOrganizationId: organizationId,
+          ...customerAudit(user),
           action: "BLACKLIST_REMOVED",
           entity: "Blacklist",
           entityId: entry.id,
-          ...("impersonatedBy" in user && { metadata: { byOperator: true } }),
         },
       }),
     ]);
     res.json({ success: true });
   } catch (error) {
+    // Another request deleted it first.
+    if ((error as { code?: unknown } | null)?.code === "P2025") return res.status(404).json({ error: "Not found" });
     serverError(res, error);
   }
 });

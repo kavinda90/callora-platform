@@ -2,6 +2,13 @@ import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
+/** What the row says about the change. Sandbox mode has `enabled` instead of a diff. */
+function details(metadata: AuditRow["metadata"]): string {
+ if (metadata?.diff) return JSON.stringify(metadata.diff);
+ if (typeof metadata?.enabled === "boolean") return metadata.enabled ? "Switched on" : "Switched off";
+ return "";
+}
+
 interface AuditRow {
  id: string;
  actorType: string;
@@ -9,7 +16,7 @@ interface AuditRow {
  action: string;
  entity: string | null;
  entityId: string | null;
- metadata: any;
+ metadata: { diff?: unknown; enabled?: unknown; byOperator?: unknown } | null;
  createdAt: string;
 }
 
@@ -83,7 +90,7 @@ export default async function AuditLogPage({
  <th className="px-3 py-2">Actor</th>
  <th className="px-3 py-2">Action</th>
  <th className="px-3 py-2">Target</th>
- <th className="px-3 py-2">Diff</th>
+ <th className="px-3 py-2">Details</th>
  </tr>
  </thead>
  <tbody>
@@ -107,6 +114,9 @@ export default async function AuditLogPage({
  {r.actorType}
  </span>{" "}
  <span className="font-mono text-xs">{r.actorId}</span>
+ {r.metadata?.byOperator === true && (
+ <span className="mt-1 block text-xs font-medium text-ink-900">Callora support, signed in as this user</span>
+ )}
  </td>
  <td className="px-3 py-2 font-medium">{r.action}</td>
  <td className="px-3 py-2 font-mono text-xs">
@@ -114,9 +124,7 @@ export default async function AuditLogPage({
  {r.entityId ? `:${r.entityId.slice(0, 8)}…` : ""}
  </td>
  <td className="px-3 py-2 font-mono text-xs">
- {r.metadata?.diff
- ? JSON.stringify(r.metadata.diff)
- : ""}
+ {details(r.metadata)}
  </td>
  </tr>
  ))}

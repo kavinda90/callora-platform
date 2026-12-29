@@ -43,6 +43,7 @@ const h = vi.hoisted(() => {
 vi.mock("@callora/shared", async () => {
   const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession">>("@callora/shared");
   return {
+    customerAudit: (await vi.importActual<{ customerAudit: unknown }>("../../../../shared/src/customerAudit")).customerAudit,
     prisma: h.prisma,
     checkTenantSession: stub.checkTenantSession,
     meterAndCharge: h.effects.meterAndCharge,

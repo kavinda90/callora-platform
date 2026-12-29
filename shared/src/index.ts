@@ -18,6 +18,7 @@ export {
 export { findBlacklisted, isBlacklisted } from "./blacklist.js";
 export { stopping, giveUp, trackWorker, trackServer } from "./shutdown.js";
 export * from "./errors.js";
+export { customerAudit } from "./customerAudit.js";
 export { CUSTOMER_CALL_FIELDS, CALL_COST_FIELDS } from "./calls.js";
 export { startConnection, finishConnection, CONNECT_COOKIES } from "./oauthConnect.js";
 export { internalHeaders, requireInternalToken } from "./internal.js";

@@ -6,7 +6,7 @@
  * A write applies only if the status is still the one the decision was made
  * from, so a suspension saved in the meantime stays.
  */
-import { prisma, logger } from "@callora/shared";
+import { customerAudit, prisma, logger } from "@callora/shared";
 
 export type DomainStatus =
   | "PENDING_DNS"
@@ -25,6 +25,9 @@ export interface DomainRead {
   organizationId: string | null;
   status: DomainStatus;
 }
+
+/** The signed-in user, for `customerAudit`. */
+export type ChangedBy = Parameters<typeof customerAudit>[0];
 
 type Flags = { spfVerified: boolean; dkimVerified: boolean; dmarcVerified: boolean };
 
@@ -51,11 +54,13 @@ export async function auditStatusChange(
   read: DomainRead,
   to: DomainStatus,
   by: DomainChangeCause,
-  userId?: string,
+  user?: ChangedBy,
 ): Promise<void> {
   const actor =
     by === "customer"
-      ? { actorType: "TENANT_USER", actorId: userId ?? "unknown" }
+      ? user
+        ? customerAudit(user)
+        : { actorType: "TENANT_USER", actorId: "unknown" }
       : by === "operator"
         ? { actorType: "PLATFORM_USER", actorId: "cold-email-admin" } // The shared token names nobody.
         : { actorType: "SYSTEM", actorId: "system" };
@@ -68,7 +73,7 @@ export async function auditStatusChange(
         action: "COLD_DOMAIN_STATUS_CHANGE",
         entity: "ColdEmailDomain",
         entityId: read.id,
-        metadata: { domain: read.domain, from: read.status, to, cause: by },
+        metadata: { ...("metadata" in actor && actor.metadata), domain: read.domain, from: read.status, to, cause: by },
       },
     });
   } catch (err) {
@@ -91,7 +96,7 @@ export async function changeDomain(
   to: DomainStatus,
   data: Record<string, unknown>,
   by: DomainChangeCause,
-  opts: { userId?: string; where?: Record<string, unknown> } = {},
+  opts: { user?: ChangedBy; where?: Record<string, unknown> } = {},
 ): Promise<boolean> {
   const own = { id: read.id, organizationId: read.organizationId };
   const write = () =>
@@ -111,6 +116,6 @@ export async function changeDomain(
       ? await prisma.$transaction([write(), clamp("lt", 0), clamp("gt", 100)])
       : [await write()];
   if (!count) return false;
-  if (to !== read.status) await auditStatusChange(read, to, by, opts.userId);
+  if (to !== read.status) await auditStatusChange(read, to, by, opts.user);
   return true;
 }

@@ -5,7 +5,7 @@
  * one stays, and both read the caller again under that lock.
  */
 import crypto from "node:crypto";
-import { prisma } from "@callora/shared";
+import { customerAudit, prisma } from "@callora/shared";
 
 type Tx = Pick<
   typeof prisma,
@@ -16,6 +16,8 @@ export interface TeamRequest {
   organizationId: string;
   callerId: string;
   userId: string;
+  /** Set if one of our operators is signed in as the caller. */
+  impersonatedBy?: string;
 }
 export interface TeamAnswer {
   status: number;
@@ -66,17 +68,13 @@ async function revokeAccess(tx: Tx, organizationId: string, userId: string, lose
   return { apiKeysRevoked: keys.count, zapierTokenRemoved: zapier.count > 0, invitationsWithdrawn: invitations.count };
 }
 
-const audit = ({ organizationId, callerId, userId }: TeamRequest, action: string, metadata: Record<string, string | number | boolean>) => ({
+const audit = ({ organizationId, callerId, userId, impersonatedBy }: TeamRequest, action: string, metadata: Record<string, string | number | boolean>) => ({
   data: {
-    actorType: "TENANT_USER" as const,
-    actorId: callerId,
-    organizationId,
-    targetOrganizationId: organizationId,
+    target: userId,
+    ...customerAudit({ organizationId, userId: callerId, ...(impersonatedBy !== undefined && { impersonatedBy }) }, metadata),
     action,
     entity: "User",
     entityId: userId,
-    target: userId,
-    metadata,
   },
 });
 

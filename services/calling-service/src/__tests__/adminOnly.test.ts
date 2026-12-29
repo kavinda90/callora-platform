@@ -21,7 +21,7 @@ import router from "../routes/compliance";
 
 type Row = Record<string, unknown>;
 // Its own type would leave tsc's rootDir.
-const db = prisma as unknown as { reset(): void; seed(model: string, row: Row): void; rows(model: string): Row[]; snapshot(): object };
+const db = prisma as unknown as { reset(): void; seed(model: string, row: Row): void; rows(model: string): Row[]; snapshot(): object; failOnce(model: string, op: string, error?: Error): void };
 const app = express().use(express.json(), router);
 
 async function send(method: string, path: string, body?: object): Promise<number> {
@@ -64,6 +64,18 @@ it.each([[{}, undefined], [{ impersonatedBy: "p" }, true]])("records who did it,
   for (const row of rows) {
     expect(row).toMatchObject({ actorId: "u", organizationId: "a" });
     expect((row.metadata as Row | null | undefined)?.byOperator).toBe(byOperator);
+    // Which operator: for us only, the customer's route doesn't return it (CAL-276).
+    expect(row.target).toBe(byOperator && "operator:p");
     expect(JSON.stringify(row)).not.toContain("4155550100");
   }
+});
+
+it("without a record nothing changes (CAL-276)", async () => {
+  h.role = "ADMIN";
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const before = db.snapshot();
+  db.failOnce("auditLog", "create");
+  db.failOnce("auditLog", "create");
+  expect(await change()).toEqual([500, 500]);
+  expect(db.snapshot()).toEqual(before);
 });

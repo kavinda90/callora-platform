@@ -3,7 +3,7 @@
  * when a `gdprDeletedAt` filter or a loaded relation is removed. Covers equality,
  * null, in / notIn / not / gt(e) / lt(e), AND / OR / NOT, to-one and to-many
  * relation filters, compound unique keys, include / select, increment, startsWith.
- * A `$transaction` callback that throws takes its own writes back; isolation
+ * A `$transaction` callback that throws, or a list with a failure, takes its own writes back; isolation
  * between transactions is not imitated.
  * An unknown operator throws instead of silently matching.
  */
@@ -182,6 +182,8 @@ export function createFakeDb() {
 
   /** How to take back a transaction's writes, newest last. */
   type Undo = Array<() => void>;
+  /** The same for each single request, in case it is one of a list. */
+  const undoOf = new WeakMap<object, Undo>();
 
   function added(model: string, row: Row, undo?: Undo): Row {
     undo?.push(() => tables.set(model, table(model).filter((r) => r !== row)));
@@ -314,7 +316,14 @@ export function createFakeDb() {
       raw = fn;
     },
     $transaction: async (arg: any): Promise<unknown> => {
-      if (typeof arg !== "function") return Promise.all(arg);
+      if (typeof arg !== "function") {
+        // The list is running already: wait for all of it, then take back what was written.
+        const results = await Promise.allSettled(arg as Promise<unknown>[]);
+        const failed = results.find((r) => r.status === "rejected");
+        if (!failed) return results.map((r) => (r as PromiseFulfilledResult<unknown>).value);
+        for (const step of [...arg].reverse()) for (const back of (undoOf.get(step) ?? []).reverse()) back();
+        throw failed.reason;
+      }
       const undo: Undo = [];
       try {
         return await arg(clientFor(undo));
@@ -339,14 +348,19 @@ export function createFakeDb() {
           delegate = new Proxy(
             {},
             {
-              get: (_t, op: string) => async (args?: Row) => {
-                const result = run(prop, op, args, undo);
-                const hook = hooks.get(`${prop}.${op}`);
-                if (hook) {
-                  hooks.delete(`${prop}.${op}`);
-                  hook();
-                }
-                return result;
+              get: (_t, op: string) => (args?: Row) => {
+                const own: Undo = undo ?? [];
+                const step = (async () => {
+                  const result = run(prop, op, args, own);
+                  const hook = hooks.get(`${prop}.${op}`);
+                  if (hook) {
+                    hooks.delete(`${prop}.${op}`);
+                    hook();
+                  }
+                  return result;
+                })();
+                undoOf.set(step, own);
+                return step;
               },
             },
           );

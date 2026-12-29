@@ -3,7 +3,7 @@
  * Mirrors backend/src/lib/audit.ts, restricted to TENANT_USER writes.
  */
 import type { Request } from "express";
-import { prisma, describeVendorError } from "@callora/shared";
+import { customerAudit, prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
 export async function writeAuditLog(
@@ -16,20 +16,13 @@ export async function writeAuditLog(
   const tenantUser = (req as AuthRequest).user;
   if (!tenantUser) return;
 
-  const metadata: Record<string, unknown> = {};
-  if (diff && Object.keys(diff).length > 0) metadata.diff = diff;
-
   try {
     await prisma.auditLog.create({
       data: {
-        actorType: "TENANT_USER",
-        actorId: tenantUser.userId,
-        organizationId: tenantUser.organizationId,
-        targetOrganizationId: tenantUser.organizationId,
+        ...customerAudit(tenantUser, diff && Object.keys(diff).length > 0 ? { diff } : {}),
         action,
         entity: entity ?? null,
         entityId: entityId ?? null,
-        metadata: (Object.keys(metadata).length ? metadata : null) as any,
       },
     });
   } catch (err) {

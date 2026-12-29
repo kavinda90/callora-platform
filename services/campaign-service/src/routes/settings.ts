@@ -174,12 +174,14 @@ const roleSchema = z.object({ role: z.enum(["ADMIN", "MEMBER", "VIEWER"]) });
 
 // PATCH /api/settings/team/:userId/role — ADMIN only
 router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId, userId: callerId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  const { organizationId, userId: callerId } = user;
+  const operator = "impersonatedBy" in user ? { impersonatedBy: String(user.impersonatedBy) } : {};
   const parsed = roleSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid role. Must be ADMIN, MEMBER, or VIEWER" });
   }
-  const { status, body } = await changeRole({ organizationId, callerId, userId: req.params.userId }, parsed.data.role);
+  const { status, body } = await changeRole({ organizationId, callerId, userId: req.params.userId, ...operator }, parsed.data.role);
   res.status(status).json(body);
 });
 
