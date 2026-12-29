@@ -56,7 +56,7 @@ const FAQ_LD = [
   },
   {
     q: "How is this priced?",
-    a: "Flat monthly subscription per plan, plus PAYG metered billing for call minutes and qualified leads. Per-org daily and monthly spend caps prevent surprises. See the pricing section above.",
+    a: "A flat monthly price per plan, with a set number of calls and leads. When they are used up, they stop until the next month. You are never charged for more unless you agree first. See the pricing section above.",
   },
 ];
 

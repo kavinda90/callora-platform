@@ -178,7 +178,12 @@ automatically, and that a customer whose payment event was blocked is let in aga
 **Changing plan (CAL-205).** Customers change plan on Callora's billing page. In Stripe's customer portal settings switch
 plan changes **off**, and leave paying, cancelling and changing the card on. Every plan's `stripePriceId` must be the price
 Stripe charges: monthly, active and in the same currency, or the plan isn't offered. Try these in Stripe's **test mode**
-before go-live, once with the `STRIPE_METER_*` prices set:
+before go-live, without the `STRIPE_METER_*` prices.
+
+**Leave `STRIPE_METER_*` unset on the live server.** With them, Callora adds charges for use to existing subscriptions
+without asking the customer, which D-031 doesn't allow (CAL-273).
+
+The tries:
 1. An upgrade: the amount charged is the amount shown, and the plan changes.
 2. An upgrade with a card that is declined (`4000 0000 0000 0341`): the plan stays, the invoice is void, and the account
    isn't overdue.
