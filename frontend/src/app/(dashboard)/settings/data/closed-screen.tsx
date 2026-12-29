@@ -22,27 +22,31 @@ export default function ClosedScreen({ children }: { children?: React.ReactNode 
         <SignOutButton />
       </header>
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
-        {children ?? (
-          <Card extra="p-6">
-            <Lock aria-hidden className="h-6 w-6 text-ink-500" />
-            <h1 className="mt-3 text-2xl font-bold text-ink-900">
-              This organisation is closed
-            </h1>
-            <p className="mt-2 text-sm text-ink-700">
-              Its deletion has been requested, or its subscription was
-              cancelled, so the dashboard is not available.
-            </p>
-            <p className="mt-2 text-sm text-ink-700">
-              If you did not expect this, ask an admin of your organisation or
-              email{" "}
-              <a className="font-medium underline" href="mailto:hello@callora.ai">
-                hello@callora.ai
-              </a>
-              .
-            </p>
-          </Card>
-        )}
+        {children ?? <ClosedNotice />}
       </main>
     </div>
+  );
+}
+
+export function ClosedNotice() {
+  return (
+    <Card extra="p-6">
+      <Lock aria-hidden className="h-6 w-6 text-ink-500" />
+      <h1 className="mt-3 text-2xl font-bold text-ink-900">
+        This organisation is closed
+      </h1>
+      <p className="mt-2 text-sm text-ink-700">
+        Its deletion has been requested, or its subscription was
+        cancelled, so the dashboard is not available.
+      </p>
+      <p className="mt-2 text-sm text-ink-700">
+        If you did not expect this, ask an admin of your organisation or
+        email{" "}
+        <a className="font-medium underline" href="mailto:hello@callora.ai">
+          hello@callora.ai
+        </a>
+        .
+      </p>
+    </Card>
   );
 }

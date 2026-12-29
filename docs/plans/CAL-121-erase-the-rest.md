@@ -20,7 +20,7 @@ Built in three PRs:
 
 - **2a, our database** (`orgDeletion.ts`): the rows marked "erased" below. Addresses that opted out are first copied to the suppression list. Campaigns, contacts and leads stay as empty rows, because the calls and consents refer to them.
 - **2b, vendors:** calls at Vapi, the saved card at Stripe, local presence numbers, and copies of emails at Resend, if it offers a way: the message ids then have to be read before 2a erases them.
-- **2c:** the periods (5 years, 7 years, 12 months), and blocked customers may download and delete.
+- **2c:** the periods, for deleted customers only (`retention.ts`, daily): consent 5 years after the deletion; payments, usage and the audit log 7 years, the email log 12 months, each from its own date. An admin of an overdue, suspended or cancelled account may download and delete (`authenticatePrivacy`). Invoices at Stripe stay there.
 
 An unsubscribe link carries the address, so it works without the campaign. A complaint about an email whose row is gone blocks the address for everyone (`attributeResendEvent`).
 

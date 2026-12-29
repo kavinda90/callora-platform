@@ -1210,7 +1210,7 @@ async function child() {
       assert.equal((await call("crm", "GET", "/api/contacts", { token: a[0] })).status, 200);
     });
 
-    await scenario("refused: not an admin, no token, wrong confirmation, impersonation, blocked status", async () => {
+    await scenario("refused: not an admin, no token, wrong confirmation, impersonation; an overdue, suspended or cancelled one can be deleted", async () => {
       const a = await tokens("a");
 
       // An impersonation token as platform-service really issues it.
@@ -1262,10 +1262,20 @@ async function child() {
       for (const status of ["PAST_DUE", "SUSPENDED", "CANCELED"]) {
         await db.organization.update({ where: { id: ORGS.a }, data: { status } });
         const blocked = await snapshot(db);
-        assert.equal((await deleteOrg(a[0])).status, 402, `unmarked and ${status}`);
+        assert.equal((await deleteOrg(a[1])).status, 402, `a member, ${status}`);
         assertDatabase(blocked, await snapshot(db), {}, status);
+        assert.equal((await call("crm", "GET", "/api/privacy/export", { token: a[0] })).status, 200, `export, ${status}`);
       }
-      assert.deepEqual(stripe.calls, [], "no request to Stripe");
+      assert.deepEqual(stripe.calls.filter((c) => !c.startsWith("GET")), [], "no change at Stripe");
+
+      for (const status of ["PAST_DUE", "SUSPENDED", "CANCELED"]) {
+        await reset();
+        const [admin] = await tokens("a");
+        await db.organization.update({ where: { id: ORGS.a }, data: { status } });
+        const blocked = await snapshot(db);
+        assert.equal((await deleteOrg(admin)).status, 200, `an admin, ${status}`);
+        assertDatabase(blocked, await snapshot(db), { orgId: ORGS.a, rule: eraseRule, added: ERASED_ROWS }, `deleted, ${status}`);
+      }
     });
 
     assert.deepEqual(refusedConnections, [], "connections that would have left this machine");

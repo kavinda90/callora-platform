@@ -32,7 +32,7 @@ const refusedByStatus = (res: Response, orgStatus: string): boolean => {
 };
 
 const tenantAuth =
-  (options: { admitDeletingAdmin: boolean }) =>
+  (options: { admitEveryAdmin: boolean }) =>
   async (req: Request, res: Response, next: NextFunction) => {
     const session = await checkTenantSession(prisma, req.headers.authorization);
     if (session.ok !== true) {
@@ -40,22 +40,21 @@ const tenantAuth =
     }
 
     // The role is safe to rely on: the session check matched it to the user's row.
-    const deletingAdmin =
-      options.admitDeletingAdmin && session.deletionRequested && session.user.role === "ADMIN";
-    if (!deletingAdmin && refusedByStatus(res, session.orgStatus)) return;
+    const admitted = options.admitEveryAdmin && session.user.role === "ADMIN";
+    if (!admitted && refusedByStatus(res, session.orgStatus)) return;
 
     (req as AuthRequest).user = session.user;
     next();
   };
 
-export const authenticate = tenantAuth({ admitDeletingAdmin: false });
+export const authenticate = tenantAuth({ admitEveryAdmin: false });
 
 /**
- * For the privacy routes only (CAL-070). An ADMIN of an organisation that is
- * being deleted gets in whatever its status, to finish or retry the deletion.
- * Everyone else passes or is refused exactly as by `authenticate`.
+ * For the privacy routes only. An ADMIN gets in whatever the organisation's
+ * status: to finish a deletion (CAL-070), and to download or delete the data while
+ * overdue, suspended or cancelled (D-033). Everyone else as by `authenticate`.
  */
-export const authenticatePrivacy = tenantAuth({ admitDeletingAdmin: true });
+export const authenticatePrivacy = tenantAuth({ admitEveryAdmin: true });
 
 export const requireRole = (...roles: string[]) =>
   (req: Request, res: Response, next: NextFunction) => {

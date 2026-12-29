@@ -43,6 +43,9 @@ vi.mock("@callora/shared", async () => ({
   watchWorker: vi.fn(),
 }));
 
+// Tested in retention.test.ts.
+vi.mock("../services/retention.js", () => ({ eraseExpired: async () => 0 }));
+
 const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 beforeEach(() => {
   vi.resetModules();
@@ -77,7 +80,7 @@ describe("the daily second erase", () => {
   it("looks at completed deletions of the last 30 days", async () => {
     await import("../workers/index.js");
     h.findMany.mockResolvedValue([{ organizationId: "a" }, { organizationId: "b" }]);
-    expect(await run()).toEqual({ organizations: 2 });
+    expect(await run()).toEqual({ expired: 0, organizations: 2 });
     const { where, distinct } = h.findMany.mock.calls[0][0];
     expect(where.action).toBe("GDPR_DELETE");
     expect(Date.now() - where.createdAt.gte.getTime()).toBeCloseTo(30 * 86_400_000, -4);

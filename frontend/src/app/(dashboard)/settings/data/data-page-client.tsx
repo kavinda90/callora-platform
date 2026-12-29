@@ -205,8 +205,10 @@ export default function DataPageClient({
           ))}
         </Section>
         <p className="mt-2 text-sm text-ink-700">
-          We have not yet set how long opt-outs, consent records, invoices and
-          logs are kept. Until then they are not deleted.
+          Opt-outs and the records of calls are kept without a time limit. The
+          rest is deleted: consent records 5 years after the deletion, billing
+          records and the audit log after 7 years, and the email log after 12
+          months.
         </p>
 
         <Section title="What this does not erase yet">
