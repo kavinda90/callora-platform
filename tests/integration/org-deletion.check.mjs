@@ -18,7 +18,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -335,7 +335,10 @@ function makeSeeder(db, dmmf, planId, passwordHash) {
       case "GhlConnection":
         return { status: "ACTIVE" };
       case "ColdRecipient":
-        return { status: n ? "UNSUBSCRIBED" : "ACTIVE" };
+        return { status: ["ACTIVE", "UNSUBSCRIBED", "REPLIED"][n] };
+      case "ColdReply":
+        // Not a relation in the schema, so named here.
+        return { recipientId: `${org}~ColdRecipient~id~${n}`, ...(n ? {} : { classifiedAt: null }) };
       case "EmailSend":
       case "EmailRecipientListMember":
         return n ? {} : { unsubscribedAt: null };
@@ -434,6 +437,12 @@ async function seed(db, dmmf, passwordHash) {
       deletedAt: PAST(9),
     });
     await row("Note", org, 2, { authorId: removed.id });
+    // Someone whose reply couldn't be fetched: only the marker of lib/unreadReply.ts is left.
+    const { email } = await row("ColdRecipient", org, 2);
+    const person = createHash("sha256").update(JSON.stringify([ORGS[org], email.toLowerCase()])).digest("hex");
+    await db.resendWebhookEvent.create({
+      data: { id: `unread:${org}`, type: `inbound.unread:${ORGS[org]}:${person}`, processedAt: null },
+    });
   }
   // Records that belong to everyone.
   await db.dncEntry.create({ data: { phoneE164: "+15550000001", source: "cal070" } });
@@ -517,7 +526,7 @@ const DELETED_TABLES = new Set([
 
 /** What the plans of CAL-070 and CAL-121 say. Returns "delete", the new columns, or null. */
 function eraseRule(table, row) {
-  if (DELETED_TABLES.has(table)) return "delete";
+  if (DELETED_TABLES.has(table) || table === "ResendWebhookEvent") return "delete";
   const stopped = stopRule(table, row);
   switch (table) {
     case "Organization":
@@ -605,8 +614,8 @@ const PARENTS = {
   CoachingInsight: ["CoachingDigest", "digestId"],
   PromptShadowResult: ["PromptShadowRun", "shadowRunId"],
 };
-/** One of a list's members, one of a campaign's and one of a cold sequence's opted out. */
-const ERASED_ROWS = { AuditLog: 2, EmailSuppression: 3 };
+/** Opted out: one of a list, one of a campaign, and three by a cold sequence's status, unread reply or marker. */
+const ERASED_ROWS = { AuditLog: 2, EmailSuppression: 5 };
 
 /** The step 1 state: marked, everything stopped, nothing erased. */
 const markRule = (table, row) =>
@@ -626,6 +635,7 @@ function assertDatabase(before, after, { orgId, rule = () => null, added = {} },
     if (table === "Organization") return row.id;
     if (table === "CallLog") return leads.get(row.leadId)?.organizationId;
     if (table === "PasswordResetToken") return users.get(row.userId)?.organizationId;
+    if (table === "ResendWebhookEvent") return row.type.split(":")[1];
     const via = PARENTS[table];
     if (via) return before[via[0]].get(row[via[1]])?.organizationId;
     return row.organizationId;
@@ -906,7 +916,8 @@ async function child() {
       assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: ERASED_ROWS }, "after deletion");
       assert.deepEqual(
         newRows(before, after, "EmailSuppression").map((r) => [r.organizationId, r.email, r.reason]).sort(),
-        ["ColdRecipient", "EmailRecipientListMember", "EmailSend"].map((m) => [ORGS.a, `a~${m}~email~1`.toLowerCase(), "UNSUBSCRIBED"]),
+        ["ColdRecipient~email~0", "ColdRecipient~email~1", "ColdRecipient~email~2", "EmailRecipientListMember~email~1", "EmailSend~email~1"]
+          .map((who) => [ORGS.a, `a~${who}`.toLowerCase(), "UNSUBSCRIBED"]),
         "who opted out of A's emails",
       );
       const audit = assertAudit(before, after, ORGS.a, userId, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], "closing down");

@@ -242,7 +242,13 @@ function isErasedUser({ email, password }: { email: string; password: string }):
   return /^deleted\+[0-9a-f-]{36}@callora\.local$/.test(email) && /^[0-9a-f]{64}$/.test(password);
 }
 
-/** Everyone who opted out of this customer's emails, before the lists that say so are erased. */
+const UNREAD = "inbound.unread:";
+
+/**
+ * Everyone who opted out of this customer's emails, before the lists that say so
+ * are erased. A reply that nobody has read may be an opt-out too: `UNREAD` and
+ * the hash are those of notification-service's lib/unreadReply.ts.
+ */
 async function keepOptOuts(tx: Tx, organizationId: string, now: Date): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO "EmailSuppression" ("id", "email", "organizationId", "reason", "source", "createdAt")
@@ -258,8 +264,22 @@ async function keepOptOuts(tx: Tx, organizationId: string, now: Date): Promise<v
         UNION
         SELECT lower("email") FROM "ColdRecipient"
          WHERE "organizationId" = ${organizationId} AND "status" = 'UNSUBSCRIBED'
+        UNION
+        SELECT lower(r."email") FROM "ColdReply" y
+          JOIN "ColdRecipient" r ON r."id" = y."recipientId" AND r."organizationId" = y."organizationId"
+         WHERE y."organizationId" = ${organizationId}
+           AND (y."classifiedAt" IS NULL OR y."classification" = 'UNSUBSCRIBE')
+        UNION
+        SELECT lower(r."email") FROM "ColdRecipient" r
+          JOIN "ResendWebhookEvent" e
+            ON e."type" = ${`${UNREAD}${organizationId}:`} || encode(sha256(convert_to(
+                 '[' || to_json(${organizationId}::text) || ',' || to_json(lower(r."email")) || ']', 'UTF8')), 'hex')
+         WHERE r."organizationId" = ${organizationId}
+           AND (e."processedAt" IS NULL OR e."processedAt" > ${now}::timestamptz AT TIME ZONE 'UTC')
       ) o
-    ON CONFLICT DO NOTHING`;
+    ON CONFLICT ("email", "organizationId") DO UPDATE
+      SET "reason" = EXCLUDED."reason", "source" = EXCLUDED."source"
+      WHERE "EmailSuppression"."reason" IN ('BOUNCED', 'MANUAL')`;
 }
 
 /** Whole tables of the customer's (D-033). A row that refers to another goes first or with it. */
@@ -279,8 +299,7 @@ async function eraseContents(tx: Tx, organizationId: string, now: Date): Promise
   await tx.coldSequence.deleteMany(own);
   await tx.outreachRecipient.deleteMany(own);
   await tx.outreachSequence.deleteMany(own);
-  // Replies whose text we couldn't fetch: notification-service's lib/unreadReply.ts.
-  await tx.resendWebhookEvent.deleteMany({ where: { id: { startsWith: `inbound.unread:${organizationId}:` } } });
+  await tx.resendWebhookEvent.deleteMany({ where: { type: { startsWith: `${UNREAD}${organizationId}:` } } });
 
   await tx.callEmbedding.deleteMany(own);
   await tx.callToolEvent.deleteMany(own);
