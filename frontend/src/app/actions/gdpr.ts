@@ -20,12 +20,12 @@ const API_URL = process.env.API_URL || "http://backend:4000/api";
 
 export type DeletionState =
   /** Deletion can be requested (or nothing says it can't). */
-  | { kind: "open"; name: string }
+  | { kind: "open"; name: string; cancelled: boolean }
   /** Requested, not finished. Only an admin gets this answer. */
   | { kind: "unfinished"; name: string }
   /** The organisation is closed to this user: no dashboard. */
   | { kind: "closed" }
-  /** Payment is overdue or the account is suspended: not available here. */
+  /** Payment is overdue or the account is suspended, and this is not an admin. */
   | { kind: "blocked" }
   | { kind: "not-admin" }
   /** Too many requests from this organisation or address. */
@@ -71,10 +71,9 @@ async function readDeletionState(token: string): Promise<DeletionState> {
   try {
     const { status, body } = await getJson("/privacy/status", token);
     if (status === 200 && typeof body.name === "string") {
-      return {
-        kind: body.deletionRequestedAt ? "unfinished" : "open",
-        name: body.name,
-      };
+      return body.deletionRequestedAt
+        ? { kind: "unfinished", name: body.name }
+        : { kind: "open", name: body.name, cancelled: body.status === "CANCELED" };
     }
     if (status === 402) {
       return { kind: body.status === "CANCELED" ? "closed" : "blocked" };
@@ -106,7 +105,7 @@ function deleteErrorText(status: number, body: Body): string {
     return body.message;
   }
   if (status === 402) {
-    return "Deletion isn't available while a payment is overdue or the account is suspended or cancelled. Email hello@callora.ai.";
+    return "Only an admin can delete the organisation.";
   }
   if (status === 403) return "Only an admin can delete the organisation.";
   if (status === 429) return TOO_MANY_REQUESTS;

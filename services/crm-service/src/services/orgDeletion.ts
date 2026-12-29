@@ -85,7 +85,7 @@ export async function eraseLateRows(organizationId: string): Promise<boolean> {
       where: { id: organizationId },
       select: { gdprDeletedAt: true },
     });
-    if (!organization?.gdprDeletedAt || !(await findDeletionRecord(tx, organizationId))) {
+    if (!organization?.gdprDeletedAt || !(await findDeletionRecord(tx, organizationId, organization.gdprDeletedAt))) {
       return false;
     }
     await eraseData(tx, organizationId, new Date());
@@ -153,9 +153,10 @@ function writeAudit(
   });
 }
 
-function findDeletionRecord(tx: Tx, organizationId: string) {
+/** Of this deletion: an older record belongs to one that was called off. */
+function findDeletionRecord(tx: Tx, organizationId: string, markedAt: Date) {
   return tx.auditLog.findFirst({
-    where: { organizationId, action: "GDPR_DELETE" },
+    where: { organizationId, action: "GDPR_DELETE", createdAt: { gte: markedAt } },
     select: { metadata: true },
   });
 }
@@ -477,7 +478,7 @@ async function erase(request: DeletionRequest): Promise<DeletionResult> {
     const gdprDeletedAt = organization?.gdprDeletedAt;
     if (!gdprDeletedAt) throw new Error("organisation is not marked for deletion");
 
-    const done = await findDeletionRecord(tx, organizationId);
+    const done = await findDeletionRecord(tx, organizationId, gdprDeletedAt);
     if (done) {
       const { anonymisationHash } = (done.metadata ?? {}) as { anonymisationHash?: unknown };
       return {

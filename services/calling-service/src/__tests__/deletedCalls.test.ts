@@ -47,11 +47,12 @@ beforeEach(() => {
   askAfter.clear();
   for (const b of h.breakers) Object.assign(b, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   h.del.mockReset().mockResolvedValue({ data: { status: "ended" } });
-  for (const [org, gdprDeletedAt] of [["gone", ago(HOUR)], ["kept", null], ["asked", ago(HOUR)]] as const) {
+  for (const [org, gdprDeletedAt] of [["gone", ago(2 * HOUR)], ["kept", null], ["asked", ago(HOUR)], ["again", ago(HOUR)]] as const) {
     db.seed("organization", { id: org, gdprDeletedAt });
     db.seed("lead", { id: `lead-${org}`, organizationId: org, deletedAt: null });
   }
   db.seed("auditLog", { id: "erased", action: "GDPR_DELETE", organizationId: "gone", createdAt: ago(HOUR) });
+  db.seed("auditLog", { id: "called-off", action: "GDPR_DELETE", organizationId: "again", createdAt: ago(99 * HOUR) });
 });
 
 describe("eraseCallsAtVapi", () => {
@@ -69,6 +70,7 @@ describe("eraseCallsAtVapi", () => {
     ["another customer's", {}, "kept"],
     ["not erased here yet: the deletion can still be called off", { transcript: "User: hi" }, "gone"],
     ["of a deletion that was only asked for, whatever its transcript says", {}, "asked"],
+    ["of one asked for again, after an earlier deletion was called off", {}, "again"],
     ["a practice call", { vapiCallId: "sandbox_1" }, "gone"],
     ["perhaps still going on", { createdAt: ago(HOUR / 2) }, "gone"],
     ["still without its result", { status: "IN_PROGRESS" }, "gone"],

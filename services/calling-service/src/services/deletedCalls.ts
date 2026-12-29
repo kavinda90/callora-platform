@@ -26,11 +26,18 @@ export async function eraseCallsAtVapi(now = Date.now()): Promise<{ erased: numb
   for (const [id, at] of askAfter) if (at <= now) askAfter.delete(id);
 
   // Written with the erase: a deletion that is only asked for can be called off.
-  const deletions: { organizationId: string | null }[] = await rawPrisma.auditLog.findMany({
+  const deletions: { organizationId: string | null; createdAt: Date }[] = await rawPrisma.auditLog.findMany({
     where: { action: "GDPR_DELETE", organizationId: { not: null } },
-    select: { organizationId: true },
+    select: { organizationId: true, createdAt: true },
   });
-  const erasedOrgs = deletions.flatMap(({ organizationId }) => organizationId ?? []);
+  const marked: { id: string; gdprDeletedAt: Date | null }[] = await rawPrisma.organization.findMany({
+    where: { id: { in: deletions.flatMap((d) => d.organizationId ?? []) }, gdprDeletedAt: { not: null } },
+    select: { id: true, gdprDeletedAt: true },
+  });
+  // An older record belongs to a deletion that was called off.
+  const erasedOrgs = marked
+    .filter((o) => deletions.some((d) => d.organizationId === o.id && o.gdprDeletedAt && d.createdAt >= o.gdprDeletedAt))
+    .map((o) => o.id);
   // Raw: a soft-deleted row counts too.
   const rows: { id: string; vapiCallId: string | null }[] = await rawPrisma.callLog.findMany({
     where: {
