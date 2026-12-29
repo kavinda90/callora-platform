@@ -94,4 +94,6 @@ The export is now nearly everything we hold about a customer, and only about tha
 Not rechecked by the reviewer. All six findings are fixed: designed emails are read five at a time and one export runs at a time in a
 process; an export that overlaps the erasing fails; the guard now accounts for every table and lists every exported column; the plan and the
 data page say what is and isn't in the file; rows with free JSON are read 50 at a time. Measured again with the built export code and
-a stand-in for the database (so without Prisma's own memory): 400 emails of the largest size, a file of 399 MB, peaked at 125 MB.
+a stand-in for the database (so without Prisma's own memory): 400 emails of the largest size, a file of 399 MB, peaked at 125 MB. GitHub's customer isolation check failed
+once, because it wanted a row in every part of the file and fills only some; the deletion check, which fills every table for two customers,
+now looks through the whole file for the other customer's rows, and fails when the filter of the related tables is removed.

@@ -855,6 +855,8 @@ async function child() {
       for (const [name, part] of Object.entries(exported.body)) {
         if (part?._entity && name !== "billingHistory") assert.ok(part._count > 0, `export: nothing under ${name}`);
       }
+      const others = /(^|[^a-z0-9])b~\w+~\w+/i;
+      assert.ok(!others.test(exported.text), `export holds a row of B's: ${others.exec(exported.text)?.[0]}`);
       const secrets = /~(zapierTriggerToken|secret|keyHash|accessToken|refreshToken|unsubToken|errorMessage|password)~|zap-a/;
       assert.ok(!secrets.test(exported.text), `export holds a secret: ${secrets.exec(exported.text)?.[0]}`);
       stripe.calls.length = 0;
