@@ -73,6 +73,11 @@ services:
       - "127.0.0.1:4000:4000"
     environment:
       NODE_ENV: production
+      # Empty: no error reports (CAL-123).
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      # The share of requests whose timings are sent too. 0: errors only.
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
@@ -120,6 +125,11 @@ services:
       - "4002"
     environment:
       NODE_ENV: production
+      # Empty: no error reports (CAL-123).
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      # The share of requests whose timings are sent too. 0: errors only.
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
       PORT: 4002
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: redis://redis:6379
@@ -165,6 +175,11 @@ services:
       - "4004"
     environment:
       NODE_ENV: production
+      # Empty: no error reports (CAL-123).
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      # The share of requests whose timings are sent too. 0: errors only.
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
       PORT: 4004
       # Itself: billing asks notification, in the same process, to send (CAL-143).
       NOTIFICATION_SERVICE_URL: http://localhost:4004
@@ -227,6 +242,11 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       NODE_ENV: production
+      # Empty: no error reports (CAL-123).
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      # The share of requests whose timings are sent too. 0: errors only.
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
       NEXTAUTH_URL: ${TENANT_APP_ORIGIN}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       # Frontend code (auth.ts, actions/*, api.ts) expects API_URL to include

@@ -58,6 +58,7 @@ function report(r: ErrorReport): void {
 /** Call before the routes; call the result after the last one. */
 export function guardApp(app: Express, name: string): () => void {
   names.set(app, name);
+  app.locals.service = name;
   const finish = guardExpressApp(app, name, report, sentryErrorHandler);
   const target = app as unknown as { listen: (...args: unknown[]) => Parameters<typeof trackServer>[0] };
   const listen = target.listen;

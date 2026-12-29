@@ -19,7 +19,7 @@ export default function Error({
     <div style={{ fontFamily: "system-ui, sans-serif", padding: "2rem", maxWidth: 640, margin: "0 auto" }}>
       <h1 style={{ fontSize: "1.5rem", marginBottom: "0.75rem" }}>Something went wrong</h1>
       <p style={{ color: "#555", marginBottom: "1.25rem" }}>
-        We hit an unexpected error. Our team has been notified. You can try again or return home.
+        We hit an unexpected error. You can try again or return home.
       </p>
       {error.digest ? (
         <p style={{ color: "#888", fontSize: "0.875rem", marginBottom: "1.25rem" }}>

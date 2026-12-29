@@ -15,7 +15,7 @@ it.each(["services/api-gateway/src/sentryScrub.ts", "frontend/src/lib/sentryScru
 it.each([
   "shared/src/observability/sentry.ts",
   "services/api-gateway/src/observability.ts",
-  "frontend/sentry.client.config.ts",
+  "frontend/src/components/start-error-reports.tsx",
   "frontend/sentry.server.config.ts",
   "frontend/sentry.edge.config.ts",
 ])("%s uses it for errors and for sampled requests", (setup) => {
@@ -26,6 +26,16 @@ it.each([
   expect(source).toMatch(/\btracesSampler: sampleAt\(/);
   expect(source).toMatch(/\btracePropagationTargets: \[\],/);
   expect(source).not.toMatch(/sendDefaultPii|replay|tracesSampleRate:/i);
+});
+
+// CAL-123: a page made at build time would have no address for the reports, and no error.
+it.each([
+  ["frontend/src/app/(dashboard)/layout.tsx", /getServerSession\(/],
+  ["frontend/src/app/onboarding/page.tsx", /getServerSession\(/],
+  ["frontend/src/app/admin/layout.tsx", /await cookies\(\)/],
+])("%s starts them, and is rendered on each request", (page, onRequest) => {
+  expect(read(page)).toContain("<ErrorReports />");
+  expect(read(page)).toMatch(onRequest);
 });
 
 describe("the filter", () => {
@@ -51,6 +61,36 @@ describe("the filter", () => {
       contexts: { runtime: { name: "node" }, trace: { trace_id: "t", data: { "http.route": "/a" } } },
       spans: [{ span_id: "s", op: "http.client", description: "GET https://maps.test/x", data: { "http.method": "GET" } }],
     });
+  });
+
+  it("a page's address in a stack frame loses its private parts, a package's name stays", () => {
+    const frames = [
+      { filename: "https://app.test/contacts?q=PRIVATE#PRIVATE", abs_path: "https://app.test/a%40PRIVATE.test/x", lineno: 1 },
+      { filename: "/repo/node_modules/@sentry/node/build/index.js", vars: { a: "PRIVATE" } },
+      { filename: "<anonymous>" },
+    ];
+    const event = scrubEvent({ exception: { values: [{ type: "Error", value: "boom", stacktrace: { frames } }] } });
+    expect(event?.exception.values[0]).toEqual({
+      type: "Error",
+      value: "boom",
+      stacktrace: {
+        frames: [
+          { filename: "https://app.test/contacts", abs_path: "https://app.test/[masked]/x", lineno: 1 },
+          { filename: "/repo/node_modules/@sentry/node/build/index.js" },
+          { filename: "<anonymous>" },
+        ],
+      },
+    });
+  });
+
+  it("a database error keeps its kind, not its text", () => {
+    const event = scrubEvent({
+      message: "Invalid `prisma.contact.create()` invocation: PRIVATE",
+      logentry: { message: "Invalid `prisma.x()` PRIVATE", params: ["PRIVATE"] },
+      exception: { values: [{ type: "PrismaClientValidationError", value: "PRIVATE" }, { type: "Error", value: "Invalid `prisma.lead.update()`: PRIVATE" }] },
+    });
+    expect(JSON.stringify(event)).not.toContain("PRIVATE");
+    expect(event?.exception.values[0]).toEqual({ type: "PrismaClientValidationError", value: "[database error]" });
   });
 
   it.each([

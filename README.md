@@ -72,8 +72,8 @@ STRIPE_PRICE_FREE, STRIPE_PRICE_STARTER, STRIPE_PRICE_PRO, STRIPE_PRICE_ENTERPRI
 SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM
 
 # Optional
-SENTRY_DSN                           # backend services error reporting
-NEXT_PUBLIC_SENTRY_DSN               # frontend error reporting
+SENTRY_DSN                           # error reports, backend and website; empty: none
+SENTRY_TRACES_SAMPLE_RATE            # share of requests whose timings are sent too; unset in production: none
 NEXT_PUBLIC_SITE_URL                 # used in robots.txt + sitemap.xml
 ```
 

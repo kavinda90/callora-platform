@@ -67,7 +67,10 @@ These must be done before the next live customer attempt to sign up.
 ## 🟡 Phase 2 — Important before public launch
 
 - [ ] **Sentry**
-  Create project at sentry.io → copy DSN → add `SENTRY_DSN` to `/srv/callora/.env` → restart all containers.
+  Create project at sentry.io → copy DSN → add `SENTRY_DSN` to `/srv/callora/.env` → deploy. It covers the backend and the signed-in pages of
+  the website; a browser sends its report straight to Sentry, so Sentry sees that visitor's IP address. Name Sentry in the privacy policy first.
+  With `docker-compose.tiny.yml` the website runs elsewhere: set `SENTRY_DSN` there too. `SENTRY_TRACES_SAMPLE_RATE` above 0 also sends timings.
+  In Sentry's project settings, set a rate limit for the key, and switch on "Prevent Storing of IP Addresses".
 
 - [ ] **Resend (cold email)**
   Sign up at resend.com → API key with **full access**: a key for sending only can't read replies or add sender domains.

@@ -22,6 +22,7 @@ import { PLATFORM_COOKIE } from "@/lib/platformApi";
 import { logoutAction } from "./logoutAction";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ErrorReports } from "@/components/error-reports";
 
 export const metadata = {
   title: "Callora Admin",
@@ -80,6 +81,7 @@ export default async function AdminLayout({
 
   return (
     <div className="bg-paper min-h-screen text-ink-900 flex">
+      <ErrorReports />
       <aside className="fixed inset-y-0 left-0 z-30 w-[240px] bg-white border-r border-ink-200 flex flex-col">
         <div className="flex h-16 items-center gap-3 border-b border-ink-100 px-[18px]">
           <Link href="/admin" className="flex items-center gap-3">

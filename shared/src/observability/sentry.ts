@@ -89,6 +89,9 @@ export const sentryRequestHandler: RequestHandler = (req, _res, next) => {
     _sentry.withScope((scope: any) => {
       const reqId = (req as { requestId?: string }).requestId;
       if (reqId) scope.setTag("request_id", reqId);
+      // One process runs several services.
+      const service: unknown = req.app?.locals?.service;
+      if (typeof service === "string") scope.setTag("service", service);
       scope.setTag("path", req.path);
       next();
     });
@@ -109,6 +112,9 @@ export const sentryErrorHandler: ErrorRequestHandler = (err, req, _res, next) =>
       _sentry.withScope((scope: any) => {
         const reqId = (req as { requestId?: string }).requestId;
         if (reqId) scope.setTag("request_id", reqId);
+        // One process runs several services.
+        const service: unknown = req.app?.locals?.service;
+        if (typeof service === "string") scope.setTag("service", service);
         scope.setTag("path", req.path);
         _sentry.captureException(err);
       });

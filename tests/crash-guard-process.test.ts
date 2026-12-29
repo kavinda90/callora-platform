@@ -144,6 +144,8 @@ describe.each([
 
     expect(res).toMatchObject({ status: 500, body: '{"error":"Internal server error"}' });
     if (sink) await until("Sentry to receive it", () => sink.received().includes(`${MARKER} request`), child);
+    // CAL-123: which of the services in the process it was.
+    if (sink && variant === "shared") expect(sink.received()).toMatch(/"tags":\{[^}]*"service":"fixture"/);
     await until("the log line", () => child.output().includes('"kind":"request"'), child);
     expect(child.output()).not.toContain(MARKER);
   }, 30_000);
