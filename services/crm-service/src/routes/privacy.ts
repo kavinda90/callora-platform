@@ -10,7 +10,8 @@
  * `services/orgDeletion.ts`; billing-service cancels the subscription. The
  * export is in `services/orgExport.ts`, and still reads invoices from Stripe through `lib/stripe.ts`.
  *
- * These routes stay open to an ADMIN while a deletion is unfinished.
+ * These routes stay open to an ADMIN while a deletion is unfinished, and while the
+ * account is overdue, suspended or cancelled (D-033).
  */
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -44,11 +45,12 @@ router.get("/status", requireRole("ADMIN"), async (req: Request, res: Response) 
   try {
     const organization = await prisma.organization.findUnique({
       where: { id: organizationId },
-      select: { name: true, gdprDeletedAt: true },
+      select: { name: true, status: true, gdprDeletedAt: true },
     });
     if (!organization) return res.status(404).json({ error: "Organization not found" });
     res.json({
       name: organization.name,
+      status: organization.status,
       deletionRequestedAt: organization.gdprDeletedAt?.toISOString() ?? null,
     });
   } catch (err) {

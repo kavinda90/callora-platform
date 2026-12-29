@@ -6,15 +6,29 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getPlanStatus } from "@/app/actions/plan";
 import BlockedActions from "./blocked-actions";
+import DataFold from "./data-fold";
 import ChooseAfterTrial from "./choose-after-trial";
 import ClosedScreen from "./settings/data/closed-screen";
+import DataView from "./settings/data/data-view";
 
 /**
  * Stands in for the whole dashboard when the account is overdue or suspended, or
  * the free trial is over (CAL-076).
  * (CAL-071) Rendered by the layout, never redirected to, so it can't loop.
  */
-export default function BlockedScreen({ status, trialEnded = false }: { status: BlockedStatus; trialEnded?: boolean }) {
+export default function BlockedScreen({
+  status,
+  trialEnded = false,
+  dataOf = null,
+  dataUnknown = false,
+}: {
+  status: BlockedStatus;
+  trialEnded?: boolean;
+  /** The organisation's name, for an admin: they can download or delete its data. */
+  dataOf?: string | null;
+  /** We couldn't check whether this is an admin. */
+  dataUnknown?: boolean;
+}) {
   const overdue = status === "PAST_DUE" && !trialEnded;
 
   return (
@@ -53,13 +67,22 @@ export default function BlockedScreen({ status, trialEnded = false }: { status: 
         )}
 
         <p className="mt-6 border-t border-ink-200 pt-4 text-sm text-ink-700">
-          To reach a person, or to export or delete your organisation&apos;s data, email{" "}
+          {dataOf
+            ? "To reach a person, email "
+            : dataUnknown
+            ? "To export or delete your organisation's data, reload this page. To reach a person, email "
+            : "To reach a person, email us. Only an admin can export or delete your organisation's data. "}
           <a className="font-medium underline" href="mailto:hello@callora.ai">
             hello@callora.ai
           </a>
-          .
+          {(dataOf || dataUnknown) && "."}
         </p>
       </Card>
+      {dataOf && (
+        <DataFold>
+          <DataView orgName={dataOf} />
+        </DataFold>
+      )}
     </ClosedScreen>
   );
 }

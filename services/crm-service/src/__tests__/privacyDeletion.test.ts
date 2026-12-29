@@ -23,7 +23,7 @@ const h = vi.hoisted(() => {
         organization: { status: state.status, gdprDeletedAt: state.marked },
       }),
     },
-    organization: { findUnique: async () => ({ name: "Acme", gdprDeletedAt: state.marked }) },
+    organization: { findUnique: async () => ({ name: "Acme", status: state.status, gdprDeletedAt: state.marked }) },
   };
   return { state, transaction, prisma };
 });
@@ -83,7 +83,7 @@ describe("privacy routes: who gets in", () => {
       Object.assign(h.state, { status, marked: new Date(0) });
       expect(await send("GET", "/status")).toEqual({
         status: 200,
-        body: { name: "Acme", deletionRequestedAt: new Date(0).toISOString() },
+        body: { name: "Acme", status, deletionRequestedAt: new Date(0).toISOString() },
       });
     }
   );
@@ -95,10 +95,16 @@ describe("privacy routes: who gets in", () => {
   });
 
   it.each(["CANCELED", "SUSPENDED", "PAST_DUE"])(
-    "refuses an ADMIN of an unmarked %s organisation with 402",
+    "lets an ADMIN of a blocked organisation in (%s, D-033), and nobody else",
     async (status) => {
       h.state.status = status;
-      expect((await send("DELETE", "/delete")).status).toBe(402);
+      expect(await send("GET", "/status")).toEqual({ status: 200, body: { name: "Acme", status, deletionRequestedAt: null } });
+      for (const role of ["MEMBER", "VIEWER"]) {
+        h.state.role = role;
+        for (const [method, path] of [["GET", "/status"], ["GET", "/export"], ["DELETE", "/delete"]] as const) {
+          expect((await send(method, path)).status).toBe(402);
+        }
+      }
       expect(h.transaction).not.toHaveBeenCalled();
     }
   );

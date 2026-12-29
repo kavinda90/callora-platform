@@ -17,7 +17,7 @@ export default async function DataPage() {
   const message = {
     "not-admin": "Only an admin of your organisation can export or delete its data.",
     blocked:
-      "Export and deletion aren't available while a payment is overdue or the account is suspended. Settle the payment, or email hello@callora.ai.",
+      "Only an admin of your organisation can export or delete its data.",
     closed: "This organisation is closed.",
     busy: "Too many requests. Wait a minute, then try again.",
     unavailable: "We couldn't load this page. Nothing has been changed.",

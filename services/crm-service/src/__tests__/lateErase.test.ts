@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   transaction: vi.fn(),
   reportError: vi.fn(),
   queueFails: false,
+  eraseExpired: vi.fn(),
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
@@ -43,12 +44,16 @@ vi.mock("@callora/shared", async () => ({
   watchWorker: vi.fn(),
 }));
 
+// Tested in retention.test.ts.
+vi.mock("../services/retention.js", () => ({ eraseExpired: h.eraseExpired }));
+
 const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   h.jobs.length = 0;
   h.queueFails = false;
+  h.eraseExpired.mockReset().mockResolvedValue(0);
   h.transaction.mockReset().mockResolvedValue(true);
 });
 const run = () => h.workers.get("gdpr-late-erase")!({});
@@ -77,7 +82,7 @@ describe("the daily second erase", () => {
   it("looks at completed deletions of the last 30 days", async () => {
     await import("../workers/index.js");
     h.findMany.mockResolvedValue([{ organizationId: "a" }, { organizationId: "b" }]);
-    expect(await run()).toEqual({ organizations: 2 });
+    expect(await run()).toEqual({ expired: 0, organizations: 2 });
     const { where, distinct } = h.findMany.mock.calls[0][0];
     expect(where.action).toBe("GDPR_DELETE");
     expect(Date.now() - where.createdAt.gte.getTime()).toBeCloseTo(30 * 86_400_000, -4);
@@ -92,5 +97,16 @@ describe("the daily second erase", () => {
     await expect(run()).rejects.toThrow("late erase failed for 1 of 3");
     expect(h.transaction).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(error.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("runs whole even if the expired records fail, and the other way round", async () => {
+    await import("../workers/index.js");
+    h.findMany.mockResolvedValue([{ organizationId: "a" }]);
+    h.eraseExpired.mockRejectedValueOnce(new Error("expired failed"));
+    await expect(run()).rejects.toThrow("expired failed");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+    h.transaction.mockRejectedValueOnce(new Error("x"));
+    await expect(run()).rejects.toThrow("late erase failed");
+    expect(h.eraseExpired).toHaveBeenCalledTimes(2);
   });
 });

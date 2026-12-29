@@ -408,8 +408,9 @@ const ADMITS: Record<"PAST_DUE" | "SUSPENDED", string[]> = {
     "auth-service:requireAuthAllowUnverified",
     "auth-service:requireAuthAnyOrgStatus",
     "billing-service:authenticateBilling",
+    "crm-service:authenticatePrivacy", // download or delete the data (D-033)
   ],
-  SUSPENDED: ["auth-service:requireAuthAnyOrgStatus"],
+  SUSPENDED: ["auth-service:requireAuthAnyOrgStatus", "crm-service:authenticatePrivacy"],
 };
 
 async function exportedGates(): Promise<[string, Middleware][]> {
@@ -446,9 +447,13 @@ describe("gates that admit a blocked organisation (CAL-071)", () => {
     expect(await admitting(status)).toEqual(names);
   });
 
-  it("the billing gate refuses an overdue MEMBER and VIEWER", async () => {
+  it("the billing and privacy gates refuse a blocked MEMBER and VIEWER", async () => {
     for (const role of ["MEMBER", "VIEWER"]) {
-      expect(await admitting("PAST_DUE", role)).not.toContain("billing-service:authenticateBilling");
+      for (const status of ["PAST_DUE", "SUSPENDED", "CANCELED"]) {
+        const admitted = await admitting(status, role);
+        expect(admitted).not.toContain("billing-service:authenticateBilling");
+        expect(admitted).not.toContain("crm-service:authenticatePrivacy");
+      }
     }
   });
 });
@@ -500,6 +505,17 @@ describe("where the CAL-071 gates are used (source scan)", () => {
       expect(uses[path].routes.sort(), path).toEqual(routes);
       expect(uses[path].other, path).toBe(0);
     }
+  });
+
+  it("authenticatePrivacy guards the three privacy routes and nothing else", () => {
+    const users = productionSources().filter(({ source }) => /\bauthenticatePrivacy\b/.test(source));
+    const routes = "services/crm-service/src/routes/privacy.ts";
+    expect(users.map(({ path }) => path).sort()).toEqual(["services/crm-service/src/middleware/requireAuth.ts", routes].sort());
+    const { source } = users.find(({ path }) => path === routes)!;
+    expect([...source.matchAll(/^router\.(\w+)\(\s*"([^"]+)",\s*requireRole\("ADMIN"\)/gm)].map((m) => `${m[1]} ${m[2]}`)).toEqual([
+      "get /status", "get /export", "delete /delete",
+    ]);
+    expect(source.match(/^router\.\w+\(/gm)).toHaveLength(4); // those and `router.use(authenticatePrivacy)`
   });
 
   it.each([

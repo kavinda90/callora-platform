@@ -80,7 +80,7 @@ const PLACES: Record<string, number> = {
   "calling-service/src/services/calendarSync.ts": 9,
   "calling-service/src/services/numberProvisioner.ts": 2,
   "calling-service/src/services/numberReputation.ts": 2,
-  "calling-service/src/services/vapiClient.ts": 5,
+  "calling-service/src/services/vapiClient.ts": 6,
   "crm-service/src/services/ghlClient.ts": 3,
   "notification-service/src/lib/email.ts": 2,
   "notification-service/src/lib/postmaster.ts": 2,

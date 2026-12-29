@@ -15,7 +15,7 @@ import CreditBanners from "@/components/credit-banners";
 import { ErrorReports } from "@/components/error-reports";
 import TrialBanner from "@/components/TrialBanner";
 import { getDeletionState } from "@/app/actions/gdpr";
-import ClosedScreen from "./settings/data/closed-screen";
+import ClosedScreen, { ClosedNotice } from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
 import BlockedScreen from "./blocked-screen";
 import { storedBlock } from "@/lib/storedBlock";
@@ -55,6 +55,9 @@ export default async function DashboardLayout({
   // closed organisation. This replaces every dashboard page, without a redirect,
   // so an admin with an unfinished deletion can always finish it.
   let deletionKind: string | null = null;
+  /** The organisation's name, for an admin whose account is overdue or suspended. */
+  let dataOf: string | null = null;
+  let dataUnknown = false;
   if (!status?.onboardingStep) {
     const deletion = await getDeletionState();
     if (deletion.kind === "unfinished") {
@@ -65,12 +68,23 @@ export default async function DashboardLayout({
       );
     }
     if (deletion.kind === "closed") return <ClosedScreen />;
+    // Cancelled: an admin can still download or delete the data (D-033).
+    if (deletion.kind === "open" && deletion.cancelled) {
+      return (
+        <ClosedScreen>
+          <ClosedNotice admin />
+          <DataView orgName={deletion.name} />
+        </ClosedScreen>
+      );
+    }
+    dataOf = deletion.kind === "open" ? deletion.name : null;
+    dataUnknown = deletion.kind === "busy" || deletion.kind === "unavailable";
 
     // Overdue or suspended (CAL-071). Also without a redirect.
     const blocked = await getBlockedStatus();
     if (blocked) {
       const trialEnded = blocked === "PAST_DUE" && (await getBillingStatus())?.trialEnded === true;
-      return <BlockedScreen status={blocked} trialEnded={trialEnded} />;
+      return <BlockedScreen status={blocked} trialEnded={trialEnded} dataOf={dataOf} dataUnknown={dataUnknown} />;
     }
     deletionKind = deletion.kind;
   }
@@ -79,7 +93,7 @@ export default async function DashboardLayout({
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
   const stored = storedBlock(deletionKind, billing?.orgStatus);
-  if (stored) return <BlockedScreen status={stored} trialEnded={stored === "PAST_DUE" && billing?.trialEnded === true} />;
+  if (stored) return <BlockedScreen status={stored} trialEnded={stored === "PAST_DUE" && billing?.trialEnded === true} dataOf={dataOf} dataUnknown={dataUnknown} />;
 
   return (
     <ToastProvider>

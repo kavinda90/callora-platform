@@ -25,8 +25,13 @@ const ERASED = [
   "Your users' names, email addresses and passwords",
   "Your contacts' names, phone numbers, email addresses and addresses",
   "Your leads' names, phone numbers, addresses and notes (except the phone numbers we keep, below)",
-  "Call transcripts and call summaries",
+  "Call transcripts, call summaries and call analysis",
+  "Campaigns, deals, tasks, notes and calendar bookings",
+  "Marketing, cold email and outreach campaigns, templates, recipient lists and replies",
+  "Lead scores and enrichment, and contact tags",
+  "Availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your organisation's name and AI caller settings",
+  "Your saved payment card",
 ];
 
 const KEPT: [string, string][] = [
@@ -39,7 +44,7 @@ const KEPT: [string, string][] = [
     "as proof of consent and opt-outs",
   ],
   [
-    "Invoices, billing and usage records, and your saved payment card",
+    "Payments, usage and overdue records here, and invoices at our payment provider",
     "financial records",
   ],
   [
@@ -50,12 +55,9 @@ const KEPT: [string, string][] = [
 ];
 
 const NOT_YET_ERASED = [
-  "Campaigns, deals, tasks and notes are hidden, but their contents are kept",
-  "Marketing, cold email and outreach campaigns, templates, recipient lists and replies",
-  "Lead scores and enrichment, contact tags and call analysis",
-  "Calendar bookings, availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your email sending domains, sender names and addresses, and the record of your phone number",
-  "Transcripts and other details of calls held by our calling provider",
+  "Calls and transcripts held by our calling provider, which we ask it to delete within a few days",
+  "Copies of emails and replies held by our email provider",
   "Backup copies",
 ];
 
@@ -182,6 +184,7 @@ export default function DataPageClient({
             Nothing is refunded automatically, including unused credit or a
             payment made just before deletion.
           </li>
+          <li>Unpaid invoices stay owed. We no longer send reminders for them.</li>
           <li>Everyone in your organisation is signed out and can&apos;t sign in again.</li>
           <li>API keys, Zapier, GoHighLevel and calendar connections stop working.</li>
           <li>
@@ -204,8 +207,11 @@ export default function DataPageClient({
           ))}
         </Section>
         <p className="mt-2 text-sm text-ink-700">
-          We have not yet set how long opt-outs, consent records, invoices and
-          logs are kept. Until then they are not deleted.
+          Opt-outs and the records of calls are kept without a time limit. The
+          rest is deleted: consent records 5 years after the deletion, payments,
+          usage and overdue records and the audit log after 7 years, and the
+          email log after 12 months. We have not yet set how long invoices stay
+          at our payment provider.
         </p>
 
         <Section title="What this does not erase yet">

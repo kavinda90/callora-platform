@@ -17,6 +17,7 @@ import {
   stripeErrorForLog,
   clearMeterItemCacheForOrg,
   cancelSubscription,
+  removePaymentMethods,
   retrieveInvoice,
   retrieveSubscription,
   listUnpaidInvoices,
@@ -609,6 +610,8 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
 
       if (await isOrgClosed(organizationId)) {
         await cancelLateSubscription(organizationId, stripeSubscriptionId);
+        // The card of a payment page that was still open. An unknown organisation has thrown.
+        if (stripeCustomerId) await removePaymentMethods(stripeCustomerId);
         break;
       }
       if (!stripeSubscriptionId) return;
@@ -623,6 +626,8 @@ async function handleStripeEvent(event: Stripe.Event): Promise<SendAfter | undef
       // for a subscription before this one was stored.
       if (await isOrgClosed(organizationId)) {
         await cancelLateSubscription(organizationId, stripeSubscriptionId);
+        // The card of a payment page that was still open. An unknown organisation has thrown.
+        if (stripeCustomerId) await removePaymentMethods(stripeCustomerId);
         break;
       }
       if (!kept) break;
