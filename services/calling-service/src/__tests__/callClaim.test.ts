@@ -329,7 +329,7 @@ describe("POST /internal/call", () => {
     expect(assistant.model.tools.filter((t) => t.type === "function").length).toBeGreaterThan(0);
     const [{ content }] = assistant.model.messages;
     expect(content.indexOf(SPEAKING_RULES)).toBeGreaterThan(0);
-    expect(content.endsWith(SPEAKING_RULES)).toBe(true);
+    expect(content.slice(content.indexOf(SPEAKING_RULES))).toContain("under four minutes");
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
     expect(assistant.firstMessage).not.toContain("is this from");

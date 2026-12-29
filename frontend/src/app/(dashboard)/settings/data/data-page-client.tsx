@@ -55,7 +55,7 @@ const NOT_YET_ERASED = [
   "Lead scores and enrichment, contact tags and call analysis",
   "Calendar bookings, availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your email sending domains, sender names and addresses, and the record of your phone number",
-  "Call recordings and copies held by our calling provider",
+  "Transcripts and other details of calls held by our calling provider",
   "Backup copies",
 ];
 
@@ -142,8 +142,8 @@ export default function DataPageClient({
           A JSON copy of your data: users, campaigns, leads, contacts, deals,
           tasks, notes, calls with their transcripts, emails, settings, opt-outs
           and your latest 100 invoices. It leaves out passwords, access keys,
-          call recordings held by our calling provider, and the audit log, which
-          has its own page. Do-not-call numbers are included only in coded form.
+          copies held by our calling provider, and the audit log, which has its
+          own page. Do-not-call numbers are included only in coded form.
           Export before you delete.
         </p>
         <p className="mt-2 text-sm text-ink-700">

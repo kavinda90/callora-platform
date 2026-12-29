@@ -398,6 +398,7 @@ describe("the same result by either way", () => {
     ["ring-timeout", "NO_ANSWER", "NO_ANSWER"],
     ["voicemail", "VOICEMAIL", "NO_ANSWER"],
     ["silence-timed-out", "COMPLETED", "INTERESTED"],
+    ["exceeded-max-duration", "COMPLETED", "INTERESTED"],
     [undefined, "COMPLETED", "INTERESTED"],
   ])("%s", async (endedReason, status, disposition) => {
     const fields = {

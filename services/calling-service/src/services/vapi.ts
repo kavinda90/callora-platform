@@ -261,7 +261,8 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     toNumber: dial.phone,
     customerName: businessName,
     firstMessage: `Hi, is this ${businessName}?`,
-    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}`,
+    // Vapi cuts the line at the limit, without a goodbye.
+    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],

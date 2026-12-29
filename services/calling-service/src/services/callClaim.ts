@@ -263,7 +263,7 @@ export interface OpenCall {
   createdAt: Date;
 }
 
-/** Longer than a call can last: Vapi ends one after 600 seconds. */
+/** Longer than a call can last: Vapi ends one after 300 seconds. */
 export const DEMO_RUNNING_MS = 15 * 60_000;
 
 /**
