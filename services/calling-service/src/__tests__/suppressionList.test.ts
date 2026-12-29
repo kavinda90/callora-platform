@@ -12,6 +12,7 @@ const session = vi.hoisted(() => ({ user: {} as Record<string, unknown> }));
 const prismaMock = vi.hoisted(() => ({
   emailSuppression: {} as Record<string, unknown>,
   auditLog: { create: vi.fn(async () => ({})) },
+  $transaction: (steps: Promise<unknown>[]) => Promise.all(steps),
 }));
 
 vi.mock("@callora/shared", async () => ({ ...(await (await import("./helpers/realPhone")).realPhone()), prisma: prismaMock }));

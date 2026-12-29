@@ -63,6 +63,7 @@ it.each([[{}, undefined], [{ impersonatedBy: "p" }, true]])("records who did it,
   for (const row of rows) {
     expect(row).toMatchObject({ actorId: "u", organizationId: "a" });
     expect((row.metadata as Row | null | undefined)?.byOperator).toBe(byOperator);
+    expect((row.metadata as Row).enabled).toBe(false);
     expect(JSON.stringify(row)).not.toContain("4155550100");
   }
 });

@@ -10,6 +10,31 @@ import type { Request } from "express";
 import { prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
+/** The row itself, for a change that must not happen without it: save both in one transaction. */
+export function auditRow(
+  tenantUser: NonNullable<AuthRequest["user"]>,
+  action: string,
+  entity?: string | null,
+  entityId?: string | null,
+  diff?: Record<string, unknown>
+) {
+  const metadata: Record<string, unknown> = {};
+  // Signed in as the customer. Which operator is in their own IMPERSONATE row.
+  if ("impersonatedBy" in tenantUser) metadata.byOperator = true;
+  if (diff && Object.keys(diff).length > 0) metadata.diff = diff;
+
+  return {
+    actorType: "TENANT_USER",
+    actorId: tenantUser.userId,
+    organizationId: tenantUser.organizationId,
+    targetOrganizationId: tenantUser.organizationId,
+    action,
+    entity: entity ?? null,
+    entityId: entityId ?? null,
+    metadata: (Object.keys(metadata).length ? metadata : null) as any,
+  };
+}
+
 export async function writeAuditLog(
   req: Request,
   action: string,
@@ -19,25 +44,8 @@ export async function writeAuditLog(
 ): Promise<void> {
   const tenantUser = (req as AuthRequest).user;
   if (!tenantUser) return;
-
-  const metadata: Record<string, unknown> = {};
-  // Signed in as the customer. Which operator is in their own IMPERSONATE row.
-  if ("impersonatedBy" in tenantUser) metadata.byOperator = true;
-  if (diff && Object.keys(diff).length > 0) metadata.diff = diff;
-
   try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "TENANT_USER",
-        actorId: tenantUser.userId,
-        organizationId: tenantUser.organizationId,
-        targetOrganizationId: tenantUser.organizationId,
-        action,
-        entity: entity ?? null,
-        entityId: entityId ?? null,
-        metadata: (Object.keys(metadata).length ? metadata : null) as any,
-      },
-    });
+    await prisma.auditLog.create({ data: auditRow(tenantUser, action, entity, entityId, diff) });
   } catch (err) {
     // Audit failures must not break the user's request.
     // eslint-disable-next-line no-console
