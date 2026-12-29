@@ -154,9 +154,9 @@ export const OPENAPI_SPEC = {
     },
     "/api/onboarding/sandbox": {
       post: {
-        summary: "Toggle sandbox mode",
+        summary: "Toggle sandbox mode (admins only)",
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["enabled"], properties: { enabled: { type: "boolean" } } } } } },
-        responses: { "200": { description: "OK" } },
+        responses: { "200": { description: "OK" }, "403": { description: "Not an admin" } },
       },
     },
     "/api/onboarding/templates": {
