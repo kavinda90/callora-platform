@@ -63,7 +63,8 @@ it("changes a password only when asked to", async () => {
   const second = await seedAdmin(["me@example.com", "--reset-password"]);
   expect(await bcrypt.compare(second, hash())).toBe(true);
   expect(db.rows("platformUser")).toHaveLength(1);
-});
+  // Several slow password hashes: over 5 seconds on a busy computer.
+}, 20_000);
 
 it("changes nothing if the audit row can't be saved", async () => {
   db.failOnce("auditLog", "create");

@@ -31,7 +31,8 @@ const upsertSchema = z.object({
   maxPlacesPerMonth: limit,
   maxGeminiTokensPerMonth: limit,
   maxEmailsPerMonth: limit,
-});
+// A misspelt limit must not look saved.
+}).strict();
 
 router.put("/:tier", requireSuperAdmin, async (req: Request, res: Response) => {
   const parsed = upsertSchema.safeParse({ ...req.body, tier: req.params.tier });

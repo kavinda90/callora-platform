@@ -79,8 +79,9 @@ router.get("/templates", (_req, res) => {
  *
  * Body: { template, to, data, organizationId?, required? }
  *
- * Phase 1 wrap-up Task 3: when `organizationId` is provided we meter the
- * send against the org's monthly EMAIL quota.
+ * Phase 1 wrap-up Task 3: when `organizationId` is provided we count the
+ * send as an EMAIL of the organisation. The plan's limit doesn't refuse it (CAL-261):
+ * a quota failure below means that there is no subscription.
  *   - `required: true` → quota failure → 429 with QUOTA_EXCEEDED; nothing sent.
  *   - `required: false` (default for tenant-bound) → quota failure → log
  *     a QUOTA_EXCEEDED EmailLog row and return 200 ok:true,skipped:true.

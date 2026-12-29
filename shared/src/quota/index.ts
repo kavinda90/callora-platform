@@ -355,8 +355,7 @@ const CHARGED: Record<MeterKind, "before" | "after"> = {
  * plan's limit. The kinds charged before the work are also refused, with
  * `blocked`, for a blocked organisation (CAL-124). The status is checked even
  * when `units` is 0. `evenIfBlocked` is only for our own email to the customer: it
- * is counted, but never refused because of the plan's limit, or a customer who sent
- * many emails could no longer reset a password (CAL-261).
+ * is counted, but never refused because of the plan's limit (CAL-261).
  */
 export async function chargeInTx(
   tx: Prisma.TransactionClient,
