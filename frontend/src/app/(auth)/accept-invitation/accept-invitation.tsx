@@ -81,6 +81,7 @@ export default function AcceptInvitation({ signedInAs }: { signedInAs: string | 
       title={preview ? `Join ${preview.organizationName}` : "Join your team"}
       subtitle={preview && !joined ? `You're invited as ${preview.role === "ADMIN" ? "an admin" : "a member"}. Choose a password to create your account.` : undefined}
       topRight={<AuthTopLink prefix="Have an account?" cta="Sign in" href="/login" />}
+      legalFooter={false}
     >
       {signedInAs ? (
         <div className="space-y-4 text-sm text-ink-700">
