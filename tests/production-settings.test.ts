@@ -20,6 +20,11 @@ describe.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s", (
     expect(env.SECRETS_BACKEND).toBe("db");
   });
 
+  it("every program gets the address for error reports (CAL-123)", () => {
+    const programs = file.includes("compact") ? [...BUNDLES, "frontend"] : BUNDLES;
+    for (const name of programs) expect(settings(file, name).SENTRY_DSN, name).toBe("${SENTRY_DSN:-}");
+  });
+
   it("core and io know where lead-service is", () => {
     expect(settings(file, "core").LEAD_SERVICE_URL).toMatch(/^http:\/\/localhost:4002/);
     expect(settings(file, "io").LEAD_SERVICE_URL).toBe("http://core:4002");

@@ -12,6 +12,7 @@ import {
   getBlockedStatus,
 } from "@/app/actions/billing-status";
 import CreditBanners from "@/components/credit-banners";
+import { ErrorReports } from "@/components/error-reports";
 import TrialBanner from "@/components/TrialBanner";
 import { getDeletionState } from "@/app/actions/gdpr";
 import ClosedScreen from "./settings/data/closed-screen";
@@ -82,6 +83,7 @@ export default async function DashboardLayout({
 
   return (
     <ToastProvider>
+      <ErrorReports />
       <TrialBanner />
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}

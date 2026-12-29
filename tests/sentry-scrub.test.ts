@@ -15,7 +15,7 @@ it.each(["services/api-gateway/src/sentryScrub.ts", "frontend/src/lib/sentryScru
 it.each([
   "shared/src/observability/sentry.ts",
   "services/api-gateway/src/observability.ts",
-  "frontend/sentry.client.config.ts",
+  "frontend/src/components/start-error-reports.tsx",
   "frontend/sentry.server.config.ts",
   "frontend/sentry.edge.config.ts",
 ])("%s uses it for errors and for sampled requests", (setup) => {
@@ -26,6 +26,16 @@ it.each([
   expect(source).toMatch(/\btracesSampler: sampleAt\(/);
   expect(source).toMatch(/\btracePropagationTargets: \[\],/);
   expect(source).not.toMatch(/sendDefaultPii|replay|tracesSampleRate:/i);
+});
+
+// CAL-123: a page made at build time would have no address for the reports, and no error.
+it.each([
+  ["frontend/src/app/(dashboard)/layout.tsx", /getServerSession\(/],
+  ["frontend/src/app/onboarding/page.tsx", /getServerSession\(/],
+  ["frontend/src/app/admin/layout.tsx", /await cookies\(\)/],
+])("%s starts them, and is rendered on each request", (page, onRequest) => {
+  expect(read(page)).toContain("<ErrorReports />");
+  expect(read(page)).toMatch(onRequest);
 });
 
 describe("the filter", () => {
