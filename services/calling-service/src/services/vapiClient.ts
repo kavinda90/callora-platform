@@ -330,14 +330,15 @@ export async function getCall(callId: string, { poll = false } = {}): Promise<an
   return answer;
 }
 
-/** Deletes a call and all that Vapi keeps of it. One that is already gone counts as done. */
-export async function deleteCall(callId: string): Promise<void> {
+/** Deletes a call and all that Vapi keeps of it. "unknown": Vapi has no such call. */
+export async function deleteCall(callId: string): Promise<"deleted" | "unknown"> {
   const key = await getKey();
   const answer = await pollBreaker.exec(() => timeVendorCall("vapi", "deleteCall", async () => {
     try {
       const { data } = await axios.delete(`${BASE_URL}/call/${encodeURIComponent(callId)}`, {
         headers: authHeaders(key),
         timeout: 15_000,
+        maxRedirects: 0,
       });
       // About this call only: the others can still be deleted.
       if (data?.status === "deletion-failed") {
@@ -352,4 +353,5 @@ export async function deleteCall(callId: string): Promise<void> {
     }
   }));
   if (answer && !isNoSuchCall(answer)) throw answer;
+  return answer ? "unknown" : "deleted";
 }

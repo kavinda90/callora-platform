@@ -6,7 +6,7 @@ vi.mock("@callora/shared", async () => {
   const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
   return {
     ...(await vi.importActual<object>("@callora/shared")),
-    prisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
+    rawPrisma: (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb(),
     logger,
     timeVendorCall: (_v: string, _o: string, fn: () => unknown) => fn(),
     setCircuitBreakerState: () => undefined,
@@ -27,10 +27,10 @@ vi.mock("../lib/circuitBreaker.js", async () => {
 vi.mock("axios", () => ({ default: { delete: h.del, get: vi.fn(), post: vi.fn() } }));
 vi.mock("../config.js", () => ({ getServiceSecret: async () => "test-key" }));
 
-import { prisma } from "@callora/shared";
-import { eraseCallsAtVapi } from "../services/deletedCalls.js";
+import { rawPrisma } from "@callora/shared";
+import { askAfter, eraseCallsAtVapi } from "../services/deletedCalls.js";
 
-const db = prisma as any;
+const db = rawPrisma as any;
 const HOUR = 60 * 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms);
 const answers = (status: number) => Object.assign(new Error("x"), { response: { status } });
@@ -44,12 +44,14 @@ const call = (id: string, more = {}, org = "gone") =>
 
 beforeEach(() => {
   db.reset();
+  askAfter.clear();
   for (const b of h.breakers) Object.assign(b, { state: "CLOSED", failures: 0, nextAttempt: 0 });
   h.del.mockReset().mockResolvedValue({ data: { status: "ended" } });
-  for (const [org, gdprDeletedAt] of [["gone", ago(HOUR)], ["kept", null]] as const) {
+  for (const [org, gdprDeletedAt] of [["gone", ago(HOUR)], ["kept", null], ["asked", ago(HOUR)]] as const) {
     db.seed("organization", { id: org, gdprDeletedAt });
     db.seed("lead", { id: `lead-${org}`, organizationId: org, deletedAt: null });
   }
+  db.seed("auditLog", { id: "erased", action: "GDPR_DELETE", organizationId: "gone", createdAt: ago(HOUR) });
 });
 
 describe("eraseCallsAtVapi", () => {
@@ -66,6 +68,7 @@ describe("eraseCallsAtVapi", () => {
   it.each([
     ["another customer's", {}, "kept"],
     ["not erased here yet: the deletion can still be called off", { transcript: "User: hi" }, "gone"],
+    ["of a deletion that was only asked for, whatever its transcript says", {}, "asked"],
     ["a practice call", { vapiCallId: "sandbox_1" }, "gone"],
     ["perhaps still going on", { createdAt: ago(HOUR / 2) }, "gone"],
     ["still without its result", { status: "IN_PROGRESS" }, "gone"],
@@ -87,26 +90,42 @@ describe("eraseCallsAtVapi", () => {
     expect(idAtVapi("a")).toBeNull();
   });
 
-  it("Vapi down: stops, and the next run goes on", async () => {
-    h.del.mockRejectedValueOnce(answers(503));
-    call("a");
-    call("b");
+  it("a soft-deleted row counts too", async () => {
+    call("a", { deletedAt: ago(HOUR) });
+    expect(await eraseCallsAtVapi()).toEqual({ erased: 1 });
+  });
+
+  it("ten calls that Vapi doesn't know: our key is suspected and every id stays", async () => {
+    h.del.mockRejectedValue(answers(404));
+    for (let i = 0; i < 10; i++) call(`c${i}`);
+    await expect(eraseCallsAtVapi()).rejects.toThrow("knows none of 10");
+    for (let i = 0; i < 10; i++) expect(idAtVapi(`c${i}`)).toBe(`vapi-c${i}`);
+    h.del.mockResolvedValueOnce({ data: { status: "ended" } });
+    expect(await eraseCallsAtVapi()).toEqual({ erased: 10 });
+  });
+
+  it("Vapi down: stops after three, and the next run goes on with the others", async () => {
+    h.del.mockRejectedValue(answers(503));
+    for (const id of ["a", "b", "c", "d", "e"]) call(id);
     await expect(eraseCallsAtVapi()).rejects.toThrow();
-    expect(h.del).toHaveBeenCalledTimes(1);
-    expect(idAtVapi("a")).toBe("vapi-a");
+    expect(h.del).toHaveBeenCalledTimes(3);
+    h.del.mockReset().mockResolvedValue({ data: { status: "ended" } });
     expect(await eraseCallsAtVapi()).toEqual({ erased: 2 });
+    expect(await eraseCallsAtVapi(Date.now() + 25 * HOUR)).toEqual({ erased: 3 });
   });
 
   it.each([
     ["an answer about this call", () => h.del.mockRejectedValueOnce(answers(400))],
+    ["a 503 for this call only", () => h.del.mockRejectedValueOnce(answers(503))],
     ["Vapi's own failure to delete it", () => h.del.mockResolvedValueOnce({ data: { status: "deletion-failed" } })],
-  ])("%s: the others go on, the job fails and the call is asked for again", async (_what, refuse) => {
+  ])("%s: the others go on, the job fails and the call is asked for again a day later", async (_what, refuse) => {
     refuse();
-    call("a");
+    call("a", { createdAt: ago(6 * HOUR) });
     call("b");
     await expect(eraseCallsAtVapi()).rejects.toThrow("1 of 2");
     expect(idAtVapi("a")).toBe("vapi-a");
     expect(idAtVapi("b")).toBeNull();
-    expect(await eraseCallsAtVapi()).toEqual({ erased: 1 });
+    expect(await eraseCallsAtVapi()).toEqual({ erased: 0 });
+    expect(await eraseCallsAtVapi(Date.now() + 25 * HOUR)).toEqual({ erased: 1 });
   });
 });

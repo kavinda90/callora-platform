@@ -56,7 +56,7 @@ const KEPT: [string, string][] = [
 
 const NOT_YET_ERASED = [
   "Your email sending domains, sender names and addresses, and the record of your phone number",
-  "Calls and transcripts held by our calling provider, which we ask it to delete within a few hours",
+  "Calls, recordings and transcripts held by our calling provider, which we ask it to delete within a few days",
   "Copies of emails and replies held by our email provider",
   "Backup copies",
 ];

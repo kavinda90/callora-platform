@@ -330,7 +330,7 @@ describe.each([
   ["checkout.session.completed", (org: string, eventId?: string) => checkout(org, eventId)],
   ["customer.subscription.created", (org: string, eventId?: string) => subscriptionEvent("created", org, undefined, eventId)],
   ["customer.subscription.updated", (org: string, eventId?: string) => subscriptionEvent("updated", org, undefined, eventId)],
-])("%s", (_name, send) => {
+])("%s", (name, send) => {
   beforeEach(() => {
     stripeState.subs.set("sub_late_a", { status: "active", comment: null });
     stripeState.subs.set("sub_b", { status: "active", comment: null });
@@ -344,7 +344,9 @@ describe.each([
     expect(await send("a")).toBe(200);
     await settle();
 
-    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_late_a"]);
+    // A payment page may have saved a card as well.
+    const cards = name === "checkout.session.completed" ? ["GET /v1/payment_methods"] : [];
+    expect(stripeCalls()).toEqual(["DELETE /v1/subscriptions/sub_late_a", ...cards]);
     expect(stripeState.subs.get("sub_late_a")!.status).toBe("canceled");
     expect(stripeState.subs.get("sub_b")!.status).toBe("active");
     expect(outbound).toEqual([]);
