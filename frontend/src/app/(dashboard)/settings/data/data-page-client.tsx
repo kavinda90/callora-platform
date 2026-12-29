@@ -25,7 +25,11 @@ const ERASED = [
   "Your users' names, email addresses and passwords",
   "Your contacts' names, phone numbers, email addresses and addresses",
   "Your leads' names, phone numbers, addresses and notes (except the phone numbers we keep, below)",
-  "Call transcripts and call summaries",
+  "Call transcripts, call summaries and call analysis",
+  "Campaigns, deals, tasks, notes and calendar bookings",
+  "Marketing, cold email and outreach campaigns, templates, recipient lists and replies",
+  "Lead scores and enrichment, and contact tags",
+  "Availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your organisation's name and AI caller settings",
 ];
 
@@ -50,10 +54,6 @@ const KEPT: [string, string][] = [
 ];
 
 const NOT_YET_ERASED = [
-  "Campaigns, deals, tasks and notes are hidden, but their contents are kept",
-  "Marketing, cold email and outreach campaigns, templates, recipient lists and replies",
-  "Lead scores and enrichment, contact tags and call analysis",
-  "Calendar bookings, availability, pricing and escalation settings, and webhook addresses and deliveries",
   "Your email sending domains, sender names and addresses, and the record of your phone number",
   "Call recordings and copies held by our calling provider",
   "Backup copies",

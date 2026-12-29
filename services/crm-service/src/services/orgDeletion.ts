@@ -9,7 +9,8 @@
  * Every step can be repeated, so the same admin can retry after any failure.
  * Work that was already running can write after the erase, so it is repeated:
  * at once, 15 minutes later, and daily for a month (`eraseRecentlyDeleted`).
- * Opt-out and consent records, blacklist, invoices and logs are kept (D-011).
+ * Opt-outs, consent, each call's time, length and outcome, invoices and logs are
+ * kept (D-011, D-033). What a vendor holds is not erased here (CAL-121).
  * Every statement is limited to the one organisation; `organizationId` must come
  * from the verified login token.
  */
@@ -241,9 +242,72 @@ function isErasedUser({ email, password }: { email: string; password: string }):
   return /^deleted\+[0-9a-f-]{36}@callora\.local$/.test(email) && /^[0-9a-f]{64}$/.test(password);
 }
 
+/** Everyone who opted out of this customer's emails, before the lists that say so are erased. */
+async function keepOptOuts(tx: Tx, organizationId: string, now: Date): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO "EmailSuppression" ("id", "email", "organizationId", "reason", "source", "createdAt")
+    SELECT gen_random_uuid()::text, o."email", ${organizationId}, 'UNSUBSCRIBED', 'ORG_DELETED',
+           ${now}::timestamptz AT TIME ZONE 'UTC'
+      FROM (
+        SELECT lower(m."email") AS "email" FROM "EmailRecipientListMember" m
+          JOIN "EmailRecipientList" l ON l."id" = m."listId"
+         WHERE l."organizationId" = ${organizationId} AND m."unsubscribedAt" IS NOT NULL
+        UNION
+        SELECT lower("email") FROM "EmailSend"
+         WHERE "organizationId" = ${organizationId} AND "unsubscribedAt" IS NOT NULL
+        UNION
+        SELECT lower("email") FROM "ColdRecipient"
+         WHERE "organizationId" = ${organizationId} AND "status" = 'UNSUBSCRIBED'
+      ) o
+    ON CONFLICT DO NOTHING`;
+}
+
+/** Whole tables of the customer's (D-033). A row that refers to another goes first or with it. */
+async function eraseContents(tx: Tx, organizationId: string, now: Date): Promise<void> {
+  await keepOptOuts(tx, organizationId, now);
+  const own = { where: { organizationId } };
+
+  await tx.emailSend.deleteMany(own);
+  await tx.emailCampaign.deleteMany(own);
+  await tx.emailRecipientList.deleteMany(own);
+  await tx.emailTemplate.deleteMany(own);
+  await tx.emailAutomationRun.deleteMany(own);
+  await tx.emailAutomation.deleteMany(own);
+  await tx.coldReply.deleteMany(own);
+  await tx.coldSend.deleteMany(own);
+  await tx.coldRecipient.deleteMany(own);
+  await tx.coldSequence.deleteMany(own);
+  await tx.outreachRecipient.deleteMany(own);
+  await tx.outreachSequence.deleteMany(own);
+  // Replies whose text we couldn't fetch: notification-service's lib/unreadReply.ts.
+  await tx.resendWebhookEvent.deleteMany({ where: { id: { startsWith: `inbound.unread:${organizationId}:` } } });
+
+  await tx.callEmbedding.deleteMany(own);
+  await tx.callToolEvent.deleteMany(own);
+  await tx.callSignal.deleteMany(own);
+  await tx.callScorecard.deleteMany(own);
+  await tx.coachingDigest.deleteMany(own);
+  await tx.leadIntentEvent.deleteMany(own);
+  await tx.promptShadowRun.deleteMany(own);
+  await tx.promptTrial.deleteMany(own);
+  await tx.promptVariant.deleteMany(own);
+
+  await tx.calendarBooking.deleteMany(own);
+  await tx.availabilityRule.deleteMany(own);
+  await tx.escalationRoute.deleteMany(own);
+  await tx.pricingItem.deleteMany(own);
+  await tx.webhookDelivery.deleteMany(own);
+  await tx.tenantWebhook.deleteMany(own);
+
+  await tx.task.deleteMany(own);
+  await tx.note.deleteMany(own);
+  await tx.dealHistory.deleteMany(own);
+  await tx.deal.deleteMany(own);
+}
+
 /**
- * The "Part 1" column of docs/plans/CAL-070-gdpr-deletion.md, without the new
- * name and the record. Repeatable.
+ * Everything but the organisation's new name and the record. Repeatable. The
+ * lists are in docs/plans/CAL-121-erase-the-rest.md.
  */
 async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<void> {
   await stopSending(tx, organizationId);
@@ -284,11 +348,12 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   await tx.$executeRaw`
     UPDATE "Contact"
        SET "businessName" = '[DELETED]', "phone" = 'deleted:' || gen_random_uuid(),
-           "email" = NULL, "address" = NULL,
+           "email" = NULL, "address" = NULL, "tags" = '{}', "ghlContactId" = NULL,
            "updatedAt" = ${now}::timestamptz AT TIME ZONE 'UTC'
      WHERE "organizationId" = ${organizationId}
        AND ("phone" !~ '^deleted:[0-9a-f-]{36}$' OR "businessName" <> '[DELETED]'
-            OR "email" IS NOT NULL OR "address" IS NOT NULL)`;
+            OR "email" IS NOT NULL OR "address" IS NOT NULL
+            OR cardinality("tags") > 0 OR "ghlContactId" IS NOT NULL)`;
 
   await tx.lead.updateMany({
     where: {
@@ -297,6 +362,16 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
     },
     data: { businessName: "[DELETED]", address: null, notes: null },
   });
+  await tx.$executeRaw`
+    UPDATE "Lead"
+       SET "enrichmentJson" = NULL, "enrichedAt" = NULL, "interestScore" = 0,
+           "score" = NULL, "scoreReason" = NULL, "scoredAt" = NULL,
+           "bestCallHourLocal" = NULL, "bestCallDow" = NULL, "industry" = NULL,
+           "updatedAt" = ${now}::timestamptz AT TIME ZONE 'UTC'
+     WHERE "organizationId" = ${organizationId}
+       AND ("enrichmentJson" IS NOT NULL OR "enrichedAt" IS NOT NULL OR "interestScore" <> 0
+            OR "score" IS NOT NULL OR "scoreReason" IS NOT NULL OR "scoredAt" IS NOT NULL
+            OR "bestCallHourLocal" IS NOT NULL OR "bestCallDow" IS NOT NULL OR "industry" IS NOT NULL)`;
   // The number stays where it is the evidence of a consent or an opt-out.
   await tx.lead.updateMany({
     where: { organizationId, doNotCall: false, consentGiven: false, phone: { not: null } },
@@ -316,11 +391,13 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
     data: { transcript: "[REDACTED]", summary: "[REDACTED]" },
   });
 
-  const live = { where: { organizationId, deletedAt: null }, data: { deletedAt: now } };
-  await tx.campaign.updateMany(live);
-  await tx.deal.updateMany(live);
-  await tx.task.updateMany(live);
-  await tx.note.updateMany(live);
+  // The leads, which hold the calls and the consents, refer to their campaign.
+  await tx.campaign.updateMany({
+    where: { organizationId, OR: [{ name: { not: "[DELETED]" } }, { type: { not: "[DELETED]" } }, { prompt: { not: null } }] },
+    data: { name: "[DELETED]", type: "[DELETED]", prompt: null },
+  });
+  await tx.campaign.updateMany({ where: { organizationId, deletedAt: null }, data: { deletedAt: now } });
+  await eraseContents(tx, organizationId, now);
 
   // Holds the numbers and addresses that were contacted (CAL-081).
   await tx.contactAttempt.deleteMany({ where: { organizationId } });

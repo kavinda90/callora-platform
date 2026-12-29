@@ -14,7 +14,15 @@ Second part of `CAL-070-gdpr-deletion.md` (the table of all kinds of data, and q
 - Still open: the invoice list is read in crm-service, with the Stripe key, and holds the latest 100. A download of more than two minutes
   is cut off by the web server (CAL-122).
 
-## Part 2: the erasing (waits for Kavinda)
+## Part 2: the erasing (approved, D-033)
+
+Built in three PRs:
+
+- **2a, our database** (`orgDeletion.ts`): the rows marked "erased" below. Addresses that opted out are first copied to the suppression list. Campaigns, contacts and leads stay as empty rows, because the calls and consents refer to them.
+- **2b, vendors:** calls at Vapi, the saved card at Stripe, local presence numbers.
+- **2c:** the periods (5 years, 7 years, 12 months), and blocked customers may download and delete.
+
+An unsubscribe link carries the address, so it works without the campaign. A complaint about an email whose row is gone blocks the address for everyone (`attributeResendEvent`).
 
 Everything in the "Later" column, in the same transaction and the same repeated passes as today (`orgDeletion.ts`).
 

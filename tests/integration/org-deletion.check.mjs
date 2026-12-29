@@ -185,24 +185,25 @@ const CLASSIFIED = {
     "Organization", "User", "PasswordResetToken", "Contact", "Lead", "CallLog", "Campaign",
     "Deal", "Task", "Note", "PublicApiKey", "GhlConnection", "GhlSyncEvent",
     "CalendarConnection", "Subscription", "ContactAttempt", "TeamInvitation",
-  ],
-  stopped: [
-    "EmailCampaign", "ColdSequence", "OutreachSequence", "EmailAutomation",
-    "EmailAutomationRun", "TenantWebhook", "DunningState",
-  ],
-  kept: ["Blacklist", "DNCEntry", "EmailSuppression", "AuditLog", "EmailLog", "UsageRecord"],
-  // Personal or tenant data that Part 2 of CAL-070 has to erase or decide about.
-  later: [
     "DealHistory", "CalendarBooking", "AvailabilityRule", "EscalationRoute", "PricingItem",
-    "WebhookDelivery", "EmailRecipientList", "EmailCampaignList", "EmailRecipientListMember",
-    "EmailSend", "EmailTemplate", "ColdSequenceStep", "ColdRecipient", "ColdSend", "ColdReply",
-    "OutreachStep", "OutreachRecipient", "CallEmbedding", "CallToolEvent", "CallSignal",
-    "CallScorecard", "CoachingDigest", "CoachingInsight", "LeadIntentEvent", "PromptTrial",
-    "PromptVariant", "PromptShadowRun", "PromptShadowResult", "CreditLedger",
-    "CreditTransaction", "TenantProvisioning", "SpendCap", "OrgVapiNumber",
-    "LocalPresenceNumber", "NumberReputationCheck", "ColdEmailDomain", "ColdEmailSender",
-    "ColdEmailDomainReputation", "TenantConcurrency", "TenantMarginSnapshot",
+    "TenantWebhook", "WebhookDelivery", "EmailCampaign", "EmailRecipientList", "EmailCampaignList",
+    "EmailRecipientListMember", "EmailSend", "EmailTemplate", "EmailAutomation", "EmailAutomationRun",
+    "ColdSequence", "ColdSequenceStep", "ColdRecipient", "ColdSend", "ColdReply",
+    "OutreachSequence", "OutreachStep", "OutreachRecipient", "CallEmbedding", "CallToolEvent",
+    "CallSignal", "CallScorecard", "CoachingDigest", "CoachingInsight", "LeadIntentEvent",
+    "PromptTrial", "PromptVariant", "PromptShadowRun", "PromptShadowResult",
+  ],
+  stopped: ["DunningState"],
+  // Opt-outs, logs and money (D-033), and figures without a person in them.
+  kept: [
+    "Blacklist", "DNCEntry", "EmailSuppression", "AuditLog", "EmailLog", "UsageRecord",
+    "CreditLedger", "CreditTransaction", "SpendCap", "TenantConcurrency", "TenantMarginSnapshot",
     "CampaignCostRollup", "CohortFunnelSnapshot",
+  ],
+  // Erased once the vendor confirms: the rest of CAL-121. Domains: domainRelease.ts.
+  later: [
+    "TenantProvisioning", "OrgVapiNumber", "LocalPresenceNumber", "NumberReputationCheck",
+    "ColdEmailDomain", "ColdEmailSender", "ColdEmailDomainReputation",
   ],
   // No organizationId, directly or through a relation.
   notTenant: [
@@ -333,6 +334,11 @@ function makeSeeder(db, dmmf, planId, passwordHash) {
         return { status: n ? "RESOLVED" : "ACTIVE" };
       case "GhlConnection":
         return { status: "ACTIVE" };
+      case "ColdRecipient":
+        return { status: n ? "UNSUBSCRIBED" : "ACTIVE" };
+      case "EmailSend":
+      case "EmailRecipientListMember":
+        return n ? {} : { unsubscribedAt: null };
       default:
         return {};
     }
@@ -505,9 +511,11 @@ function stopRule(table, row) {
 const DELETED_TABLES = new Set([
   "PasswordResetToken", "PublicApiKey", "GhlSyncEvent", "GhlConnection", "CalendarConnection", "ContactAttempt",
   "TeamInvitation",
+  ...CLASSIFIED.erased.slice(CLASSIFIED.erased.indexOf("DealHistory")),
+  "Deal", "Task", "Note",
 ]);
 
-/** The "Part 1" column. Returns "delete", the new columns, or null. */
+/** What the plans of CAL-070 and CAL-121 say. Returns "delete", the new columns, or null. */
 function eraseRule(table, row) {
   if (DELETED_TABLES.has(table)) return "delete";
   const stopped = stopRule(table, row);
@@ -547,14 +555,23 @@ function eraseRule(table, row) {
             updatedAt: NOW,
           };
     case "Contact":
-      return /^deleted:[0-9a-f-]{36}$/.test(row.phone) && row.businessName === "[DELETED]" && !row.email && !row.address
+      return /^deleted:[0-9a-f-]{36}$/.test(row.phone) && row.businessName === "[DELETED]" && !row.email &&
+        !row.address && !row.tags.length && !row.ghlContactId
         ? null
-        : { businessName: "[DELETED]", phone: matching(/^deleted:[0-9a-f-]{36}$/), email: null, address: null, updatedAt: NOW };
+        : {
+            businessName: "[DELETED]", phone: matching(/^deleted:[0-9a-f-]{36}$/), email: null, address: null,
+            tags: (v) => Array.isArray(v) && v.length === 0, ghlContactId: null, updatedAt: NOW,
+          };
     case "Lead": {
       const patch = {};
       if (row.businessName !== "[DELETED]" || row.address !== null || row.notes !== null) {
         Object.assign(patch, { businessName: "[DELETED]", address: null, notes: null, updatedAt: NOW });
       }
+      const scores = {
+        enrichmentJson: null, enrichedAt: null, interestScore: 0, score: null, scoreReason: null,
+        scoredAt: null, bestCallHourLocal: null, bestCallDow: null, industry: null,
+      };
+      if (Object.entries(scores).some(([k, v]) => row[k] !== v)) Object.assign(patch, scores, { updatedAt: NOW });
       if (!row.doNotCall && !row.consentGiven && row.phone !== null) {
         Object.assign(patch, { phone: null, updatedAt: NOW });
       }
@@ -564,11 +581,11 @@ function eraseRule(table, row) {
       return row.transcript === "[REDACTED]" && row.summary === "[REDACTED]"
         ? null
         : { transcript: "[REDACTED]", summary: "[REDACTED]" };
-    case "Campaign":
-    case "Deal":
-    case "Task":
-    case "Note": {
+    case "Campaign": {
       const patch = { ...stopped };
+      if (row.name !== "[DELETED]" || row.type !== "[DELETED]" || row.prompt !== null) {
+        Object.assign(patch, { name: "[DELETED]", type: "[DELETED]", prompt: null, updatedAt: NOW });
+      }
       if (row.deletedAt === null) Object.assign(patch, { deletedAt: NOW, updatedAt: NOW });
       return Object.keys(patch).length ? patch : null;
     }
@@ -578,6 +595,18 @@ function eraseRule(table, row) {
       return stopped;
   }
 }
+
+/** Tables without an `organizationId` of their own. */
+const PARENTS = {
+  EmailCampaignList: ["EmailCampaign", "campaignId"],
+  EmailRecipientListMember: ["EmailRecipientList", "listId"],
+  ColdSequenceStep: ["ColdSequence", "sequenceId"],
+  OutreachStep: ["OutreachSequence", "sequenceId"],
+  CoachingInsight: ["CoachingDigest", "digestId"],
+  PromptShadowResult: ["PromptShadowRun", "shadowRunId"],
+};
+/** One of a list's members, one of a campaign's and one of a cold sequence's opted out. */
+const ERASED_ROWS = { AuditLog: 2, EmailSuppression: 3 };
 
 /** The step 1 state: marked, everything stopped, nothing erased. */
 const markRule = (table, row) =>
@@ -597,6 +626,8 @@ function assertDatabase(before, after, { orgId, rule = () => null, added = {} },
     if (table === "Organization") return row.id;
     if (table === "CallLog") return leads.get(row.leadId)?.organizationId;
     if (table === "PasswordResetToken") return users.get(row.userId)?.organizationId;
+    const via = PARENTS[table];
+    if (via) return before[via[0]].get(row[via[1]])?.organizationId;
     return row.organizationId;
   };
   const problems = [];
@@ -872,7 +903,12 @@ async function child() {
       assert.equal(res.status, 200, res.text);
       const after = await snapshot(db);
 
-      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: { AuditLog: 2 } }, "after deletion");
+      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: ERASED_ROWS }, "after deletion");
+      assert.deepEqual(
+        newRows(before, after, "EmailSuppression").map((r) => [r.organizationId, r.email, r.reason]).sort(),
+        ["ColdRecipient", "EmailRecipientListMember", "EmailSend"].map((m) => [ORGS.a, `a~${m}~email~1`.toLowerCase(), "UNSUBSCRIBED"]),
+        "who opted out of A's emails",
+      );
       const audit = assertAudit(before, after, ORGS.a, userId, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], "closing down");
       const done = audit.find((r) => r.action === "GDPR_DELETE");
       assert.equal(done.metadata.stripeCancelled, true);
@@ -883,7 +919,7 @@ async function child() {
       assert.equal(delayed.length, 1, "a later erase pass is scheduled");
 
       // The kept records, named: identical for both organisations.
-      for (const table of ["Blacklist", "DNCEntry", "DncEntry", "EmailSuppression", "EmailLog", "UsageRecord", "CreditTransaction", "CreditLedger"]) {
+      for (const table of ["Blacklist", "DNCEntry", "DncEntry", "EmailLog", "UsageRecord", "CreditTransaction", "CreditLedger"]) {
         assert.ok(before[table].size >= 2 || table === "DncEntry", `${table} is seeded`);
         assert.deepEqual(after[table], before[table], `${table} changed`);
       }
@@ -956,7 +992,7 @@ async function child() {
       const res = await deleteOrg(again, { reason: "r" });
       assert.equal(res.status, 200, res.text);
       const after = await snapshot(db);
-      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: { AuditLog: 2 } }, "after the retry");
+      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: ERASED_ROWS }, "after the retry");
       assertAudit(before, after, ORGS.a, userId, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], "r");
     });
 
@@ -1004,7 +1040,7 @@ async function child() {
       const retry = await deleteOrg(a[0]);
       assert.equal(retry.status, 200, retry.text);
       const after = await snapshot(db);
-      assertDatabase(afterHook, after, { orgId: ORGS.a, rule: eraseRule, added: { AuditLog: 1 } }, "after the retry");
+      assertDatabase(afterHook, after, { orgId: ORGS.a, rule: eraseRule, added: { ...ERASED_ROWS, AuditLog: 1 } }, "after the retry");
       assertAudit(before, after, ORGS.a, userId, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], null);
     });
 
@@ -1020,7 +1056,7 @@ async function child() {
       assert.equal(one.body.anonymisationHash, two.body.anonymisationHash, "one deletion");
       const after = await snapshot(db);
       assertAudit(before, after, ORGS.a, userId, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], null);
-      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: { AuditLog: 2 } }, "after both");
+      assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule, added: ERASED_ROWS }, "after both");
     });
 
     await scenario("rows written while and after it runs are erased, without blocking the writer", async () => {
@@ -1057,7 +1093,7 @@ async function child() {
       assertDatabase(
         before,
         await snapshot(db),
-        { orgId: ORGS.a, rule: eraseRule, added: { Contact: 2, AuditLog: 2 } },
+        { orgId: ORGS.a, rule: eraseRule, added: { ...ERASED_ROWS, Contact: 2 } },
         "after both passes",
       );
     });
@@ -1090,6 +1126,8 @@ async function child() {
       await row("Note", "a", 7, { deletedAt: null });
       await row("Task", "a", 7);
       await row("Deal", "a", 7);
+      await row("CallSignal", "a", 7);
+      await row("EmailTemplate", "a", 7);
       await row("Campaign", "a", 7, { status: "RUNNING" });
       await row("PublicApiKey", "a", 7);
       await row("GhlConnection", "a", 0);
@@ -1154,7 +1192,7 @@ async function child() {
       });
       assert.equal(res.status, 200, res.text);
       const after = await snapshot(db);
-      assertDatabase(before, after, { orgId: ORGS.b, rule: eraseRule, added: { AuditLog: 2 } }, "B deleted");
+      assertDatabase(before, after, { orgId: ORGS.b, rule: eraseRule, added: ERASED_ROWS }, "B deleted");
       assertAudit(before, after, ORGS.b, userB, ["GDPR_DELETE_REQUESTED", "GDPR_DELETE"], null);
       assert.deepEqual(stripe.calls, ["DELETE /v1/subscriptions/sub_b"]);
       for (let n = 0; n < 3; n++) assert.equal((await login("a", n)).status, 200, "A can still sign in");
