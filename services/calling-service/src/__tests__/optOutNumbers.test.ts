@@ -251,6 +251,16 @@ describe("the entries of a spoken opt-out", () => {
     return handleTranscriptTurn({ vapiCallId: "v1", role: "user", text: words, eventPhone, controlUrl: CONTROL });
   };
 
+  it.each([
+    ["C'est trop cher pour nous", "price"],
+    ["We already have a vendor", "incumbent_vendor"],
+  ])("logs an objection, and goes on: %s (CAL-271)", async (words, label) => {
+    m.prisma.callSignal.create.mockClear();
+    await expect(say(words, "4155550101")).resolves.toMatchObject({ ended: false, signals: 1 });
+    expect(m.prisma.callSignal.create.mock.calls[0][0].data).toMatchObject({ kind: "OBJECTION", label, action: "logged_only" });
+    expect(list.size).toBe(0);
+  });
+
   it("replaces another source and its date, and ends its expiry", async () => {
     list.set("+14155550101", { source: "ftc", addedAt: OLD, expiresAt: OLD });
     await say("Please stop calling me", "4155550101");

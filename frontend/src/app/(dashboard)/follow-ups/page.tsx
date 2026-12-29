@@ -81,7 +81,7 @@ export default async function FollowUpsPage() {
  </span>
  </>
  )}
- <ScheduleFollowUpTrigger leads={allLeads} />
+ <ScheduleFollowUpTrigger leads={allLeads.filter((lead: { doNotCall?: boolean }) => !lead.doNotCall)} />
  <Link
  href="/follow-ups/settings"
  className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-50 transition-colors"
