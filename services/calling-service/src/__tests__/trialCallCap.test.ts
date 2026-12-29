@@ -64,14 +64,7 @@ vi.mock("@callora/shared", async () => ({
 
 vi.mock("../compliance/index.js", () => ({
   complianceCheck: mocks.complianceCheck,
-  injectConsentDisclosure: vi.fn(),
-  recordingRetentionDays: vi.fn(),
   classifyNumber: vi.fn(),
-}));
-vi.mock("../compliance/consent.js", () => ({
-  ConsentRequiredError: class ConsentRequiredError extends Error {
-    name = "ConsentRequiredError";
-  },
 }));
 vi.mock("../services/vapiClient.js", () => ({
   createCall: mocks.createCall,

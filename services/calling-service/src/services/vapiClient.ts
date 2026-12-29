@@ -271,7 +271,10 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
                 serverMessages: SERVER_MESSAGES,
                 maxDurationSeconds: input.maxDurationSeconds,
                 // Vapi records every call unless told not to, and nobody on the call is told (CAL-283).
-                artifactPlan: { recordingEnabled: false },
+                // A packet capture can hold the sound as well.
+                artifactPlan: { recordingEnabled: false, pcapEnabled: false },
+                // Nobody listens in. Control stays: a spoken opt-out ends the call through it.
+                monitorPlan: { listenEnabled: false, controlEnabled: true },
                 model: {
                   provider: "openai",
                   model: "gpt-4o-mini",

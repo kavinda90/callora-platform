@@ -9,8 +9,6 @@
 import { callCountry } from "@callora/shared";
 
 import { classifyNumber } from "./numberPolicy.js";
-import { injectConsentDisclosure } from "./consent.js";
-import { recordingRetentionDays } from "./retention.js";
 
 export interface ComplianceResult {
   allowed: boolean;
@@ -86,6 +84,5 @@ export async function complianceCheck(
   return { allowed: true };
 }
 
-export { injectConsentDisclosure, recordingRetentionDays };
 export { classifyNumber } from "./numberPolicy.js";
 export { checkFtcDnc } from "./ftcFallback.js";
