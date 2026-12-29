@@ -134,7 +134,8 @@ async function takeUnits(tx: Tx, organizationId: string, units: number): Promise
     throw err;
   }
   await assertWithinTrialCap(organizationId, tx, units);
-  await assertMinutesLeft(organizationId, tx);
+  // A practice call takes no unit and no minutes.
+  if (units > 0) await assertMinutesLeft(organizationId, tx);
 }
 
 /** Null: a duplicate number, whose lead is now marked. That mark has to commit. */

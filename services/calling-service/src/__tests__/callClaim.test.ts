@@ -223,7 +223,7 @@ describe("POST /internal/call", () => {
       });
     };
     const talked = (id: string, minutes: number, createdAt = thisMonth, leadId = "lead-1") =>
-      db.seed("callLog", { id, leadId, duration: minutes * 60, createdAt, status: "COMPLETED" });
+      db.seed("callLog", { id, leadId, duration: minutes * 60, createdAt, status: "COMPLETED", vapiCallId: `vapi-${id}` });
 
     it.each([["STARTER", 600], ["PRO", 2000]])("%s: refused at %i, dialled just below", async (tier, limit) => {
       await plan(tier);
@@ -249,6 +249,24 @@ describe("POST /internal/call", () => {
       seedLead("theirs", { organizationId: "org-b" });
       talked("other", 900, thisMonth, "theirs");
       expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    });
+
+    it("practice calls neither count nor are refused", async () => {
+      await plan("STARTER");
+      db.seed("callLog", { id: "p", leadId: "lead-1", duration: 900 * 60, createdAt: thisMonth, vapiCallId: "sandbox_1" });
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+      talked("real", 900);
+      await setLead({ status: "PENDING_RETRY", nextCallAt: new Date(0), followUpAt: null });
+      await db.organization.update({ where: { id: ORG }, data: { sandboxMode: true } });
+      expect((await app.post("/internal/call", { ...DIAL, attempt: 1 })).status).toBe(200);
+      expect(h.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("a refusal takes nothing from the spend cap", async () => {
+      await plan("STARTER");
+      talked("a", 600);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(429);
+      expect(h.reserve).not.toHaveBeenCalled();
     });
 
     it.each(["FREE", "ENTERPRISE"])("%s has no limit here", async (tier) => {

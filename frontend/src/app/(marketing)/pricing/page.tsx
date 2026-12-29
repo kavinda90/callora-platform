@@ -21,7 +21,7 @@ const PLANS: Plan[] = [
     name: "Starter",
     price: "$99",
     priceSuffix: "/mo",
-    blurb: "500 calls (600 minutes)/mo · 1,000 leads/mo",
+    blurb: "500 calls/mo, up to 600 minutes · 1,000 leads/mo",
     features: [
       "Built-in CRM",
       "AI qualification",
@@ -36,7 +36,7 @@ const PLANS: Plan[] = [
     name: "Pro",
     price: "$299",
     priceSuffix: "/mo",
-    blurb: "2,000 calls (2,000 minutes)/mo · 5,000 leads/mo",
+    blurb: "2,000 calls/mo, up to 2,000 minutes · 5,000 leads/mo",
     features: [
       "Everything in Starter",
       "Up to 10 people",

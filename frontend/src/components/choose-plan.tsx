@@ -6,6 +6,9 @@ import { startCheckout, type PaidTier, type PlanChoice } from "@/app/actions/pla
 import { Button } from "@/components/ui/button";
 
 /** Buying the first plan: opens Stripe's payment page (CAL-264). */
+/** calling-service refuses calls after these: services/planMinutes.ts. */
+const CALL_MINUTES: Partial<Record<PaidTier, number>> = { STARTER: 600, PRO: 2_000 };
+
 export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +43,8 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
                 ${plan.priceCents / 100} <span className="text-sm font-normal text-ink-500">per month</span>
               </p>
               <p className="mt-1 text-sm text-ink-500">
-                {plan.monthlyCallQuota.toLocaleString("en-US")} calls and {plan.monthlyLeadQuota.toLocaleString("en-US")} leads a month,{" "}
+                {plan.monthlyCallQuota.toLocaleString("en-US")} calls
+                {CALL_MINUTES[plan.tier] ? ` (up to ${CALL_MINUTES[plan.tier]?.toLocaleString("en-US")} minutes)` : ""} and {plan.monthlyLeadQuota.toLocaleString("en-US")} leads a month,{" "}
                 {plan.seatLimit === 1 ? "one person" : `up to ${plan.seatLimit} people`}
               </p>
             </div>

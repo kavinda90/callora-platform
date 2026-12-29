@@ -13,6 +13,7 @@ import {
 } from "@callora/shared";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
+import { assertMinutesLeft } from "./planMinutes.js";
 import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
@@ -239,6 +240,8 @@ const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
  */
 async function assertCanDial(organizationId: string): Promise<void> {
   await assertVapiReady();
+  // Before the reservation, which is never given back. The claim asks again.
+  await assertMinutesLeft(organizationId);
   await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
 

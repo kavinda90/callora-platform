@@ -120,7 +120,7 @@ describe("outreach call step", () => {
     ["409 outside hours, already past", reply(409, { error: "outside_calling_hours", nextAt: "2020-01-01T00:00:00Z" })],
     ["409 CLAIMED", reply(409, { error: "already_handled", state: "CLAIMED" })],
     ["409 without a state", reply(409, { error: "already_handled" })],
-    ["429", reply(429, { error: "quota_exceeded" })],
+    ["429", reply(429, { error: "busy" })],
     ["451 consent", reply(451, { error: "consent_required" })],
     ["503", reply(503, { error: "vendor_unavailable" })],
     ["503 unread list", reply(503, { error: "compliance_check_failed" })],
@@ -155,6 +155,7 @@ describe("outreach call step", () => {
   it.each([
     ["the trial's call limit", "trial_call_cap_exceeded", "WORK_PAUSED_TRIAL_CALL_CAP"],
     ["the spending cap", "spend_cap_exceeded", "WORK_PAUSED_SPEND_CAP"],
+    ["the plan's calls or minutes", "quota_exceeded", "WORK_PAUSED_CALL_QUOTA"],
   ])("%s pauses the sequence, and nobody else in it is tried", async (_what, error, action) => {
     seed(["r1", "r2"]);
     answer = reply(429, { error });

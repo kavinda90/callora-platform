@@ -22,7 +22,12 @@ export async function assertMinutesLeft(
   // The same month as the plan's calls (`currentPeriod` in shared).
   const since = new Date(now.getFullYear(), now.getMonth(), 1);
   const { _sum } = await db.callLog.aggregate({
-    where: { lead: { organizationId }, createdAt: { gte: since } },
+    where: {
+      lead: { organizationId },
+      createdAt: { gte: since },
+      // Practice calls. Leaves out rows without Vapi's id too, which have no length.
+      NOT: { vapiCallId: { startsWith: "sandbox_" } },
+    },
     _sum: { duration: true },
   });
   const used = Math.floor((_sum.duration ?? 0) / 60);

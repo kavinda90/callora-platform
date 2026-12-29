@@ -118,7 +118,7 @@ async function dispatchCallStep(args: {
       },
     );
     const body = (await res.json().catch(() => null)) as
-      | { callLogId?: string; error?: string; state?: string; nextAt?: string }
+      | { callLogId?: string; error?: string; state?: string; nextAt?: string; blocked?: boolean }
       | null;
     if (res.ok) return { next: "advance", callLogId: body?.callLogId };
     if (res.status === 409 && body?.state === "ACCEPTED") return { next: "advance" };
@@ -135,6 +135,10 @@ async function dispatchCallStep(args: {
     // Left running, the calls would start by themselves after an upgrade.
     if (res.status === 429 && body?.error === "trial_call_cap_exceeded") {
       return { next: "pause", action: "WORK_PAUSED_TRIAL_CALL_CAP" };
+    }
+    // Each request takes from the spend cap, so none until the customer resumes (CAL-284).
+    if (res.status === 429 && body?.error === "quota_exceeded") {
+      return { next: "pause", action: body.blocked ? "WORK_PAUSED_ORG_BLOCKED" : "WORK_PAUSED_CALL_QUOTA" };
     }
     // Asked again and again, they would hold up other customers' people (CAL-180).
     if (res.status === 429 && body?.error === "spend_cap_exceeded") {
