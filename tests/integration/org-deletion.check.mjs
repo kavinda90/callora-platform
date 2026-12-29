@@ -749,6 +749,7 @@ async function child() {
     servers[service] = urlOf(await listen(createApp()));
   }
   ({ hashApiKey } = require("../../services/lead-service/dist/middleware/apiKeyAuth.js"));
+  const { eraseExpired } = require("../../services/crm-service/dist/services/retention.js");
   const { eraseLateRows, eraseRecentlyDeleted } = require("../../services/crm-service/dist/services/orgDeletion.js");
   const closed = await listen(() => {});
   const unreachable = urlOf(closed);
@@ -1189,6 +1190,20 @@ async function child() {
       before = await snapshot(db);
       assert.equal(await eraseRecentlyDeleted(), 2);
       assertDatabase(before, await snapshot(db), {}, "a record without the mark");
+
+      // What is kept for a set time (retention.ts): only A's, and only once it is over.
+      const KEPT_FOR_A_TIME = ["emailLog", "creditTransaction", "dunningState", "usageRecord", "auditLog"];
+      const countOf = (organizationId) => Promise.all(KEPT_FOR_A_TIME.map((m) => db[m].count({ where: { organizationId } })));
+      const consentOf = (organizationId) => db.lead.count({ where: { organizationId, consentGiven: true } });
+      await eraseExpired(new Date("2026-12-01T00:00:00Z")); // the seeded rows are from January 2026
+      assertDatabase(before, await snapshot(db), {}, "nothing before its time");
+      const [mine, others] = [await countOf(ORGS.a), [await countOf(ORGS.b), await consentOf(ORGS.b)]];
+      assert.ok(mine.every((n) => n > 0) && (await consentOf(ORGS.a)) > 0, `A has rows to erase: ${mine}`);
+      const optedOut = await db.lead.count({ where: { organizationId: ORGS.a, doNotCall: true, phone: { not: null } } });
+      await eraseExpired(days(8 * 366));
+      assert.deepEqual([await countOf(ORGS.a), await consentOf(ORGS.a)], [[0, 0, 0, 0, 0], 0], "A's are gone");
+      assert.deepEqual([await countOf(ORGS.b), await consentOf(ORGS.b)], others, "B's stay");
+      assert.equal(await db.lead.count({ where: { organizationId: ORGS.a, doNotCall: true, phone: { not: null } } }), optedOut, "opt-outs keep their number");
     });
 
     await scenario("an admin of B naming A in body, query and headers only affects B", async () => {

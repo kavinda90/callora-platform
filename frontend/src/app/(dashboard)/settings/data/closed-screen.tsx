@@ -28,7 +28,7 @@ export default function ClosedScreen({ children }: { children?: React.ReactNode 
   );
 }
 
-export function ClosedNotice() {
+export function ClosedNotice({ admin = false }: { admin?: boolean }) {
   return (
     <Card extra="p-6">
       <Lock aria-hidden className="h-6 w-6 text-ink-500" />
@@ -36,12 +36,12 @@ export function ClosedNotice() {
         This organisation is closed
       </h1>
       <p className="mt-2 text-sm text-ink-700">
-        Its deletion has been requested, or its subscription was
-        cancelled, so the dashboard is not available.
+        {admin
+          ? "Its subscription was cancelled, so the dashboard is not available. You can still download or delete its data below."
+          : "Its deletion has been requested, or its subscription was cancelled, so the dashboard is not available."}
       </p>
       <p className="mt-2 text-sm text-ink-700">
-        If you did not expect this, ask an admin of your organisation or
-        email{" "}
+        If you did not expect this, {admin ? "" : "ask an admin of your organisation or "}email{" "}
         <a className="font-medium underline" href="mailto:hello@callora.ai">
           hello@callora.ai
         </a>

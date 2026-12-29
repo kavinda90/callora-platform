@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@callora/shared", async () => {
   const db = (await vi.importActual<any>("../../../../tests/_helpers/fake-org-db")).fakeOrgDb();
-  return { ...(await vi.importActual<object>("@callora/shared")), prisma: db, rawPrisma: db };
+  return { ...(await vi.importActual<object>("@callora/shared")), prisma: {}, rawPrisma: db, reportError: () => undefined };
 });
 
 import { rawPrisma } from "@callora/shared";
@@ -37,18 +37,25 @@ beforeEach(() => {
 const others = (id: string) => !id.endsWith("-gone") && id !== "deletion";
 const phone = (id: string) => db.row("lead", id).phone;
 
-describe("eraseExpired", () => {
-  it("nothing before its time", async () => {
-    const before = db.snapshot();
-    expect(await eraseExpired(new Date("2028-01-09T00:00:00Z"))).toBe(1);
-    expect(db.snapshot()).toEqual(before);
-  });
+const goneRows = () =>
+  ["emailLog", "creditTransaction", "dunningState", "usageRecord", "auditLog"]
+    .flatMap((m) => ids(m)).filter((i: string) => !others(i)).sort();
+/** `years` after the rows' own date, plus days. */
+const rowAge = (years: number, days: number) => new Date(Date.UTC(2027 + years, 0, 10 + days));
 
-  it("the email log after 12 months, nothing else", async () => {
-    await eraseExpired(after(1));
-    expect(ids("emailLog")).toEqual(["mail-asked", "mail-kept"]);
-    expect(ids("creditTransaction")).toHaveLength(3);
-    expect(phone("yes-gone")).toBe("+1");
+describe("eraseExpired", () => {
+  const ALL = ["deletion", "did-gone", "mail-gone", "operator-gone", "owed-gone", "paid-gone", "used-gone"];
+  const NO_MAIL = ALL.filter((i) => i !== "mail-gone");
+
+  it.each([
+    ["a day before 12 months", rowAge(1, -1), ALL],
+    ["a day after 12 months", rowAge(1, 1), NO_MAIL],
+    ["a day before 7 years", rowAge(7, -1), NO_MAIL],
+    ["a day after 7 years", rowAge(7, 1), ["deletion"]],
+    ["7 years after the deletion itself", after(7, 1), []],
+  ])("%s", async (_when, now, left) => {
+    await eraseExpired(now);
+    expect(goneRows()).toEqual(left);
   });
 
   it("proof of consent 5 years after the deletion; opt-outs keep their number", async () => {
@@ -59,16 +66,14 @@ describe("eraseExpired", () => {
     expect(db.row("lead", "yes-gone")).toMatchObject({ phone: null, ...none });
     expect(db.row("lead", "both-gone")).toMatchObject({ phone: "+2", doNotCall: true, ...none });
     expect(phone("no-gone")).toBe("+3");
-    expect(ids("auditLog")).toContain("did-gone");
   });
 
-  it("payments, usage and the audit log after 7 years, the record of the deletion last", async () => {
-    await eraseExpired(after(7));
-    for (const model of ["creditTransaction", "dunningState", "usageRecord"]) expect(ids(model).filter((i: string) => !others(i))).toEqual([]);
-    expect(ids("auditLog").filter((i: string) => !others(i))).toEqual(["deletion"]);
-    await eraseExpired(after(7, 42));
-    expect(ids("auditLog").filter((i: string) => !others(i))).toEqual([]);
-    expect(phone("no-gone")).toBe("+3");
+  it("the record of the deletion waits for rows written long after it", async () => {
+    db.seed("auditLog", { id: "late-gone", organizationId: "gone", targetOrganizationId: null, action: "LATE_TOPUP", createdAt: after(0, 90) });
+    await eraseExpired(after(7, 60));
+    expect(goneRows()).toEqual(["deletion", "late-gone"]);
+    await eraseExpired(after(7, 91));
+    expect(goneRows()).toEqual([]);
   });
 
   it("never touches a customer who is still there, or whose deletion was not carried out", async () => {
@@ -80,9 +85,24 @@ describe("eraseExpired", () => {
     }
   });
 
-  it("a deletion that was called off afterwards counts as none", async () => {
-    await db.organization.update({ where: { id: "gone" }, data: { gdprDeletedAt: null } });
-    expect(await eraseExpired(after(30))).toBe(0);
-    expect(ids("emailLog")).toHaveLength(3);
+  it.each([
+    ["called off", null],
+    ["called off, then asked for again and not carried out", after(3)],
+  ])("a finished deletion that was %s counts as none", async (_what, gdprDeletedAt) => {
+    await db.organization.update({ where: { id: "gone" }, data: { gdprDeletedAt } });
+    const before = db.snapshot();
+    await eraseExpired(after(30));
+    expect(db.snapshot()).toEqual(before);
+  });
+
+  it("one that fails: the others go on, and the job fails, to be tried again", async () => {
+    db.seed("organization", { id: "gone2", gdprDeletedAt: DELETED });
+    db.seed("emailLog", { id: "mail2", organizationId: "gone2", createdAt: OLD });
+    db.seed("auditLog", { id: "deletion2", organizationId: "gone2", action: "GDPR_DELETE", createdAt: DELETED });
+    db.failOnce("emailLog", "deleteMany");
+    await expect(eraseExpired(after(1))).rejects.toThrow("1 of 2");
+    expect(ids("emailLog")).toEqual(["mail-asked", "mail-gone", "mail-kept"]);
+    expect(await eraseExpired(after(1))).toBe(2);
+    expect(ids("emailLog")).toEqual(["mail-asked", "mail-kept"]);
   });
 });

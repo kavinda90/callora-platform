@@ -44,7 +44,7 @@ const KEPT: [string, string][] = [
     "as proof of consent and opt-outs",
   ],
   [
-    "Invoices, billing and usage records",
+    "Payments, usage and overdue records here, and invoices at our payment provider",
     "financial records",
   ],
   [
@@ -184,6 +184,7 @@ export default function DataPageClient({
             Nothing is refunded automatically, including unused credit or a
             payment made just before deletion.
           </li>
+          <li>Unpaid invoices stay owed. We no longer send reminders for them.</li>
           <li>Everyone in your organisation is signed out and can&apos;t sign in again.</li>
           <li>API keys, Zapier, GoHighLevel and calendar connections stop working.</li>
           <li>
@@ -207,9 +208,10 @@ export default function DataPageClient({
         </Section>
         <p className="mt-2 text-sm text-ink-700">
           Opt-outs and the records of calls are kept without a time limit. The
-          rest is deleted: consent records 5 years after the deletion, billing
-          records and the audit log after 7 years, and the email log after 12
-          months.
+          rest is deleted: consent records 5 years after the deletion, payments,
+          usage and overdue records and the audit log after 7 years, and the
+          email log after 12 months. We have not yet set how long invoices stay
+          at our payment provider.
         </p>
 
         <Section title="What this does not erase yet">

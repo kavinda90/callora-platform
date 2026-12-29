@@ -31,7 +31,13 @@ tenantWebhookDeliveryWorker.on("completed", (job) =>
 );
 watchWorker(tenantWebhookDeliveryWorker, "crm-service");
 
-const lateEraseWorker = new Worker("gdpr-late-erase", async () => ({ expired: await eraseExpired(), organizations: await eraseRecentlyDeleted() }), {
+const lateEraseWorker = new Worker("gdpr-late-erase", async () => {
+  // Both, even if one fails; then the job fails and is tried again.
+  const [late, expired] = await Promise.allSettled([eraseRecentlyDeleted(), eraseExpired()]);
+  if (late.status === "rejected") throw late.reason;
+  if (expired.status === "rejected") throw expired.reason;
+  return { organizations: late.value, expired: expired.value };
+}, {
   connection: redisConnection,
   // One pass over a large organisation may take four minutes (`orgDeletion.ts`).
   lockDuration: 5 * 60_000,

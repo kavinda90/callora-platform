@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   transaction: vi.fn(),
   reportError: vi.fn(),
   queueFails: false,
+  eraseExpired: vi.fn(),
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
@@ -44,7 +45,7 @@ vi.mock("@callora/shared", async () => ({
 }));
 
 // Tested in retention.test.ts.
-vi.mock("../services/retention.js", () => ({ eraseExpired: async () => 0 }));
+vi.mock("../services/retention.js", () => ({ eraseExpired: h.eraseExpired }));
 
 const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 beforeEach(() => {
@@ -52,6 +53,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.jobs.length = 0;
   h.queueFails = false;
+  h.eraseExpired.mockReset().mockResolvedValue(0);
   h.transaction.mockReset().mockResolvedValue(true);
 });
 const run = () => h.workers.get("gdpr-late-erase")!({});
@@ -95,5 +97,16 @@ describe("the daily second erase", () => {
     await expect(run()).rejects.toThrow("late erase failed for 1 of 3");
     expect(h.transaction).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(error.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("runs whole even if the expired records fail, and the other way round", async () => {
+    await import("../workers/index.js");
+    h.findMany.mockResolvedValue([{ organizationId: "a" }]);
+    h.eraseExpired.mockRejectedValueOnce(new Error("expired failed"));
+    await expect(run()).rejects.toThrow("expired failed");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+    h.transaction.mockRejectedValueOnce(new Error("x"));
+    await expect(run()).rejects.toThrow("late erase failed");
+    expect(h.eraseExpired).toHaveBeenCalledTimes(2);
   });
 });

@@ -57,6 +57,7 @@ export default async function DashboardLayout({
   let deletionKind: string | null = null;
   /** The organisation's name, for an admin whose account is overdue or suspended. */
   let dataOf: string | null = null;
+  let dataUnknown = false;
   if (!status?.onboardingStep) {
     const deletion = await getDeletionState();
     if (deletion.kind === "unfinished") {
@@ -71,18 +72,19 @@ export default async function DashboardLayout({
     if (deletion.kind === "open" && deletion.cancelled) {
       return (
         <ClosedScreen>
-          <ClosedNotice />
+          <ClosedNotice admin />
           <DataView orgName={deletion.name} />
         </ClosedScreen>
       );
     }
     dataOf = deletion.kind === "open" ? deletion.name : null;
+    dataUnknown = deletion.kind === "busy" || deletion.kind === "unavailable";
 
     // Overdue or suspended (CAL-071). Also without a redirect.
     const blocked = await getBlockedStatus();
     if (blocked) {
       const trialEnded = blocked === "PAST_DUE" && (await getBillingStatus())?.trialEnded === true;
-      return <BlockedScreen status={blocked} trialEnded={trialEnded} dataOf={dataOf} />;
+      return <BlockedScreen status={blocked} trialEnded={trialEnded} dataOf={dataOf} dataUnknown={dataUnknown} />;
     }
     deletionKind = deletion.kind;
   }
@@ -91,7 +93,7 @@ export default async function DashboardLayout({
   // Failures are tolerated so a backend hiccup doesn't break the dashboard.
   const billing = await getBillingStatus();
   const stored = storedBlock(deletionKind, billing?.orgStatus);
-  if (stored) return <BlockedScreen status={stored} trialEnded={stored === "PAST_DUE" && billing?.trialEnded === true} dataOf={dataOf} />;
+  if (stored) return <BlockedScreen status={stored} trialEnded={stored === "PAST_DUE" && billing?.trialEnded === true} dataOf={dataOf} dataUnknown={dataUnknown} />;
 
   return (
     <ToastProvider>

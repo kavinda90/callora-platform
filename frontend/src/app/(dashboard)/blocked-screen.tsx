@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getPlanStatus } from "@/app/actions/plan";
 import BlockedActions from "./blocked-actions";
+import DataFold from "./data-fold";
 import ChooseAfterTrial from "./choose-after-trial";
 import ClosedScreen from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
@@ -19,11 +20,14 @@ export default function BlockedScreen({
   status,
   trialEnded = false,
   dataOf = null,
+  dataUnknown = false,
 }: {
   status: BlockedStatus;
   trialEnded?: boolean;
   /** The organisation's name, for an admin: they can download or delete its data. */
   dataOf?: string | null;
+  /** We couldn't check whether this is an admin. */
+  dataUnknown?: boolean;
 }) {
   const overdue = status === "PAST_DUE" && !trialEnded;
 
@@ -65,20 +69,19 @@ export default function BlockedScreen({
         <p className="mt-6 border-t border-ink-200 pt-4 text-sm text-ink-700">
           {dataOf
             ? "To reach a person, email "
+            : dataUnknown
+            ? "To export or delete your organisation's data, reload this page. To reach a person, email "
             : "To reach a person, email us. Only an admin can export or delete your organisation's data. "}
           <a className="font-medium underline" href="mailto:hello@callora.ai">
             hello@callora.ai
           </a>
-          {dataOf && "."}
+          {(dataOf || dataUnknown) && "."}
         </p>
       </Card>
       {dataOf && (
-        <details className="mt-6">
-          <summary className="cursor-pointer text-sm font-medium text-ink-900 underline">
-            Download or delete your data
-          </summary>
+        <DataFold>
           <DataView orgName={dataOf} />
-        </details>
+        </DataFold>
       )}
     </ClosedScreen>
   );
