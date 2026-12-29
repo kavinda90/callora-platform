@@ -34,7 +34,9 @@
 		timeouts {
 			read_body   60s
 			read_header 10s
-			write       120s
+			# For the whole site, because Caddy has no longer limit for one page. Just over the
+			# five minutes that a data export may take (CAL-122).
+			write       6m
 			idle        2m
 		}
 	}

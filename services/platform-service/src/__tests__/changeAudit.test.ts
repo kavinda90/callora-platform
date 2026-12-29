@@ -130,6 +130,11 @@ it.each([
   expect([...db.rows("tenantConcurrency"), ...db.rows("auditLog")]).toEqual([]);
 });
 
+it("a plan's monthly limits can be set, and a misspelt one is refused (CAL-261)", async () => {
+  expect(await (await send("PUT", "/plans/PRO", { ...PLAN, maxEmailsPerMonth: 25_000 })).json()).toMatchObject({ maxEmailsPerMonth: 25_000 });
+  expect((await send("PUT", "/plans/PRO", { ...PLAN, maxEmailPerMonth: 1 })).status).toBe(400);
+});
+
 it("a change of a plan keeps the values before and after", async () => {
   await send("PUT", "/plans/PRO", PLAN);
   expect((await send("PUT", "/plans/PRO", { ...PLAN, priceCents: 1900 })).status).toBe(200);

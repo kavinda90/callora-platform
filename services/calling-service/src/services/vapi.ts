@@ -18,7 +18,7 @@ import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
 import { assertCallingHours } from "../compliance/callingHours.js";
 import { assertNotOptedOut, UNREADABLE_PHONE } from "../compliance/optOut.js";
-import { VAPI_TOOLS } from "./callTools.js";
+import { HANG_UP_TOOL, VAPI_TOOLS } from "./callTools.js";
 import { readResult, type VapiResult } from "../lib/vapiEvent.js";
 
 // --------------------------------------------------------------------------
@@ -242,16 +242,26 @@ async function assertCanDial(organizationId: string): Promise<void> {
   await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
 
+/** How to hold a phone conversation, after every customer's own instructions (CAL-282). */
+export const SPEAKING_RULES = `How to speak on this phone call:
+- Always say in full any notice that the instructions above require. Otherwise keep each turn to one or two short sentences.
+- Ask one question at a time. Then wait for the answer.
+- If they ask you something, answer that first, before you say or ask anything else.
+- React briefly to what they said before you move on. Don't repeat yourself.
+- End the call with the endCall tool as soon as the conversation is over: they said goodbye, aren't interested or have nothing else to ask. Never do so while they are asking something or have asked you to wait.
+- The word "goodbye" is spoken for you when the call ends, so don't say it yourself and don't say that you are ending the call.
+- If they ask you to stop or not to call again, say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.`;
+
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
   return {
     phoneNumberId: dial.phoneNumberId,
     toNumber: dial.phone,
     customerName: businessName,
-    firstMessage: `Hi, is this from ${businessName}?`,
-    systemPrompt: dial.systemPrompt,
+    firstMessage: `Hi, is this ${businessName}?`,
+    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
-    tools: VAPI_TOOLS,
+    tools: [...VAPI_TOOLS, HANG_UP_TOOL],
     // Without it 25 calls could cost far more than a trial may (CAL-076).
     maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : undefined,
   };
@@ -358,15 +368,15 @@ export class VapiService {
 const SAMPLE_TRANSCRIPTS = [
   {
     booked: true,
-    text: "AI: Hi, is this from Acme Plumbing?\nUser: Speaking, yeah.\nAI: I'm Alex from Callora — quick one, do you currently advertise on Google Ads?\nUser: We do, yeah.\nAI: Could I book a 15-min call with you Tuesday at 10am?\nUser: Sure, that works.\nAI: Booked. You'll get an email confirmation shortly. Thanks!",
+    text: "AI: Hi, is this Acme Plumbing?\nUser: Speaking, yeah.\nAI: I'm Alex from Callora — quick one, do you currently advertise on Google Ads?\nUser: We do, yeah.\nAI: Could I book a 15-min call with you Tuesday at 10am?\nUser: Sure, that works.\nAI: Booked. You'll get an email confirmation shortly. Thanks!",
   },
   {
     booked: false,
-    text: "AI: Hi, is this from Springfield Dental?\nUser: This is Mary, who's calling?\nAI: Alex from Callora — are you the right person to ask about your marketing?\nUser: We're not interested, thanks.\nAI: No problem, have a good one.",
+    text: "AI: Hi, is this Springfield Dental?\nUser: This is Mary, who's calling?\nAI: Alex from Callora — are you the right person to ask about your marketing?\nUser: We're not interested, thanks.\nAI: No problem, have a good one.",
   },
   {
     booked: false,
-    text: "AI: Hi, is this from Bay Area Roofing?\nUser: Yeah.\nAI: Quick question — do you currently spend on Google Ads?\nUser: We do but we're happy with our current vendor.\nAI: Got it. Mind if I send some info for later?\nUser: Sure, fine.\nAI: Will do, thanks.",
+    text: "AI: Hi, is this Bay Area Roofing?\nUser: Yeah.\nAI: Quick question — do you currently spend on Google Ads?\nUser: We do but we're happy with our current vendor.\nAI: Got it. Mind if I send some info for later?\nUser: Sure, fine.\nAI: Will do, thanks.",
   },
 ];
 

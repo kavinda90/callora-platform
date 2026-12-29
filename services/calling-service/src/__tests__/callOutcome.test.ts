@@ -27,6 +27,9 @@ describe("callOutcome", () => {
     "Don't you dare call me", "You shouldn't be calling me", "I'd rather you didn't call", "I don't want any more of these calls",
     "I don't consent to these calls", "I revoke my consent", "I withdraw my permission", "cease and desist", "Add me to the no call list",
     "I'm going to block this number", "Please discontinue calling", "stop reaching out",
+    // CAL-282 review
+    "I don't want to hear from you people again", "I never want to hear from you again", "I don't ever want to hear from any of you",
+    "Never try this number again", "don't use my number", "stop trying our office line",
     "You can't be calling this number", "End these calls", "Scrub my number", "I don't accept calls like this", "No llames",
     "No me llame más", "no me vuelva a llamar", "No quiero más llamadas", "deje de llamar", "Quíteme de la lista", "borre mi número",
   ])("opt-out: %s", (text) => expect(user(text)).toBe("NOT_INTERESTED"));
@@ -44,6 +47,7 @@ describe("callOutcome", () => {
     "I don't have your email, can you book me in", "I did not get your email, send me the details", "It'll take me a minute, but yes, book it",
     "You're not bothering me, go ahead and book it", "why not call me back tomorrow", "why don't you call me back tomorrow", "please stop by for a meeting",
     "please, stop by for a demo", "block my calendar and book it", "no, call me back", "it won't stop me, book it", "there is a bus stop, call back",
+    "if I don't hear from you I'll book it myself", "I'd like to hear from you, book it", "try this number again tomorrow and book it",
   ])("not an opt-out: %s", (text) => expect(user(text)).toBe("INTERESTED"));
 
   it.each([

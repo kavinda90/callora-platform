@@ -393,7 +393,7 @@ export default function DemoPage() {
  </div>
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1.5">Custom Opening Line (optional)</label>
- <input {...register("firstMessage")} placeholder="Hi, is this from [Company Name]?" className={inputCls} />
+ <input {...register("firstMessage")} placeholder="Hi, is this [Company Name]?" className={inputCls} />
  <p className="text-ink-400 text-xs mt-1">Leave blank to use the default greeting.</p>
  </div>
 
