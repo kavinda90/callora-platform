@@ -52,6 +52,7 @@ router.patch("/:id/schedule-followup", async (req: Request, res: Response) => {
   try {
     const lead = await prisma.lead.findUnique({
       where: { id: req.params.id, organizationId },
+      select: { id: true },
     });
     if (!lead) return res.status(404).json({ error: "Lead not found" });
 
@@ -60,15 +61,20 @@ router.patch("/:id/schedule-followup", async (req: Request, res: Response) => {
       return res.status(400).json({ error: "Invalid scheduledAt date" });
     }
 
-    const updated = await prisma.lead.update({
-      where: { id: req.params.id },
+    // In the condition, so that an opt-out in this moment isn't overwritten (CAL-275).
+    const { count } = await prisma.lead.updateMany({
+      where: { id: lead.id, organizationId, doNotCall: false, status: { not: "DO_NOT_CALL" } },
       data: {
         status: type,
         nextCallAt: type === "PENDING_RETRY" ? date : null,
         followUpAt: type === "PENDING_FOLLOWUP" ? date : null,
       },
-      include: { campaign: true },
     });
+    if (count === 0) {
+      return res.status(409).json({ error: "DO_NOT_CALL", message: "This lead asked not to be called, so no follow-up can be scheduled." });
+    }
+    const updated = await prisma.lead.findUnique({ where: { id: lead.id, organizationId }, include: { campaign: true } });
+    if (!updated) return res.status(404).json({ error: "Lead not found" });
 
     res.json(ownCampaign(updated));
   } catch (error) {

@@ -9,10 +9,12 @@ export async function scheduleFollowUp(
   type: "PENDING_RETRY" | "PENDING_FOLLOWUP",
   scheduledAt: string
 ) {
-  const result = await fetchWithAuth(`/leads/${leadId}/schedule-followup`, {
-    method: "PATCH",
-    body: JSON.stringify({ type, scheduledAt }),
-  });
+  const result = await explained(
+    fetchWithAuth(`/leads/${leadId}/schedule-followup`, {
+      method: "PATCH",
+      body: JSON.stringify({ type, scheduledAt }),
+    }),
+  );
   revalidatePath("/follow-ups");
   return result;
 }

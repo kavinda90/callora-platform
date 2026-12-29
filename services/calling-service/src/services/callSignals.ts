@@ -26,6 +26,7 @@ import { prisma, logger, isOrgClosed, phonesToBlock, reportError, describeVendor
 import axios from "axios";
 import { getCall } from "./vapiClient.js";
 import { askedToStop, clearlyAskedToStop, personsWords } from "../lib/callOutcome.js";
+import { objectionInFrench } from "../lib/frenchOutcome.js";
 import { clearlyAskedInFrench, soundsRecordedInFrench, withoutFrenchMenus } from "../lib/frenchOptOut.js";
 import { controlUrl } from "../lib/vapiEvent.js";
 
@@ -347,22 +348,21 @@ export async function handleTranscriptTurn(ev: TranscriptEvent): Promise<{ ended
   if (closed) return { ended, signals: signalsWritten };
 
   // --- Objections (logged, no live action) ---
-  for (const p of OBJECTION_PATTERNS) {
-    if (p.rx.test(text)) {
-      await prisma.callSignal.create({
-        data: {
-          organizationId: ctx.organizationId,
-          callLogId: ctx.callLogId,
-          vapiCallId: ev.vapiCallId,
-          kind: "OBJECTION",
-          label: p.label,
-          snippet,
-          action: "logged_only",
-        },
-      });
-      signalsWritten++;
-      break; // one objection label per turn is enough
-    }
+  // One label per turn is enough.
+  const objection = OBJECTION_PATTERNS.find((p) => p.rx.test(text))?.label ?? objectionInFrench(text);
+  if (objection) {
+    await prisma.callSignal.create({
+      data: {
+        organizationId: ctx.organizationId,
+        callLogId: ctx.callLogId,
+        vapiCallId: ev.vapiCallId,
+        kind: "OBJECTION",
+        label: objection,
+        snippet,
+        action: "logged_only",
+      },
+    });
+    signalsWritten++;
   }
 
   // --- Competitor mentions ---
