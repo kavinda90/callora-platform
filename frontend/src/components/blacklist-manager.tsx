@@ -16,7 +16,7 @@ interface BlacklistEntry {
 
 const inputCls = "block w-full rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-sm text-ink-900 placeholder:text-ink-400 focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500";
 
-export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
+export function BlacklistManager({ initial, canRemove }: { initial: BlacklistEntry[]; canRemove: boolean }) {
  const [entries, setEntries] = useState<BlacklistEntry[]>(initial);
  const [phone, setPhone] = useState("");
  const [reason, setReason] = useState("");
@@ -171,6 +171,7 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  {format(new Date(entry.createdAt), "MMM d, yyyy")}
  </td>
  <td className="px-6 py-4 text-right">
+ {canRemove ? (
  <Button
  onClick={() => handleRemove(entry.id, entry.phoneNumber)}
  variant="destructive"
@@ -178,6 +179,9 @@ export function BlacklistManager({ initial }: { initial: BlacklistEntry[] }) {
  >
  Remove
  </Button>
+ ) : (
+ <span className="text-xs text-ink-500">Only an admin can remove it</span>
+ )}
  </td>
  </tr>
  ))

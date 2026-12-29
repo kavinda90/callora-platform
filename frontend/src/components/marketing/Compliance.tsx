@@ -24,7 +24,7 @@ export function Compliance() {
       <div className="mx-auto max-w-page">
         <Reveal>
           <div className="mb-10 flex justify-center">
-            <Eyebrow tone="ink">05 — Trust &amp; compliance</Eyebrow>
+            <Eyebrow tone="ink">04 — Trust &amp; compliance</Eyebrow>
           </div>
         </Reveal>
         <div className="grid grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-4">

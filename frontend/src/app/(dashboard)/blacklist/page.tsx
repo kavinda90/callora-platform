@@ -1,8 +1,11 @@
 import { unstable_rethrow } from "next/navigation";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { fetchWithAuth } from "@/lib/api";
 import { BlacklistManager } from "@/components/blacklist-manager";
 
 export default async function BlacklistPage() {
+ const session = await getServerSession(authOptions);
  let entries: any[] = [];
  try {
  entries = await fetchWithAuth("/blacklist");
@@ -19,7 +22,7 @@ export default async function BlacklistPage() {
  Numbers on this list will never be dialled by any campaign.
  </p>
  </div>
- <BlacklistManager initial={entries} />
+ <BlacklistManager initial={entries} canRemove={session?.user?.role === "ADMIN"} />
  </div>
  );
 }

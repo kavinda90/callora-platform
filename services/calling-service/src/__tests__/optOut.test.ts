@@ -47,9 +47,10 @@ vi.mock("../config.js", () => ({
 }));
 vi.mock("../lib/queue.js", () => ({ callQueue: { add: vi.fn() }, redisConnection: {} }));
 vi.mock("../lib/numberQueue.js", () => ({ numbersQueue: { add: vi.fn() } }));
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: Request, _res: Response, next: NextFunction) => {
-    (req as any).user = { id: "user-a", organizationId: "org-a" };
+    (req as any).user = { id: "user-a", organizationId: "org-a", role: "ADMIN" };
     next();
   },
 }));

@@ -15,9 +15,9 @@ import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
 import { prisma, phonesToBlock, PHONE_PROBLEMS, pageQuery, readPage, serverError } from "@callora/shared";
-import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
-import { writeAuditLog } from "../lib/audit.js";
+import { auditRow, writeAuditLog } from "../lib/audit.js";
 import { hashPhone, maskPhone } from "../lib/phone.js";
 
 const router = express.Router();
@@ -63,15 +63,19 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   }
 });
 
-router.delete("/dnc/:id", async (req: Request, res: Response) => {
+// Admins only: afterwards the number can be called again. (CAL-269)
+router.delete("/dnc/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const row = await prisma.dNCEntry.findFirst({
       where: { id: req.params.id, organizationId },
     });
     if (!row) return res.status(404).json({ error: "DNC entry not found" });
-    await prisma.dNCEntry.delete({ where: { id: row.id } });
-    await writeAuditLog(req, "DNC_REMOVED", "DNCEntry", row.id);
+    // Together: nobody is taken off the list without a record of who did it. (CAL-274)
+    await prisma.$transaction([
+      prisma.dNCEntry.delete({ where: { id: row.id, organizationId } }),
+      prisma.auditLog.create({ data: auditRow((req as AuthRequest).user!, "DNC_REMOVED", "DNCEntry", row.id) }),
+    ]);
     res.status(204).end();
   } catch (err) {
     serverError(res, err);
@@ -231,7 +235,7 @@ router.get("/suppressions", async (req: Request, res: Response) => {
   }
 });
 
-router.delete("/suppressions/:id", async (req: Request, res: Response) => {
+router.delete("/suppressions/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const row = await prisma.emailSuppression.findFirst({
@@ -245,8 +249,12 @@ router.delete("/suppressions/:id", async (req: Request, res: Response) => {
         reason: row.reason,
       });
     }
-    await prisma.emailSuppression.delete({ where: { id: row.id } });
-    await writeAuditLog(req, "SUPPRESSION_REMOVED", "EmailSuppression", row.id, { reason: row.reason });
+    await prisma.$transaction([
+      prisma.emailSuppression.delete({ where: { id: row.id, organizationId } }),
+      prisma.auditLog.create({
+        data: auditRow((req as AuthRequest).user!, "SUPPRESSION_REMOVED", "EmailSuppression", row.id, { reason: row.reason }),
+      }),
+    ]);
     res.status(204).end();
   } catch (err) {
     serverError(res, err);

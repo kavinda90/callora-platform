@@ -34,7 +34,7 @@ export function FAQ() {
     <section id="faq" className="section-pad border-t border-ink-200 bg-paper">
       <div className="mx-auto max-w-page">
         <div className="mb-14">
-          <Eyebrow>07 — FAQ</Eyebrow>
+          <Eyebrow>05 — FAQ</Eyebrow>
           <SectionTitle>Questions, answered.</SectionTitle>
         </div>
 

@@ -33,7 +33,8 @@ vi.mock("@callora/shared", async () => {
     // The real phone parser and Blacklist comparison (CAL-097).
     ...(await vi.importActual<object>("../../../../tests/_stubs/callora-shared")),
     prisma: new Proxy(db.prisma as Record<string, unknown>, {
-      get: (t, p: string) => (p === "$queryRaw" ? $queryRaw : t[p]),
+      get: (t, p: string) =>
+        p === "$queryRaw" ? $queryRaw : p === "$transaction" ? (steps: Promise<unknown>[]) => Promise.all(steps) : t[p],
     }),
     assertWithinQuota: h.assertWithinQuota,
     // CAL-174: the checks of a search, allowing everything (geminiLimits.test.ts has them).
@@ -47,7 +48,8 @@ vi.mock("@callora/shared", async () => {
     QuotaExceededError: class extends Error {},
   };
 });
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: { user?: unknown }, _res: unknown, next: () => void) => {
     req.user = { userId: "user-a", organizationId: "org-a", email: "a@a.test", role: "ADMIN" };
     next();
