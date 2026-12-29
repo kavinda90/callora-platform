@@ -6,6 +6,7 @@
  */
 
 import { askedInFrench, clearlyAskedInFrench } from "./frenchOptOut.js";
+import { declinedInFrench, interestedInFrench, refusedInFrench } from "./frenchOutcome.js";
 
 // Words that may stand between "don't" and "call": "don't you ever call me".
 const BETWEEN =
@@ -155,7 +156,7 @@ export function callOutcome(call: {
   const words = said(call.summary, call.transcript);
   if (asksToStop(words)) return "NOT_INTERESTED";
   if (call.booked) return "BOOKED";
-  if (REFUSAL.test(words)) return "NOT_INTERESTED";
-  if (INTEREST.test(words)) return "INTERESTED";
-  return SOFT_REFUSAL.test(words) ? "NOT_INTERESTED" : "OTHER";
+  if (REFUSAL.test(words) || refusedInFrench(words)) return "NOT_INTERESTED";
+  if (INTEREST.test(words) || interestedInFrench(words)) return "INTERESTED";
+  return SOFT_REFUSAL.test(words) || declinedInFrench(words) ? "NOT_INTERESTED" : "OTHER";
 }

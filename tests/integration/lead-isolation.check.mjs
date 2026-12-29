@@ -125,6 +125,11 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
       const body = { type: "PENDING_FOLLOWUP", scheduledAt: "2030-01-01T00:00:00Z" };
       const changed = JSON.parse((await send(a.token, "PATCH /api/leads/:id/schedule-followup", { params, body })).text);
       assert.deepEqual([list.find((l) => l.id === old.id), one, changed].map((l) => [l.id, l.campaign]), Array(3).fill([old.id, null]));
+      // CAL-275: an opt-out isn't replaced by a follow-up.
+      await db.lead.update({ where: { id: old.id }, data: { doNotCall: true, status: "DO_NOT_CALL", followUpAt: null } });
+      const refused = await send(a.token, "PATCH /api/leads/:id/schedule-followup", { params, body });
+      const { status, followUpAt } = await db.lead.findUnique({ where: { id: old.id } });
+      assert.deepEqual([refused.status, JSON.parse(refused.text).error, status, followUpAt], [409, "DO_NOT_CALL", "DO_NOT_CALL", null]);
       assert.equal(list.find((l) => l.id === a.ids.lead).campaign.id, a.ids.campaign, "A's own campaign is still shown");
     } finally {
       await db.lead.delete({ where: { id: old.id } });

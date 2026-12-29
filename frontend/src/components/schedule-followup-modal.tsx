@@ -75,7 +75,11 @@ export function ScheduleFollowUpModal({ isOpen, onClose, leads }: ScheduleFollow
     }
     setSaving(true);
     try {
-      await scheduleFollowUp(leadId, type, new Date(scheduledAt).toISOString());
+      const answer = await scheduleFollowUp(leadId, type, new Date(scheduledAt).toISOString());
+      if (answer?.explanation) {
+        toast.error(answer.explanation);
+        return;
+      }
       toast.success(`Follow-up scheduled for "${selectedLead?.businessName}".`);
       onClose();
       router.refresh();
