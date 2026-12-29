@@ -15,7 +15,7 @@ import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
 import { prisma, phonesToBlock, PHONE_PROBLEMS, pageQuery, readPage, serverError } from "@callora/shared";
-import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { hashPhone, maskPhone } from "../lib/phone.js";
@@ -63,7 +63,8 @@ router.post("/dnc", validateBody(addDncSchema), async (req: Request, res: Respon
   }
 });
 
-router.delete("/dnc/:id", async (req: Request, res: Response) => {
+// Admins only: afterwards the number can be called again. (CAL-269)
+router.delete("/dnc/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const row = await prisma.dNCEntry.findFirst({
@@ -231,7 +232,7 @@ router.get("/suppressions", async (req: Request, res: Response) => {
   }
 });
 
-router.delete("/suppressions/:id", async (req: Request, res: Response) => {
+router.delete("/suppressions/:id", requireRole("ADMIN"), async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
     const row = await prisma.emailSuppression.findFirst({

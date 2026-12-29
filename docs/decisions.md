@@ -2,6 +2,12 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-032 — 2026-12-28 — Team rules, homepage, no extra charges at launch
+1. Team invitations (CAL-259): 1, 3 and 10 people for trial, Starter and Pro; admins and open invitations count. A removed person's open work goes to the admin who removes them; notes and history keep the name. After moving to a smaller plan everyone keeps access, but nobody can be invited until enough are removed. The invitation email shows only the inviter's address.
+2. Only admins may take someone off the do-not-call, blacklist and suppression lists or switch sandbox mode (CAL-269). The roles offered are Admin and Member.
+3. The homepage loses the "Before vs After" table and the hidden, invented customer quotes.
+4. Callora launches without charges for extra use: calls and leads stop at the plan's limit (CAL-273). — Kavinda
+
 ## D-031 — 2026-12-28 — One contact address; extra usage only with consent
 1. The contact address everywhere is hello@callora.ai (CAL-263).
 2. Customers may pay for calls and leads on top of their plan, but only after they have agreed to it. How they agree and what it costs is still open. Until it is built, calls and leads stop at the plan's limit, and the website says so (CAL-273). — Kavinda

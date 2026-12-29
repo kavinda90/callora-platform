@@ -47,7 +47,8 @@ vi.mock("@callora/shared", async () => {
     QuotaExceededError: class extends Error {},
   };
 });
-vi.mock("../middleware/requireAuth.js", () => ({
+vi.mock("../middleware/requireAuth.js", async (original) => ({
+  ...(await original<object>()),
   authenticate: (req: { user?: unknown }, _res: unknown, next: () => void) => {
     req.user = { userId: "user-a", organizationId: "org-a", email: "a@a.test", role: "ADMIN" };
     next();

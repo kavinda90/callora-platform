@@ -54,7 +54,7 @@ export function Pricing({ showHeading = true }: { showHeading?: boolean } = {}) 
       {showHeading && (
         <Reveal>
           <SectionHead
-            eyebrow="04 — Pricing"
+            eyebrow="03 — Pricing"
             title={
               <>
                 Cheaper than one SDR.
