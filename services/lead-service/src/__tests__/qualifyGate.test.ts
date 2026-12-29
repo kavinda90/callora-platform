@@ -64,6 +64,7 @@ interface FakeDb {
   row(model: string, id: string): Row | undefined;
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string, error?: Error): void;
+  after(model: string, op: string, run: () => void): void;
 }
 const db = prisma as unknown as FakeDb;
 
@@ -122,6 +123,8 @@ function seedLead(org: string, status = "CALLED", interestScore = 0) {
     status,
     interestScore,
     notes: "the customer's own",
+    doNotCall: false,
+    contactId: null,
   });
 }
 
@@ -446,5 +449,98 @@ describe("a call older than another talk (CAL-224)", () => {
     });
     await qualify({ callLogId: "old" });
     expect(db.rows("lead")[0].interestScore).toBe(8);
+  });
+});
+
+describe("a qualified lead becomes a contact (CAL-281)", () => {
+  const contacts = () => db.rows("contact");
+  const set = (data: Row) => (prisma as any).lead.update({ where: { id: "lead-a" }, data });
+  beforeEach(() => seedOrg("a"));
+
+  it("makes one contact with the lead's details, and links the lead", async () => {
+    seedLead("a");
+    expect((await qualify()).status).toBe(200);
+    expect(contacts()).toEqual([expect.objectContaining({ organizationId: "a", businessName: BUSINESS, phone: PHONE })]);
+    expect(lead()).toMatchObject({ status: "QUALIFIED", contactId: contacts()[0].id });
+    // Judged again: nothing is added.
+    await qualify();
+    expect(contacts()).toHaveLength(1);
+    expectNothingPrivateLogged();
+  });
+
+  it.each([PHONE, "4155550123", "14155550123", "(415) 555-0123"])("links the contact that has the number as %s, and doesn't change it", async (phone) => {
+    seedLead("a");
+    const theirs = { id: "c1", organizationId: "a", businessName: "Their name", phone, deletedAt: null };
+    db.seed("contact", theirs);
+    await qualify();
+    expect(contacts()).toEqual([expect.objectContaining(theirs)]);
+    expect(lead()?.contactId).toBe("c1");
+  });
+
+  it("never links another customer's contact", async () => {
+    seedLead("a");
+    db.seed("contact", { id: "b1", organizationId: "b", businessName: "B", phone: PHONE, deletedAt: null });
+    await qualify();
+    expect(contacts()).toHaveLength(2);
+    expect(lead()?.contactId).not.toBe("b1");
+    expect(contacts().find((c) => c.id === lead()?.contactId)?.organizationId).toBe("a");
+  });
+
+  it("keeps a link that is already there", async () => {
+    seedLead("a");
+    await set({ contactId: "mine" });
+    await qualify();
+    expect(contacts()).toEqual([]);
+    expect(lead()?.contactId).toBe("mine");
+  });
+
+  it.each([
+    ["isn't qualified", () => void h.gemini.mockResolvedValue(answer(2, false))],
+    ["asked not to be called", () => set({ status: "DO_NOT_CALL" })],
+    ["has just opted out", () => db.after("lead", "updateMany", () => db.after("lead", "updateMany", () => void set({ doNotCall: true })))],
+    ["has no readable number", () => set({ phone: "ask for Bob" })],
+    ["is a demo call", () => { db.seed("campaign", { id: "demo", organizationId: "a", name: "__DEMO__" }); return set({ campaignId: "demo" }); }],
+  ])("makes none for a lead that %s", async (_why, prepare) => {
+    seedLead("a");
+    await prepare();
+    expect((await qualify()).status).toBe(200);
+    expect(contacts()).toEqual([]);
+    expect(lead()?.contactId ?? null).toBeNull();
+  });
+
+  it("another request adds the contact at the same moment: it is linked", async () => {
+    seedLead("a");
+    db.after("contact", "findMany", () => db.seed("contact", { id: "c2", organizationId: "a", businessName: "x", phone: PHONE, deletedAt: null }));
+    db.failOnce("contact", "create", Object.assign(new Error(`Unique ${PHONE}`), { code: "P2002" }));
+    await qualify();
+    expect(contacts()).toHaveLength(1);
+    expect(lead()?.contactId).toBe("c2");
+  });
+
+  it("someone who opts out, or a link made, while the contact is made: the lead isn't linked", async () => {
+    for (const [change, contactId] of [[{ doNotCall: true }, null], [{ contactId: "mine" }, "mine"]] as const) {
+      db.reset();
+      seedOrg("a");
+      seedLead("a");
+      db.after("contact", "create", () => void set(change));
+      await qualify();
+      expect(lead()?.contactId ?? null).toBe(contactId);
+    }
+  });
+
+  it("the organisation is deleted while Gemini answers: no contact is made", async () => {
+    seedLead("a");
+    db.after("contact", "findMany", () => void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }));
+    await qualify();
+    expect(contacts()).toEqual([]);
+  });
+
+  it("a failure keeps the verdict and logs nothing private", async () => {
+    seedLead("a");
+    db.failOnce("contact", "create", new Error(`failed for ${BUSINESS} ${PHONE}`));
+    expect(await qualify()).toMatchObject({ status: 200, body: { status: "QUALIFIED" } });
+    expect(lead()?.status).toBe("QUALIFIED");
+    expect(contacts()).toEqual([]);
+    expectNothingPrivateLogged();
   });
 });

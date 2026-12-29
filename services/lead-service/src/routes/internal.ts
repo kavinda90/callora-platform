@@ -18,6 +18,7 @@ import {
   TRIAL_LIMITS,
 } from "@callora/shared";
 import { GeminiService } from "../services/gemini.js";
+import { linkContact } from "../services/leadContact.js";
 import { PlacesService } from "../services/places.js";
 import { VendorUnavailableError } from "../lib/circuitBreaker.js";
 import { enrichLead } from "../services/enrichment.js";
@@ -139,7 +140,7 @@ router.post("/qualify", async (req: Request, res: Response) => {
       },
     });
     // In one statement, so a status set while Gemini answered is kept too.
-    await prisma.lead.updateMany({
+    const { count } = await prisma.lead.updateMany({
       where: {
         id: lead.id,
         organizationId: lead.organizationId,
@@ -148,6 +149,7 @@ router.post("/qualify", async (req: Request, res: Response) => {
       },
       data: { status: newStatus },
     });
+    if (count && newStatus === "QUALIFIED") await linkContact(lead.id, lead.organizationId);
 
     return res.json({
       interestScore: analysis.interestScore,

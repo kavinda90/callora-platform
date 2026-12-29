@@ -174,7 +174,7 @@ export function refusalAnswer(err: unknown): RefusalAnswer | null {
       error: "quota_exceeded",
       explanation:
         err.kind === "PLACES"
-          ? "Your plan has no lead search results left this month."
+          ? "Your plan has no lead searches left this month."
           : "Your plan has no AI usage left this month.",
     };
   }

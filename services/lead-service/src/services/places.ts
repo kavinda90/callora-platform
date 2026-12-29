@@ -17,6 +17,9 @@ export interface Lead {
   notes?: string;
 }
 
+/** Google bills a search, not its results, so each one counts as a full page, also if it finds nothing (CAL-261). */
+export const PLACES_PER_SEARCH = 20;
+
 interface PlaceApiResult {
   id: string;
   displayName?: { text?: string };
@@ -57,8 +60,8 @@ export class PlacesService {
   }
 
   /**
-   * When `organizationId` is supplied, every returned result is recorded as
-   * PLACES usage, also above the plan's limit: Google is paid for it. The caller
+   * When `organizationId` is supplied, an answered search is recorded as
+   * PLACES usage of `PLACES_PER_SEARCH`, also above the plan's limit: Google is paid for it. The caller
    * checks the limit and the spend cap first. Throws VendorUnavailableError when
    * the Places circuit breaker is OPEN.
    */
@@ -70,7 +73,6 @@ export class PlacesService {
       try {
         return await axios.post(
           BASE_URL,
-          // Every place returned counts towards the plan: ask for no more than wanted.
           { textQuery: query, pageSize: maxResults },
           {
             // Shorter than the web app's 15 seconds, so that a slow search isn't
@@ -104,14 +106,14 @@ export class PlacesService {
       openNow: place.currentOpeningHours?.openNow,
     }));
 
-    if (organizationId && results.length > 0) {
+    if (organizationId) {
       try {
-        await recordUsage(organizationId, "place", results.length);
+        await recordUsage(organizationId, "place", PLACES_PER_SEARCH);
       } catch (error) {
         // The results are paid for: a failed count doesn't lose them.
         logger.error(
           { organizationId, code: describeVendorError(error).code },
-          "[lead-service] Places results not recorded"
+          "[lead-service] Places search not recorded"
         );
       }
     }

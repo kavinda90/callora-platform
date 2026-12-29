@@ -10,6 +10,7 @@ const TIERS = [
     features: [
       "500 calls / month, up to 600 minutes",
       "1,000 leads / month",
+      "150 lead searches / month",
       "Up to 3 people",
       "Built-in CRM",
       "Call transcripts",
@@ -26,6 +27,7 @@ const TIERS = [
     features: [
       "2,000 calls / month, up to 2,000 minutes",
       "5,000 leads / month",
+      "750 lead searches / month",
       "Up to 10 people",
       "Everything in Starter",
       "Priority support",

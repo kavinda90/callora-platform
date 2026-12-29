@@ -35,6 +35,8 @@ These must be done before the next live customer attempt to sign up.
   On the server, with the two monthly prices from Stripe:
   `sudo docker exec callora-edge node services/platform-service/dist/seed/plans.js --starter price_... --pro price_...`
   Nobody can sign up before this. A plan that exists is left as it is; changing one needs the admin API (`PUT /api/platform/plans/:tier`).
+  Then the admin's Plans page must show for Starter 150 lead searches, 10,000,000 AI tokens and 5,000 emails, and for Pro 750, 50,000,000 and
+  25,000. "No limit" there means that only the spend cap protects our costs (CAL-261).
   Then check on the billing page of a test customer that Starter and Pro show the right prices: swapped ids aren't noticed.
 
 - [ ] **Create the first admin**

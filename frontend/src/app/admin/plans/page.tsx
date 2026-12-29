@@ -1,5 +1,7 @@
 import { platformFetch } from "@/lib/platformApi";
 
+const limit = (n: number | null) => (n === null ? "No limit" : n.toLocaleString("en-US"));
+
 export default async function PlansPage() {
   const plans: any[] = await platformFetch("/plans");
   return (
@@ -15,6 +17,9 @@ export default async function PlansPage() {
               <th className="text-right p-3">Call Quota</th>
               <th className="text-right p-3">Lead Quota</th>
               <th className="text-right p-3">Seats</th>
+              <th className="text-right p-3">Lead searches</th>
+              <th className="text-right p-3">AI tokens</th>
+              <th className="text-right p-3">Emails</th>
               <th className="text-left p-3">Stripe Price ID</th>
             </tr>
           </thead>
@@ -27,6 +32,10 @@ export default async function PlansPage() {
                 <td className="p-3 text-right">{p.monthlyCallQuota}</td>
                 <td className="p-3 text-right">{p.monthlyLeadQuota}</td>
                 <td className="p-3 text-right">{p.seatLimit}</td>
+                {/* A search counts as 20 places. */}
+                <td className="p-3 text-right">{limit(p.maxPlacesPerMonth === null ? null : Math.ceil(p.maxPlacesPerMonth / 20))}</td>
+                <td className="p-3 text-right">{limit(p.maxGeminiTokensPerMonth)}</td>
+                <td className="p-3 text-right">{limit(p.maxEmailsPerMonth)}</td>
                 <td className="p-3 text-ink-500">{p.stripePriceId}</td>
               </tr>
             ))}

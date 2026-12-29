@@ -31,6 +31,9 @@ it("creates the plans once and leaves changed ones alone", async () => {
     ["PRO", "price_p"],
   ]);
   expect(db.rows("auditLog").map((a) => a.target)).toEqual(["FREE", "PRO"]);
+  // 750 searches, 50 million AI tokens, 25,000 emails (D-033). Mine keeps what it had: none.
+  expect(db.rows("plan")[2]).toMatchObject({ maxPlacesPerMonth: 15_000, maxGeminiTokensPerMonth: 50_000_000, maxEmailsPerMonth: 25_000 });
+  expect(db.rows("plan")[0].maxPlacesPerMonth).toBeUndefined();
 });
 
 it.each([[[]], [["--starter", "price_s"]], [["--starter", "prod_s", "--pro", "price_p"]]])(
@@ -60,7 +63,8 @@ it("changes a password only when asked to", async () => {
   const second = await seedAdmin(["me@example.com", "--reset-password"]);
   expect(await bcrypt.compare(second, hash())).toBe(true);
   expect(db.rows("platformUser")).toHaveLength(1);
-});
+  // Several slow password hashes: over 5 seconds on a busy computer.
+}, 20_000);
 
 it("changes nothing if the audit row can't be saved", async () => {
   db.failOnce("auditLog", "create");
