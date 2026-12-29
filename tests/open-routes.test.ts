@@ -36,7 +36,22 @@ vi.mock("@callora/shared", async () => {
   return { ...(await vi.importActual<object>("@callora/shared")), prisma };
 });
 
-/** Open on purpose, and why. */
+/** What the login checks answer. A refusal in other words doesn't show that one was asked. */
+const REFUSALS = new Set([
+  "Missing or invalid Authorization header",
+  "Unauthorized: Missing token",
+  "Unauthorized: Invalid token",
+  "Unauthorized: Token revoked",
+  "internal auth required",
+  "missing_admin_token",
+  "invalid_admin_token",
+  "passed on", // our stand-in for core and io
+]);
+
+/**
+ * Open on purpose, and why. That the proof is really asked for is tested with each
+ * route, not here.
+ */
 const INSIDE = "Caddy sends visitors only to /api, so it is reachable only from inside";
 const BEFORE_LOGIN = "for people who can't sign in yet";
 const EMAILED = "the link of an email holds the proof";
@@ -55,6 +70,7 @@ const OPEN: Record<string, string> = {
   "edge POST /api/auth/forgot-password": BEFORE_LOGIN,
   "edge POST /api/auth/resend-verification": BEFORE_LOGIN,
   "edge POST /api/platform/auth/login": BEFORE_LOGIN,
+  "edge POST /api/auth/login": BEFORE_LOGIN,
   "edge POST /api/auth/verify-email": EMAILED,
   "edge POST /api/auth/reset-password": EMAILED,
   "edge POST /api/auth/invitations/preview": EMAILED,
@@ -64,6 +80,8 @@ const OPEN: Record<string, string> = {
   "io GET /api/cold-email/track/open/:sendId/:hashWithExt": EMAILED,
   "io GET /api/cold-email/track/click/:sendId/:hash": EMAILED,
   "io POST /api/billing/webhook": SIGNED,
+  "io POST /api/vapi/webhook": SIGNED,
+  "core POST /api/ghl-webhook": SIGNED,
   "io POST /api/email/webhook/resend": SIGNED,
   "io POST /api/cold-email/inbound/resend": SIGNED,
   "core GET /api/ghl-oauth/callback": CONNECT,
@@ -76,7 +94,10 @@ type Layer = { name: string; regexp: RegExp & { fast_slash?: boolean }; route?: 
 /** Mounted on a list of paths: such a handler must be a limit, never a route. */
 const onPathLists: string[] = [];
 
-/** Every "METHOD /path" of an app, and "GET /path/x1" for a handler on a path, such as a proxy. */
+/** Requests to a handler on a path, such as a proxy or a limit. There may be nothing behind it. */
+const guesses = new Set<string>();
+
+/** Every "METHOD /path" of an app, and the guesses. */
 function routesOf(app: Express): string[] {
   const visit = (stack: Layer[], prefix: string): string[] =>
     stack.flatMap((layer) => {
@@ -87,15 +108,19 @@ function routesOf(app: Express): string[] {
       const mount = layer.regexp.fast_slash ? "" : layer.regexp.source.replace(/^\^/, "").replace("\\/?(?=\\/|$)", "").replace(/\\(.)/g, "$1");
       if (!/^[\w/-]*$/.test(mount)) return onPathLists.push(layer.name), [];
       if (layer.handle.stack) return visit(layer.handle.stack, prefix + mount);
-      return mount ? [`GET ${prefix + mount}/x1`] : [];
+      if (!mount) return [];
+      const tries = ["GET", "POST"].flatMap((method) => [`${method} ${prefix + mount}`, `${method} ${prefix + mount}/x1`]);
+      return tries.map((guess) => (guesses.add(guess), guess));
     });
   return visit((app as unknown as { _router: { stack: Layer[] } })._router.stack, "");
 }
 
+let visitor = 0;
+/** The version of the login. Another user each time, or the limits answer first. */
 const login = (tokenVersion: number) =>
-  jwt.sign({ userId: "u", organizationId: "a", email: "a@example.test", role: "ADMIN", tokenVersion }, process.env.NEXTAUTH_SECRET!, { expiresIn: 600 });
-const ENDED = login(1);
-const CURRENT = login(2);
+  jwt.sign({ userId: `u${visitor}`, organizationId: "a", email: "a@example.test", role: "ADMIN", tokenVersion }, process.env.NEXTAUTH_SECRET!, { expiresIn: 600 });
+const ENDED = 1;
+const CURRENT = 2;
 
 /** The three programs that run in production. */
 const BUNDLES = ["edge", "core", "io"];
@@ -107,7 +132,7 @@ const listen = (server: Server) =>
 /** Instead of core and io: what edge passes on is refused there, or listed as open there. */
 const standIn = createServer((req, res) => {
   h.forwarded.push(req.url!);
-  res.writeHead(401).end();
+  res.writeHead(401).end('{"error":"passed on"}');
 });
 beforeAll(async () => {
   process.env.CORE_BUNDLE_URL = process.env.IO_BUNDLE_URL = await listen(standIn);
@@ -128,7 +153,8 @@ beforeAll(async () => {
       // Not app.listen: loadApp leaves a stand-in there.
       const server = createServer(app);
       await listen(server);
-      running.push({ name, routes: [...new Set([app, ...inside].flatMap(routesOf))], server });
+      const routes = [...new Set([app, ...inside].flatMap(routesOf))];
+      running.push({ name, routes, server });
     }
   } finally {
     proto.use = use;
@@ -137,20 +163,22 @@ beforeAll(async () => {
 afterAll(() => [...running.map((r) => r.server), standIn].forEach((server) => (server.closeAllConnections(), server.close())));
 beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => undefined));
 
-let visitor = 0;
 /** What a request got, or null if it was refused before anything happened. */
-async function getsIn(server: Server, route: string, token?: string): Promise<string | null> {
+async function getsIn(server: Server, route: string, version?: number): Promise<string | null> {
   const [method, path] = route.split(" ");
   h.touched.length = 0;
+  visitor++;
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path.replace(/:\w+/g, "x1")}`, {
     method,
     redirect: "manual",
     // Another visitor each time, or the limits answer first.
-    headers: { "content-type": "application/json", "x-forwarded-for": `198.18.${++visitor >> 8}.${visitor & 255}`, ...(token && { authorization: `Bearer ${token}` }) },
+    headers: { "content-type": "application/json", "x-forwarded-for": `198.18.${visitor >> 8}.${visitor & 255}`, ...(version && { authorization: `Bearer ${login(version)}` }) },
     body: method === "GET" ? undefined : "{}",
   });
-  await res.arrayBuffer();
-  const refused = ([401, 403].includes(res.status) || (path.endsWith("/x1") && res.status === 404)) && h.touched.length === 0;
+  const text = await res.text();
+  const inWords = [401, 403].includes(res.status) && text.startsWith("{") && REFUSALS.has(JSON.parse(text).error);
+  const nothingThere = guesses.has(route) && res.status === 404;
+  const refused = (inWords || nothingThere) && h.touched.length === 0;
   return refused ? null : `${res.status} ${h.touched.join(",")}`.trim();
 }
 
@@ -165,8 +193,8 @@ it("no route answers without a current login, except the listed ones", async () 
   const open: Record<string, string> = {};
   for (const { name, routes, server } of running) {
     for (const route of routes) {
-      for (const token of [undefined, ENDED]) {
-        const got = await getsIn(server, route, token);
+      for (const version of [undefined, ENDED]) {
+        const got = await getsIn(server, route, version);
         if (got) open[`${name} ${route}`] = got;
       }
     }
@@ -178,9 +206,11 @@ it("no route answers without a current login, except the listed ones", async () 
 }, 60_000);
 
 it("a customer's login opens no operator's or internal route", async () => {
+  const core = running.find(({ name }) => name === "core")!;
+  expect(await getsIn(core.server, "GET /api/contacts", CURRENT), "the login works").not.toBeNull();
   const open: string[] = [];
   for (const { name, routes, server } of running) {
-    for (const route of routes.filter((r) => / \/(internal|api\/platform)\//.test(r))) {
+    for (const route of routes.filter((r) => / \/(internal|api\/platform|api\/cold-email\/admin)\//.test(r))) {
       if (!(`${name} ${route}` in OPEN) && (await getsIn(server, route, CURRENT))) open.push(`${name} ${route}`);
     }
   }

@@ -136,6 +136,13 @@ describe("Zapier token", () => {
   const unsubscribe = (org: string) =>
     realFetch(`${base}/api/webhooks/zapier/unsubscribe?token=zap_${org}&webhookId=wh-${org}`, { method: "DELETE" });
 
+  it("a wrong one is 401 and changes nothing, also for a webhook that exists", async () => {
+    expect((await subscribe("wrong")).status).toBe(401);
+    const url = `${base}/api/webhooks/zapier/unsubscribe?token=zap_wrong&webhookId=wh-b`;
+    expect((await realFetch(url, { method: "DELETE" })).status).toBe(401);
+    expect(db.writes).toEqual([]);
+  });
+
   it("marked: subscribe is 401 and creates nothing", async () => {
     expect((await subscribe("a")).status).toBe(401);
     expect(db.writes).toEqual([]);
