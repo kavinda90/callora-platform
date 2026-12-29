@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
-import { prisma, serverError } from "@callora/shared";
+import { z } from "zod";
+import { oldPhoneForms, parsePhone, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -50,6 +51,33 @@ router.get("/:id", async (req: Request, res: Response) => {
   }
 });
 
+const text = (max: number) => z.string().trim().max(max, `Use at most ${max} characters.`);
+/** Empty clears it. */
+const optional = (field: z.ZodString) =>
+  z.preprocess((value) => (typeof value === "string" && !value.trim() ? null : value), field.nullish());
+const fields = {
+  businessName: text(200).min(1, "Enter a name."),
+  address: optional(text(500)),
+  email: optional(text(254).email("This is not an email address.")),
+};
+const newContact = z.object({ ...fields, phone: z.unknown() });
+const changedContact = z.object({ ...fields, businessName: fields.businessName.optional() });
+
+function refuse(res: Response, status: number, error: string, explanation: string) {
+  return res.status(status).json({ error, explanation });
+}
+const invalid = (res: Response, error: z.ZodError) => {
+  const { path, message } = error.issues[0];
+  return refuse(res, 400, "invalid_request", path[0] === "businessName" && message === "Required" ? "Enter a name." : message);
+};
+const codeOf = (err: unknown) => (err as { code?: unknown } | null)?.code;
+
+/** Every way this number can be stored: a lead has ten digits, GoHighLevel sends +1 (CAL-281). */
+function formsOf(phone: string): string[] {
+  const read = parsePhone(phone);
+  return "problem" in read ? [phone] : [...new Set([phone, ...oldPhoneForms(read)])];
+}
+
 const HISTORY_LIMIT = 50;
 
 /**
@@ -67,7 +95,7 @@ router.get("/:id/timeline", async (req: Request, res: Response) => {
     if (!contact) return res.status(404).json({ error: "Not found" });
 
     const contactId = contact.id;
-    const lead = { organizationId, OR: [{ contactId }, ...(contact.phone ? [{ phone: contact.phone }] : [])] };
+    const lead = { organizationId, OR: [{ contactId }, ...(contact.phone ? [{ phone: { in: formsOf(contact.phone) } }] : [])] };
     const own = { organizationId, deletedAt: null, OR: [{ contactId }, { lead }] };
     const take = HISTORY_LIMIT + 1;
     const [calls, notes, tasks, deals, emails] = await Promise.all([
@@ -120,37 +148,56 @@ router.get("/:id/timeline", async (req: Request, res: Response) => {
 
 router.post("/", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { businessName, phone, address, email } = req.body;
+  const parsed = newContact.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
+  const read = parsePhone(parsed.data.phone);
+  if ("problem" in read) return refuse(res, 400, "invalid_phone", PHONE_PROBLEMS[read.problem]);
+  const exists = () => refuse(res, 409, "contact_exists", "You already have a contact with this phone number.");
   try {
+    const { businessName, address, email } = parsed.data;
+    const known = await prisma.contact.findFirst({
+      where: { organizationId, phone: { in: formsOf(read.e164) } },
+      select: { id: true },
+    });
+    if (known) return exists();
     const contact = await prisma.contact.create({
-      data: { businessName, phone, address, email, organizationId },
+      data: { businessName, phone: read.e164, address, email, organizationId },
     });
     res.status(201).json(contact);
   } catch (err) {
+    if (codeOf(err) === "P2002") return exists(); // Added by another request meanwhile.
     serverError(res, err);
   }
 });
 
 router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { businessName, address, email } = req.body;
+  const parsed = changedContact.safeParse(req.body);
+  if (!parsed.success) return invalid(res, parsed.error);
+  const { businessName, address, email } = parsed.data;
   try {
-    const contact = await prisma.contact.updateMany({
+    const { count } = await prisma.contact.updateMany({
       where: { id: req.params.id, organizationId },
-      data: { businessName, address, email },
+      data: { businessName, address, email, updatedAt: new Date() },
     });
-    res.json(contact);
+    if (!count) return res.status(404).json({ error: "Not found" });
+    res.json({ success: true });
   } catch (err) {
     serverError(res, err);
   }
 });
 
+/** Its leads, notes and tasks stay, without the link. A deal can't be without a contact. */
 router.delete("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    await prisma.contact.deleteMany({ where: { id: req.params.id, organizationId } });
+    const { count } = await prisma.contact.deleteMany({ where: { id: req.params.id, organizationId } });
+    if (!count) return res.status(404).json({ error: "Not found" });
     res.json({ success: true });
   } catch (err) {
+    if (codeOf(err) === "P2003") {
+      return refuse(res, 409, "contact_has_deals", "This contact still has deals. Delete them first.");
+    }
     serverError(res, err);
   }
 });

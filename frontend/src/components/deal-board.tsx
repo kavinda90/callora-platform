@@ -153,6 +153,9 @@ export function DealBoard(props: Props) {
  <option key={c.id} value={c.id}>{c.businessName} ({c.phone})</option>
  ))}
  </select>
+ <p className="mt-1 text-xs text-ink-500">
+ Not in the list? <Link href="/contacts" className="underline">Add the contact</Link> first.
+ </p>
  </div>
  <div className="grid grid-cols-2 gap-3">
  <div>

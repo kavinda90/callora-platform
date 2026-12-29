@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { createContact, updateContact, deleteContact } from "@/app/actions/contacts";
 import { Button } from "@/components/ui/button";
 
@@ -11,8 +11,8 @@ interface ContactActionsProps {
  id: string;
  businessName: string;
  phone: string;
- address?: string;
- email?: string;
+ address?: string | null;
+ email?: string | null;
  };
 }
 
@@ -32,21 +32,19 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  const data = {
  businessName: fd.get("businessName") as string,
  phone: fd.get("phone") as string,
- address: fd.get("address") as string || undefined,
- email: fd.get("email") as string || undefined,
+ address: fd.get("address") as string,
+ email: fd.get("email") as string,
  };
 
  try {
- if (mode === "create") {
- await createContact(data);
+ const { businessName, address, email } = data;
+ const result = contact ? await updateContact(contact.id, { businessName, address, email }) : await createContact(data);
+ if (result.explanation) return setError(result.explanation);
  router.refresh();
- } else if (contact) {
- await updateContact(contact.id, data);
- router.refresh();
- }
  setOpen(false);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : "Something went wrong");
+ unstable_rethrow(err);
+ setError("It couldn't be saved. Please try again.");
  } finally {
  setLoading(false);
  }
@@ -54,14 +52,21 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
 
  async function handleDelete() {
  if (!contact) return;
- if (!confirm(`Delete ${contact.businessName}? This cannot be undone.`)) return;
+ if (!confirm(`Delete ${contact.businessName}? Its calls, notes and tasks stay, but no longer belong to a contact. This cannot be undone.`)) return;
  setLoading(true);
+ setError("");
  try {
- await deleteContact(contact.id);
+ const result = await deleteContact(contact.id);
+ if (result.explanation) {
+ setError(result.explanation);
+ setLoading(false);
+ return;
+ }
  router.push("/contacts");
  router.refresh();
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : "Failed to delete");
+ unstable_rethrow(err);
+ setError("It couldn't be deleted. Please try again.");
  setLoading(false);
  }
  }
@@ -70,7 +75,7 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  <>
  <div className="flex items-center gap-2">
  {mode === "create" ? (
- <Button onClick={() => setOpen(true)}>
+ <Button onClick={() => { setError(""); setOpen(true); }}>
  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
  </svg>
@@ -78,7 +83,7 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  </Button>
  ) : (
  <>
- <Button onClick={() => setOpen(true)} variant="outline">
+ <Button onClick={() => { setError(""); setOpen(true); }} variant="outline">
  Edit
  </Button>
  <Button
@@ -91,6 +96,7 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  </>
  )}
  </div>
+ {error && !open && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
 
  {/* Modal */}
  {open && (
@@ -106,7 +112,7 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  </div>
  <div>
  <label className="block text-sm font-medium text-ink-700 mb-1">
- Phone *{mode === "create" && " (used for deduplication)"}
+ Phone{mode === "create" ? " *" : " (can't be changed)"}
  </label>
  <input
  name="phone"
@@ -118,13 +124,13 @@ export function ContactActions({ mode, contact }: ContactActionsProps) {
  </div>
  <div>
  <label className="block text-sm font-medium text-ink-700 mb-1">Email</label>
- <input name="email" type="email" defaultValue={contact?.email} className={inputCls} />
+ <input name="email" type="email" defaultValue={contact?.email ?? ""} className={inputCls} />
  </div>
  <div>
  <label className="block text-sm font-medium text-ink-700 mb-1">Address</label>
- <input name="address" defaultValue={contact?.address} className={inputCls} />
+ <input name="address" defaultValue={contact?.address ?? ""} className={inputCls} />
  </div>
- {error && <p className="text-sm text-red-600 ">{error}</p>}
+ {error && <p role="alert" className="text-sm text-red-600 ">{error}</p>}
  <div className="flex justify-end gap-2 pt-2">
  <Button
  type="button"

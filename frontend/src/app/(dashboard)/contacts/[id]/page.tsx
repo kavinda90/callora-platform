@@ -3,6 +3,8 @@ import Link from "next/link";
 import { getContact, getContactTimeline } from "@/app/actions/contacts";
 import { Card } from "@/components/ui/card";
 import { MdArrowBack } from "react-icons/md";
+import { ContactActions } from "@/components/contact-actions";
+import { NoteForm } from "@/components/note-form";
 import { Timeline } from "@/components/timeline/timeline";
 
 export default async function ContactDetailPage({
@@ -47,9 +49,14 @@ export default async function ContactDetailPage({
  <p className="text-sm text-ink-700">Loading...</p>
  ) : (
  <>
+ <div className="flex flex-wrap items-start justify-between gap-3">
  <h1 className="text-2xl font-bold text-ink-900 ">
  {contact.businessName}
  </h1>
+ <div>
+ <ContactActions mode="edit" contact={contact} />
+ </div>
+ </div>
  <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
  <Field label="Phone" value={contact.phone} />
  <Field label="Email" value={contact.email || "—"} />
@@ -68,6 +75,7 @@ export default async function ContactDetailPage({
 
  <div className="mt-8">
  <h2 className="mb-3 text-lg font-bold text-ink-900 ">Activity</h2>
+ <NoteForm contactId={contact.id} />
  {timeline ? (
  <>
  <Timeline events={timeline.events} />

@@ -853,12 +853,9 @@ async function child() {
       assert.ok(!/tokenHash/i.test(exported.text), "export holds the hash of an invitation link");
       stripe.calls.length = 0;
 
-      // A member can store any text as a phone number; it must not block the deletion.
-      const blocker = await call("crm", "POST", "/api/contacts", {
-        token: a[1],
-        body: { businessName: "blocker", phone: `deleted:${(await db.contact.findFirst({ where: { organizationId: ORGS.a } })).id}` },
-      });
-      assert.equal(blocker.status, 201, blocker.text);
+      // Before CAL-281 any text could be stored as a phone number; it must not block the deletion.
+      const { id: other } = await db.contact.findFirst({ where: { organizationId: ORGS.a } });
+      await db.contact.create({ data: { organizationId: ORGS.a, businessName: "blocker", phone: `deleted:${other}` } });
       // Paid for before the one we have stored.
       stripe.open = ["sub_a", "sub_a_first"];
 
