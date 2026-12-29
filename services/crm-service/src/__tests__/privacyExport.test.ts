@@ -17,10 +17,15 @@ type Args = {
 };
 
 const h = vi.hoisted(() => {
+  /** The organisation a query is limited to, directly or through one relation. */
+  const orgOf = (where: Args["where"]): string | undefined =>
+    where.organizationId ??
+    Object.values(where).map((v) => (v as { organizationId?: string }).organizationId).find(Boolean);
   process.env.NEXTAUTH_SECRET = "test-nextauth-secret-0123456789abcdef";
   const MODELS = [
     "user", "teamInvitation", "contact", "lead", "deal", "task", "note", "campaign", "callLog", "emailLog", "contactAttempt", "blacklist",
   ];
+  // Those of SOURCES, added by the test below the imports.
   const rows: Record<string, Row[]> = {};
   const queries: { model: string; args: Args }[] = [];
   const state = { failOn: null as null | { model: string; query: number }, role: "ADMIN", headFails: false };
@@ -29,26 +34,27 @@ const h = vi.hoisted(() => {
     organization: {
       findUnique: async () => {
         if (state.headFails) throw new Error("PRIVATE-TEXT");
-        return { id: "org-a", name: "Acme" };
+        return { id: "org-a", name: "Acme", zapierTriggerToken: "PRIVATE-TOKEN" };
       },
     },
     subscription: { findUnique: async () => null },
     usageRecord: { findMany: async () => [{ id: "usage-1" }] },
     auditLog: { create: audit },
   };
-  for (const model of MODELS) {
+  const addModel = (model: string) => {
     prisma[model] = {
       findMany: async (args: Args) => {
         queries.push({ model, args });
         const nth = queries.filter((q) => q.model === model).length;
         if (state.failOn?.model === model && state.failOn.query === nth) throw new Error("PRIVATE-TEXT");
-        const org = args.where.organizationId ?? args.where.lead?.organizationId;
+        const org = orgOf(args.where);
         return (rows[model] ?? [])
           .filter((r) => r.org === org && r.id > args.where.id.gt)
           .slice(0, args.take);
       },
     };
-  }
+  };
+  MODELS.forEach(addModel);
   prisma.user = {
     ...(prisma.user as object),
     findUnique: async () => ({
@@ -59,7 +65,7 @@ const h = vi.hoisted(() => {
       organization: { status: "ACTIVE", gdprDeletedAt: null },
     }),
   };
-  return { MODELS, rows, queries, state, audit, prisma };
+  return { orgOf, MODELS, addModel, rows, queries, state, audit, prisma };
 });
 
 vi.mock("@callora/shared", async () => ({
@@ -69,7 +75,13 @@ vi.mock("@callora/shared", async () => ({
 }));
 
 import router from "../routes/privacy.js";
-import { EXPORT_CALL_PAGE_SIZE, EXPORT_ENTITY_CAP, EXPORT_PAGE_SIZE, endExport, exportJson, startExport } from "../services/orgExport.js";
+import { EXPORT_LARGE_PAGE_SIZE, EXPORT_PAGE_SIZE, SOURCES, endExport, startExport } from "../services/orgExport.js";
+
+for (const { model } of Object.values(SOURCES)) {
+  h.MODELS.push(model);
+  h.addModel(model);
+}
+const LARGE = ["callLog", ...Object.values(SOURCES).filter((s) => s.large).map((s) => s.model)];
 
 let server: Server;
 let url = "";
@@ -116,21 +128,22 @@ describe("GET /export", () => {
       for (const model of h.MODELS) h.rows[model] = make(n);
 
       const res = await get();
-      const body = (await res.json()) as Record<string, { items: Row[]; _count: number; _truncated: boolean }>;
+      const body = (await res.json()) as Record<string, { items: Row[]; _count: number }>;
 
       expect(res.status).toBe(200);
       expect(res.headers.get("content-disposition")).toContain("attachment");
       const names = [
-        "users", "invitations", "contacts", "leads", "deals", "tasks", "notes", "campaigns", "callLogs", "emailLogs", "blacklist",
+        "users", "invitations", "contacts", "leads", "deals", "tasks", "notes", "campaigns", "callLogs", "emailLogs", "contactAttempts", "blacklist",
+        ...Object.keys(SOURCES),
       ];
       for (const name of names) {
         expect(body[name].items.map((r) => r.id), name).toEqual(make(n).map((r) => r.id));
-        expect(body[name], name).toMatchObject({ _entity: name, _count: n, _truncated: false });
+        expect(body[name], name).toMatchObject({ _entity: name, _count: n });
       }
       expect(body.organization).toEqual({ id: "org-a", name: "Acme" });
       expect(body.usage).toEqual([{ id: "usage-1" }]);
       for (const { model, args } of h.queries) {
-        expect(args.take, model).toBe(model === "callLog" ? EXPORT_CALL_PAGE_SIZE : EXPORT_PAGE_SIZE);
+        expect(args.take, model).toBe(LARGE.includes(model) ? EXPORT_LARGE_PAGE_SIZE : EXPORT_PAGE_SIZE);
       }
       expect(h.audit).toHaveBeenCalledTimes(1);
     }
@@ -144,14 +157,16 @@ describe("GET /export", () => {
     expect(text).toContain("org-a-000000");
     expect(text).not.toContain("org-b");
     for (const { model, args } of h.queries) {
-      expect(args.where.organizationId ?? args.where.lead?.organizationId, model).toBe("org-a");
+      expect(h.orgOf(args.where), model).toBe("org-a");
     }
   });
 
   it("includes soft-deleted rows of every model that has them", async () => {
     await (await get()).text();
     const without = h.queries.filter((q) => !q.args._includeDeleted).map((q) => q.model);
-    expect(without.sort()).toEqual(["contactAttempt", "emailLog", "teamInvitation"]);
+    // The others aren't hidden by the shared client, so they come without asking.
+    const others = Object.values(SOURCES).map((s) => s.model);
+    expect(without.filter((m) => !others.includes(m)).sort()).toEqual(["contactAttempt", "emailLog", "teamInvitation"]);
   });
 
   it("asks for a call's columns without what it cost us (CAL-232)", async () => {
@@ -161,10 +176,19 @@ describe("GET /export", () => {
     expect(Object.keys(select).join()).not.toMatch(/cost|token/i);
   });
 
-  it("cuts a transcript at 5,000 characters", async () => {
-    h.rows.callLog = make(1, "org-a", { transcript: "x".repeat(5_001) });
+  it("holds whole transcripts", async () => {
+    h.rows.callLog = make(1, "org-a", { transcript: "x".repeat(20_000) });
     const body = (await (await get()).json()) as { callLogs: { items: { transcript: string }[] } };
-    expect(body.callLogs.items[0].transcript).toBe("x".repeat(5_000) + "…[truncated]");
+    expect(body.callLogs.items[0].transcript).toHaveLength(20_000);
+  });
+
+  it("leaves out every field that is hidden, and the Zapier token", async () => {
+    for (const { model, hide = [] } of Object.values(SOURCES)) {
+      h.rows[model] = make(1, "org-a", { ...Object.fromEntries(hide.map((f) => [f, "PRIVATE-FIELD"])), shown: `${model}-shown` });
+    }
+    const text = await (await get()).text();
+    expect(text).not.toMatch(/PRIVATE/);
+    for (const { model } of Object.values(SOURCES)) expect(text).toContain(`${model}-shown`);
   });
 
   it("breaks the download when a later page fails, and logs no error text", async () => {
@@ -233,31 +257,5 @@ describe("GET /export", () => {
     h.state.role = "MEMBER";
     expect((await get()).status).toBe(403);
     expect(h.queries).toEqual([]);
-  });
-});
-
-describe("the limit per entity", () => {
-  it.each([
-    [EXPORT_ENTITY_CAP, false],
-    [EXPORT_ENTITY_CAP + 1, true],
-  ])("with %i rows, truncated is %s", async (n, truncated) => {
-    h.rows.contact = [];
-    // Pages made on demand: filtering 100,000 rows for each page is slow.
-    const contact = h.prisma.contact as { findMany: (args: Args) => Promise<Row[]> };
-    const original = contact.findMany;
-    let served = 0;
-    contact.findMany = async ({ take }) => {
-      const size = Math.min(take, n - served);
-      return Array.from({ length: size }, () => ({ id: String(served++).padStart(7, "0") }));
-    };
-    try {
-      let text = "";
-      for await (const piece of exportJson("org-a", { head: 1 })) text += piece;
-      const { contacts } = JSON.parse(text) as { contacts: { items: Row[]; _count: number; _truncated: boolean } };
-      expect(contacts.items).toHaveLength(EXPORT_ENTITY_CAP);
-      expect(contacts).toMatchObject({ _count: EXPORT_ENTITY_CAP, _truncated: truncated });
-    } finally {
-      contact.findMany = original;
-    }
   });
 });

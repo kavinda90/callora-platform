@@ -20,7 +20,7 @@ import { prisma } from "@callora/shared";
 import { authenticatePrivacy, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { getStripe } from "../lib/stripe.js";
-import { EXPORTED_ENTITIES, endExport, exportJson, startExport } from "../services/orgExport.js";
+import { EXPORTED_ENTITIES, endExport, exportJson, startExport, without } from "../services/orgExport.js";
 import { deleteOrganization, DeletionError, DeletionStep } from "../services/orgDeletion.js";
 
 const router = express.Router();
@@ -112,7 +112,8 @@ router.get(
       const head = {
         exportedAt: new Date().toISOString(),
         exportedBy: userId,
-        organization,
+        // Whoever holds the token can read the organisation's leads.
+        organization: organization && without(organization, ["zapierTriggerToken"]),
         subscription,
         billingHistory: {
           _entity: "billingHistory",

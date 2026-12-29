@@ -139,11 +139,11 @@ export default function DataPageClient({
       <Card extra="p-6">
         <h2 className="text-lg font-semibold text-ink-900">Export my data</h2>
         <p className="mt-2 text-sm text-ink-700">
-          A JSON copy of your users, campaigns, leads, contacts, deals, tasks,
-          notes, calls, email log, blacklist and billing history. It does not
-          include everything we hold, and call transcripts are cut off after
-          5,000 characters. It holds at most 100,000 of each kind of record; if
-          you have more, email hello@callora.ai first. Export before you delete.
+          A JSON copy of your data: users, campaigns, leads, contacts, deals,
+          tasks, notes, calls with their transcripts, emails, settings, opt-outs
+          and your latest 100 invoices. It leaves out passwords, access keys and
+          the audit log, which you can see on its own page. Export before you
+          delete.
         </p>
         <p className="mt-2 text-sm text-ink-700">
           Your browser downloads the file, which can take a few minutes. Check
