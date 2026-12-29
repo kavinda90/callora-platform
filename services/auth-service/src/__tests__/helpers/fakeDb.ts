@@ -115,6 +115,12 @@ class Table {
     hit.forEach((r) => applyData(r, data));
     return { count: hit.length };
   }
+  async deleteMany({ where }: { where?: Where } = {}) {
+    this.log("deleteMany", { where });
+    const before = this.rows.length;
+    this.rows = this.rows.filter((r) => !matches(r, where));
+    return { count: before - this.rows.length };
+  }
   async count({ where }: { where?: Where } = {}) {
     return this.rows.filter((r) => matches(r, where)).length;
   }
@@ -138,10 +144,17 @@ export function createFakeDb() {
     passwordResetToken: new Table(() => ({ used: false })),
     publicApiKey: new Table(() => ({ revokedAt: null, lastUsedAt: null })),
     auditLog: new Table(),
+    teamInvitation: new Table(),
   };
   let queue: Promise<unknown> = Promise.resolve();
   const prisma: any = {
     ...tables,
+    /** The lock, and the search for an address whatever its capitals (CAL-259); the real SQL runs in auth-isolation.check.mjs. */
+    async $queryRaw(sql: TemplateStringsArray, ...values: any[]) {
+      if (!sql.join("?").includes("lower(email) = ")) return [];
+      const inOrg = sql.join("?").includes('"organizationId" = ') ? values[0] : null;
+      return tables.user.rows.filter((u: Row) => u.email.toLowerCase() === values.at(-1) && (!inOrg || (u.organizationId === inOrg && !u.deletedAt)));
+    },
     /** One after the other, as if each locked its rows; one that throws is taken back. */
     async $transaction(arg: any) {
       if (typeof arg !== "function") return Promise.all(arg);

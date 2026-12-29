@@ -30,11 +30,13 @@ router.get("/checklist", async (req: Request, res: Response) => {
       obFirstCallAt: true,
       obFirstQualifiedAt: true,
       obInvitedTeamAt: true,
+      subscription: { select: { plan: { select: { seatLimit: true } } } },
     },
   });
   if (!org) return res.status(404).json({ error: "org_not_found" });
 
   const userCount = await prisma.user.count({ where: { organizationId } });
+  const canInvite = (org.subscription?.plan.seatLimit ?? 1) > 1;
   const items = [
     {
       key: "verify_email",
@@ -64,12 +66,10 @@ router.get("/checklist", async (req: Request, res: Response) => {
       label: "Get a qualified lead",
       done: !!org.obFirstQualifiedAt,
     },
-    {
-      key: "invite_team",
-      label: "Invite a teammate",
-      done: !!org.obInvitedTeamAt || userCount >= 2,
-      href: "/settings/team",
-    },
+    // A plan for one person can't invite anyone (CAL-259).
+    ...(canInvite
+      ? [{ key: "invite_team", label: "Invite a teammate", done: !!org.obInvitedTeamAt || userCount >= 2, href: "/settings/team" }]
+      : []),
     {
       key: "go_live",
       label: "Switch off sandbox mode",

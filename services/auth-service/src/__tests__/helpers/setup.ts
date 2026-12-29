@@ -34,6 +34,11 @@ vi.mock("@callora/shared", async () => {
     passwordChecks: auth.passwordChecks,
     isStrongPassword: auth.isStrongPassword,
     assertSeatAvailableForLimit: vi.fn(async () => undefined),
+    // The seat limit itself is tested in tests/seat-limit.test.ts and on the real database.
+    assertSeatAvailable: vi.fn(async () => undefined),
+    ORG_STATE: { select: { status: true, gdprDeletedAt: true } },
+    isBlocked: (org: { status: string; gdprDeletedAt: Date | null }) =>
+      Boolean(org.gdprDeletedAt) || ["PAST_DUE", "SUSPENDED", "CANCELED"].includes(org.status),
     SeatLimitExceededError,
   };
 });

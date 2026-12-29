@@ -65,6 +65,7 @@ export interface PlanChoice {
   priceCents: number;
   monthlyCallQuota: number;
   monthlyLeadQuota: number;
+  seatLimit: number;
 }
 
 /** Null if the user isn't an admin or the API gives no answer. */

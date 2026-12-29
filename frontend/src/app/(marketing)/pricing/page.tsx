@@ -27,7 +27,7 @@ const PLANS: Plan[] = [
       "AI qualification",
       "Call transcripts",
       "Prompt testing",
-      "1 user",
+      "Up to 3 people",
       "Email support",
     ],
     cta: { label: "Start Free Trial", href: "/register" },
@@ -39,6 +39,7 @@ const PLANS: Plan[] = [
     blurb: "2,000 calls/mo · 5,000 leads/mo",
     features: [
       "Everything in Starter",
+      "Up to 10 people",
       "Priority support",
       "More calls and leads",
     ],

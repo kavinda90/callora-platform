@@ -104,7 +104,7 @@ async function firstPlans(organizationId: string) {
     // Enterprise is by agreement (D-028).
     where: { tier: { in: ["STARTER", "PRO"] } },
     orderBy: { priceCents: "asc" },
-    select: { tier: true, name: true, priceCents: true, monthlyCallQuota: true, monthlyLeadQuota: true },
+    select: { tier: true, name: true, priceCents: true, monthlyCallQuota: true, monthlyLeadQuota: true, seatLimit: true },
   });
 }
 

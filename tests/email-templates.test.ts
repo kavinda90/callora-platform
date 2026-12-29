@@ -19,12 +19,13 @@ it("every template a service asks for exists", () => {
     .filter((f) => f && !f.includes("__tests__") && !f.startsWith("services/notification-service/"));
   const asked = files.flatMap((f) => {
     const text = read(f);
-    if (!text.includes("/internal/send-email")) return [];
+    // auth-service asks through `lib/notify.ts`.
+    if (!text.includes("/internal/send-email") && !text.includes("sendNotificationEmail")) return [];
     return [...text.matchAll(/(?:\btemplate: |\bsend(?:NotificationEmail|Notification)\(\s*)"(\w+)"/g)].map((m) => m[1]);
   });
 
   expect(new Set(asked)).toEqual(
-    new Set(["dunning", "paymentFailed", "passwordReset", "qualifiedLead", "trialExpiry", "verifyEmail", "weeklyCoaching", "welcome", ...MISSING]),
+    new Set(["dunning", "paymentFailed", "passwordReset", "qualifiedLead", "teamInvitation", "trialExpiry", "verifyEmail", "weeklyCoaching", "welcome", ...MISSING]),
   );
   expect([...new Set(asked)].filter((t) => !known.includes(t))).toEqual(MISSING);
 });

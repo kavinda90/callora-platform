@@ -481,23 +481,26 @@ describe("where the CAL-071 gates are used (source scan)", () => {
     [
       "authenticateBilling",
       "services/billing-service/src/middleware/requireAuth.ts",
-      "services/billing-service/src/routes/billing.ts",
-      ["GET /owed", "GET /plan", "POST /checkout", "POST /portal", "POST /sync"],
+      { "services/billing-service/src/routes/billing.ts": ["GET /owed", "GET /plan", "POST /checkout", "POST /portal", "POST /sync"] },
     ],
     [
       "requireAuthNotBlocked",
       "services/auth-service/src/middleware/requireAuth.ts",
-      "services/auth-service/src/routes/me.ts",
-      ["PATCH /business-profile", "POST /provisioning/retry", "POST /provisioning/start"],
+      {
+        "services/auth-service/src/routes/invitations.ts": ["DELETE /:id", "GET /", "POST /", "POST /:id/resend"],
+        "services/auth-service/src/routes/me.ts": ["PATCH /business-profile", "POST /provisioning/retry", "POST /provisioning/start"],
+      },
     ],
-  ])("%s guards only its own routes", (gate, definedIn, usedIn, routes) => {
+  ])("%s guards only its own routes", (gate, definedIn, usedIn: Record<string, string[]>) => {
     const users = productionSources().filter(({ source }) => new RegExp(`\\b${gate}\\b`).test(source));
-    expect(users.map(({ path }) => path).sort()).toEqual([definedIn, usedIn].sort());
+    expect(users.map(({ path }) => path).sort()).toEqual([definedIn, ...Object.keys(usedIn)].sort());
 
     const uses = Object.fromEntries(users.map(({ path, source }) => [path, gateUses(source, gate)]));
     expect(uses[definedIn]).toEqual({ routes: [], other: 0 });
-    expect(uses[usedIn].routes.sort()).toEqual(routes);
-    expect(uses[usedIn].other).toBe(0);
+    for (const [path, routes] of Object.entries(usedIn)) {
+      expect(uses[path].routes.sort(), path).toEqual(routes);
+      expect(uses[path].other, path).toBe(0);
+    }
   });
 
   it.each([

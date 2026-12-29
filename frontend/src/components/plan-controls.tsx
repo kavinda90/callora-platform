@@ -68,7 +68,7 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
     preview?.kind === "upgrade"
       ? `We'll charge your card ${money(preview.amountDue, preview.currency)} now for the rest of this billing period, including any usage so far. From ${day(preview.periodEnd)} you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount. Your new limits apply once the payment succeeds.`
       : preview &&
-        `You keep ${current.name} until ${day(preview.periodEnd)}. From then on you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount, and the lower limits apply. Nothing is charged now.`;
+        `You keep ${current.name} until ${day(preview.periodEnd)}. From then on you'll pay ${money(preview.newAmount, preview.currency)} per ${interval}, plus usage and tax, less any discount, and the lower limits apply. If you have more people than the new plan allows, everyone keeps access, but you can't invite anyone. Nothing is charged now.`;
 
   return (
     <div className="rounded-xl border border-ink-200 bg-white p-6 space-y-4">

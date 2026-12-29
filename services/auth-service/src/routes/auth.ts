@@ -9,7 +9,6 @@ import {
   signTenantAccessToken,
   passwordChecks,
   isStrongPassword,
-  internalHeaders,
   serverError,
   describeVendorError,
 } from "@callora/shared";
@@ -21,12 +20,14 @@ import {
 import { findAccount, findActiveAccount, normalizeEmail } from "../lib/account.js";
 import { takeEmailBudget, takeResetBudget } from "../lib/emailBudget.js";
 import { loginGuard } from "../lib/loginGuard.js";
+import { displayName } from "../lib/displayName.js";
+import { sendNotificationEmail } from "../lib/notify.js";
+import invitationsRouter from "./invitations.js";
 
 const router = express.Router();
+router.use("/invitations", invitationsRouter);
 const TRIAL_DAYS = Number(process.env.TRIAL_DAYS || 14);
 const TENANT_APP_ORIGIN = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
-const NOTIFICATION_SERVICE_URL =
-  process.env.NOTIFICATION_SERVICE_URL ?? "http://localhost:4008";
 
 function sha256(input: string): string {
   return crypto.createHash("sha256").update(input).digest("hex");
@@ -44,23 +45,6 @@ function newVerifyToken(): { raw: string; hashed: string; exp: Date } {
   };
 }
 
-async function sendNotificationEmail(
-  template: string,
-  to: string,
-  data: Record<string, unknown>
-): Promise<void> {
-  try {
-    const res = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
-      method: "POST",
-      headers: internalHeaders(),
-      body: JSON.stringify({ template, to, data }),
-    });
-    if (!res.ok) console.error(`[email] ${template} not sent: notification-service answered ${res.status}`);
-  } catch (err) {
-    console.error(`[email] Failed to call notification-service for ${template}:`, (err as Error)?.name);
-  }
-}
-
 function buildVerifyUrl(token: string): string {
   return `${TENANT_APP_ORIGIN}/verify-email?token=${token}`;
 }
@@ -75,14 +59,6 @@ function rejectWeakPassword(res: Response, pw: string): boolean {
   });
   return true;
 }
-
-/** Text that later appears in our emails: short, on one line, without a link. */
-const displayName = z
-  .string()
-  .trim()
-  .min(1)
-  .max(80)
-  .refine((s) => !/[\u0000-\u001f\u007f\u2028\u2029]|:\/\/|www\./i.test(s));
 
 const registerSchema = z.object({
   email: z.string().email().max(254),

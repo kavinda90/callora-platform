@@ -276,6 +276,7 @@ Unit tests:
 - 2026-12-28 architect: plan written
 - 2026-12-28 main session: Kavinda accepted all five recommendations (D-032); schema added
 - 2026-12-29 main session: part 1 reviewed (PASS WITH NOTES, recheck PASS). Part 2 built: the last-admin rule also covers removals, open deals someone owns move too, finished ones stay
+- 2026-12-29 main session: part 2 merged (#179). Part 3 built. Differences from section 3: the token is in the part of the link after "#", which browsers don't send, so it can't reach a server log; sending an invitation again makes the admin who does it the inviter, so the link stops when that admin loses the role
 
 ## From the review of part 1
 

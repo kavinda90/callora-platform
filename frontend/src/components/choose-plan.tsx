@@ -40,7 +40,8 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
                 ${plan.priceCents / 100} <span className="text-sm font-normal text-ink-500">per month</span>
               </p>
               <p className="mt-1 text-sm text-ink-500">
-                {plan.monthlyCallQuota.toLocaleString("en-US")} calls and {plan.monthlyLeadQuota.toLocaleString("en-US")} leads a month
+                {plan.monthlyCallQuota.toLocaleString("en-US")} calls and {plan.monthlyLeadQuota.toLocaleString("en-US")} leads a month,{" "}
+                {plan.seatLimit === 1 ? "one person" : `up to ${plan.seatLimit} people`}
               </p>
             </div>
             <Button type="button" onClick={() => choose(plan.tier)} disabled={pending}>
