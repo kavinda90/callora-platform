@@ -25,7 +25,7 @@ const STATUS_DESCRIPTIONS: Record<string, string> = {
   ACTIVE: "We've recorded your failed payment. We'll retry the charge automatically in 3 days.",
   RETRY_SCHEDULED: "Our first retry didn't go through. We'll try one more time in 4 days.",
   WARNED: "Both automatic retries failed. Your account will be suspended in 3 days if this isn't resolved.",
-  SUSPENDED: "Your account is currently suspended. Update your payment method or pay now to restore access.",
+  SUSPENDED: "Your account is currently suspended. Pay the open invoice in the customer portal to restore access.",
 };
 
 export default async function DunningPage() {

@@ -1,9 +1,4 @@
-"use client";
-
 import Link from "next/link";
-import { useState } from "react";
-import { BulkActionToolbar } from "./bulk-action-toolbar";
-import { bulkDeleteContacts } from "@/app/actions/contacts";
 
 type Contact = {
  id: string;
@@ -14,42 +9,12 @@ type Contact = {
  createdAt: string;
 };
 
-/**
- * Client wrapper around the contacts table that adds row-selection +
- * BulkActionToolbar wiring. Server component still owns data-fetch.
- */
 export function ContactsBulkList({ contacts }: { contacts: Contact[] }) {
- const [selected, setSelected] = useState<Set<string>>(new Set());
- const allOnPage = contacts.length > 0 && contacts.every((c) => selected.has(c.id));
-
- const toggle = (id: string) => {
- setSelected((prev) => {
- const next = new Set(prev);
- next.has(id) ? next.delete(id) : next.add(id);
- return next;
- });
- };
-
- const toggleAll = () => {
- setSelected((prev) =>
- allOnPage ? new Set() : new Set(contacts.map((c) => c.id))
- );
- };
-
  return (
- <>
  <div className="overflow-x-auto">
  <table className="min-w-full">
  <thead>
  <tr className="border-b border-ink-200 text-left text-xs font-bold uppercase tracking-wider text-ink-700 ">
- <th className="px-4 py-3 w-8">
- <input
- type="checkbox"
- checked={allOnPage}
- onChange={toggleAll}
- aria-label="Select all on this page"
- />
- </th>
  <th className="px-4 py-3">Business</th>
  <th className="px-4 py-3">Phone</th>
  <th className="px-4 py-3">Email</th>
@@ -63,14 +28,6 @@ export function ContactsBulkList({ contacts }: { contacts: Contact[] }) {
  key={c.id}
  className="text-sm hover:bg-lightPrimary "
  >
- <td className="px-4 py-3">
- <input
- type="checkbox"
- checked={selected.has(c.id)}
- onChange={() => toggle(c.id)}
- aria-label={`Select ${c.businessName}`}
- />
- </td>
  <td className="px-4 py-3">
  <Link
  href={`/contacts/${c.id}`}
@@ -90,20 +47,5 @@ export function ContactsBulkList({ contacts }: { contacts: Contact[] }) {
  </tbody>
  </table>
  </div>
-
- <BulkActionToolbar
- selectedIds={Array.from(selected)}
- onClear={() => setSelected(new Set())}
- actions={[
- {
- label: "Delete",
- variant: "danger",
- action: async (ids) => {
- await bulkDeleteContacts(ids);
- },
- },
- ]}
- />
- </>
  );
 }

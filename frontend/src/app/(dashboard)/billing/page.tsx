@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getCredits, getTransactions } from "@/app/actions/billing";
+import { getCredits } from "@/app/actions/billing";
 import { getBillingStatus } from "@/app/actions/billing-status";
 import { getPlanStatus } from "@/app/actions/plan";
 import PaygBillingControls from "@/components/payg-billing-controls";
@@ -12,8 +12,7 @@ import BlockedActions from "../blocked-actions";
  *
  * Replaces the old plan-list / Stripe-Portal-only page. Subscription
  * subroutes (dunning, portal, upgrade) keep their own URLs so this page
- * focuses on what every PAYG tenant needs: balance, top-up, transactions,
- * auto-recharge.
+ * focuses on what every PAYG tenant needs: plan, balance and top-up.
  */
 
 function dollars(cents: number): string {
@@ -54,9 +53,8 @@ export default async function BillingPage({
   searchParams: Promise<{ portal?: string; success?: string }>;
 }) {
   const { portal, success } = await searchParams;
-  const [credits, transactions, status, plan] = await Promise.all([
+  const [credits, status, plan] = await Promise.all([
     getCredits(),
-    getTransactions(undefined, 50),
     getBillingStatus(),
     getPlanStatus(),
   ]);
@@ -127,53 +125,6 @@ export default async function BillingPage({
           <PaygBillingControls credits={credits} />
         </div>
       </div>
-
-      {/* Transactions */}
-      <section>
-        <h2 className="text-xl font-semibold mb-3">Recent transactions</h2>
-        <div className="rounded-xl border border-ink-200 bg-white overflow-hidden">
-          {!transactions || transactions.transactions.length === 0 ? (
-            <p className="p-6 text-ink-500 text-sm">No transactions yet.</p>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-ink-50">
-                <tr>
-                  <th className="text-left p-3 font-medium text-ink-500">Date</th>
-                  <th className="text-left p-3 font-medium text-ink-500">Type</th>
-                  <th className="text-right p-3 font-medium text-ink-500">Amount</th>
-                  <th className="text-right p-3 font-medium text-ink-500">Balance after</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.transactions.map((tx) => (
-                  <tr key={tx.id} className="border-t border-ink-200">
-                    <td className="p-3 text-ink-500">
-                      {new Date(tx.createdAt).toLocaleString()}
-                    </td>
-                    <td className="p-3">{tx.display}</td>
-                    <td
-                      className={`p-3 text-right font-mono ${
-                        tx.amountCents < 0 ? "text-red-700" : "text-emerald-700"
-                      }`}
-                    >
-                      {dollars(tx.amountCents)}
-                    </td>
-                    <td className="p-3 text-right font-mono text-ink-500">
-                      {dollars(tx.balanceAfterCents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-        {transactions?.nextCursor && (
-          <p className="text-xs text-ink-500 mt-2">
-            Showing latest 50 transactions. Older entries are available via
-            the customer portal.
-          </p>
-        )}
-      </section>
 
       <p className="text-xs text-ink-500">
         <Link href="/privacy" className="underline hover:text-ink-900">

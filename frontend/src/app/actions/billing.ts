@@ -15,25 +15,7 @@ async function token(): Promise<string | null> {
 
 export interface CreditsSummary {
   balanceCents: number;
-  autoRechargeEnabled: boolean;
-  autoRechargeThresholdCents: number;
-  autoRechargeAmountCents: number;
   hasPaymentMethod: boolean;
-}
-
-export interface CreditTransaction {
-  id: string;
-  kind: string;
-  display: string;
-  amountCents: number;
-  balanceAfterCents: number;
-  ref: string | null;
-  createdAt: string;
-}
-
-export interface TransactionsPage {
-  transactions: CreditTransaction[];
-  nextCursor: string | null;
 }
 
 /** Fetches the caller's PAYG credit summary. Returns null on auth/network failure. */
@@ -48,32 +30,6 @@ export async function getCredits(): Promise<CreditsSummary | null> {
     await endSessionIfDead(res);
     if (!res.ok) return null;
     return (await res.json()) as CreditsSummary;
-  } catch (err) {
-    unstable_rethrow(err);
-    return null;
-  }
-}
-
-export async function getTransactions(
-  cursor?: string,
-  limit = 50
-): Promise<TransactionsPage | null> {
-  const t = await token();
-  if (!t) return null;
-  const params = new URLSearchParams();
-  if (cursor) params.set("cursor", cursor);
-  params.set("limit", String(limit));
-  try {
-    const res = await fetch(
-      `${API_URL}/billing/credits/transactions?${params.toString()}`,
-      {
-        headers: { Authorization: `Bearer ${t}` },
-        cache: "no-store",
-      }
-    );
-    await endSessionIfDead(res);
-    if (!res.ok) return null;
-    return (await res.json()) as TransactionsPage;
   } catch (err) {
     unstable_rethrow(err);
     return null;
@@ -166,35 +122,6 @@ function topupResult(httpStatus: number, body: unknown): TopupResult {
     };
   }
   return { status: "unknown", error: UNKNOWN_OUTCOME };
-}
-
-export async function updateAutoRecharge(args: {
-  enabled: boolean;
-  thresholdCents: number;
-  amountCents: number;
-}): Promise<{ ok: boolean; error?: string }> {
-  const t = await token();
-  if (!t) return { ok: false, error: "Not authenticated" };
-  try {
-    const res = await fetch(`${API_URL}/billing/credits/auto-recharge`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${t}`,
-        "Content-Type": "application/json",
-      },
-      cache: "no-store",
-      body: JSON.stringify(args),
-    });
-    await endSessionIfDead(res);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
-    }
-    return { ok: true };
-  } catch (err: any) {
-    unstable_rethrow(err);
-    return { ok: false, error: err?.message ?? "Update failed" };
-  }
 }
 
 /** Mints a fresh SetupIntent so the customer can replace their card. */

@@ -17,16 +17,3 @@ function buildQs(range?: AnalyticsRange): string {
 export async function getAnalytics(range?: AnalyticsRange) {
   return await fetchWithAuth(`/analytics${buildQs(range)}`);
 }
-
-export async function getCampaignAnalytics(
-  campaignId: string,
-  range?: AnalyticsRange
-) {
-  return await fetchWithAuth(
-    `/analytics/campaigns/${campaignId}${buildQs(range)}`
-  );
-}
-
-export async function getCohortAnalytics(period: "week" | "month" = "month") {
-  return await fetchWithAuth(`/analytics/cohort?period=${period}`);
-}

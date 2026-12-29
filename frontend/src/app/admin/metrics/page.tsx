@@ -1,7 +1,7 @@
 import { platformFetch } from "@/lib/platformApi";
 
 export default async function MetricsPage() {
-  const data = await platformFetch("/metrics/mrr");
+  const data = await platformFetch("/mrr");
 
   const cards = [
     { label: "Total MRR", value: `$${data.totalMRR.toFixed(2)}` },
