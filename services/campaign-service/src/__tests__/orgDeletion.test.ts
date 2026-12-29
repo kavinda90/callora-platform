@@ -258,6 +258,16 @@ describe("trial expiry", () => {
     expect(requests).toEqual([]);
   });
 
+  it("deletes invitations 30 days after they expired, and a failure there stops nothing (CAL-259)", async () => {
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+    db.seed("teamInvitation", { id: "old", expiresAt: ago(31) }, { id: "expired", expiresAt: ago(29) }, { id: "open", expiresAt: ago(-6) });
+    db.failOnce("teamInvitation", "deleteMany");
+    await expect(run()).resolves.toMatchObject({ sent: 0 });
+    expect(db.rows("teamInvitation")).toHaveLength(3);
+    await run();
+    expect(db.rows("teamInvitation").map((i) => i.id)).toEqual(["expired", "open"]);
+  });
+
   it("sends no reminder to an address nobody confirmed", async () => {
     seedOrg("b9", { status: "TRIAL" });
     seedSub("b9", "TRIALING", new Date(Date.now() + 6.5 * DAY));

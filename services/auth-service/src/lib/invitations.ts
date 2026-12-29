@@ -1,6 +1,7 @@
 /**
- * Invitations to a team (CAL-259, D-032). A row exists only while its invitation
- * can be used, so accepting and withdrawing delete it; the audit log has the history.
+ * Invitations to a team (CAL-259, D-032). Accepting and withdrawing delete the row,
+ * and campaign-service's daily job deletes one 30 days after it expired; the audit log
+ * has the history.
  *
  * Every change locks the organisation first, as campaign-service does for roles
  * and removals (`services/team.ts`), and then reads everything again.
@@ -120,7 +121,7 @@ async function takeEmail(tx: Tx, organizationId: string, email: string): Promise
     throw new InvitationRefused(429, "INVITATION_LIMIT", `You can send ${EMAILS_PER_DAY} invitation emails a day. Try again tomorrow.`);
   }
   if (!takeInvitationBudget(email)) {
-    throw new InvitationRefused(429, "MAILBOX_LIMIT", "This address got several invitations already. Try again tomorrow.");
+    throw new InvitationRefused(429, "MAILBOX_LIMIT", "We can't send more invitations to this address today. Try again tomorrow.");
   }
 }
 

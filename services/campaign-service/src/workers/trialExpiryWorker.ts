@@ -108,6 +108,8 @@ const cancelOverdue = (organizationId: string, cutoff: Date): Promise<boolean> =
     if (!count) throw changed;
   });
 
+const EXPIRED_INVITATION_DAYS = 30;
+
 export async function trialExpiryWorker(_job: Job) {
   const now = new Date();
   const windowEnd = new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000);
@@ -249,6 +251,15 @@ export async function trialExpiryWorker(_job: Job) {
       graceDays: PAST_DUE_GRACE_DAYS,
     });
     canceled++;
+  }
+
+  // ---- invitations nobody accepted: don't keep the address of someone who never joined (CAL-259) ----
+  try {
+    await prisma.teamInvitation.deleteMany({
+      where: { expiresAt: { lt: new Date(now.getTime() - EXPIRED_INVITATION_DAYS * 86400000) } },
+    });
+  } catch (err) {
+    reportError("job", "campaign-service", err);
   }
 
   console.log(

@@ -111,6 +111,9 @@ async function withLink<T>(what: string, body: object): Promise<{ data: T } | { 
     });
     return { data };
   } catch (err) {
+    if (err instanceof ApiError && err.status === 429) {
+      return { error: "Too many attempts from your network. Try again in 15 minutes." };
+    }
     return refused(err, "Something went wrong. Please try again.");
   }
 }

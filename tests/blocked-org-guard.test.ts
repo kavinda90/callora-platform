@@ -165,5 +165,10 @@ describe("/internal/send-email", () => {
       "platform-service/src/risk/anomalyWorker.ts": 1,
       "platform-service/src/routes/emails.ts": 1,
     });
+    // auth-service's helper: an invitation checks for a blocked customer itself.
+    expect(sources.filter((f) => /import[^;]*\bsendNotificationEmail\b/.test(read(f)))).toEqual([
+      "services/auth-service/src/routes/auth.ts",
+      "services/auth-service/src/routes/invitations.ts",
+    ]);
   });
 });

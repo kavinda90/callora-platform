@@ -18,6 +18,8 @@ interface OrgRateLimitOptions {
   name: string;
   points: number;
   duration: number; // seconds
+  /** For the page, instead of its own "wait a minute". */
+  message?: string;
 }
 
 interface Bucket {
@@ -48,6 +50,7 @@ export function orgRateLimit(opts: OrgRateLimitOptions) {
         error: "RATE_LIMITED",
         retryAfter,
         scope: "org",
+        ...(opts.message && { message: opts.message }),
       });
     }
 

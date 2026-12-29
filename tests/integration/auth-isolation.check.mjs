@@ -190,6 +190,26 @@ async function cases({ check, db, org, a, b, send, vendor, assertUntouched, toke
     await tidy();
   });
 
+  await check("joining while it is withdrawn, or while someone takes the address: one of the two wins", async () => {
+    for (let n = 0; n < 5; n++) {
+      const { token, id, email } = await invited();
+      const [joined, gone] = await Promise.all([accept(token), send(a.token, "DELETE /api/auth/invitations/:id", { params: { id } })]);
+      assert.deepEqual([joined.status, gone.status].sort(), joined.status === 201 ? [201, 404] : [200, 400]);
+      assert.equal(Boolean(await byEmail(email)), joined.status === 201);
+
+      const other = await invited();
+      const [first, taken] = await Promise.all([
+        accept(other.token),
+        db.user.create({ data: { email: other.email, password: "x", organizationId: org.b } }).then(() => true, () => false),
+      ]);
+      assert.deepEqual([first.status, first.body.error], taken ? [409, "EMAIL_HAS_ACCOUNT"] : [201, undefined]);
+      assert.equal((await byEmail(other.email)).organizationId, taken ? org.b : org.a);
+      assert.equal(await stillThere(other.id), taken ? 1 : 0);
+      if (taken) await db.user.delete({ where: { email: other.email } });
+    }
+    await tidy();
+  });
+
   await check("ten invitations at once for two places: two are sent", async () => {
     await seats(4); // One member and one open invitation are there already.
     const asked = Array.from({ length: 10 }, (_, n) => send(a.token, INVITE, { body: { email: `${a.mark}-n${n}@example.test`, role: "MEMBER" } }));

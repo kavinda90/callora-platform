@@ -66,7 +66,7 @@ const FAQS = [
   },
   {
     q: "What happens after my trial?",
-    a: "The trial lasts 14 days and includes 25 calls and 50 leads. After that, you'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
+    a: "The trial lasts 14 days, is for one person and includes 25 calls and 50 leads. After that, you'll be prompted to choose a paid plan. If you don't, your account pauses — no charges, no calls.",
   },
   {
     q: "Can I cancel anytime?",

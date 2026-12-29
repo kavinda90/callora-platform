@@ -2,6 +2,8 @@
  * CAL-259: who may invite, the limits per mailbox, and what the admin hears about the
  * email. Links, places and other customers: tests/integration/auth-isolation.check.mjs.
  */
+import crypto from "node:crypto";
+import bcrypt from "bcryptjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp, call } from "./helpers/http";
 import { seedUser, tokenFor } from "./helpers/fixtures";
@@ -76,6 +78,28 @@ describe("limits", () => {
     const reset = () => call(app, "POST", "/api/auth/forgot-password", { body: { email: owner.user.email } });
     for (let n = 0; n < 5; n++) await reset();
     expect(sentEmails.filter((e) => e.template === "passwordReset")).toHaveLength(5);
+  });
+});
+
+describe("joining", () => {
+  const accept = (body: Record<string, unknown>) => call(app, "POST", `${PATH}/accept`, { body: { name: "New Person", password: "Invited-Person-7", ...body } });
+
+  it.each([
+    ["WEAK_PASSWORD", { password: "alllowercase" }],
+    ["INVALID_INPUT", { password: 12345678 }],
+    ["INVALID_INPUT", { name: "Win at www.example.test" }],
+    ["INVALID_INPUT", { name: "" }],
+  ])("%s: %j", async (error, body) => {
+    const res = await accept({ token: "a".repeat(64), ...body });
+    expect([res.status, res.body.error]).toEqual([400, error]);
+  });
+
+  it("hashes no password for a link that doesn't work", async () => {
+    const hash = vi.spyOn(bcrypt, "hash");
+    const token = crypto.randomBytes(32).toString("hex");
+    expect((await accept({ token })).body.error).toBe("INVALID_INVITATION");
+    expect(hash).not.toHaveBeenCalled();
+    hash.mockRestore();
   });
 });
 

@@ -27,7 +27,13 @@ export default async function TeamPage() {
           : "The people in your organisation. Only an admin can change roles or remove someone."}
       </p>
       <div className="mt-5 space-y-5">
-        {open ? <TeamInvitations {...open} /> : null}
+        {open ? (
+          <TeamInvitations {...open} />
+        ) : isAdmin && team ? (
+          <p role="alert" className="rounded-xl bg-red-100 px-4 py-3 text-sm text-red-700">
+            We couldn&apos;t load your invitations. Please try again later.
+          </p>
+        ) : null}
         {team ? (
           <TeamManager team={team} currentUserId={session?.user?.id ?? ""} canEdit={isAdmin} />
         ) : (

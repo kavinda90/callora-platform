@@ -15,7 +15,8 @@ const UNREACHABLE = "We couldn't reach Callora. Please try again.";
 const tokenFromLink = () => new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
 
 export default function AcceptInvitation({ signedInAs }: { signedInAs: string | null }) {
-  const [preview, setPreview] = useState<Preview | null>(null);
+  // The token that was previewed, so that the form can't send another one.
+  const [preview, setPreview] = useState<(Preview & { token: string }) | null>(null);
   const [problem, setProblem] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -25,32 +26,45 @@ export default function AcceptInvitation({ signedInAs }: { signedInAs: string | 
 
   useEffect(() => {
     if (signedInAs) return;
-    let stale = false;
-    previewInvitation(tokenFromLink())
-      .catch(() => ({ error: UNREACHABLE }))
-      .then((answer) => {
-        if (stale) return;
-        if ("error" in answer) setProblem(answer.error);
-        else setPreview(answer.data);
-      });
+    let latest = 0;
+    const load = async () => {
+      const mine = ++latest;
+      const token = tokenFromLink();
+      const answer = await previewInvitation(token).catch(() => ({ error: UNREACHABLE }));
+      if (mine !== latest) return;
+      setError("");
+      setJoined(false);
+      setProblem("error" in answer ? answer.error : "");
+      setPreview("error" in answer ? null : { ...answer.data, token });
+    };
+    void load();
+    // Another link opened in the same tab doesn't reload the page.
+    window.addEventListener("hashchange", load);
     return () => {
-      stale = true;
+      latest = -1;
+      window.removeEventListener("hashchange", load);
     };
   }, [signedInAs]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!preview) return;
     setError("");
     setLoading(true);
-    const answer = await acceptInvitation(tokenFromLink(), name, password).catch(() => ({ error: UNREACHABLE }));
+    const answer = await acceptInvitation(preview.token, name, password).catch(() => ({ error: UNREACHABLE }));
     setLoading(false);
     if ("error" in answer) setError(answer.error);
     else setJoined(true);
   }
 
   async function signOutFirst() {
-    await signOut({ redirect: false });
-    window.location.reload();
+    setError("");
+    try {
+      await signOut({ redirect: false });
+      window.location.reload();
+    } catch {
+      setError("We couldn't sign you out. Please try again.");
+    }
   }
 
   const signIn = (
@@ -74,6 +88,7 @@ export default function AcceptInvitation({ signedInAs }: { signedInAs: string | 
           <Button type="button" onClick={signOutFirst}>
             Sign out and continue
           </Button>
+          {error && <AuthError>{error}</AuthError>}
         </div>
       ) : joined ? (
         <div className="space-y-4">

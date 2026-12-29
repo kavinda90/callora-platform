@@ -36,7 +36,12 @@ function notImpersonated(req: Request, res: Response, next: NextFunction) {
   }
   next();
 }
-const changeLimit = orgRateLimit({ name: "team-invitations", points: 30, duration: 3600 });
+const changeLimit = orgRateLimit({
+  name: "team-invitations",
+  points: 30,
+  duration: 3600,
+  message: "Too many changes to invitations. Try again in an hour.",
+});
 const callerOf = (req: Request) => {
   const { organizationId, userId } = (req as AuthRequest).user!;
   return { organizationId, userId };
