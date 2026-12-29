@@ -1,7 +1,7 @@
 /**
  * CAL-121 — the customer's data export holds every kind of data we keep about
- * them, or this file says why not. And no column that looks like a secret or
- * like what Callora pays gets into it.
+ * them, or this file says why not. Every column in it is on a list, so that a
+ * new secret, or what Callora pays, doesn't get into it unnoticed.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -38,46 +38,53 @@ const NOT_EXPORTED: Record<string, string> = {
   ColdEmailDomainReputation: "a vendor's report",
 };
 
-/** With `organizationId`, or belonging to a model that has it. */
-function tenantModels(): string[] {
-  const found = new Set(models.filter((m) => m.fields.some((f) => f.name === "organizationId")).map((m) => m.name));
-  for (let before = -1; before !== found.size; ) {
-    before = found.size;
-    for (const m of models) {
-      const parent = m.fields.some((f) => found.has(f.type) && m.fields.some((id) => id.name === `${f.name}Id`));
-      if (parent) found.add(m.name);
-    }
+/** Nothing of a customer's. */
+const NOT_THEIRS = [
+  "PlatformUser", "Plan", "PlatformSecret", "KeyAccessLog", "CallWindowConfig", "StripeWebhookEvent", "ResendWebhookEvent",
+  "ColdEmailVerification", "CampaignTemplate", "DncEntry", "NumberPurchase",
+];
+/** Read with a list of allowed columns, so a new one isn't exported by itself. */
+const WITH_SELECT = ["User", "TeamInvitation", "CallLog", "UsageRecord"];
+
+const modelNames = new Set(models.map((m) => m.name));
+
+/** What a customer gets: every column of the exported models, without the hidden ones. */
+function exportedColumns(): Record<string, string[]> {
+  const constants: Record<string, string[]> = {
+    COST: ["monthlyCostCents"],
+    ERROR: ["errorMessage"],
+    "...LOGIN_FIELDS": ["accessToken", "refreshToken"],
+  };
+  const hidden: Record<string, string[]> = { organization: ["zapierTriggerToken"] };
+  for (const [, name, rest] of source.matchAll(/\{ model: "(\w+)"(.*)\},$/gm)) {
+    const list = /hide: \[(.*?)\]/.exec(rest)?.[1] ?? "";
+    hidden[name] = list.split(",").flatMap((x) => constants[x.trim()] ?? [x.trim().replace(/"/g, "")]);
   }
-  return [...found];
+  const columns: Record<string, string[]> = {};
+  for (const m of models.filter((x) => isExported(x.name) && !(x.name in NOT_EXPORTED) && !WITH_SELECT.includes(x.name))) {
+    columns[m.name] = m.fields
+      .filter((f) => !modelNames.has(f.type) && !hidden[client(m.name)]?.includes(f.name))
+      .map((f) => f.name);
+  }
+  return columns;
 }
 
 describe("the data export", () => {
-  it("holds every kind of customer data, or says here why not", () => {
-    const tenant = tenantModels();
-    expect(tenant.length).toBeGreaterThan(60);
-    expect(tenant.filter((name) => !isExported(name) && !(name in NOT_EXPORTED))).toEqual([]);
-    expect(Object.keys(NOT_EXPORTED).filter((name) => isExported(name) || !tenant.includes(name))).toEqual([]);
+  it("accounts for every table: exported, or with a reason why not", () => {
+    const excused = [...Object.keys(NOT_EXPORTED), ...NOT_THEIRS];
+    expect(models.length).toBeGreaterThan(75);
+    // A new table: export it in orgExport.ts, or give the reason above.
+    expect(models.map((m) => m.name).filter((name) => !isExported(name) && !excused.includes(name))).toEqual([]);
+    expect(excused.filter((name) => !modelNames.has(name))).toEqual([]);
   });
 
-  it("has no column that looks like a secret or a cost of ours", () => {
-    const suspicious = /token|secret|hash|password|recovery|costcents|spendcents|errorMessage|syncError/i;
-    /** Looked at, and fine to hand to the customer. */
-    const FINE = ["DNCEntry.phoneHash", "CalendarConnection.tokenExpiresAt", "GhlConnection.tokenExpiresAt", "CreditLedger.lifetimeSpentCents"];
-    const constants: Record<string, string[]> = { COST: ["monthlyCostCents"], ERROR: ["errorMessage"], "...LOGIN_FIELDS": ["accessToken", "refreshToken"] };
-    const leaks: string[] = [];
-    let seen = 0;
-    for (const [, name, rest] of source.matchAll(/^  \w+: \{ model: "(\w+)"(.*)\},$/gm)) {
-      const list = /hide: \[(.*?)\]/.exec(rest)?.[1] ?? "";
-      const hidden = list.split(",").flatMap((x) => constants[x.trim()] ?? [x.trim().replace(/"/g, "")]);
-      const model = models.find((m) => client(m.name) === name);
-      if (!model) throw new Error(`no model for ${name}`);
-      seen++;
-      for (const f of model.fields) {
-        const id = `${model.name}.${f.name}`;
-        if (suspicious.test(f.name) && !hidden.includes(f.name) && !FINE.includes(id)) leaks.push(id);
-      }
-    }
-    expect(leaks).toEqual([]);
-    expect(seen).toBe(source.match(/\{ model: "/g)?.length);
+  it("holds only the columns that were looked at", async () => {
+    // A new column: may the customer's admin see it? If not, hide it in orgExport.ts. Then run this test with `-u`.
+    const lines = Object.entries(exportedColumns()).map(([model, columns]) => `${model}: ${columns.join(", ")}\n`);
+    await expect(lines.join("")).toMatchFileSnapshot("fixtures/export-columns.txt");
+  });
+
+  it("adds no whole related rows", () => {
+    expect(source.match(/include: \{.*?\}/g)).toEqual(["include: { recipientLists: { select: { listId: true }"]);
   });
 });

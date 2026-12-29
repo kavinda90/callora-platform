@@ -6,8 +6,10 @@ Second part of `CAL-070-gdpr-deletion.md` (the table of all kinds of data, and q
 
 - `services/crm-service/src/services/orgExport.ts` exports every kind of customer data: 46 more than before. No limit of 100,000 rows, and
   transcripts are whole. A file that isn't finished within five minutes is a failed download, never one that looks complete.
-- Left out on purpose: access keys and link tokens (the Zapier token was in the file until now), what Callora pays, vendors' error texts, and
+- Left out on purpose: access keys (the Zapier token was in the file until now), what Callora pays, vendors' error texts, and
   the kinds listed with a reason in `tests/export-coverage.test.ts`. That test fails when a new kind of data is forgotten.
+- Emails that were sent are exported as they were, with their unsubscribe links. Those can only opt people out of this customer's emails.
+- One export at a time per process, and large emails are read five at a time, because the process serves everyone.
 - An operator's export has been recorded under the operator since CAL-276.
 - Still open: the invoice list is read in crm-service, with the Stripe key, and holds the latest 100. A download of more than two minutes
   is cut off by the web server (CAL-122).

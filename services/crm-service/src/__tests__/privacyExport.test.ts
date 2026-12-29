@@ -28,7 +28,7 @@ const h = vi.hoisted(() => {
   // Those of SOURCES, added by the test below the imports.
   const rows: Record<string, Row[]> = {};
   const queries: { model: string; args: Args }[] = [];
-  const state = { failOn: null as null | { model: string; query: number }, role: "ADMIN", headFails: false };
+  const state = { failOn: null as null | { model: string; query: number }, role: "ADMIN", headFails: false, erased: false };
   const audit = vi.fn(async () => undefined);
   const prisma: Record<string, unknown> = {
     organization: {
@@ -39,7 +39,7 @@ const h = vi.hoisted(() => {
     },
     subscription: { findUnique: async () => null },
     usageRecord: { findMany: async () => [{ id: "usage-1" }] },
-    auditLog: { create: audit },
+    auditLog: { create: audit, findFirst: async () => (state.erased ? { id: "audit-1" } : null) },
   };
   const addModel = (model: string) => {
     prisma[model] = {
@@ -81,7 +81,8 @@ for (const { model } of Object.values(SOURCES)) {
   h.MODELS.push(model);
   h.addModel(model);
 }
-const LARGE = ["callLog", ...Object.values(SOURCES).filter((s) => s.large).map((s) => s.model)];
+const SIZES = new Map(Object.values(SOURCES).map((s) => [s.model, s.size]));
+SIZES.set("callLog", EXPORT_LARGE_PAGE_SIZE);
 
 let server: Server;
 let url = "";
@@ -101,7 +102,7 @@ afterAll(() => {
 beforeEach(() => {
   for (const model of h.MODELS) h.rows[model] = [];
   h.queries.length = 0;
-  Object.assign(h.state, { failOn: null, role: "ADMIN", headFails: false });
+  Object.assign(h.state, { failOn: null, role: "ADMIN", headFails: false, erased: false });
   h.audit.mockClear();
   logged.mockReset().mockImplementation(() => undefined);
 });
@@ -143,7 +144,7 @@ describe("GET /export", () => {
       expect(body.organization).toEqual({ id: "org-a", name: "Acme" });
       expect(body.usage).toEqual([{ id: "usage-1" }]);
       for (const { model, args } of h.queries) {
-        expect(args.take, model).toBe(LARGE.includes(model) ? EXPORT_LARGE_PAGE_SIZE : EXPORT_PAGE_SIZE);
+        expect(args.take, model).toBe(SIZES.get(model) ?? EXPORT_PAGE_SIZE);
       }
       expect(h.audit).toHaveBeenCalledTimes(1);
     }
@@ -202,6 +203,17 @@ describe("GET /export", () => {
     expect(JSON.stringify(logged.mock.calls)).not.toContain("PRIVATE-TEXT");
   });
 
+  it("breaks the download when the organisation is erased meanwhile", async () => {
+    h.state.erased = true;
+    await expect((await get()).text()).rejects.toThrow();
+  });
+
+  it("reads designed emails a few at a time", () => {
+    for (const name of ["emailTemplates", "emailCampaigns", "emailAutomations", "coldSequenceSteps", "outreachSteps"]) {
+      expect(SOURCES[name].size, name).toBe(5);
+    }
+  });
+
   it("answers 500 when it fails before the file has started", async () => {
     h.state.headFails = true;
     const res = await get();
@@ -225,15 +237,16 @@ describe("GET /export", () => {
     expect(read).toBeLessThan(200);
   });
 
-  it("runs one at a time for an organisation, and three in all", async () => {
+  it("runs one at a time in the whole process", async () => {
     startExport("org-a");
     expect((await get()).status).toBe(429);
     expect(h.queries).toEqual([]);
     endExport("org-a");
 
-    for (const other of ["org-1", "org-2", "org-3"]) expect(startExport(other)).toBe(true);
+    expect(startExport("org-1")).toBe(true);
+    expect(startExport("org-2")).toBe(false);
     expect((await get()).status).toBe(429);
-    for (const other of ["org-1", "org-2", "org-3"]) endExport(other);
+    endExport("org-1");
     expect((await get()).status).toBe(200);
   });
 

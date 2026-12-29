@@ -141,9 +141,10 @@ export default function DataPageClient({
         <p className="mt-2 text-sm text-ink-700">
           A JSON copy of your data: users, campaigns, leads, contacts, deals,
           tasks, notes, calls with their transcripts, emails, settings, opt-outs
-          and your latest 100 invoices. It leaves out passwords, access keys and
-          the audit log, which you can see on its own page. Export before you
-          delete.
+          and your latest 100 invoices. It leaves out passwords, access keys,
+          call recordings held by our calling provider, and the audit log, which
+          has its own page. Do-not-call numbers are included only in coded form.
+          Export before you delete.
         </p>
         <p className="mt-2 text-sm text-ink-700">
           Your browser downloads the file, which can take a few minutes. Check

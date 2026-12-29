@@ -10,6 +10,8 @@ import { CUSTOMER_CALL_FIELDS, prisma } from "@callora/shared";
 export const EXPORT_PAGE_SIZE = 250;
 /** For rows that carry whole texts: transcripts, emails, payloads. */
 export const EXPORT_LARGE_PAGE_SIZE = 50;
+/** One designed email can be a megabyte. */
+export const EXPORT_HTML_PAGE_SIZE = 5;
 
 type Row = { id: string };
 type ReadPage = (organizationId: string, afterId: string) => Promise<Row[]>;
@@ -79,7 +81,8 @@ interface Source {
   /** Never exported: secrets, what Callora pays, and vendors' own error texts. */
   hide?: string[];
   include?: object;
-  large?: boolean;
+  /** Rows read at a time, if not EXPORT_PAGE_SIZE. */
+  size?: number;
 }
 
 const COST = "monthlyCostCents";
@@ -93,41 +96,41 @@ export const SOURCES: Record<string, Source> = {
   availabilityRules: { model: "availabilityRule" },
   escalationRoutes: { model: "escalationRoute" },
   pricingItems: { model: "pricingItem" },
-  callToolEvents: { model: "callToolEvent", hide: [ERROR], large: true },
+  callToolEvents: { model: "callToolEvent", hide: [ERROR], size: EXPORT_LARGE_PAGE_SIZE },
   callSignals: { model: "callSignal" },
   callScorecards: { model: "callScorecard" },
   coachingDigests: { model: "coachingDigest", hide: [ERROR] },
   coachingInsights: { model: "coachingInsight", via: "digest" },
-  leadIntentEvents: { model: "leadIntentEvent" },
+  leadIntentEvents: { model: "leadIntentEvent", size: EXPORT_LARGE_PAGE_SIZE },
   promptVariants: { model: "promptVariant" },
   promptTrials: { model: "promptTrial" },
   promptShadowRuns: { model: "promptShadowRun", hide: [ERROR] },
   promptShadowResults: { model: "promptShadowResult", via: "shadowRun" },
-  emailTemplates: { model: "emailTemplate", large: true },
+  emailTemplates: { model: "emailTemplate", size: EXPORT_HTML_PAGE_SIZE },
   emailLists: { model: "emailRecipientList" },
   emailListMembers: { model: "emailRecipientListMember", via: "list" },
-  emailCampaigns: { model: "emailCampaign", include: { recipientLists: { select: { listId: true } } }, large: true },
+  emailCampaigns: { model: "emailCampaign", include: { recipientLists: { select: { listId: true } } }, size: EXPORT_HTML_PAGE_SIZE },
   emailSends: { model: "emailSend", hide: [ERROR] },
-  emailAutomations: { model: "emailAutomation", large: true },
-  emailAutomationRuns: { model: "emailAutomationRun" },
+  emailAutomations: { model: "emailAutomation", size: EXPORT_HTML_PAGE_SIZE },
+  emailAutomationRuns: { model: "emailAutomationRun", size: EXPORT_LARGE_PAGE_SIZE },
   coldSequences: { model: "coldSequence" },
-  coldSequenceSteps: { model: "coldSequenceStep", via: "sequence", large: true },
-  coldRecipients: { model: "coldRecipient", hide: ["unsubToken"] },
-  coldSends: { model: "coldSend", hide: [ERROR], large: true },
-  coldReplies: { model: "coldReply", large: true },
+  coldSequenceSteps: { model: "coldSequenceStep", via: "sequence", size: EXPORT_HTML_PAGE_SIZE },
+  coldRecipients: { model: "coldRecipient", hide: ["unsubToken"], size: EXPORT_LARGE_PAGE_SIZE },
+  coldSends: { model: "coldSend", hide: [ERROR], size: EXPORT_LARGE_PAGE_SIZE },
+  coldReplies: { model: "coldReply", size: EXPORT_LARGE_PAGE_SIZE },
   coldEmailDomains: { model: "coldEmailDomain", hide: ["notes", "resendDomainId"] },
   coldEmailSenders: { model: "coldEmailSender", via: "domain" },
   outreachSequences: { model: "outreachSequence" },
-  outreachSteps: { model: "outreachStep", via: "sequence", large: true },
+  outreachSteps: { model: "outreachStep", via: "sequence", size: EXPORT_HTML_PAGE_SIZE },
   outreachRecipients: { model: "outreachRecipient" },
   doNotCall: { model: "dNCEntry" },
   emailSuppressions: { model: "emailSuppression" },
   webhooks: { model: "tenantWebhook", hide: ["secret"] },
-  webhookDeliveries: { model: "webhookDelivery", large: true },
+  webhookDeliveries: { model: "webhookDelivery", size: EXPORT_LARGE_PAGE_SIZE },
   apiKeys: { model: "publicApiKey", hide: ["keyHash"] },
   calendarConnections: { model: "calendarConnection", hide: [...LOGIN_FIELDS, ERROR] },
   ghlConnections: { model: "ghlConnection", hide: [...LOGIN_FIELDS, ERROR] },
-  ghlSyncEvents: { model: "ghlSyncEvent", hide: [ERROR], large: true },
+  ghlSyncEvents: { model: "ghlSyncEvent", hide: [ERROR], size: EXPORT_LARGE_PAGE_SIZE },
   phoneNumbers: { model: "orgVapiNumber", hide: [COST] },
   localNumbers: { model: "localPresenceNumber", hide: [COST] },
   credit: { model: "creditLedger" },
@@ -142,13 +145,13 @@ export function without(row: object, hidden: string[]): object {
   return Object.fromEntries(Object.entries(row).filter(([key]) => !hidden.includes(key)));
 }
 
-function readerOf({ model, via, hide = [], include, large }: Source): ReadPage {
+function readerOf({ model, via, hide = [], include, size = EXPORT_PAGE_SIZE }: Source): ReadPage {
   return async (organizationId, afterId) => {
     const table = (prisma as unknown as Record<string, { findMany(args: object): Promise<Row[]> }>)[model];
     const rows = await table.findMany({
       where: { ...(via ? { [via]: { organizationId } } : { organizationId }), id: { gt: afterId } },
       ...page,
-      ...(large ? { take: EXPORT_LARGE_PAGE_SIZE } : {}),
+      take: size,
       ...(include ? { include } : {}),
     });
     return rows.map((row) => without(row, hide) as Row);
@@ -159,10 +162,11 @@ for (const [name, source] of Object.entries(SOURCES)) ENTITIES[name] = readerOf(
 
 export const EXPORTED_ENTITIES = Object.keys(ENTITIES);
 
-const isLarge = (name: string): boolean => name === "callLogs" || SOURCES[name]?.large === true;
+const pageSizeOf = (name: string): number =>
+  name === "callLogs" ? EXPORT_LARGE_PAGE_SIZE : (SOURCES[name]?.size ?? EXPORT_PAGE_SIZE);
 
-// Each running export holds a page of rows in memory.
-const MAX_RUNNING = 3;
+// Each running export holds a page of rows in memory, in a process that serves everyone.
+const MAX_RUNNING = 1;
 const running = new Set<string>();
 
 /** False if this organisation, or this process, already has enough exports running. */
@@ -186,7 +190,7 @@ export async function* exportJson(
 
   for (const [name, readPage] of Object.entries(ENTITIES)) {
     yield `,${JSON.stringify(name)}:{"_entity":${JSON.stringify(name)},"items":[`;
-    const pageSize = isLarge(name) ? EXPORT_LARGE_PAGE_SIZE : EXPORT_PAGE_SIZE;
+    const pageSize = pageSizeOf(name);
     let count = 0;
     let afterId = "";
     for (;;) {
@@ -200,5 +204,8 @@ export async function* exportJson(
     }
     yield `],"_count":${count}}`;
   }
+  // Erased while we were reading: the file would look complete, with rows missing.
+  const erased = await prisma.auditLog.findFirst({ where: { organizationId, action: "GDPR_DELETE" }, select: { id: true } });
+  if (erased) throw new Error("the organisation was deleted during the export");
   yield "}";
 }
