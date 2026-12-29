@@ -18,11 +18,12 @@ vi.mock("../middleware/requireAuth.js", async (original) => ({
 
 import { prisma } from "@callora/shared";
 import router from "../routes/onboarding";
+import settings from "../routes/settings";
 
 type Row = Record<string, unknown>;
 // Its own type would leave tsc's rootDir.
 const db = prisma as unknown as { reset(): void; seed(model: string, row: Row): void; rows(model: string): Row[]; snapshot(): object };
-const app = express().use(express.json(), router);
+const app = express().use(express.json(), router).use("/settings", settings);
 
 async function send(method: string, path: string, body?: object): Promise<number> {
   const server = app.listen(0, "127.0.0.1");
@@ -66,4 +67,16 @@ it.each([[{}, undefined], [{ impersonatedBy: "p" }, true]])("records who did it,
     expect((row.metadata as Row).enabled).toBe(false);
     expect(JSON.stringify(row)).not.toContain("4155550100");
   }
+});
+
+it("an operator signed in as the customer can't remove people; the customer's admin can (CAL-259)", async () => {
+  db.seed("user", { id: "u", organizationId: "a", role: "ADMIN" });
+  db.seed("user", { id: "m", organizationId: "a", role: "MEMBER", tokenVersion: 0 });
+  Object.assign(h, { role: "ADMIN", operator: { impersonatedBy: "p" } });
+  const before = db.snapshot();
+  expect(await send("DELETE", "/settings/team/m")).toBe(403);
+  expect(db.snapshot()).toEqual(before);
+  h.operator = {};
+  expect(await send("DELETE", "/settings/team/m")).toBe(200);
+  expect(db.rows("user").find((r) => r.id === "m")!.deletedAt).toBeTruthy();
 });

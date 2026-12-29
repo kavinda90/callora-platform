@@ -18,23 +18,25 @@ const rolesFor = (member: TeamMember) => (member.role === "VIEWER" ? ["ADMIN", "
 const nameOf = (member: TeamMember) => member.name || member.email;
 
 const KEYS = "The API keys they created stop working at once, so any tool that uses one stops until an admin creates a new key.";
-const ADMIN_ONLY =
-  "Your Zapier address stops working too. Webhooks they added, also through Zapier, keep sending: check your webhook list.";
+const ZAPIER = "Your Zapier address stops working too.";
+const CHECK_WEBHOOKS = "Webhooks they added, also through Zapier, keep sending: check your webhook list.";
+const CHECK_ALL =
+  "Some things they set up keep working, so check them: webhooks, also through Zapier, a calendar connected with their account, and phone numbers that calls are transferred to. Billing emails from Stripe may also still go to their address.";
 
 type Pending = { member: TeamMember; role: string | null };
 
 function textFor({ member, role }: Pending) {
-  const wasAdmin = member.role === "ADMIN" ? ` ${ADMIN_ONLY}` : "";
+  const zapier = member.role === "ADMIN" ? ` ${ZAPIER}` : "";
   if (role) {
     return {
       title: "Remove admin access?",
-      message: `${nameOf(member)} will be signed out. ${KEYS}${wasAdmin}`,
+      message: `${nameOf(member)} will be signed out. ${KEYS}${zapier} ${CHECK_WEBHOOKS}`,
       confirmText: "Remove admin access",
     };
   }
   return {
     title: `Remove ${nameOf(member)}?`,
-    message: `They are signed out and lose access at once. Their open tasks, deals and leads, and their contacts, move to you. Notes and finished work keep their name. ${KEYS}${wasAdmin} You can't undo this.`,
+    message: `They are signed out at once and can no longer sign in. Their open tasks, deals and leads, and their contacts, move to you. Notes and finished work keep their name. ${KEYS}${zapier} ${CHECK_ALL} You can't undo this.`,
     confirmText: "Remove from team",
   };
 }

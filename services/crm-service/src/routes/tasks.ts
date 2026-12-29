@@ -69,13 +69,15 @@ router.patch("/:id/complete", async (req: Request, res: Response) => {
 
 router.patch("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const { title, description, dueDate, assignedToId } = req.body;
+  const { title, description, dueDate, assignedToId: sentAssignee } = req.body;
   try {
-    // Sent back unchanged, it may be someone who has left the team since (CAL-259).
+    // Sent back unchanged, it may be someone who has left the team since. Not written
+    // again either, or work that is moved at this moment would go back (CAL-259).
     const unchanged =
-      typeof assignedToId === "string" &&
-      (await prisma.task.count({ where: { id: req.params.id, organizationId, assignedToId } })) > 0;
-    if (!unchanged && !(await ownsReferences(organizationId, { assignedToId }))) {
+      typeof sentAssignee === "string" &&
+      (await prisma.task.count({ where: { id: req.params.id, organizationId, assignedToId: sentAssignee } })) > 0;
+    const assignedToId = unchanged ? undefined : sentAssignee;
+    if (!(await ownsReferences(organizationId, { assignedToId }))) {
       return res.status(404).json({ error: "Not found" });
     }
     const { count } = await prisma.task.updateMany({

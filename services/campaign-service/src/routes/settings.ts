@@ -185,7 +185,15 @@ router.patch("/team/:userId/role", requireRole("ADMIN"), async (req: Request, re
 
 // DELETE /api/settings/team/:userId — ADMIN only (CAL-259)
 router.delete("/team/:userId", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId, userId: callerId } = (req as AuthRequest).user!;
+  const user = (req as AuthRequest).user!;
+  // It can't be undone, and the record would name the customer's admin.
+  if ("impersonatedBy" in user) {
+    return res.status(403).json({
+      error: "IMPERSONATION_NOT_ALLOWED",
+      message: "People can't be removed while signed in as this customer.",
+    });
+  }
+  const { organizationId, userId: callerId } = user;
   const { status, body } = await removeMember({ organizationId, callerId, userId: req.params.userId });
   res.status(status).json(body);
 });

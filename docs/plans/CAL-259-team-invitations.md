@@ -281,7 +281,7 @@ Unit tests:
 
 **Part 2**
 - An unchanged assignee who was removed must not make `PATCH /api/tasks/:id` or `PATCH /api/deals/:id` fail: leave the field out of the check when it doesn't change. Done.
-- A deal that is reopened while it belongs to someone removed: the page offers another person. No page shows the assignee yet, so this is CAL-277.
+- A deal that is reopened while it belongs to someone removed: the page offers another person. No page changes the assignee yet, so this is CAL-277.
 
 **Part 3**
 - Refuse an organisation without a subscription before `assertSeatAvailable`, which lets it pass.

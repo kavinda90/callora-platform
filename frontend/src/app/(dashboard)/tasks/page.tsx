@@ -1,3 +1,4 @@
+import { personName } from "@/lib/person-name";
 import { unstable_rethrow } from "next/navigation";
 import { fetchWithAuth } from "@/lib/api";
 import { format } from "date-fns";
@@ -110,7 +111,7 @@ function TaskRow({ task }: { task: any }) {
  )}
  {task.assignedTo && (
  <span className="text-xs text-ink-400 ">
- → {task.assignedTo.name || task.assignedTo.email}
+ → {personName(task.assignedTo)}
  </span>
  )}
  {task.contact && (

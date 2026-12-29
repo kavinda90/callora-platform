@@ -167,8 +167,16 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     await key(db, others, org.a, a.ids.user);
     await db.organization.update({ where: { id: org.a }, data: { zapierTriggerToken: `zap_${a.mark}` } });
 
+    for (const by of [own, a.ids.user]) {
+      await db.teamInvitation.create({
+        data: { organizationId: org.a, invitedById: by, email: `${by}-i@example.test`, role: "MEMBER", tokenHash: `${by}-invited`, expiresAt: new Date(Date.now() + DAY) },
+      });
+    }
+
     const { status, text } = await send(a.token, "PATCH /api/settings/team/:userId/role", { params: { userId: own }, body: { role: "MEMBER" } });
     assert.equal(status, 200, text.slice(0, 200));
+    const invited = await db.teamInvitation.findMany({ where: { tokenHash: { in: [`${own}-invited`, `${a.ids.user}-invited`] } } });
+    assert.deepEqual(invited.map((i) => i.invitedById), [a.ids.user], "their invitations are withdrawn, others' stay (CAL-259)");
     const revoked = async (id) => (await db.publicApiKey.findUnique({ where: { id } })).revokedAt !== null;
     assert.deepEqual([await revoked(own), await revoked(others), await revoked(`${b.mark}-key`)], [true, false, false], "revoked keys");
     const token = async (id) => (await db.organization.findUnique({ where: { id } })).zapierTriggerToken;
@@ -195,7 +203,11 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     const gone = `${a.mark}-gone`;
     const email = `${gone}@example.test`;
     const user = { name: a.mark, password: "x", emailVerified: true };
-    await db.user.create({ data: { ...user, id: gone, email, role: "ADMIN", organizationId: org.a } });
+    const signIns = {
+      verifyToken: `${gone}-verify`, verifyTokenExp: new Date(Date.now() + DAY), twoFASecret: "x", twoFAEnabled: true,
+      twoFARecoveryCodes: ["x"], ssoProvider: "x", ssoSubject: gone,
+    };
+    await db.user.create({ data: { ...user, ...signIns, id: gone, email, role: "ADMIN", organizationId: org.a } });
     await key(db, gone, org.a, gone);
     await db.passwordResetToken.create({ data: { userId: gone, token: `${gone}-reset`, expiresAt: new Date(Date.now() + DAY) } });
     await db.organization.update({ where: { id: org.a }, data: { zapierTriggerToken: `zap_${a.mark}` } });
@@ -233,6 +245,8 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     const row = await db.user.findUnique({ where: { id: gone } });
     assert.ok(row.deletedAt && row.name === a.mark && row.role === "VIEWER" && !row.emailVerified && row.password !== "x");
     assert.match(row.email, /^removed\+/);
+    const none = { verifyToken: null, verifyTokenExp: null, twoFASecret: null, twoFAEnabled: false, twoFARecoveryCodes: [], ssoProvider: null, ssoSubject: null };
+    assert.deepEqual(Object.fromEntries(Object.keys(none).map((k) => [k, row[k]])), none, "other ways to sign in");
     const team = (await get(a, "GET /api/settings/team")).map((u) => u.id);
     assert.ok(team.includes(a.ids.user) && !team.includes(gone), "the list");
     assert.equal(await db.passwordResetToken.count({ where: { userId: gone } }), 0, "reset links");
