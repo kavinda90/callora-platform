@@ -26,6 +26,7 @@ import {
   reserveGemini,
   refusalAnswer,
   type GeminiBudget,
+  sealToken,
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
@@ -90,15 +91,15 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
         organizationId: decoded.organizationId,
         provider,
         accountEmail: tokens.email ?? "unknown@unknown",
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken: sealToken(tokens.accessToken),
+        refreshToken: tokens.refreshToken && sealToken(tokens.refreshToken),
         tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 30) * 1000),
         scope: tokens.scope,
         status: "ACTIVE",
       },
       update: {
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken ?? undefined,
+        accessToken: sealToken(tokens.accessToken),
+        refreshToken: tokens.refreshToken ? sealToken(tokens.refreshToken) : undefined,
         tokenExpiresAt: new Date(Date.now() + (tokens.expiresIn - 30) * 1000),
         scope: tokens.scope,
         status: "ACTIVE",

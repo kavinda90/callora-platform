@@ -143,8 +143,12 @@ number isn't 0, the pepper stays, weak or not:
 SELECT (SELECT count(*) FROM "DNCEntry") AS do_not_call, (SELECT count(*) FROM "PublicApiKey") AS api_keys;
 ```
 
- Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
-page unreadable; enter them again after it. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
+Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
+page unreadable; enter them again after it. The keys of customers' connected calendars and GoHighLevel accounts are encrypted with it too
+(CAL-083): after a change, bookings aren't checked against those calendars until each customer connects again. Keys stored before
+CAL-083 keep working; encrypt them once, after the deploy, with
+`sudo docker exec callora-edge node services/platform-service/dist/seed/encryptTokens.js`. Don't go back to an older version after that:
+it can't read them. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored).
 **The mail server's settings follow this too (CAL-074):** before the deploy, look at the five SMTP settings in the admin page. Save

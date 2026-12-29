@@ -1,16 +1,22 @@
 /** CAL-113 — GoHighLevel's error text is never stored, shown or logged. */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { openToken, sealToken } from "@callora/shared";
 import { errorCode, exchangeCodeForTokens, getContact, postContactNote } from "../services/ghlClient.js";
 
 const h = vi.hoisted(() => ({
   update: vi.fn(async (..._args: unknown[]) => ({})),
+  updateMany: vi.fn(async (..._args: unknown[]) => ({ count: 1 })),
+  keys: { accessToken: "t", refreshToken: "r" },
   warn: vi.fn(),
 }));
-vi.mock("@callora/shared", () => ({
+process.env.SECRETS_ENCRYPTION_KEY = "ab".repeat(32);
+vi.mock("@callora/shared", async () => ({
+  ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
     ghlConnection: {
-      findUnique: async () => ({ id: "c1", accessToken: "t", refreshToken: "r", status: "ACTIVE", tokenExpiresAt: new Date(Date.now() + 3_600_000) }),
+      findUnique: async () => ({ id: "c1", ...h.keys, status: "ACTIVE", tokenExpiresAt: new Date(Date.now() + 3_600_000) }),
       update: h.update,
+      updateMany: h.updateMany,
     },
   },
   logger: { warn: h.warn, info: vi.fn(), error: vi.fn() },
@@ -62,4 +68,22 @@ describe("GoHighLevel errors", () => {
     ["text", "request_failed"],
     [undefined, "request_failed"],
   ])("errorCode(%s)", (err, code) => expect(errorCode(err)).toBe(code));
+});
+
+it("the keys are stored encrypted and opened only to be sent (CAL-083)", async () => {
+  h.keys = { accessToken: sealToken("ACCESS"), refreshToken: sealToken("REFRESH") };
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: { headers: Record<string, string>; body: unknown }) => {
+    if (String(url).includes("/oauth/token")) {
+      sent.push(String(new URLSearchParams(String(init.body)).get("refresh_token")));
+      return Response.json({ access_token: "NEW", refresh_token: "NEXT", expires_in: 3600 });
+    }
+    sent.push(init.headers.Authorization);
+    return new Response("{}", { status: init.headers.Authorization === "Bearer NEW" ? 200 : 401 });
+  });
+  await getContact("c1", "p1").catch(() => undefined);
+  expect(sent).toEqual(["Bearer ACCESS", "REFRESH", "Bearer NEW"]);
+  const { data } = h.updateMany.mock.calls[0][0] as { data: { accessToken: string; refreshToken: string } };
+  expect(JSON.stringify(data)).not.toMatch(/NEW|NEXT/);
+  expect([openToken(data.accessToken), openToken(data.refreshToken)]).toEqual(["NEW", "NEXT"]);
 });

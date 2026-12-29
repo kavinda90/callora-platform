@@ -7,6 +7,7 @@
  * `exchangeCodeForTokens`. Only Prisma, secrets, the logger and `fetch` are fake.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
+import { openToken } from "@callora/shared";
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,6 +19,7 @@ const h = vi.hoisted(() => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+process.env.SECRETS_ENCRYPTION_KEY = "ab".repeat(32);
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<Record<string, unknown>>("@callora/shared")),
   prisma: { ghlConnection: { upsert: h.upsert } },
@@ -312,7 +314,15 @@ describe("a valid callback", () => {
       scope: "contacts.readonly",
       status: "ACTIVE",
     };
-    expect(h.upsert.mock.calls).toEqual([
+    // Stored encrypted (CAL-083): compared after opening.
+    expect(JSON.stringify(h.upsert.mock.calls)).not.toContain("TOKEN-SECRET");
+    const opened = (row: { accessToken: string; refreshToken: string }) => ({
+      ...row,
+      accessToken: openToken(row.accessToken),
+      refreshToken: openToken(row.refreshToken),
+    });
+    const calls = h.upsert.mock.calls.map(([args]) => [{ ...args, create: opened(args.create), update: opened(args.update) }]);
+    expect(calls).toEqual([
       [
         {
           where: { organizationId: "org-a" },

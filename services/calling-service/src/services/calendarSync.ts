@@ -15,7 +15,7 @@
  * footprint zero. Both providers expose simple JSON APIs.
  */
 
-import { prisma, logger } from "@callora/shared";
+import { prisma, logger, openToken, sealToken } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 type Provider = "GOOGLE" | "OUTLOOK";
@@ -177,7 +177,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           client_id: clientId, client_secret: clientSecret,
-          refresh_token: conn.refreshToken, grant_type: "refresh_token",
+          refresh_token: openToken(conn.refreshToken), grant_type: "refresh_token",
         }),
       });
     } else {
@@ -188,7 +188,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           client_id: clientId, client_secret: clientSecret,
-          refresh_token: conn.refreshToken, grant_type: "refresh_token",
+          refresh_token: openToken(conn.refreshToken), grant_type: "refresh_token",
         }),
       });
     }
@@ -207,8 +207,8 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
     await prisma.calendarConnection.update({
       where: { id: connectionId },
       data: {
-        accessToken: json.access_token,
-        refreshToken: json.refresh_token ?? conn.refreshToken,
+        accessToken: sealToken(json.access_token),
+        refreshToken: sealToken(json.refresh_token ?? openToken(conn.refreshToken)),
         tokenExpiresAt: new Date(Date.now() + (json.expires_in - 30) * 1000),
         status: "ACTIVE",
         errorMessage: null,
@@ -249,7 +249,7 @@ export async function listBusyForOrg(orgId: string, from: Date, to: Date): Promi
 async function callWithRefresh(connectionId: string, doRequest: (token: string) => Promise<Response>): Promise<Response> {
   let conn = await prisma.calendarConnection.findUnique({ where: { id: connectionId } });
   if (!conn) throw new Error("connection_gone");
-  let token = conn.accessToken;
+  let token = openToken(conn.accessToken);
   if (conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()) {
     const refreshed = await refreshAccessToken(connectionId);
     if (refreshed) token = refreshed;

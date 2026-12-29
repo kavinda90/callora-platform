@@ -1,8 +1,9 @@
 /** CAL-252: the commands that make the plans and the first admin on a new database. */
 import { beforeEach, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
-import { prisma } from "@callora/shared";
+import { openToken, prisma, sealToken } from "@callora/shared";
 import { seedAdmin } from "../seed/admin.js";
+import { encryptTokens } from "../seed/encryptTokens.js";
 import { seedPlans } from "../seed/plans.js";
 
 vi.mock("@callora/shared", async () => ({
@@ -67,4 +68,21 @@ it("changes nothing if the audit row can't be saved", async () => {
   db.failOnce("auditLog", "create");
   await expect(seedPlans(PRICES)).rejects.toThrow();
   expect([db.rows("platformUser"), db.rows("plan")]).toEqual([[], []]);
+});
+
+it("encrypts the keys of connected accounts once (CAL-083)", async () => {
+  vi.stubEnv("SECRETS_ENCRYPTION_KEY", "ab".repeat(32));
+  const done = sealToken("DONE");
+  vi.stubEnv("SECRETS_ENCRYPTION_KEY", "");
+  await expect(encryptTokens()).rejects.toThrow("SECRETS_ENCRYPTION_KEY is missing");
+  vi.stubEnv("SECRETS_ENCRYPTION_KEY", "ab".repeat(32));
+  db.seed("calendarConnection", { id: "1", accessToken: "A", refreshToken: null }, { id: "2", accessToken: done, refreshToken: "B" });
+  db.seed("ghlConnection", { id: "3", accessToken: "C", refreshToken: "D" }, { id: "4", accessToken: done, refreshToken: done });
+  expect(await encryptTokens()).toBe("3 connections encrypted.");
+  const stored = [...db.rows("calendarConnection"), ...db.rows("ghlConnection")].map((r) => [r.accessToken, r.refreshToken] as (string | null)[]);
+  expect(stored.flat().every((v) => v === null || v.startsWith("enc:v1:"))).toBe(true);
+  expect(stored.map((r) => r.map((v) => v && openToken(v)))).toEqual([["A", null], ["DONE", "B"], ["C", "D"], ["DONE", "DONE"]]);
+  expect(await encryptTokens()).toBe("0 connections encrypted.");
+  expect(db.rows("auditLog")).toMatchObject([{ action: "connection_keys_encrypted", target: "3 connections" }]);
+  vi.unstubAllEnvs();
 });

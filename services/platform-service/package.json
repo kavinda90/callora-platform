@@ -11,6 +11,7 @@
     "start:worker": "node dist/worker.js",
     "seed:plans": "node dist/seed/plans.js",
     "seed:admin": "node dist/seed/admin.js",
+    "seed:encrypt-tokens": "node dist/seed/encryptTokens.js",
     "test": "vitest run"
   },
   "dependencies": {

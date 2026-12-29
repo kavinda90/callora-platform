@@ -30,6 +30,8 @@ export { NEVER_PAID, TRIAL_LIMITS, neverPaid, onTrialMoney, trialEnded, trialUsa
 // CAL-276: the REAL one; the module imports nothing.
 export { customerAudit } from "../../shared/src/customerAudit";
 export const getSecret = async (name: string) => process.env[name] ?? "";
+// CAL-083: the REAL encryption of connected accounts' keys.
+export { isSealedToken, sealToken, openToken } from "../../shared/src/secrets/tokens";
 export const getSecretSync = (name: string) => process.env[name] ?? "";
 export const clearSecretsCache = () => undefined;
 export const _resetBackendForTesting = () => undefined;
