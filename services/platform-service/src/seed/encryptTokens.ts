@@ -28,14 +28,15 @@ export async function encryptTokens(): Promise<string> {
 
     // Only if the row still has the keys that were read: the app may have renewed them meanwhile.
     let count = 0;
-    for (const { id, accessToken, refreshToken } of calendars) {
-      const data = { accessToken: seal(accessToken), refreshToken: refreshToken === null ? null : seal(refreshToken) };
-      count += (await tx.calendarConnection.updateMany({ where: { id, accessToken, refreshToken }, data })).count;
-    }
+    // GoHighLevel first, in the same order as an account's deletion.
     for (const { id, accessToken, refreshToken } of ghl) {
       if (refreshToken === null) continue; // the column can't be empty
       const data = { accessToken: seal(accessToken), refreshToken: seal(refreshToken) };
       count += (await tx.ghlConnection.updateMany({ where: { id, accessToken, refreshToken }, data })).count;
+    }
+    for (const { id, accessToken, refreshToken } of calendars) {
+      const data = { accessToken: seal(accessToken), refreshToken: refreshToken === null ? null : seal(refreshToken) };
+      count += (await tx.calendarConnection.updateMany({ where: { id, accessToken, refreshToken }, data })).count;
     }
     if (count) {
       await writeAuditOrThrow(tx, {

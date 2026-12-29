@@ -87,3 +87,20 @@ it("the keys are stored encrypted and opened only to be sent (CAL-083)", async (
   expect(JSON.stringify(data)).not.toMatch(/NEW|NEXT/);
   expect([openToken(data.accessToken), openToken(data.refreshToken)]).toEqual(["NEW", "NEXT"]);
 });
+
+it("a key that can't be read asks the customer to connect again; a wrong setting doesn't (CAL-083)", async () => {
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  h.keys = { accessToken: "enc:v1:AAAA", refreshToken: "enc:v1:AAAA" };
+  h.updateMany.mockClear();
+  vi.stubEnv("SECRETS_ENCRYPTION_KEY", "tooshort");
+  await expect(postContactNote({ connectionId: "c1", contactId: "p1", body: "n" })).rejects.toThrow("encryption_setting_invalid");
+  vi.unstubAllEnvs();
+  expect(h.updateMany).not.toHaveBeenCalled();
+  await expect(postContactNote({ connectionId: "c1", contactId: "p1", body: "n" })).rejects.toThrow("connection_key_unreadable");
+  expect(h.updateMany).toHaveBeenCalledWith({
+    where: { id: "c1", accessToken: "enc:v1:AAAA", status: "ACTIVE" },
+    data: { status: "ERROR", errorMessage: expect.stringContaining("connect it again") },
+  });
+  expect(fetched).not.toHaveBeenCalled();
+});

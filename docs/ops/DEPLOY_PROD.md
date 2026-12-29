@@ -145,10 +145,10 @@ SELECT (SELECT count(*) FROM "DNCEntry") AS do_not_call, (SELECT count(*) FROM "
 
 Changing `SECRETS_ENCRYPTION_KEY` makes vendor keys saved in the admin
 page unreadable; enter them again after it. The keys of customers' connected calendars and GoHighLevel accounts are encrypted with it too
-(CAL-083): after a change, bookings aren't checked against those calendars until each customer connects again. Keys stored before
-CAL-083 keep working; encrypt them once, after the deploy, with
-`sudo docker exec callora-edge node services/platform-service/dist/seed/encryptTokens.js`. Don't go back to an older version after that:
-it can't read them. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
+(CAL-083): after a change, bookings aren't checked against those calendars and nothing goes to GoHighLevel until each customer connects
+again; their page asks them to. Keep its backup apart from the database backups. Keys stored before CAL-083 keep working; encrypt them
+once, after the deploy, and again after restoring a backup from before it:
+`sudo docker exec callora-edge node services/platform-service/dist/seed/encryptTokens.js`. Old backups hold the plain keys until they expire. `INTERNAL_SERVICE_TOKEN` may change with any deploy.
 
 Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_BACKEND` in `.env` is ignored).
 **The mail server's settings follow this too (CAL-074):** before the deploy, look at the five SMTP settings in the admin page. Save
@@ -326,6 +326,9 @@ The deploy workflow tags every push as `<short-sha>` AND `latest`. To roll
 back to a previous SHA, run the workflow manually with the `ref` input set
 to the older commit SHA. The build will be a cache hit (it's already in
 GHCR) so the rollback completes in ~30s.
+
+**Not to a version from before CAL-083** once a customer has connected a calendar or GoHighLevel: from that deploy on, their keys are saved
+encrypted. An older version can't read them, and those customers would have to connect again, also after going forward.
 
 ### Rotate Postgres password
 

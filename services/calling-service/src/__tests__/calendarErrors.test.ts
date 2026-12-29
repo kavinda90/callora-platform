@@ -5,13 +5,14 @@ import { exchangeCodeForTokens, listBusyForOrg, syncBookingToProvider } from "..
 
 const h = vi.hoisted(() => ({
   update: vi.fn(async (..._args: unknown[]) => ({})),
+  updateMany: vi.fn(async (..._args: unknown[]) => ({ count: 1 })),
   warn: vi.fn(),
   conn: { id: "c1", provider: "GOOGLE", calendarId: "primary", accessToken: "t", refreshToken: "r", tokenExpiresAt: null, status: "ACTIVE" },
 }));
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<object>("@callora/shared")),
   prisma: {
-    calendarConnection: { findUnique: async () => h.conn, findFirst: async () => h.conn, findMany: async () => [h.conn], update: h.update },
+    calendarConnection: { findUnique: async () => h.conn, findFirst: async () => h.conn, findMany: async () => [h.conn], update: h.update, updateMany: h.updateMany },
     calendarBooking: { update: h.update },
   },
   logger: { warn: h.warn, info: vi.fn(), error: vi.fn() },
@@ -110,5 +111,23 @@ describe("the keys of a connection (CAL-083)", () => {
     await listBusyForOrg("a", new Date(0), new Date(1));
     expect(fetched).not.toHaveBeenCalled();
     expect(h.warn.mock.calls[0][0]).toEqual({ err: "connection_key_unreadable", conn: "c1" });
+    expect(h.updateMany).toHaveBeenCalledWith({
+      where: { id: "c1", accessToken: "enc:v1:AAAA", status: "ACTIVE" },
+      data: { status: "ERROR", errorMessage: expect.stringContaining("connect it again") },
+    });
+  });
+
+  it.each(["", "tooshort"])("with the setting %j nothing is renewed and nobody has to connect again", async (setting) => {
+    h.updateMany.mockClear();
+    const sealed = sealToken("ACCESS");
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", setting);
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(String(url)), new Response("", { status: 401 })));
+    await listBusyForOrg("a", new Date(0), new Date(1));
+    Object.assign(h.conn, { accessToken: sealed });
+    await listBusyForOrg("a", new Date(0), new Date(1));
+    vi.unstubAllEnvs();
+    expect(asked.filter((url) => url.includes("token"))).toEqual([]);
+    expect([h.update.mock.calls, h.updateMany.mock.calls]).toEqual([[], []]);
   });
 });

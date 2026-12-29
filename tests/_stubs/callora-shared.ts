@@ -31,7 +31,7 @@ export { NEVER_PAID, TRIAL_LIMITS, neverPaid, onTrialMoney, trialEnded, trialUsa
 export { customerAudit } from "../../shared/src/customerAudit";
 export const getSecret = async (name: string) => process.env[name] ?? "";
 // CAL-083: the REAL encryption of connected accounts' keys.
-export { isSealedToken, sealToken, openToken } from "../../shared/src/secrets/tokens";
+export { assertCanSeal, isSealedToken, sealToken, openToken, TOKEN_UNREADABLE } from "../../shared/src/secrets/tokens";
 export const getSecretSync = (name: string) => process.env[name] ?? "";
 export const clearSecretsCache = () => undefined;
 export const _resetBackendForTesting = () => undefined;

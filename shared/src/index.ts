@@ -103,6 +103,8 @@ export {
   DbSecretBackend,
   encryptSecret,
   decryptSecret,
+  assertCanSeal,
+  TOKEN_UNREADABLE,
   isSealedToken,
   sealToken,
   openToken,

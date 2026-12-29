@@ -11,7 +11,7 @@
  *   refreshAccessToken(connectionId) → lazy refresh on 401 / expiry
  */
 
-import { prisma, getSecret, logger, openToken, sealToken } from "@callora/shared";
+import { prisma, getSecret, logger, assertCanSeal, openToken, sealToken, TOKEN_UNREADABLE } from "@callora/shared";
 
 const GHL_API_BASE = "https://services.leadconnectorhq.com";
 const GHL_API_VERSION = "2021-07-28"; // latest GA at time of writing
@@ -111,10 +111,29 @@ export function errorCode(err: unknown): string {
 /** For the customer. */
 const RECONNECT = "GoHighLevel no longer lets Callora in. Disconnect it and connect it again, then set up the field mapping once more.";
 
+/** Opens a stored key. One that can't be read any more asks the customer to connect again (CAL-083). */
+async function openKey(conn: { id: string; accessToken: string }, stored: string): Promise<string> {
+  try {
+    return openToken(stored);
+  } catch (err) {
+    if (errorCode(err) === TOKEN_UNREADABLE) {
+      // Only if it wasn't connected again meanwhile.
+      await prisma.ghlConnection.updateMany({
+        where: { id: conn.id, accessToken: conn.accessToken, status: "ACTIVE" },
+        data: { status: "ERROR", errorMessage: RECONNECT },
+      });
+    }
+    throw err;
+  }
+}
+
 async function refreshAccessToken(connectionId: string): Promise<string | null> {
   const conn = await prisma.ghlConnection.findUnique({ where: { id: connectionId } });
   if (!conn) return null;
   try {
+    // Before the vendor is asked: it may take a refresh key only once.
+    assertCanSeal();
+    const refreshToken = await openKey(conn, conn.refreshToken);
     const clientId = await getSecret("GHL_CLIENT_ID", "crm-service");
     const clientSecret = await getSecret("GHL_CLIENT_SECRET", "crm-service");
     const r = await fetch(`${GHL_API_BASE}/oauth/token`, {
@@ -124,7 +143,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
         client_id: clientId,
         client_secret: clientSecret,
         grant_type: "refresh_token",
-        refresh_token: openToken(conn.refreshToken),
+        refresh_token: refreshToken,
       }),
     });
     if (!r.ok) {
@@ -144,7 +163,7 @@ async function refreshAccessToken(connectionId: string): Promise<string | null> 
       where: { id: connectionId, status: { not: "REVOKED" } },
       data: {
         accessToken: sealToken(j.access_token),
-        refreshToken: sealToken(j.refresh_token ?? openToken(conn.refreshToken)),
+        refreshToken: sealToken(j.refresh_token ?? refreshToken),
         tokenExpiresAt: new Date(Date.now() + (j.expires_in - 60) * 1000),
         status: "ACTIVE",
         errorMessage: null,
@@ -171,7 +190,7 @@ interface CallOpts {
 async function callWithRefresh(connectionId: string, opts: CallOpts): Promise<Response> {
   let conn = await prisma.ghlConnection.findUnique({ where: { id: connectionId } });
   if (!conn) throw new Error("ghl_connection_missing");
-  let token = openToken(conn.accessToken);
+  let token = await openKey(conn, conn.accessToken);
   if (conn.tokenExpiresAt.getTime() < Date.now() + 30_000) {
     const refreshed = await refreshAccessToken(connectionId);
     if (refreshed) token = refreshed;
