@@ -2,6 +2,13 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-033 — 2026-12-29 — Deleted customers' data, limits per plan, contacts, downloads
+1. When a customer is deleted, these are erased at once: campaigns, deals, notes, emails, call analysis, their calls at Vapi and their saved card at Stripe. Kept without limit: opt-outs, and each call's time, length and outcome. Kept for a set time: proof of consent with the phone number 5 years; invoices, payments and the audit log 7 years; the email log 12 months (CAL-121). The lawyer still has to confirm the periods.
+2. Overdue, suspended and cancelled customers may download and delete their data (CAL-121).
+3. Monthly limits: Starter 150 lead searches, 10 million AI tokens, 5,000 emails; Pro 750 lead searches, 50 million AI tokens, 25,000 emails (CAL-261).
+4. Every qualified lead is added to the customer's contacts automatically (CAL-281).
+5. The web server ends a response after 6 minutes instead of 2, for the whole site (CAL-122). — Kavinda
+
 ## D-032 — 2026-12-28 — Team rules, homepage, no extra charges at launch
 1. Team invitations (CAL-259): 1, 3 and 10 people for trial, Starter and Pro; admins and open invitations count. A removed person's open work goes to the admin who removes them; notes and history keep the name. After moving to a smaller plan everyone keeps access, but nobody can be invited until enough are removed. The invitation email shows only the inviter's address.
 2. Only admins may take someone off the do-not-call, blacklist and suppression lists or switch sandbox mode (CAL-269). The roles offered are Admin and Member.
