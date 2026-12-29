@@ -16,6 +16,7 @@ import {
 } from "@callora/shared";
 import { assertNotOptedOut } from "../compliance/optOut.js";
 import { assertWithinTrialCap } from "./trialCap.js";
+import { assertMinutesLeft } from "./planMinutes.js";
 
 type Tx = Parameters<typeof claimStep>[0];
 
@@ -133,6 +134,7 @@ async function takeUnits(tx: Tx, organizationId: string, units: number): Promise
     throw err;
   }
   await assertWithinTrialCap(organizationId, tx, units);
+  await assertMinutesLeft(organizationId, tx);
 }
 
 /** Null: a duplicate number, whose lead is now marked. That mark has to commit. */

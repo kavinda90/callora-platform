@@ -212,6 +212,52 @@ describe("POST /internal/call", () => {
     expect(db.rows("callLog")).toEqual([expect.objectContaining({ vapiCallId: "vapi-call-1", leadId: "lead-1" })]);
   });
 
+  describe("call minutes a month (CAL-284)", () => {
+    const now = new Date();
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastMonth = new Date(thisMonth.getTime() - 1);
+    const plan = (tier: string) => {
+      db.seed("plan", { id: "plan-t", tier, monthlyCallQuota: 5000, maxCallsPerMonth: 5000 });
+      return (db as unknown as { subscription: { update(a: Row): Promise<unknown> } }).subscription.update({
+        where: { id: "sub-a" }, data: { planId: "plan-t" },
+      });
+    };
+    const talked = (id: string, minutes: number, createdAt = thisMonth, leadId = "lead-1") =>
+      db.seed("callLog", { id, leadId, duration: minutes * 60, createdAt, status: "COMPLETED" });
+
+    it.each([["STARTER", 600], ["PRO", 2000]])("%s: refused at %i, dialled just below", async (tier, limit) => {
+      await plan(tier);
+      talked("a", limit - 10);
+      talked("b", 9.9);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+
+      talked("c", 0.1);
+      await setLead({ status: "PENDING_RETRY", nextCallAt: new Date(0), followUpAt: null });
+      const res = await app.post("/internal/call", { ...DIAL, attempt: 1 });
+      expect(res.status).toBe(429);
+      expect(res.body).toMatchObject({ error: "quota_exceeded", kind: "VAPI_CALL", current: limit, limit });
+      // Everything about the refused call is undone.
+      expect(h.post).toHaveBeenCalledTimes(1);
+      expect(used()).toBe(1);
+      expect(lead()).toMatchObject({ status: "PENDING_RETRY", callAttempts: 1 });
+      expect(attempts()).toHaveLength(1);
+    });
+
+    it("counts neither last month's calls nor another customer's", async () => {
+      await plan("STARTER");
+      talked("old", 900, lastMonth);
+      seedLead("theirs", { organizationId: "org-b" });
+      talked("other", 900, thisMonth, "theirs");
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    });
+
+    it.each(["FREE", "ENTERPRISE"])("%s has no limit here", async (tier) => {
+      await plan(tier);
+      talked("a", 9000);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    });
+  });
+
   it("answers 409 with the state when asked again, and dials once", async () => {
     await app.post("/internal/call", DIAL);
     const res = await app.post("/internal/call", DIAL);

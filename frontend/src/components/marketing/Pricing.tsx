@@ -8,7 +8,7 @@ const TIERS = [
     price: 99,
     blurb: "For founders running their own outbound.",
     features: [
-      "500 calls / month",
+      "500 calls / month, up to 600 minutes",
       "1,000 leads / month",
       "Up to 3 people",
       "Built-in CRM",
@@ -24,7 +24,7 @@ const TIERS = [
     price: 299,
     blurb: "For more calls and leads.",
     features: [
-      "2,000 calls / month",
+      "2,000 calls / month, up to 2,000 minutes",
       "5,000 leads / month",
       "Up to 10 people",
       "Everything in Starter",

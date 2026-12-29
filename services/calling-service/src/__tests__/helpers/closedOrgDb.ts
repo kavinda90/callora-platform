@@ -124,6 +124,11 @@ export function createDb() {
         return shape(found(), args);
       case "findMany":
         return table(model).filter((r) => matches(r, args?.where)).map((r) => shape(r, args));
+      case "aggregate": {
+        // Call minutes only (CAL-284); no row here has used any.
+        if (model !== "callLog") throw new Error(`fake db: unsupported aggregate on ${model}`);
+        return { _sum: { duration: null } };
+      }
       case "count":
         return table(model).filter((r) => matches(r, args?.where)).length;
       case "create":

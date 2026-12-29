@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     $queryRaw: vi.fn().mockResolvedValue([]),
     organization: { findUnique: vi.fn() },
     usageRecord: { aggregate: vi.fn() },
+    subscription: { findUnique: vi.fn(async () => null) },
     callLogUpsert: vi.fn(async () => ({ id: "log_1" })),
     lead: { findFirst: vi.fn() },
     orgVapiNumber: { findUnique: vi.fn() },

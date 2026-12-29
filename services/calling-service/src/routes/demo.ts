@@ -136,7 +136,7 @@ function sendRefusal(res: Response, err: unknown): boolean {
       res,
       status ?? 429,
       message ?? "quota_exceeded",
-      blocked ? "Your account can't place calls right now." : "Your plan has no calls left this month.",
+      blocked ? "Your account can't place calls right now." : "Your plan has no calls or call minutes left this month.",
     );
   } else if (err instanceof OutsideCallingHoursError) {
     refuse(res, 409, err.message, err.message);

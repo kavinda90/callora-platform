@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
     dncEntry: { findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
     callSignal: { create: vi.fn() },
     contactAttempt: { count: vi.fn(async () => 0) },
+    subscription: { findUnique: vi.fn(async () => null) },
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
   },
