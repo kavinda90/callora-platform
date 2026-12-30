@@ -21,7 +21,7 @@ const KEYS = "The API keys they created stop working at once, so any tool that u
 const ZAPIER = "Your Zapier address stops working too.";
 const CHECK_WEBHOOKS = "Webhooks they added, also through Zapier, keep sending: check your webhook list.";
 const CHECK_ALL =
-  "Some things they set up keep working, so check them: webhooks, also through Zapier, a calendar connected with their account, and phone numbers that calls are transferred to. Billing emails from Stripe may also still go to their address.";
+  "Some things they set up keep working, so check them: webhooks, also through Zapier, and a calendar connected with their account. Billing emails from Stripe may also still go to their address.";
 
 type Pending = { member: TeamMember; role: string | null };
 

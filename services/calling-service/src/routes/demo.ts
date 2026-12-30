@@ -62,7 +62,6 @@ interface DemoCallBody {
   phone?: string;
   name?: string;
   description?: string;
-  firstMessage?: string;
   /** Chosen by the page; becomes the lead's id. */
   id?: string;
 }
@@ -80,7 +79,7 @@ function validateDemoBody(body: unknown): { ok: true; data: Required<Pick<DemoCa
     return { ok: false, error: "Invalid 'name'" };
   }
   if (b.id !== undefined && !callId.safeParse(b.id).success) return { ok: false, error: BAD_ID };
-  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, firstMessage: b.firstMessage, id: b.id } };
+  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, id: b.id } };
 }
 
 // GET /demo/history — last 10 demo calls for this org
@@ -166,7 +165,7 @@ function sendRefusal(res: Response, err: unknown): boolean {
   } else if (name === "NumberNotProvisionedError") {
     refuse(res, 409, name, "Nobody was called: your phone number is still being prepared. Try again in a moment.");
   } else if (name === "SystemPromptMissingError") {
-    refuse(res, 409, name, "Nobody was called: set your AI caller's instructions under Settings first.");
+    refuse(res, 409, name, "Nobody was called: finish your AI caller's script under Settings first.");
   } else if (name === "CompanyNameMissingError") {
     refuse(res, 409, name, "Nobody was called: set your company name under Settings first.");
   } else {

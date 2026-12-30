@@ -8,7 +8,7 @@ const REASONS = {
   WORK_PAUSED_ORG_BLOCKED: "Callora paused this because your account couldn't make calls at that time. Check your billing, then press Start.",
   WORK_PAUSED_CALL_QUOTA: "Callora paused this because your plan's calls or call minutes for this month are used up. Upgrade, or press Start next month.",
   WORK_PAUSED_TRIAL_CALL_CAP: "Callora paused this because your trial's calls are used up. Choose a plan, then press Start.",
-  WORK_PAUSED_CALLER_NOT_SET_UP: "Callora paused this because your company name or your AI caller's instructions are missing. Fill them in under Settings, then press Start.",
+  WORK_PAUSED_CALLER_NOT_SET_UP: "Callora paused this because your company name or your AI caller's script is missing or unfinished. Complete it under Settings, then press Start.",
   WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Wait until it starts again, then press Start, or contact us to raise it.",
   WORK_PAUSED_NO_PLAN: "Callora paused this because your account has no plan. Choose a plan, then press Start.",
   WORK_PAUSED_CHECK_FAILED: "Callora paused this because your plan couldn't be checked. Press Start to continue.",

@@ -57,32 +57,6 @@ export async function deletePricing(id: string) {
   return r;
 }
 
-// Escalation ------------------------------------------------------------
-export async function listEscalation() {
-  return fetchWithAuth(`${BASE}/escalation`);
-}
-export async function createEscalation(input: {
-  phoneE164: string;
-  label?: string | null;
-  weekdays?: number[];
-  startTime?: string | null;
-  endTime?: string | null;
-  timezone?: string;
-  priority?: number;
-}) {
-  const r = await fetchWithAuth(`${BASE}/escalation`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-  revalidatePath("/call-config");
-  return r;
-}
-export async function deleteEscalation(id: string) {
-  const r = await fetchWithAuth(`${BASE}/escalation/${id}`, { method: "DELETE" });
-  revalidatePath("/call-config");
-  return r;
-}
-
 // Read-only views -------------------------------------------------------
 export async function listBookings() {
   return fetchWithAuth(`${BASE}/bookings`);

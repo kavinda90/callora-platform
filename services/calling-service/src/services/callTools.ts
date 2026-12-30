@@ -11,8 +11,7 @@
  *       a CalendarBooking + CRM Task + Deal in PROSPECT
  *   lookup_pricing(query) → matching PricingItems (sku/name/tags fuzzy)
  *   send_followup_email → refused, and no longer offered (CAL-131)
- *   escalate_to_human(reason) → returns the best EscalationRoute number;
- *       Vapi handles the actual warm-transfer
+ *   request_call_back(reason) → a CRM Task for the customer's team (CAL-286)
  *   do_not_call() → marks the lead do-not-call for this customer (CAL-285)
  *   log_fact(field, value) → records prospect-supplied data on the Lead
  *
@@ -514,60 +513,56 @@ export async function handleSendFollowup(
 }
 
 // ---------------------------------------------------------------------
-// Escalate to human (warm-transfer)
+// Call back: they want to talk to a person (CAL-286)
 // ---------------------------------------------------------------------
 
-interface EscalateArgs {
+interface CallBackArgs {
   reason?: string;
 }
 
-function withinSchedule(route: { weekdays: number[]; startTime: string | null; endTime: string | null; timezone: string }): boolean {
-  if (!route.weekdays || route.weekdays.length === 0) return true;
-  if (!route.startTime || !route.endTime) return true;
-  try {
-    const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: route.timezone,
-      weekday: "short",
-      hour: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(new Date());
-    const dowMap: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
-    const dow = dowMap[fmt.find((p) => p.type === "weekday")?.value ?? "Mon"] ?? 1;
-    const hour = parseInt(fmt.find((p) => p.type === "hour")?.value ?? "0", 10);
-    if (!route.weekdays.includes(dow)) return false;
-    const startH = parseInt(route.startTime.split(":")[0], 10);
-    const endH = parseInt(route.endTime.split(":")[0], 10);
-    return hour >= startH && hour < endH;
-  } catch {
-    return true;
-  }
-}
-
-export async function handleEscalate(
-  vapiCallId: string,
-  args: EscalateArgs,
-): Promise<{ ok: boolean; transferTo?: string; message: string }> {
+/**
+ * Nobody is transferred: the AI promises a call back only once the customer's team
+ * has a task for it. Assistants from before CAL-286 ask for `escalate_to_human`.
+ */
+export async function handleCallBack(vapiCallId: string, args: CallBackArgs): Promise<{ ok: boolean; message: string }> {
   const t0 = Date.now();
+  const refused = { ok: false, message: "This couldn't be arranged. Say that you are sorry, and don't promise a call back." };
   const ctx = await resolveContext(vapiCallId);
-  if (!ctx) return { ok: false, message: "Escalation unavailable." };
+  if (!ctx?.leadId) return refused;
 
-  const routes = await prisma.escalationRoute.findMany({
-    where: { organizationId: ctx.organizationId, active: true },
-    orderBy: { priority: "desc" },
-  });
-  const eligible = routes.find((r: typeof routes[number]) => withinSchedule(r));
-  if (!eligible) {
-    const out = { ok: false, message: "No human is currently available — I'll have a rep call you back." };
-    await logEvent(ctx, "escalate_to_human", args, out, Date.now() - t0);
+  try {
+    const lead = await prisma.lead.findUnique({
+      where: { id: ctx.leadId },
+      select: { businessName: true, contact: { select: { id: true, organizationId: true } } },
+    });
+    const same = { organizationId: ctx.organizationId, leadId: ctx.leadId, title: `Call back: ${lead?.businessName ?? "prospect"}`, completed: false, deletedAt: null };
+    const reason = String(args.reason ?? "").trim().slice(0, 1_000);
+    const open = await prisma.task.findFirst({ where: same, select: { id: true, description: true } });
+    if (!open) {
+      await prisma.task.create({
+        data: {
+          ...same,
+          // The Tasks page shows neither the lead nor its number.
+          description: ["They asked your AI caller for a person.", ctx.leadPhone && `Phone: ${ctx.leadPhone}`, reason].filter(Boolean).join("\n"),
+          dueDate: new Date(),
+          // An old wrong link can name another customer's contact (CAL-120).
+          contactId: lead?.contact?.organizationId === ctx.organizationId ? lead.contact.id : null,
+        },
+      });
+    } else if (reason && !open.description?.includes(reason)) {
+      // Asked again with more to say. Vapi may also send the same request twice.
+      await prisma.task.updateMany({
+        where: { id: open.id, organizationId: ctx.organizationId },
+        data: { description: `${open.description ?? ""}\n${reason}`.trim().slice(0, 5_000), dueDate: new Date() },
+      });
+    }
+    const out = { ok: true, message: "Say that someone from the team will call them back. Don't say when, and don't say that you are transferring them." };
+    await logEvent(ctx, "request_call_back", args, out, Date.now() - t0);
     return out;
+  } catch (err) {
+    await logEvent(ctx, "request_call_back", args, refused, Date.now() - t0, (err as Error).name);
+    return refused;
   }
-  const out = {
-    ok: true,
-    transferTo: eligible.phoneE164,
-    message: `Transferring you now to ${eligible.label ?? "our team"}.`,
-  };
-  await logEvent(ctx, "escalate_to_human", args, out, Date.now() - t0);
-  return out;
 }
 
 // ---------------------------------------------------------------------
@@ -766,12 +761,12 @@ const ALL_TOOLS = [
     type: "function",
     async: false,
     function: {
-      name: "escalate_to_human",
-      description: "Warm-transfer the call to an available human rep. Only invoke when the prospect explicitly asks for a person OR is high-intent + asking complex questions you cannot answer.",
+      name: "request_call_back",
+      description: "Ask the team to call this person back. Use it when they ask for a person, or have questions you can't answer and want an answer. You can't transfer calls. Promise a call back only after this tool has answered ok.",
       parameters: {
         type: "object",
         properties: {
-          reason: { type: "string", description: "Short reason for escalation." },
+          reason: { type: "string", description: "In one sentence: what they want to talk about, and when they can be reached if they said so." },
         },
       },
     },

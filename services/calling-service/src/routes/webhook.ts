@@ -9,7 +9,7 @@ import {
   handleBookMeeting,
   handleLookupPricing,
   handleSendFollowup,
-  handleEscalate,
+  handleCallBack,
   handleLogFact,
   handleDoNotCall,
   handleFindSimilarCalls,
@@ -144,8 +144,9 @@ router.post(
             case "send_followup_email":
               result = await handleSendFollowup(vapiCallId, args as never);
               break;
+            case "request_call_back":
             case "escalate_to_human":
-              result = await handleEscalate(vapiCallId, args as never);
+              result = await handleCallBack(vapiCallId, args as never);
               break;
             case DO_NOT_CALL:
               result = await handleDoNotCall(vapiCallId, eventPhone);

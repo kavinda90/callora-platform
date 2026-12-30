@@ -14,22 +14,9 @@ interface AiCallerFormProps {
  initial: AiCallerSettings;
 }
 
-function buildPreviewPrompt(values: {
- aiCallerName: string;
- aiCallerCompany: string;
- aiCallerPhone: string;
- aiSystemPrompt: string;
-}): string {
- if (values.aiSystemPrompt.trim().length > 0) {
- return values.aiSystemPrompt;
- }
- const name = values.aiCallerName.trim() || "Alex";
- const company = values.aiCallerCompany.trim() || "your company";
- const contactLine = values.aiCallerPhone.trim()
- ? ` If anyone asks for a contact number, provide: ${values.aiCallerPhone.trim()}.`
- : "";
- return `You are ${name} from ${company}. Your goal is to see if the business owner is interested in getting more clients via AI automation. Be professional, concise, and friendly. If they are interested, ask for an email to send details. If they are busy, offer to call back later.${contactLine}`;
-}
+/** The server refuses a script that still has these brackets. */
+const STARTER =
+ "Our company offers [what you offer]. The goal of this call is [what you want from the call]. Be friendly and brief. If they are busy, ask when is a better time to call.";
 
 export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  const [aiCallerName, setAiCallerName] = useState(initial.aiCallerName ?? "");
@@ -42,14 +29,6 @@ export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  );
  const [pending, startTransition] = useTransition();
 
- const preview = buildPreviewPrompt({
- aiCallerName,
- aiCallerCompany,
- aiCallerPhone,
- aiSystemPrompt,
- });
- const usingCustom = aiSystemPrompt.trim().length > 0;
-
  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
  e.preventDefault();
  startTransition(async () => {
@@ -58,7 +37,7 @@ export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  aiCallerName: aiCallerName.trim(),
  aiCallerCompany: aiCallerCompany.trim(),
  aiCallerPhone: aiCallerPhone.trim(),
- aiSystemPrompt: aiSystemPrompt.trim().length > 0 ? aiSystemPrompt.trim() : null,
+ aiSystemPrompt: aiSystemPrompt.trim(),
  });
  if (result.explanation) toast.error(result.explanation);
  else toast.success("AI caller settings saved.");
@@ -118,43 +97,32 @@ export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  </Field>
 
  <Field
- label="Custom Script"
- description="Leave blank to use the default script generated from your settings above."
+ label="Script"
+ description="What your company offers, what the call is for and what the AI should ask. Without a script, nobody can be called."
  >
  <textarea
  rows={6}
  value={aiSystemPrompt}
  onChange={(e) => setAiSystemPrompt(e.target.value)}
- placeholder="Leave blank to use the default script. Or write your own: 'You are [Name] from [Company]...'"
- maxLength={2000}
+ placeholder="We clean offices in Toronto. The goal of this call is to book a free visit..."
+ required
+ maxLength={5000}
  className={`${inputClass} resize-y font-mono`}
  />
  <p className="text-[11px] text-ink-400 mt-1">
- {aiSystemPrompt.length}/2000 characters
+ {aiSystemPrompt.length}/5000 characters
  </p>
+ {!aiSystemPrompt.trim() && (
+ <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setAiSystemPrompt(STARTER)}>
+ Start with an example
+ </Button>
+ )}
+ {/\[what you/i.test(aiSystemPrompt) && (
+ <p className="mt-1 text-xs text-ink-700">Replace the parts in [brackets] before you save.</p>
+ )}
  </Field>
 
  </fieldset>
-
- <div className="space-y-1.5">
- <div className="flex items-center gap-2">
- <p className="text-xs font-semibold text-ink-500 uppercase tracking-wide">
- Prompt Preview
- </p>
- <span
- className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium ring-1 ${
- usingCustom
- ? "bg-violet-50 text-violet-700 ring-violet-200 "
- : "bg-ink-100 text-ink-700 ring-ink-200 "
- }`}
- >
- {usingCustom ? "Custom" : "Auto-generated"}
- </span>
- </div>
- <div className="rounded-lg border border-ink-200 bg-ink-50 p-3 text-sm text-ink-700 whitespace-pre-wrap font-mono leading-relaxed">
- {preview}
- </div>
- </div>
 
  <div className="pt-1">
  <Button type="submit" disabled={pending || !canEdit}>

@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-036 — 2026-12-30 — Undoing the AI's marks, scripts, call backs
+1. A customer's admins may undo a do-not-call mark that only the AI made, never one that follows a person's own clear words. The page shows what was said, and each undo is logged (CAL-299).
+2. There is no default script. Customers get a neutral example, which they must edit and save before anyone can be called (CAL-297).
+3. The AI doesn't transfer calls at launch. It says that someone will call back, and the customer's team gets a task (CAL-286). — Kavinda
+
 ## D-035 — 2026-12-29 — How the AI introduces itself
 The AI doesn't say by itself that it is an AI, as in Retell AI's defaults. When someone asks, it says so clearly and never claims to be human. Every call opens with the name that the customer gave their AI caller and the name of their company: "Hi, this is Maya from Acme. Is this Biz?" (CAL-294). Asking "Are you a robot?" or saying "this is a robot" no longer ends the call or blocks the number; a request to stop still does (CAL-296). The lawyer still has to confirm this for the US, Canada and Singapore. — Kavinda
 

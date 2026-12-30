@@ -20,7 +20,6 @@ const schema = z.object({
  phone: z.string().min(7, "Enter a valid phone number"),
  name: z.string().min(1, "Company or client name is required"),
  description: z.string().optional(),
- firstMessage: z.string().optional(),
 });
 type FormValues = z.infer<typeof schema>;
 
@@ -298,7 +297,7 @@ export default function DemoPage() {
 
  async function onSubmit(data: FormValues) {
  const pressedAt = Date.now();
- const form = JSON.stringify([data.phone, data.name, data.description ?? "", data.firstMessage ?? ""]);
+ const form = JSON.stringify([data.phone, data.name, data.description ?? ""]);
  const id = resendRef.current?.form === form ? resendRef.current.id : newCallId();
  resendRef.current = null;
  reset();
@@ -390,11 +389,6 @@ export default function DemoPage() {
  <div>
  <label className="block text-xs font-medium text-ink-700 mb-1.5">About (optional)</label>
  <input {...register("description")} placeholder="e.g. Local restaurant, interested in digital marketing" className={inputCls} />
- </div>
- <div>
- <label className="block text-xs font-medium text-ink-700 mb-1.5">Custom Opening Line (optional)</label>
- <input {...register("firstMessage")} placeholder="Hi, is this [Company Name]?" className={inputCls} />
- <p className="text-ink-400 text-xs mt-1">Leave blank to use the default greeting.</p>
  </div>
 
  <Button
