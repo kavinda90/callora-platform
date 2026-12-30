@@ -1,0 +1,45 @@
+name: Images
+
+# Builds the three production images as a deploy would, and checks that they work.
+# Nothing is pushed or deployed. On pull requests only, so once per change.
+
+on:
+  pull_request:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Without this they are first built during a deploy (CAL-311).
+  images:
+    name: Image — ${{ matrix.bundle }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # show what is wrong with each
+      matrix:
+        bundle: [edge, core, io]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -f bundles/${{ matrix.bundle }}/Dockerfile -t check .
+
+      - name: The Prisma client is there once, all services and workers load, and it answers
+        run: docker run --rm --network none -v "$PWD/tests/image-check.cjs:/app/image-check.cjs:ro" check node image-check.cjs ${{ matrix.bundle }}
+
+      # A deploy runs the migrations from this image. Without a database it must get as far as
+      # "can't reach it" (P1001); without the network it can't fetch what the image lacks.
+      - name: The migrations can run from the core image
+        if: matrix.bundle == 'core'
+        run: |
+          docker run --rm --network none -e DATABASE_URL=postgresql://check:check@127.0.0.1:1/check check \
+            npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma 2>&1 | tee migrate.log || true
+          grep -q P1001 migrate.log
+
+      - name: Size
+        run: docker image inspect check --format '{{.Size}}' | numfmt --to=iec

@@ -13,7 +13,7 @@ COPY services/crm-service/package.json services/crm-service/package-lock.json* s
 RUN cd services/crm-service && npm install --no-audit --no-fund --ignore-scripts
 COPY services/crm-service/ services/crm-service/
 RUN cd services/crm-service && npm run build
-RUN rm -f services/crm-service/node_modules/@callora/shared && mkdir -p services/crm-service/node_modules/@callora/shared && cp -r shared/dist services/crm-service/node_modules/@callora/shared/dist && cp shared/package.json services/crm-service/node_modules/@callora/shared/package.json && cp -r shared/src/prisma/generated services/crm-service/node_modules/@callora/shared/dist/prisma/generated
+RUN rm -f services/crm-service/node_modules/@callora/shared && mkdir -p services/crm-service/node_modules/@callora/shared && cp -r shared/dist services/crm-service/node_modules/@callora/shared/dist && cp shared/package.json services/crm-service/node_modules/@callora/shared/package.json
 
 FROM node:20-bookworm-slim
 RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*

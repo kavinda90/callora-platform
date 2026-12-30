@@ -13,7 +13,7 @@ COPY services/auth-service/package.json services/auth-service/package-lock.json*
 RUN cd services/auth-service && npm install --no-audit --no-fund --ignore-scripts
 COPY services/auth-service/ services/auth-service/
 RUN cd services/auth-service && npm run build
-RUN rm -f services/auth-service/node_modules/@callora/shared && mkdir -p services/auth-service/node_modules/@callora/shared && cp -r shared/dist services/auth-service/node_modules/@callora/shared/dist && cp shared/package.json services/auth-service/node_modules/@callora/shared/package.json && cp -r shared/src/prisma/generated services/auth-service/node_modules/@callora/shared/dist/prisma/generated
+RUN rm -f services/auth-service/node_modules/@callora/shared && mkdir -p services/auth-service/node_modules/@callora/shared && cp -r shared/dist services/auth-service/node_modules/@callora/shared/dist && cp shared/package.json services/auth-service/node_modules/@callora/shared/package.json
 
 FROM node:20-bookworm-slim
 RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
