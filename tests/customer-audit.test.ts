@@ -26,7 +26,7 @@ it("the customer's route doesn't return `target`", () => {
   expect(source).not.toMatch(/\btarget:/);
 });
 
-const auditLogs = ["auth", "crm", "calling", "notification"].map((name) => `services/${name}-service/src/lib/audit.ts`);
+const auditLogs = ["auth", "crm", "calling", "notification", "campaign"].map((name) => `services/${name}-service/src/lib/audit.ts`);
 it.each(auditLogs)("%s passes the mark on", async (path) => {
   const { writeAuditLog } = await import(`../${path}`);
   h.create.mockClear();

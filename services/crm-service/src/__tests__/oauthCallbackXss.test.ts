@@ -15,6 +15,7 @@ import { inspect } from "node:util";
 
 const h = vi.hoisted(() => ({
   upsert: vi.fn(),
+  audit: vi.fn(),
   getSecret: vi.fn(async (name: string) => `test-${name}`),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -22,7 +23,7 @@ const h = vi.hoisted(() => ({
 process.env.SECRETS_ENCRYPTION_KEY = "ab".repeat(32);
 vi.mock("@callora/shared", async () => ({
   ...(await vi.importActual<Record<string, unknown>>("@callora/shared")),
-  prisma: { ghlConnection: { upsert: h.upsert } },
+  prisma: { ghlConnection: { upsert: h.upsert }, auditLog: { create: h.audit } },
   getSecret: h.getSecret,
   logger: h.log,
   wireObservabilityFront: () => () => undefined,
@@ -289,6 +290,18 @@ describe("state", () => {
 });
 
 describe("a valid callback", () => {
+  it("leaves a row in the audit log, in the name of who started it (CAL-308)", async () => {
+    const connect = (extra: object) => get(`?code=good-code&state=${enc(sign({ organizationId: "org-a", ts: Date.now(), userId: "u", ...extra }))}`);
+    expect((await connect({})).status).toBe(302);
+    h.audit.mockRejectedValueOnce(new Error("down"));
+    expect((await connect({ impersonatedBy: "op" })).status).toBe(302);
+    const [mine, operators] = h.audit.mock.calls.map(([{ data }]) => data);
+    expect(mine).toMatchObject({ action: "GHL_CONNECTION_CREATE", entity: "GhlConnection", organizationId: "org-a", actorId: "u" });
+    expect(mine.target).toBeUndefined();
+    expect(operators).toMatchObject({ metadata: { byOperator: true }, target: "operator:op" });
+    expect(JSON.stringify(h.audit.mock.calls)).not.toMatch(/TOKEN|owner@/);
+  });
+
   it("saves the connection for the org in the state, and redirects as before", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T12:00:00Z") });
 

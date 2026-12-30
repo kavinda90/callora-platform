@@ -44,8 +44,7 @@ router.get("/connection", async (req: Request, res: Response) => {
 });
 
 router.post("/connect", async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
-  const { state, browserKey } = startConnection("ghl", { organizationId });
+  const { state, browserKey } = startConnection("ghl", (req as AuthRequest).user!);
   const url = await buildAuthorizeUrl(state);
   // The frontend keeps the key in a cookie and doesn't pass it on.
   res.json({ authorizeUrl: url, browserKey });

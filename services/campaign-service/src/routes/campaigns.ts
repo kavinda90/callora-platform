@@ -25,6 +25,7 @@ import {
   startCampaignRun,
 } from "../lib/campaignRun.js";
 import { dueFollowUps, runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
+import { writeAuditLog } from "../lib/audit.js";
 import { callQueue } from "../lib/queue.js";
 import { stopReason } from "../lib/stopReason.js";
 
@@ -87,6 +88,7 @@ router.post("/", async (req: Request, res: Response) => {
         status: "DRAFT",
       },
     });
+    await writeAuditLog(req, "CAMPAIGN_CREATE", "Campaign", campaign.id);
     res.status(201).json(campaign);
   } catch (error) {
     serverError(res, error);
@@ -131,6 +133,8 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
       },
     });
 
+    const fields = Object.keys(settings);
+    if (fields.length) await writeAuditLog(req, "CAMPAIGN_UPDATE", "Campaign", campaign.id, { fields });
     res.json(updated);
   } catch (error) {
     serverError(res, error);
@@ -316,6 +320,7 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
     if (!upstream.ok) {
       return res.status(upstream.status).json(body);
     }
+    await writeAuditLog(req, "LEAD_SEARCH", "Campaign", campaignId);
     return res.json(body);
   } catch (error) {
     // The name only: a database error's text can quote the query.
@@ -431,6 +436,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
     const jobId = await startCampaignRun(campaignId, organizationId, leads);
     if (!jobId) return res.status(400).json({ error: "Campaign already running" });
 
+    await writeAuditLog(req, "CAMPAIGN_START", "Campaign", campaignId, { leads: leads.length });
     res.json({ success: true, jobId, totalLeads: leads.length });
   } catch (error: any) {
     console.error("Call Enqueue Error:", error?.name, error?.code);
@@ -483,7 +489,7 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
   try {
     const campaign = await prisma.campaign.findUnique({
       where: { id: campaignId, organizationId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
@@ -493,6 +499,7 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
       where: { id: campaignId },
       data: { status: "CANCELLED" },
     });
+    if (campaign.status !== "CANCELLED") await writeAuditLog(req, "CAMPAIGN_STOP", "Campaign", campaignId);
 
     res.json({ success: true });
   } catch (error) {
@@ -535,6 +542,8 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
   const late = new Promise<true>((resolve) => {
     timer = setTimeout(() => resolve(true), FOLLOWUP_ANSWER_MS);
   });
+  // Before the calls: a run that fails halfway has made some.
+  await writeAuditLog(req, "CAMPAIGN_FOLLOWUPS_START", "Campaign", campaign.id);
   const run = runFollowUps(campaign, progress).then(() => false);
   try {
     const running = await Promise.race([run, late]);

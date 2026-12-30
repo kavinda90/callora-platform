@@ -12,6 +12,8 @@
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
 import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES, sealToken } from "@callora/shared";
+import { writeAuditLog } from "../lib/audit.js";
+import type { AuthRequest } from "../middleware/requireAuth.js";
 import { errorCode, exchangeCodeForTokens } from "../services/ghlClient.js";
 import {
   ingestGhlContact,
@@ -80,6 +82,7 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
         errorMessage: null,
       },
     });
+    if (decoded.userId) await writeAuditLog({ user: decoded as AuthRequest["user"] }, "GHL_CONNECTION_CREATE", "GhlConnection");
     const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     res.redirect(`${appUrl}/integrations/ghl?connected=1`);
   } catch (err) {

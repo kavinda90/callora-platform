@@ -42,10 +42,12 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@callora/shared", async () => {
-  const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession">>("@callora/shared");
+  const stub = await vi.importActual<Pick<typeof import("@callora/shared"), "checkTenantSession" | "customerAudit" | "describeVendorError">>("@callora/shared");
   return {
     prisma: h.prisma,
     checkTenantSession: stub.checkTenantSession,
+    customerAudit: stub.customerAudit,
+    describeVendorError: stub.describeVendorError,
     meterAndCharge: h.effects.meterAndCharge,
     recordUsage: h.effects.recordUsage,
     assertWithinQuota: h.effects.assertWithinQuota,
@@ -121,7 +123,7 @@ async function expectNormalResponse(token = sign()): Promise<void> {
   const res = await send(token);
   expect(res.status).toBe(OK_STATUS);
   expect(res.body).toEqual({ success: true, jobId: expect.any(String), totalLeads: 1 });
-  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.updateMany","auditLog.create"]]);
+  expect(ops()).toEqual(["user.findUnique", ...["campaign.findUnique", "blacklist.findMany", "lead.findMany", "subscription.findUnique", "campaign.updateMany", "auditLog.create", "auditLog.create"]]);
   expect(h.effects.queueAdd).toHaveBeenCalledTimes(1);
 }
 

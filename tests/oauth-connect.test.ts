@@ -25,11 +25,17 @@ afterEach(() => {
 const cookieOf = (kind: "ghl" | "calendar", key: string) => `${CONNECT_COOKIES[kind].name}=${key}`;
 
 describe.each([["ghl", 15], ["calendar", 10]] as const)("%s", (kind, minutes) => {
-  const start = () => startConnection(kind, { organizationId: "org-a", provider: "OUTLOOK" });
+  const start = () => startConnection(kind, { organizationId: "org-a", userId: "u" }, "OUTLOOK");
 
   it("the browser that started gets its organisation and provider back", () => {
     const { state, browserKey } = start();
-    expect(finishConnection(kind, state, `x=1; ${cookieOf(kind, browserKey)}`)).toEqual({ organizationId: "org-a", provider: "OUTLOOK" });
+    expect(finishConnection(kind, state, `x=1; ${cookieOf(kind, browserKey)}`)).toEqual({ organizationId: "org-a", userId: "u", provider: "OUTLOOK" });
+  });
+
+  it("an operator who started it is named, for the audit log (CAL-308)", () => {
+    const operator = { organizationId: "org-a", userId: "u", impersonatedBy: "op-1" };
+    const { state, browserKey } = startConnection(kind, operator);
+    expect(finishConnection(kind, state, cookieOf(kind, browserKey))).toEqual(operator);
   });
 
   it("any other browser is refused, also one that started its own connection", () => {

@@ -8,7 +8,7 @@ import { customerAudit, prisma, describeVendorError } from "@callora/shared";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 
 export async function writeAuditLog(
-  req: Request,
+  req: Request | Pick<AuthRequest, "user">,
   action: string,
   entity?: string | null,
   entityId?: string | null,

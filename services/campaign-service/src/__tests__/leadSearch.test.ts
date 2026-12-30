@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
 interface Db {
   prisma: unknown;
   seed(model: string, ...rows: Record<string, unknown>[]): void;
+  rows(model: string): Record<string, unknown>[];
 }
 interface Helper {
   createTenantDb(): Db;
@@ -65,6 +66,10 @@ describe("POST /campaigns/:id/scrape", () => {
     expect(JSON.parse(leadService.mock.calls[0][1].body)).toEqual({
       organizationId: "org-a", campaignId: "camp-a", keyword: "dentists", location: "Austin", maxResults: 5,
     });
+    // One row in the audit log, without what was searched for (CAL-308).
+    const rows = (h.db as Db).rows("auditLog");
+    expect(rows).toEqual([expect.objectContaining({ action: "LEAD_SEARCH", organizationId: "org-a", actorId: "user-a", entityId: "camp-a" })]);
+    expect(JSON.stringify(rows)).not.toMatch(/dentists|Austin/);
   });
 
   it("another organisation's campaign is 404 and nothing is searched", async () => {
