@@ -93,7 +93,7 @@ vi.mock("@callora/shared", async () => {
               ...(include?.organization && {
                 organization: await fake.organization.findUnique({ where: { id: row.organizationId } }),
               }),
-              ...(include?.leads && { leads: await fake.lead.findMany({ where: { campaignId: row.id } }) }),
+              ...(include?.leads && { leads: await fake.lead.findMany({ where: { campaignId: row.id }, include: include.leads.include }) }),
             };
           }
         : delegate[op],
@@ -1170,6 +1170,13 @@ describe("follow-up run", () => {
 });
 
 describe("GET /campaigns/:id", () => {
+  it("doesn't show our own note of an outreach call as its summary (CAL-280)", async () => {
+    seed();
+    db.seed("callLog", { id: "c1", leadId: "a-l1", summary: "__outreach_recipient__:r1\nprompt: x" }, { id: "c2", leadId: "a-l1", summary: "They want a demo." });
+    const { body } = await api("GET", "camp-a");
+    expect(body.leads.find((l: Row) => l.id === "a-l1").calls.map((c: Row) => c.summary)).toEqual([null, "They want a demo."]);
+  });
+
   it("gives unknownSince only for the current attempt, in the caller's organisation", async () => {
     seed("a", {}, { status: "CALL_UNKNOWN", callAttempts: 2, interestScore: 0 });
     const at = new Date("2026-12-25T10:00:00Z");

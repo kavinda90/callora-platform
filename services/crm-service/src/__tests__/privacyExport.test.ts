@@ -177,6 +177,12 @@ describe("GET /export", () => {
     expect(Object.keys(select).join()).not.toMatch(/cost|token/i);
   });
 
+  it("leaves out our own note in an outreach call's summary (CAL-280)", async () => {
+    h.rows.callLog = make(1, "org-a", { summary: "__outreach_recipient__:r1\nprompt: x" });
+    const body = (await (await get()).json()) as { callLogs: { items: { summary: string | null }[] } };
+    expect(body.callLogs.items.map((c) => c.summary)).toEqual([null]);
+  });
+
   it("holds whole transcripts", async () => {
     h.rows.callLog = make(1, "org-a", { transcript: "x".repeat(20_000) });
     const body = (await (await get()).json()) as { callLogs: { items: { transcript: string }[] } };

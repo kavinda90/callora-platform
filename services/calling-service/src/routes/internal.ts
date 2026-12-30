@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { isOrgBlocked, prisma, serverError, describeVendorError } from "@callora/shared";
+import { isOrgBlocked, OUTREACH_NOTE, prisma, serverError, describeVendorError } from "@callora/shared";
 import { OutsideCallingHoursError } from "../compliance/callingHours.js";
 import { VapiService, VapiOrgConfig } from "../services/vapi.js";
 import { numbersQueue } from "../lib/numberQueue.js";
@@ -477,7 +477,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
         // can match without a schema change.
         callLogSummary:
           kind === "outreach" && recipientId
-            ? `__outreach_recipient__:${recipientId}\nprompt: ${(prompt ?? "").slice(0, 500)}`
+            ? `${OUTREACH_NOTE}${recipientId}\nprompt: ${(prompt ?? "").slice(0, 500)}`
             : undefined,
       }
     );

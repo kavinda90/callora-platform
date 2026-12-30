@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import {
   CUSTOMER_CALL_FIELDS,
+  customerCall,
   prisma,
   assertWithinQuota,
   recordUsage,
@@ -169,6 +170,7 @@ router.get("/:id", async (req: Request, res: Response) => {
       stopReason: await stopReason(campaign),
       leads: campaign.leads.map((lead: (typeof campaign.leads)[number]) => ({
         ...lead,
+        calls: lead.calls.map(customerCall),
         unknownSince: since.get(`lead:${lead.id}:${lead.callAttempts}`)?.toISOString() ?? null,
       })),
     });

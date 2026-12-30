@@ -11,6 +11,7 @@ import {
   claimStep,
   markAccepted,
   markUnknown,
+  OUTREACH_NOTE,
   prisma,
   releaseStep,
 } from "@callora/shared";
@@ -431,7 +432,7 @@ export async function adoptVendorCall(name: string, vapiCallId: string): Promise
         vapiCallId,
         // When it was dialled, or it could look newer than a later talk (CAL-225).
         createdAt: attempt.claimedAt,
-        summary: attempt.recipientId ? `__outreach_recipient__:${attempt.recipientId}\n` : undefined,
+        summary: attempt.recipientId ? `${OUTREACH_NOTE}${attempt.recipientId}\n` : undefined,
       },
     });
     if (!attempt.campaignId) return;
