@@ -23,15 +23,16 @@ router.get("/", async (req: Request, res: Response) => {
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true, organizationId: true } },
-        lead: { select: { organizationId: true, phone: true, doNotCall: true } },
-        contact: { select: { organizationId: true, phone: true } },
+        lead: { select: { organizationId: true, phone: true, doNotCall: true, contactId: true } },
+        contact: { select: { id: true, organizationId: true, phone: true } },
       },
       orderBy: { dueDate: "asc" },
     });
-    const notToCall = await tasksNotToCall(organizationId, tasks);
+    const { marked, unclear } = await tasksNotToCall(organizationId, tasks);
     res.json(tasks.map(({ lead: _lead, contact: _contact, ...task }: (typeof tasks)[number]) => ({
       ...ownLinks(organizationId, task),
-      doNotCall: notToCall.has(task.id),
+      doNotCall: marked.has(task.id),
+      phoneUnclear: unclear.has(task.id),
     })));
   } catch (err) {
     serverError(res, err);

@@ -108,6 +108,9 @@ function TaskRow({ task }: { task: any }) {
  {task.doNotCall && (
  <p className="mt-1 text-xs font-semibold text-red-600">Don&apos;t call: they are marked do-not-call.</p>
  )}
+ {task.phoneUnclear && !task.doNotCall && !task.completed && (
+ <p className="mt-1 text-xs text-amber-700">Their phone number can&apos;t be read, so do-not-call lists weren&apos;t checked.</p>
+ )}
  <div className="flex items-center gap-3 mt-1 flex-wrap">
  {task.dueDate && (
  <span className={`text-xs ${isOverdue ? "text-red-500 font-medium" : "text-ink-400 "}`}>

@@ -13,8 +13,8 @@ interface Linked {
 interface OpenTask {
   id: string;
   completed: boolean;
-  lead: (Linked & { doNotCall: boolean }) | null;
-  contact: Linked | null;
+  lead: (Linked & { doNotCall: boolean; contactId: string | null }) | null;
+  contact: (Linked & { id: string }) | null;
 }
 
 /** The soft-delete filter is off: deleting a lead doesn't take back its opt-out. */
@@ -28,8 +28,12 @@ const numbersOf = (raw: string | null) => {
   return "phones" in read ? read.phones : [];
 };
 
-export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]): Promise<Set<string>> {
+/** `unclear`: a number that nobody can read, so that it can't be compared with the lists. */
+export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]): Promise<{ marked: Set<string>; unclear: Set<string> }> {
   const marked = new Set<string>();
+  const unclear = new Set<string>();
+  /** Task by task, whom it is about: the opt-out can be on another of the contact's leads (CAL-304). */
+  const contacts = new Map<string, string>();
   const numbers = new Map<string, string[]>();
   const forms = new Map<string, string[]>();
   for (const { id, completed, lead, contact } of tasks) {
@@ -40,12 +44,15 @@ export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]):
     const phones = own.flatMap((linked) => numbersOf(linked!.phone));
     for (const phone of phones) forms.set(phone.e164, oldPhoneForms(phone));
     numbers.set(id, phones.map((phone) => phone.e164));
+    if (own.some((linked) => linked!.phone?.trim() && !numbersOf(linked!.phone).length)) unclear.add(id);
+    const contactId = (own.includes(contact) && contact?.id) || (own.includes(lead) && lead?.contactId);
+    if (contactId) contacts.set(id, contactId);
   }
-  if (!forms.size) return marked;
+  if (!forms.size && !contacts.size) return { marked, unclear };
 
-  const leads: { phone: string | null }[] = await prisma.lead.findMany({
-    where: { organizationId, doNotCall: true, phone: { not: null } },
-    select: { phone: true },
+  const leads: { phone: string | null; contactId: string | null }[] = await prisma.lead.findMany({
+    where: { organizationId, doNotCall: true },
+    select: { phone: true, contactId: true },
     ...includeDeleted,
   });
   const blacklist: { phoneNumber: string }[] = await prisma.blacklist.findMany({
@@ -69,5 +76,7 @@ export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]):
     for (const [e164, written] of batch) if (written.some((form) => found.has(form))) blocked.add(e164);
   }
   for (const [id, own] of numbers) if (own.some((e164) => blocked.has(e164))) marked.add(id);
-  return marked;
+  const refused = new Set(leads.map((l) => l.contactId));
+  for (const [id, contactId] of contacts) if (refused.has(contactId)) marked.add(id);
+  return { marked, unclear };
 }
