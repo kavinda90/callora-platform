@@ -413,6 +413,13 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
     expect(queueAdd).not.toHaveBeenCalled();
   });
 
+  it("a question whether it is a robot blocks nobody (CAL-296)", async () => {
+    expect((await report("Are you a robot? Are you AI?")).status).toBe(200);
+    await settle();
+    expect(dnc()).toEqual([]);
+    expect(lead().doNotCall).toBe(false);
+  });
+
   it("marks only the lead of the call's own organisation", async () => {
     await report("stop calling me");
     const write = db.writes.find((w: any) => w.model === "lead" && w.op === "updateMany") as any;

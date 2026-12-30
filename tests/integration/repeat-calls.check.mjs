@@ -297,6 +297,7 @@ async function makeContext(slot, index, admin) {
         name: `Org ${id}`,
         status,
         sandboxMode: false,
+        aiCallerCompany: "Acme",
         aiSystemPrompt: "Say hello.",
         aiCallerPhone: "+12025550000",
         subscription: { create: { planId: plan.id, status: "ACTIVE" } },
@@ -709,7 +710,7 @@ test("twenty leads with one number, asked for at the same moment, give one call"
       fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
         method: "POST",
         headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
-        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }),
       }).then((r) => r.status),
     ),
   );
@@ -731,7 +732,7 @@ test("a trial organisation gets 25 calls in its whole life, however many are ask
       fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
         method: "POST",
         headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
-        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }),
       }),
     ),
   );
@@ -1227,7 +1228,7 @@ const askForCall = (ctx, t, i = 0) =>
   fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
     method: "POST",
     headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
-    body: JSON.stringify({ leadId: t.leads[i].id, organizationId: t.orgId, attempt: 0, aiSystemPrompt: "Be helpful." }),
+    body: JSON.stringify({ leadId: t.leads[i].id, organizationId: t.orgId, attempt: 0, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }),
     signal: AbortSignal.timeout(WAIT_MS),
   }).then(
     async (r) => ({ status: r.status, body: await r.json().catch(() => null) }),

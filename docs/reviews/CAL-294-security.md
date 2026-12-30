@@ -79,7 +79,7 @@ Every call now opens with the customer's own company name, and without one nobod
 
 Not rechecked by the reviewer.
 
-- **1:** open, CAL-296. It changes what puts a number on the do-not-call list, so Kavinda decides. This branch isn't merged before that.
+- **1:** fixed (CAL-296), approved by Kavinda. The `ai_disclosure_demand` pattern is gone; requests to stop, insults and threats still end the call.
 - **2:** fixed. A missing company name or missing instructions answer 409 `ai_caller_not_set_up`, which pauses the campaign or outreach sequence with a reason. There is no check when Start is pressed: the first lead pauses it.
 - **3:** fixed. Template signs in the names, the business name and the customer's instructions are broken up before they are sent. What Vapi does with them was not tried.
 - **4:** fixed, except that a running campaign keeps the names it started with. A name needs a letter or digit, and `PATCH /api/settings` limits its length.

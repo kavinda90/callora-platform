@@ -262,6 +262,19 @@ describe("the entries of a spoken opt-out", () => {
     expect(list.size).toBe(0);
   });
 
+  it.each(["Are you a robot?", "Are you AI?", "are you a machine", "This is a robot, right?", "Is that a fake voice?"])(
+    "is a question for the AI, not an opt-out: %s (CAL-296)",
+    async (words) => {
+      await expect(say(words, "4155550101")).resolves.toMatchObject({ ended: false });
+      expect(list.size).toBe(0);
+    },
+  );
+
+  it("still ends the call when a question comes with a request to stop (CAL-296)", async () => {
+    await expect(say("Are you a robot? Stop calling me", "4155550101")).resolves.toMatchObject({ ended: true });
+    expect(list.get("+14155550101")).toMatchObject({ source: "call_hard_stop:stop_calling" });
+  });
+
   it("replaces another source and its date, and ends its expiry", async () => {
     list.set("+14155550101", { source: "ftc", addedAt: OLD, expiresAt: OLD });
     await say("Please stop calling me", "4155550101");
