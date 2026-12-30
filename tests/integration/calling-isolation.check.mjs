@@ -46,6 +46,7 @@ const ROUTES = [
   list(`${C}/pricing`),
   list(`${C}/escalation`),
   list(`${C}/bookings`),
+  list(`${C}/ai-opt-outs`),
   [`GET ${C}/number`, () => ({}), 200, 200],
   list(`${C}/tool-events`),
   list(`${C}/tool-events`, () => ({ tool: "lookup" })),
@@ -95,6 +96,8 @@ const ROUTES = [
   [`POST ${C}/local-presence/:id/quarantine`, byId("number", {}), NOT_FOUND, 200],
   [`POST ${C}/local-presence/:id/release-quarantine`, byId("number", {}), NOT_FOUND, 200],
 
+  [`POST ${C}/ai-opt-outs/:leadId/undo`, (it) => ({ params: { leadId: it.aiMarked } }), NOT_FOUND, 200],
+
   remove("/api/compliance/dnc", "dnc"),
   remove("/api/compliance/suppressions", "suppression"),
   remove(`${C}/availability`, "rule"),
@@ -127,6 +130,15 @@ async function seed({ db, organizationId, mark, id, phone }) {
   await db.campaign.create({ data: { id: id("demo-campaign"), name: "__DEMO__", organizationId } });
   await db.lead.create({ data: { id: demo, businessName: mark, phone: phone(10), organizationId, campaignId: id("demo-campaign") } });
   await db.callLog.create({ data: { id: id("call"), leadId: demo, duration: 60, status: "COMPLETED", summary: mark, transcript: mark } });
+  // Marked do-not-call by the AI alone (CAL-299).
+  await db.campaign.create({ data: { id: id("ai-campaign"), name: mark, organizationId } });
+  await db.lead.create({
+    data: {
+      id: id("ai-marked"), businessName: mark, phone: phone(11), organizationId, campaignId: id("ai-campaign"),
+      doNotCall: true, doNotCallReason: "hard_stop:ai_opt_out", doNotCallAt: new Date(Date.now() - 2 * 36e5), status: "DO_NOT_CALL",
+      calls: { create: [{ id: id("ai-call"), duration: 9, status: "COMPLETED", transcript: `AI: Hello\nUser: ${mark}` }] },
+    },
+  });
   for (const [n, nr] of ["", "2"].entries()) {
     const createdAt = new Date(Date.now() - (2 - n) * 36e5);
     await db.dNCEntry.create({ data: { ...own, id: id(`dnc${nr}`), phoneHash: id(`hash${nr}`), source: "TENANT_UPLOAD", reason: mark, createdAt } });
@@ -152,7 +164,7 @@ async function seed({ db, organizationId, mark, id, phone }) {
   });
   await db.callSignal.create({ data: { ...own, callLogId: id("call"), kind: "OBJECTION", snippet: mark } });
   return {
-    ownNumber: phone(70),
+    ownNumber: phone(70), aiMarked: id("ai-marked"),
     demo, demoPhone: phone(10), call: id("call"), dnc: id("dnc"), dnc2: id("dnc2"), suppression: id("suppression"), suppression2: id("suppression2"),
     rule: id("rule"), item: id("item"), escalation: id("escalation"), prompt: id("prompt"), shadowRun: id("shadow"), calendar: id("calendar"),
     number: id("number"), vapiPresence: id("vapi-presence"), vapiOrg: id("vapi-org"), vapiPool: id("vapi-pool"),

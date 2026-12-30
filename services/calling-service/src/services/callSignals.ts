@@ -166,6 +166,12 @@ function optOutReason(words: string): string | null {
   return HARD_STOP_PATTERNS.find((p) => p.rx.test(plain))?.label ?? (clearlyAskedToStop(plain) ? "opt_out" : null);
 }
 
+/** Something the person said in this call may be a request to stop, also an unclear one. */
+export function personAskedToStop(transcript: string): boolean {
+  const words = personsWords(transcript);
+  return !!optOutReason(words) || askedToStop(null, words);
+}
+
 /** The lead of a call that has no call log yet. */
 async function attemptContext(vapiCallId: string): Promise<Omit<ContextRow, "callLogId"> | null> {
   const attempt = await prisma.contactAttempt.findFirst({
@@ -215,6 +221,8 @@ export async function saveFinalOptOut(ev: {
 
 /** Its own reason, so that a mistake of the model can be told from a person's words. */
 const AI_OPT_OUT = "ai_opt_out";
+/** As saved on the lead. */
+export const AI_MARK = `hard_stop:${AI_OPT_OUT}`;
 
 /**
  * The AI's own tool, during the call (CAL-285): the model's judgement, so for this

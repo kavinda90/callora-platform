@@ -19,3 +19,24 @@ export async function removeFromBlacklist(id: string) {
   revalidatePath("/blacklist");
   return result;
 }
+
+export interface AiOptOut {
+  id: string;
+  businessName: string;
+  phone: string | null;
+  markedAt: string | null;
+  conversation: string;
+  shortened: boolean;
+  summary: string | null;
+  keptBecause: string | null;
+}
+
+export async function listAiOptOuts(): Promise<{ items: AiOptOut[]; more: boolean }> {
+  return fetchWithAuth("/call-config/ai-opt-outs");
+}
+
+export async function undoAiOptOut(leadId: string): Promise<{ explanation?: string }> {
+  const result = await explained(fetchWithAuth(`/call-config/ai-opt-outs/${encodeURIComponent(leadId)}/undo`, { method: "POST" }));
+  revalidatePath("/blacklist");
+  return result;
+}

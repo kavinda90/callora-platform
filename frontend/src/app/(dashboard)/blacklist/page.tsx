@@ -3,6 +3,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { fetchWithAuth } from "@/lib/api";
 import { BlacklistManager } from "@/components/blacklist-manager";
+import { AiOptOuts } from "@/components/ai-opt-outs";
+import { listAiOptOuts, type AiOptOut } from "@/app/actions/blacklist";
 
 export default async function BlacklistPage() {
  const session = await getServerSession(authOptions);
@@ -14,6 +16,13 @@ export default async function BlacklistPage() {
  entries = [];
  }
 
+ let marks: { items: AiOptOut[]; more: boolean } = { items: [], more: false };
+ try {
+ marks = await listAiOptOuts();
+ } catch (err) {
+ unstable_rethrow(err);
+ }
+
  return (
  <div className="space-y-6">
  <div>
@@ -22,6 +31,7 @@ export default async function BlacklistPage() {
  Numbers on this list will never be dialled by any campaign.
  </p>
  </div>
+ {marks.items.length > 0 && <AiOptOuts {...marks} canUndo={session?.user?.role === "ADMIN"} />}
  <BlacklistManager initial={entries} canRemove={session?.user?.role === "ADMIN"} />
  </div>
  );
