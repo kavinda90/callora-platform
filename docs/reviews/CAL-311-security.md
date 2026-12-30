@@ -78,3 +78,35 @@ Every pull request now builds the three production images and checks that the se
 - The comment names `images.yml` now.
 
 Not rechecked by the reviewer.
+
+## Recheck (044d2af, 2026-12-30)
+
+**PASS WITH NOTES. Findings 1, 2 and 3 are fixed by reading, but CI hadn't built these images yet:** the three jobs were still queued. The new steps delete files from the images, so merge only when all three image jobs are green.
+
+Run by me: `tests/image-check.cjs` for edge, core and io on the built code in this folder, without a network outside this computer. All parts load, workers included, and each bundle answers `/health` with 200. The checks that only make sense in an image are skipped there.
+
+**Does anything still need what was removed?** I found nothing.
+
+| Removed | Who could need it | Result |
+|---|---|---|
+| `shared/src/prisma/generated` | The app | No. It loads the copy in `shared/dist`, which has its own schema and engine |
+| | Migrations in a deploy | No. They need the schema, the migrations and the `prisma` tool, which all stay. The new step in CI shows it without a network, once it has run |
+| | Seed commands of platform-service | No. They use the client of `shared` |
+| Engines for Debian and Windows | The app in the images | No. Both stages are the same Alpine version, and the engine made there has "musl" in its name. If a new Prisma version named it otherwise, the check would fail |
+| `**/.env*` files | A build | No Dockerfile of the bundles or services copies one. Compose reads its `.env` itself, outside the build. The frontend has its own list |
+
+The files are deleted in the build stage, so the final images really get smaller.
+
+**Finding 1** is well solved. The list is written out and compared with what the built bundle asks for, so a part that goes missing is noticed. Starting the migrations without a network is a good addition: a deploy could otherwise have fetched another version of the tool.
+
+### 5. Low: two small gaps in the check
+
+`tests/image-check.cjs:59-63`
+
+Any answer of `/health` counts, also an error. And a worker that loads but fails while it is being started only writes a line to the log, which the check doesn't read.
+
+*Scenario:* a start function throws because of a setting. The check stays green, and that worker doesn't run.
+
+*Fix:* require status 200. Optional: fail if the log has a "startup" error.
+
+After the recheck (main session): `/health` must answer 200. A worker that fails while it starts still only shows in the log; each is loaded by itself before.

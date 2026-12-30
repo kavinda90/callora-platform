@@ -59,7 +59,8 @@ async function main() {
   for (let i = 0; ; i++) {
     const status = await fetch(`http://127.0.0.1:${PORT}/health`).then((r) => r.status, () => null);
     if (status) {
-      console.log(`starts, and /health answers ${status} without a database`);
+      assert.equal(status, 200, "/health");
+      console.log("starts, and /health answers 200");
       return;
     }
     assert.ok(i < 60, "the bundle doesn't answer");
