@@ -31,6 +31,9 @@ export default async function TasksPage() {
  <p className="mt-1 text-sm text-ink-500 ">
  {open.length} open · {done.length} completed
  </p>
+ <p className="mt-1 text-xs text-ink-500">
+ A task says so if someone must not be called. Do-not-call lists that you uploaded aren&apos;t checked here.
+ </p>
  </div>
  <TaskActions mode="create" />
  </div>
