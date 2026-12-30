@@ -16,6 +16,7 @@ import {
 } from "@callora/shared";
 import { assertNotOptedOut } from "../compliance/optOut.js";
 import { assertWithinTrialCap } from "./trialCap.js";
+import { assertMinutesLeft } from "./planMinutes.js";
 
 type Tx = Parameters<typeof claimStep>[0];
 
@@ -133,6 +134,8 @@ async function takeUnits(tx: Tx, organizationId: string, units: number): Promise
     throw err;
   }
   await assertWithinTrialCap(organizationId, tx, units);
+  // A practice call takes no unit and no minutes.
+  if (units > 0) await assertMinutesLeft(organizationId, tx);
 }
 
 /** Null: a duplicate number, whose lead is now marked. That mark has to commit. */
@@ -263,7 +266,7 @@ export interface OpenCall {
   createdAt: Date;
 }
 
-/** Longer than a call can last: Vapi ends one after 600 seconds. */
+/** Longer than a call can last: Vapi ends one after 300 seconds. */
 export const DEMO_RUNNING_MS = 15 * 60_000;
 
 /**

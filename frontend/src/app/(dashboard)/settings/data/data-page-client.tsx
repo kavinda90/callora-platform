@@ -56,7 +56,7 @@ const KEPT: [string, string][] = [
 
 const NOT_YET_ERASED = [
   "Your email sending domains, sender names and addresses, and the record of your phone number",
-  "Calls, recordings and transcripts held by our calling provider, which we ask it to delete within a few days",
+  "Calls and transcripts held by our calling provider, which we ask it to delete within a few days",
   "Copies of emails and replies held by our email provider",
   "Backup copies",
 ];
@@ -144,8 +144,8 @@ export default function DataPageClient({
           A JSON copy of your data: users, campaigns, leads, contacts, deals,
           tasks, notes, calls with their transcripts, emails, settings, opt-outs
           and your latest 100 invoices. It leaves out passwords, access keys,
-          call recordings held by our calling provider, and the audit log, which
-          has its own page. Do-not-call numbers are included only in coded form.
+          copies held by our calling provider, and the audit log, which has its
+          own page. Do-not-call numbers are included only in coded form.
           Export before you delete.
         </p>
         <p className="mt-2 text-sm text-ink-700">

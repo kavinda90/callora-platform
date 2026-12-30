@@ -37,7 +37,7 @@ describe("stopReason", () => {
     audit("WORK_PAUSED_SPEND_CAP", 1);
     audit("WORK_PAUSED_CALL_QUOTA", 2);
     audit("WORK_STOPPED_NO_NUMBER", 3);
-    await expect(stopReason(campaign("PAUSED_QUOTA"))).resolves.toMatch(/calls for this month are used up/);
+    await expect(stopReason(campaign("PAUSED_QUOTA"))).resolves.toMatch(/calls or call minutes for this month are used up/);
     await expect(stopReason(campaign("STOPPED"))).resolves.toMatch(/no phone number to call from/);
   });
 

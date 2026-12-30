@@ -32,7 +32,7 @@ it("uses a rotated key, and recovers after a failed read", async () => {
   expect(h.post.mock.calls.map((c) => c[2].headers.Authorization)).toEqual(["Bearer key-1", "Bearer key-2"]);
 });
 
-const input = { phoneNumberId: "p", toNumber: "+15550001111", customerName: "A", firstMessage: "Hi", systemPrompt: "x" };
+const input = { phoneNumberId: "p", maxDurationSeconds: 60, toNumber: "+15550001111", customerName: "A", firstMessage: "Hi", systemPrompt: "x" };
 it.each([
   ["importNumber", importOne],
   ["findNumber", () => findNumber("+15550001111")],

@@ -212,6 +212,70 @@ describe("POST /internal/call", () => {
     expect(db.rows("callLog")).toEqual([expect.objectContaining({ vapiCallId: "vapi-call-1", leadId: "lead-1" })]);
   });
 
+  describe("call minutes a month (CAL-284)", () => {
+    const now = new Date();
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastMonth = new Date(thisMonth.getTime() - 1);
+    const plan = (tier: string) => {
+      db.seed("plan", { id: "plan-t", tier, monthlyCallQuota: 5000, maxCallsPerMonth: 5000 });
+      return (db as unknown as { subscription: { update(a: Row): Promise<unknown> } }).subscription.update({
+        where: { id: "sub-a" }, data: { planId: "plan-t" },
+      });
+    };
+    const talked = (id: string, minutes: number, createdAt = thisMonth, leadId = "lead-1") =>
+      db.seed("callLog", { id, leadId, duration: minutes * 60, createdAt, status: "COMPLETED", vapiCallId: `vapi-${id}` });
+
+    it.each([["STARTER", 600], ["PRO", 2000]])("%s: refused at %i, dialled just below", async (tier, limit) => {
+      await plan(tier);
+      talked("a", limit - 10);
+      talked("b", 9.9);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+
+      talked("c", 0.1);
+      await setLead({ status: "PENDING_RETRY", nextCallAt: new Date(0), followUpAt: null });
+      const res = await app.post("/internal/call", { ...DIAL, attempt: 1 });
+      expect(res.status).toBe(429);
+      expect(res.body).toMatchObject({ error: "quota_exceeded", kind: "VAPI_CALL", current: limit, limit });
+      // Everything about the refused call is undone.
+      expect(h.post).toHaveBeenCalledTimes(1);
+      expect(used()).toBe(1);
+      expect(lead()).toMatchObject({ status: "PENDING_RETRY", callAttempts: 1 });
+      expect(attempts()).toHaveLength(1);
+    });
+
+    it("counts neither last month's calls nor another customer's", async () => {
+      await plan("STARTER");
+      talked("old", 900, lastMonth);
+      seedLead("theirs", { organizationId: "org-b" });
+      talked("other", 900, thisMonth, "theirs");
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    });
+
+    it("practice calls neither count nor are refused", async () => {
+      await plan("STARTER");
+      db.seed("callLog", { id: "p", leadId: "lead-1", duration: 900 * 60, createdAt: thisMonth, vapiCallId: "sandbox_1" });
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+      talked("real", 900);
+      await setLead({ status: "PENDING_RETRY", nextCallAt: new Date(0), followUpAt: null });
+      await db.organization.update({ where: { id: ORG }, data: { sandboxMode: true } });
+      expect((await app.post("/internal/call", { ...DIAL, attempt: 1 })).status).toBe(200);
+      expect(h.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("a refusal takes nothing from the spend cap", async () => {
+      await plan("STARTER");
+      talked("a", 600);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(429);
+      expect(h.reserve).not.toHaveBeenCalled();
+    });
+
+    it.each(["FREE", "ENTERPRISE"])("%s has no limit here", async (tier) => {
+      await plan(tier);
+      talked("a", 9000);
+      expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    });
+  });
+
   it("answers 409 with the state when asked again, and dials once", async () => {
     await app.post("/internal/call", DIAL);
     const res = await app.post("/internal/call", DIAL);
@@ -311,13 +375,12 @@ describe("POST /internal/call", () => {
 
   it.each([
     ["TRIAL", 120],
-    ["ACTIVE", undefined],
-  ])("%s: Vapi is told to end the call after %s seconds (CAL-076)", async (status, seconds) => {
+    ["ACTIVE", 300],
+  ])("%s: Vapi is told to end the call after %s seconds and to record nothing (CAL-076, CAL-283)", async (status, seconds) => {
     await db.organization.update({ where: { id: ORG }, data: { status } });
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     const { assistant } = h.post.mock.calls[0][1] as { assistant: object };
-    expect("maxDurationSeconds" in assistant).toBe(seconds !== undefined);
-    expect(assistant).toMatchObject(seconds ? { maxDurationSeconds: seconds } : {});
+    expect(assistant).toMatchObject({ maxDurationSeconds: seconds, artifactPlan: { recordingEnabled: false } });
   });
 
   it("the AI can hang up, and gets our speaking rules after the customer's own instructions (CAL-282)", async () => {
@@ -330,7 +393,7 @@ describe("POST /internal/call", () => {
     expect(assistant.model.tools.filter((t) => t.type === "function").length).toBeGreaterThan(0);
     const [{ content }] = assistant.model.messages;
     expect(content.indexOf(SPEAKING_RULES)).toBeGreaterThan(0);
-    expect(content.endsWith(SPEAKING_RULES)).toBe(true);
+    expect(content.slice(content.indexOf(SPEAKING_RULES))).toContain("under four minutes");
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
     expect(assistant.firstMessage).not.toContain("is this from");
@@ -572,7 +635,7 @@ describe("what Vapi answers", () => {
     const refused = new Promise<never>((_ok, fail) => (refuse = () => fail(tooMany)));
     const accepted = new Promise((ok) => (accept = () => ok({ data: { id: "vapi-call-3" } })));
     h.post.mockReturnValueOnce(refused).mockReturnValueOnce(refused).mockReturnValueOnce(accepted);
-    const input = { phoneNumberId: "pn", toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
+    const input = { phoneNumberId: "pn", maxDurationSeconds: 60, toNumber: PHONE, customerName: "Biz", firstMessage: "Hi", systemPrompt: "Be helpful." };
     const results = Promise.allSettled([createCall(input), createCall(input), createCall(input)]);
     await vi.waitFor(() => expect(h.post).toHaveBeenCalledTimes(3));
     refuse();

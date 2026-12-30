@@ -13,6 +13,7 @@ import {
 } from "@callora/shared";
 import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
+import { assertMinutesLeft } from "./planMinutes.js";
 import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
 import { pickPoolNumber, getProvisioningMode } from "./numberProvisioner.js";
 import { complianceCheck } from "../compliance/index.js";
@@ -239,8 +240,13 @@ const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
  */
 async function assertCanDial(organizationId: string): Promise<void> {
   await assertVapiReady();
+  // Before the reservation, which is never given back. The claim asks again.
+  await assertMinutesLeft(organizationId);
   await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
+
+/** The longest call on a paid plan (D-034). */
+const MAX_CALL_SECONDS = 300;
 
 /** How to hold a phone conversation, after every customer's own instructions (CAL-282). */
 export const SPEAKING_RULES = `How to speak on this phone call:
@@ -258,12 +264,13 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     toNumber: dial.phone,
     customerName: businessName,
     firstMessage: `Hi, is this ${businessName}?`,
-    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}`,
+    // Vapi cuts the line at the limit, without a goodbye.
+    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],
-    // Without it 25 calls could cost far more than a trial may (CAL-076).
-    maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : undefined,
+    // A long call costs more than its plan brings in (CAL-076, CAL-284).
+    maxDurationSeconds: dial.trial ? TRIAL_LIMITS.callSeconds : MAX_CALL_SECONDS,
   };
 }
 

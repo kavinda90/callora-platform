@@ -508,7 +508,7 @@ describe("refusals: nobody called, no unit, and each says why", () => {
     db.seed("orgVapiNumber", { id: "n-c", organizationId: "c", status: "ACTIVE", vapiPhoneNumberId: "own-c" });
     db.seed("user", { id: "user-c-ADMIN", organizationId: "c", role: "ADMIN", tokenVersion: 0, emailVerified: true });
     const res = await press("c");
-    expect(res).toMatchObject({ status: 429, body: { explanation: expect.stringContaining("no calls left") } });
+    expect(res).toMatchObject({ status: 429, body: { explanation: expect.stringContaining("no calls or call minutes left") } });
     expect(used("c")).toBe(0);
     expect(dials()).toBe(0);
     expect(attempts()).toEqual([]);

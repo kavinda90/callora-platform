@@ -67,7 +67,7 @@ Users can upload their own lead lists in CSV format. The platform validates, pre
 Before calling, Google Gemini AI evaluates each discovered lead against the campaign's target profile and scores its relevance. Only high-scoring leads get called — no wasted calls.
 
 ### 4. Automated Outbound Calling (Vapi.ai)
-The platform places AI voice calls to qualified leads automatically. Each call is recorded, transcribed, and summarised by AI. The sales rep sees a clean summary — not a raw transcript — for every call.
+The platform places AI voice calls to qualified leads automatically. Each call is transcribed and summarised by AI; no audio is recorded. The sales rep sees a clean summary — not a raw transcript — for every call.
 
 ### 5. Follow-Up Automation
 Leads that did not answer are automatically retried. Leads that expressed interest are automatically scheduled for follow-up calls. Configurable retry limits and delay windows per campaign.

@@ -23,7 +23,7 @@ const ITEMS = [
   },
   {
     q: "How is this priced?",
-    a: "A flat monthly price per plan, with a set number of calls and leads. When they are used up, they stop until the next month. You are never charged for more unless you agree first. See the pricing section above.",
+    a: "A flat monthly price per plan, with a set number of calls, call minutes and leads. When they are used up, they stop until the next month. You are never charged for more unless you agree first. See the pricing section above.",
   },
 ];
 
