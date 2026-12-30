@@ -173,7 +173,7 @@ describe("weekly coaching digest", () => {
     }
     db.onRaw(() => []);
 
-    await coachingDigestWorker({} as never);
+    await coachingDigestWorker({} as never, { teamDigest: true });
 
     expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(rowsOf("coachingDigest", "a")).toEqual([]);
@@ -224,7 +224,7 @@ describe("an organisation marked while a job is running", () => {
     db.onRaw(() => [{ user_id: "user-x" }]);
     await prisma.lead.update({ where: { id: "lead-b" }, data: { assignedToId: "user-x" } });
     markDuringFirstAnswer();
-    await coachingDigestWorker({} as never);
+    await coachingDigestWorker({} as never, { teamDigest: true });
     expect(h.gemini).toHaveBeenCalledTimes(1);
   });
 });

@@ -83,10 +83,7 @@ jobs:
         run: |
           npm run prisma:generate -w @callora/shared
           npm run build -w @callora/shared
-          # Before the copy: crm and lead don't typecheck against the generated client (CAL-043).
           npm run build -w @callora/crm-service -w @callora/billing-service -w @callora/auth-service -w @callora/analytics-service -w @callora/notification-service -w @callora/lead-service -w @callora/platform-service -w @callora/calling-service -w @callora/campaign-service
-          # tsc does not emit the generated client; the Dockerfiles copy it the same way (CAL-043).
-          cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
       - name: KeyAccessLog rows are written through the real client
         timeout-minutes: 2
@@ -193,13 +190,11 @@ jobs:
       - name: prisma migrate deploy
         run: npx prisma migrate deploy --schema=shared/src/prisma/schema.prisma
 
-      # All workspaces in order (shared, services, bundles), as in the backend job. The generated
-      # client is copied afterwards, as the bundle Dockerfiles do (CAL-043).
+      # All workspaces in order (shared, services, bundles), as in the backend job.
       - name: Build shared, the services and the bundles
         run: |
           npm run prisma:generate -w @callora/shared
           npm run build --workspaces --if-present
-          cp -r shared/src/prisma/generated shared/dist/prisma/generated
 
       # CAL-081: kills and stops the built core and io bundles against a fake vendor.
       - name: No person is contacted twice after a kill, a stop or a second click

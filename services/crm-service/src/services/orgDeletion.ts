@@ -428,7 +428,7 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   // Holds the numbers and addresses that were contacted (CAL-081).
   // A call whose outcome isn't known yet keeps its claim for a day, without the
   // number: Vapi's first event finds the call by it, and then it is deleted there (CAL-291).
-  const open = { organizationId, channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] }, claimedAt: { gt: new Date(now.getTime() - OPEN_CALL_MS) } } as const;
+  const open = { organizationId, channel: "CALL" as const, state: { in: ["CLAIMED" as const, "UNKNOWN" as const] }, claimedAt: { gt: new Date(now.getTime() - OPEN_CALL_MS) } };
   await tx.contactAttempt.deleteMany({ where: { organizationId, NOT: open } });
   // Only those are left. The step key of a demo or outreach call holds the number too.
   await tx.$executeRaw`

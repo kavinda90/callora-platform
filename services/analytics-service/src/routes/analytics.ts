@@ -100,7 +100,7 @@ router.get("/", async (req: Request, res: Response) => {
     });
 
     res.json({
-      callVolume: callVolume.map((r: { date: Date; count: bigint }) => ({
+      callVolume: callVolume.map((r) => ({
         date: r.date.toISOString().split("T")[0],
         count: r.count,
       })),

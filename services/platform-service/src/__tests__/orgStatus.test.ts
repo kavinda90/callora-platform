@@ -116,7 +116,7 @@ describe("unsuspend without a status", () => {
 
   it.each([
     ["the deletion mark", { gdprDeletedAt: new Date() }],
-    ["another status", { status: "CANCELED" }],
+    ["another status", { status: "CANCELED" as const }],
   ])("writes nothing over %s saved after the read", async (_name, data) => {
     seed("SUSPENDED", "ACTIVE", "ACTIVE");
     db.after("organization", "findUnique", () => void prisma.organization.update({ where: { id: "a" }, data }));

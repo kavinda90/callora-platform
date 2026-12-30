@@ -67,7 +67,7 @@ router.patch("/connection", async (req: Request, res: Response) => {
     where: { organizationId },
     select: { fieldMapJson: true },
   });
-  const fieldMap = (existing?.fieldMapJson as Record<string, unknown> | null) ?? {};
+  const fieldMap = (existing?.fieldMapJson as Record<string, string | null> | null) ?? {};
   if (defaultCalendarId !== undefined) fieldMap["defaultCalendarId"] = defaultCalendarId ?? null;
 
   const r = await prisma.ghlConnection.update({

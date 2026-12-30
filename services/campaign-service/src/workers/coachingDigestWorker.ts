@@ -5,8 +5,8 @@
  * timezone). For each ACTIVE org:
  *   - Generate one CoachingDigest per User who had ≥ MIN_CALLS_FOR_DIGEST
  *     assigned-lead calls last week.
- *   - Generate one org-wide CoachingDigest (userId = null) so the org
- *     admin gets a roll-up even if no individual user qualifies.
+ *   - Not yet: one org-wide CoachingDigest (userId = null) for the first
+ *     admin. It never worked, and would start a weekly email (CAL-085).
  *   - Email each ready digest via notification-service template
  *     `weeklyCoaching`.
  *
@@ -142,7 +142,10 @@ async function emailDigest(digestId: string): Promise<void> {
   }
 }
 
-export async function coachingDigestWorker(_job: Job): Promise<{ generated: number; emailed: number }> {
+export async function coachingDigestWorker(
+  _job: Job,
+  { teamDigest = false }: { teamDigest?: boolean } = {},
+): Promise<{ generated: number; emailed: number }> {
   const weekStart = lastWeekMondayUtc();
   const orgs = await prisma.organization.findMany({
     // Organisations being deleted get no Gemini analysis or email (CAL-070).
@@ -199,7 +202,7 @@ export async function coachingDigestWorker(_job: Job): Promise<{ generated: numb
         }
       }
     }
-    if (refused) continue;
+    if (refused || !teamDigest) continue;
 
     // Org-wide digest.
     try {

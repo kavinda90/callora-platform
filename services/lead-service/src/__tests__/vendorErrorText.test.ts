@@ -20,6 +20,7 @@ vi.mock("@callora/shared", async () => {
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: {
+      campaign: { findFirst: async () => ({ id: "c1" }) },
       lead: {
         findFirst: async () => ({ id: "l1", businessName: "Acme", calls: [{ transcript: "hello" }] }),
         create: write,
@@ -153,7 +154,7 @@ describe("the internal routes", () => {
   afterAll(() => close());
 
   it.each([
-    ["scrape", { organizationId: "org-a", keyword: "cafe", location: "Austin" }],
+    ["scrape", { organizationId: "org-a", campaignId: "c1", keyword: "cafe", location: "Austin" }],
     ["qualify", { organizationId: "org-a", leadId: "l1" }],
   ])("/%s answers 500 and keeps Google's text out of the answer, log and database", async (path, body) => {
     const res = await fetch(`${base}/${path}`, {

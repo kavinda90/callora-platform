@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
   };
   const digits = (text: string) => text.normalize("NFKC").replace(/[^0-9]+/g, "");
   const prisma = {
+    campaign: { findFirst: async () => ({ id: "camp-a" }) },
     // The digit comparison of shared/src/blacklist.ts.
     $queryRaw: async (_sql: TemplateStringsArray, organizationId: string, wanted: string, zero: string, plain: string) => {
       if (state.fail) throw new Error("database down");
@@ -246,7 +247,7 @@ describe("POST /blacklist", () => {
 });
 
 describe("POST /internal/scrape", () => {
-  const scrape = () => post("/internal/scrape", { organizationId: "org-a", keyword: "k", location: "l" });
+  const scrape = () => post("/internal/scrape", { organizationId: "org-a", campaignId: "camp-a", keyword: "k", location: "l" });
   const found = (...phones: (string | undefined)[]) =>
     (h.state.places = phones.map((phone, i) => ({ name: `p${i}`, phone })));
 

@@ -179,7 +179,7 @@ router.post("/qualify", async (req: Request, res: Response) => {
 /**
  * POST /internal/scrape
  *
- * Body: { organizationId, keyword, location, maxResults?, campaignId? }
+ * Body: { organizationId, keyword, location, campaignId, maxResults? }
  *
  * Uses the platform Google Maps + Gemini keys to discover and filter leads,
  * persists them to DB under organizationId, and returns
@@ -204,11 +204,11 @@ router.post("/scrape", async (req: Request, res: Response) => {
     typeof organizationId !== "string" || !organizationId ||
     typeof keyword !== "string" || !keyword ||
     typeof location !== "string" || !location ||
-    (campaignId != null && (typeof campaignId !== "string" || !campaignId))
+    typeof campaignId !== "string" || !campaignId
   ) {
     return res
       .status(400)
-      .json({ error: "organizationId, keyword, and location are required" });
+      .json({ error: "organizationId, keyword, location and campaignId are required" });
   }
 
   const wanted = Math.floor(Number(maxResults));
@@ -216,13 +216,11 @@ router.post("/scrape", async (req: Request, res: Response) => {
 
   try {
     // Leads may only be added to the organisation's own campaign (CAL-103).
-    if (campaignId) {
-      const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, organizationId },
-        select: { id: true },
-      });
-      if (!campaign) return res.status(404).json({ error: "Campaign not found" });
-    }
+    const campaign = await prisma.campaign.findFirst({
+      where: { id: campaignId, organizationId },
+      select: { id: true },
+    });
+    if (!campaign) return res.status(404).json({ error: "Campaign not found" });
     // Also refuses a blocked or closed organisation.
     const { leadsLeft } = await assertWithinQuota(organizationId, "lead");
     const most = leadsLeft === null ? max : Math.min(max, leadsLeft);
@@ -279,7 +277,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
       const lead = await prisma.lead.create({
         data: {
           organizationId,
-          campaignId: campaignId ?? null,
+          campaignId,
           businessName: place.name,
           phone: place.phone,
           address: place.address ?? null,

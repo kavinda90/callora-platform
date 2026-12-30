@@ -1,11 +1,11 @@
-import type { prisma } from "../prisma/index.js";
+import type { PrismaClient } from "../prisma/generated/index.js"; // type only: must be erased
 
 /** Call minutes a month (D-034). A trial has its own limits, Enterprise none. */
 export const PLAN_CALL_MINUTES: Partial<Record<string, number>> = { STARTER: 600, PRO: 2_000 };
 
 /** Whole minutes of the calls that ended this month, without practice calls. */
 export async function callMinutesUsed(
-  db: Pick<typeof prisma, "callLog">,
+  db: Pick<PrismaClient, "callLog">,
   organizationId: string,
   now = new Date(),
 ): Promise<number> {

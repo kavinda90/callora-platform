@@ -235,7 +235,7 @@ describe("once per call", () => {
 
   it.each([["CLAIMED", true], ["UNKNOWN", true], ["ACCEPTED", false]])("a taken claim that is %s: logged %s", async (state, warns) => {
     await run();
-    await prisma.contactAttempt.updateMany({ where: { stepKey: "after-call:c1" }, data: { state } });
+    await prisma.contactAttempt.updateMany({ where: { stepKey: "after-call:c1" }, data: { state: state as "CLAIMED" } });
     spies.forEach((s) => s.mockClear());
     await run();
     expect(logged().includes("call c1 may have no summary")).toBe(warns);
