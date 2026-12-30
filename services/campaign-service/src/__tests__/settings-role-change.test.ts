@@ -31,7 +31,7 @@ vi.mock("@callora/shared", async () => {
       publicApiKey: { updateMany: vi.fn(async () => (inside("keys"), { count: 2 })) },
       auditLog: { create: vi.fn(async () => (inside("audit"), {})) },
       teamInvitation: { deleteMany: vi.fn(async () => (inside("invitations"), { count: 0 })) },
-      organization: { update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => (inside("zapier"), { count: 1 })) },
+      organization: { findUnique: vi.fn(async () => null), update: vi.fn(async ({ data }: any) => data), updateMany: vi.fn(async () => (inside("zapier"), { count: 1 })) },
       user: {
         findFirst: vi.fn(async ({ where }: any) => {
           const found = store.users.find((u) => matches(u, where));

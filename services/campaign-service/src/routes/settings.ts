@@ -1,12 +1,40 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { prisma, serverError } from "@callora/shared";
+import { customerAudit, prisma, serverError } from "@callora/shared";
 import { authenticate, requireRole, AuthRequest } from "../middleware/requireAuth.js";
 import { changeRole, removeMember } from "../services/team.js";
 
 const router = express.Router();
 
 router.use(authenticate);
+
+const CALLER_FIELDS = { aiCallerName: true, aiCallerCompany: true, aiCallerPhone: true, aiSystemPrompt: true } as const;
+type CallerSettings = Record<keyof typeof CALLER_FIELDS, string | null>;
+type Tx = Pick<typeof prisma, "$queryRaw" | "organization" | "auditLog">;
+
+/**
+ * Saves the settings with a row in the customer's audit log, or neither (CAL-278).
+ * The row says what changed, not how: the AI can have an employee's name, and the
+ * row outlives the customer's data.
+ */
+function saveOrganization(user: NonNullable<AuthRequest["user"]>, data: Partial<CallerSettings> & { onboardingStep?: string }): Promise<CallerSettings> {
+  const { organizationId } = user;
+  return prisma.$transaction(async (tx: Tx) => {
+    // Two changes at once: each row then has what was really there before.
+    await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR NO KEY UPDATE`;
+    const before: CallerSettings | null = await tx.organization.findUnique({ where: { id: organizationId }, select: CALLER_FIELDS });
+    const after: CallerSettings = await tx.organization.update({ where: { id: organizationId }, data, select: CALLER_FIELDS });
+    const fields = (Object.keys(CALLER_FIELDS) as (keyof CallerSettings)[]).filter(
+      (field) => data[field] !== undefined && (before?.[field] ?? "") !== (after[field] ?? "")
+    );
+    if (fields.length > 0) {
+      await tx.auditLog.create({
+        data: { ...customerAudit(user, { diff: { fields } }), action: "AI_CALLER_UPDATE", entity: "Organization", entityId: organizationId },
+      });
+    }
+    return after;
+  });
+}
 
 // GET /api/settings/ai-caller
 router.get("/ai-caller", async (req: Request, res: Response) => {
@@ -38,8 +66,6 @@ const aiCallerSchema = z.object({
 
 // PATCH /api/settings/ai-caller
 router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
-
   const parsed = aiCallerSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.flatten() });
@@ -55,20 +81,11 @@ router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Respo
   }
 
   try {
-    const updated = await prisma.organization.update({
-      where: { id: organizationId },
-      data: {
-        aiCallerName,
-        aiCallerCompany,
-        aiCallerPhone: aiCallerPhone ?? "",
-        aiSystemPrompt,
-      },
-      select: {
-        aiCallerName: true,
-        aiCallerCompany: true,
-        aiCallerPhone: true,
-        aiSystemPrompt: true,
-      },
+    const updated = await saveOrganization((req as AuthRequest).user!, {
+      aiCallerName,
+      aiCallerCompany,
+      aiCallerPhone: aiCallerPhone ?? "",
+      aiSystemPrompt,
     });
     res.json(updated);
   } catch (error) {
@@ -130,7 +147,6 @@ router.post("/", async (_req: Request, res: Response) => {
 
 // PATCH /api/settings — update onboarding step, aiCaller config, or both
 router.patch("/", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
   const {
     onboardingStep,
     aiCallerName,
@@ -163,7 +179,7 @@ router.patch("/", requireRole("ADMIN"), async (req: Request, res: Response) => {
       orgUpdate.aiSystemPrompt = aiSystemPrompt && aiSystemPrompt.length > 0 ? aiSystemPrompt : null;
 
     if (Object.keys(orgUpdate).length > 0) {
-      await prisma.organization.update({ where: { id: organizationId }, data: orgUpdate });
+      await saveOrganization((req as AuthRequest).user!, orgUpdate);
     }
 
     res.json({ success: true });
