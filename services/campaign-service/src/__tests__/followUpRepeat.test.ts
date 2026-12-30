@@ -362,6 +362,12 @@ describe("calls missed because no AI usage was left (CAL-287)", () => {
     });
   };
   const asked = () => qualifies.map((q) => q.callLogId);
+  beforeEach(() => {
+    db.seed("plan", { id: "p", maxGeminiTokensPerMonth: 1000 });
+    for (const org of ["a", "b"]) db.seed("subscription", { id: `s-${org}`, organizationId: org, planId: "p" });
+  });
+  const used = (aiTokens: number) =>
+    db.seed("usageRecord", { id: "u", organizationId: "a", aiTokens, periodStart: new Date(Date.now() - HOUR), periodEnd: new Date(Date.now() + HOUR) });
 
   it("refused when it ends, judged later, once, and the email says when the call was", async () => {
     seedLead("l1");
@@ -390,28 +396,64 @@ describe("calls missed because no AI usage was left (CAL-287)", () => {
     expect(emails).toEqual([]);
   });
 
-  it("a call that is always refused doesn't stand in the way of the others", async () => {
-    missedCall("bad", {}, { settledAt: new Date(0) });
+  it("a call that is refused doesn't stand in the way of the others", async () => {
+    missedCall("bad", { createdAt: new Date(Date.now() - HOUR) });
     missedCall("m1");
     lead = () => (qualifies.at(-1)!.callLogId === "bad" ? status(404)() : qualified());
     await judgeMissedCalls();
     expect(asked()).toEqual(["bad", "m1"]);
   });
 
-  it("20 a round for each customer, and those that can't be judged don't count", async () => {
-    for (let i = 0; i < 25; i++) missedCall(`gone${i}`, { transcript: null }, { settledAt: new Date(0) });
-    for (let i = 0; i < 25; i++) missedCall(`m${i}`);
+  it("20 a round for each customer, the newest first, and those that can't be judged don't count", async () => {
+    for (let i = 0; i < 25; i++) missedCall(`gone${i}`, { transcript: null, createdAt: new Date() });
+    for (let i = 0; i < 25; i++) missedCall(`m${i}`, { createdAt: new Date(Date.now() - (72 + i) * HOUR) });
     await judgeMissedCalls();
-    expect(qualifies).toHaveLength(20);
-    lead = qualified;
+    expect(asked()).toEqual(Array.from({ length: 20 }, (_, i) => `m${i}`));
     await judgeMissedCalls();
     expect(new Set(asked()).size).toBe(25);
+  });
+
+  it.each([[799, 1], [800, 0]])("a fifth of the month's AI usage is kept for new calls: %i of 1000 used", async (tokens, times) => {
+    missedCall("m1");
+    used(tokens);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(times);
+  });
+
+  it("stops after three without an answer, and after three customers whose calls can't be sent", async () => {
+    for (let i = 0; i < 6; i++) missedCall(`m${i}`);
+    lead = status(500);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(3);
+
+    qualifies.length = 0;
+    for (const org of ["c", "d", "e", "f"]) {
+      db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null });
+      db.seed("subscription", { id: `s-${org}`, organizationId: org, planId: "p" });
+      missedCall(`of-${org}`, {}, { organizationId: org });
+      await prisma.lead.update({ where: { id: `l-of-${org}` }, data: { organizationId: org } });
+      await prisma.campaign.create({ data: { id: `camp-${org}`, organizationId: org, name: "Own" } });
+    }
+    lead = status(503);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(3);
+  });
+
+  it("two rounds at once: judged once", async () => {
+    missedCall("m1");
+    await Promise.all([judgeMissedCalls(), judgeMissedCalls()]);
+    expect(qualifies).toHaveLength(1);
+    expect(emails).toHaveLength(1);
   });
 
   it.each<[string, () => unknown]>([
     ["overdue", () => prisma.organization.update({ where: { id: "a" }, data: { status: "PAST_DUE" } })],
     ["being deleted", () => prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } })],
     ["a call older than 35 days", () => prisma.callLog.update({ where: { id: "m1" }, data: { createdAt: new Date(Date.now() - 36 * 24 * HOUR) } })],
+    ["a demo", () => prisma.campaign.update({ where: { id: "camp-a" }, data: { name: "__DEMO__" } })],
+    ["an erased conversation", () => prisma.callLog.update({ where: { id: "m1" }, data: { transcript: "[REDACTED]" } })],
+    ["they have talked since", () => seedCall("newer", "l-m1", { createdAt: new Date() })],
+    ["no subscription", () => prisma.subscription.deleteMany({ where: { organizationId: "a" } })],
     ["a deleted lead", () => prisma.lead.update({ where: { id: "l-m1" }, data: { deletedAt: new Date() } })],
     ["another customer's lead", () => prisma.lead.update({ where: { id: "l-m1" }, data: { organizationId: "b" } })],
     ["judged already", () => prisma.contactAttempt.update({ where: { id: "m-m1" }, data: { state: "ACCEPTED" } })],

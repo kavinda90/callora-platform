@@ -310,7 +310,7 @@ function ownCampaign(lead: Pick<JudgedLead, "organizationId" | "campaign">): Jud
   return lead.campaign?.organizationId === lead.organizationId ? lead.campaign : null;
 }
 
-interface JudgedLead {
+export interface JudgedLead {
   id: string;
   organizationId: string;
   businessName: string;
