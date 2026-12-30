@@ -143,6 +143,7 @@ _Feature proposals accepted for after launch go here._
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
+| CAL-309 | Third real call: asked for a real person, the AI offered its own help instead of a call back, and Vapi filled a pause with a line of its own. The speaking rules now name the call-back tool, and quick tools start silently. The do-not-call tool worked | bug | main session | PR of `cal-309-ask-for-a-person` |
 | CAL-278 | The customer's audit log records changes to the AI caller, the call configuration (scripts, prices, hours, transfer numbers, calendars, numbers) and the GoHighLevel connection, and deleted contacts. It names what changed, without scripts or phone numbers. The rest is CAL-308 | security | main session | PR of `cal-278-audit-rows` |
 | CAL-298 | When the database is too busy to claim a call, the answer is "try later" instead of an error: a campaign waits and tries again, up to 20 times. Nobody is called twice | reliability | main session | PR of `cal-298-busy-claims` |
 | CAL-289 | What a call cost Callora now includes the phone line (Twilio, 1.4 cents for each started minute), so the profit reports are no longer too good. Call minutes are on the billing page since CAL-287. The rest is CAL-306 | bug | main session | PR of `cal-289-line-cost` |

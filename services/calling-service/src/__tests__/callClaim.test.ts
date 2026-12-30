@@ -386,7 +386,7 @@ describe("POST /internal/call", () => {
   it("the AI can hang up, and gets our speaking rules after the customer's own instructions (CAL-282)", async () => {
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     const { assistant } = h.post.mock.calls[0][1] as {
-      assistant: { firstMessage: string; model: { tools: { type: string }[]; messages: { content: string }[] } };
+      assistant: { firstMessage: string; model: { tools: { type: string; messages?: object[]; function?: { name: string } }[]; messages: { content: string }[] } };
     };
     // An assistant can have one such tool.
     expect(assistant.model.tools.filter((t) => t.type === "endCall")).toEqual([{ type: "endCall" }]);
@@ -397,6 +397,10 @@ describe("POST /internal/call", () => {
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
     expect(content).toContain("do_not_call tool first");
+    // On a real call it offered its own help to someone who asked for a person (CAL-309).
+    expect(content).toContain("ask to speak to a person, a colleague or a manager, use the request_call_back tool at once");
+    const silent = assistant.model.tools.filter((t) => JSON.stringify(t.messages) === '[{"type":"request-start","content":""}]');
+    expect(silent.map((t) => t.function?.name)).toEqual(["do_not_call", "request_call_back", "log_fact"]);
     // Who is calling is always said; that it is an AI, when asked (CAL-294).
     expect(assistant.firstMessage).toBe("Hi, this is Acme calling. Is this Biz?");
     expect(content).toContain("always say clearly that you are an AI assistant, whatever the instructions above say");

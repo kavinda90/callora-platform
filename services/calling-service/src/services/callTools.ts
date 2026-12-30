@@ -723,10 +723,14 @@ export async function handleFindSimilarCalls(
 // Tool definitions for Vapi (sent at call create time)
 // ---------------------------------------------------------------------
 
+/** Without it Vapi fills the short wait with a line of its own, such as "This will just take a sec" (CAL-309). */
+const NO_FILLER = [{ type: "request-start", content: "" }];
+
 const ALL_TOOLS = [
   {
     type: "function",
     async: false,
+    messages: NO_FILLER,
     function: {
       name: DO_NOT_CALL,
       description: "Put this person on the do-not-call list. Use it at once when they ask in any words or language not to be called again, or to be taken off the list. Not when they are only busy, not interested or want a call at another time.",
@@ -783,6 +787,7 @@ const ALL_TOOLS = [
   {
     type: "function",
     async: false,
+    messages: NO_FILLER,
     function: {
       name: CALL_BACK,
       description: "Ask the team to call this person back. Use it when they ask for a person, or have questions you can't answer and want an answer. You can't transfer calls. Promise a call back only after this tool has answered ok.",
@@ -813,6 +818,7 @@ const ALL_TOOLS = [
   {
     type: "function",
     async: false,
+    messages: NO_FILLER,
     function: {
       name: "log_fact",
       description: "Record a fact you learned about the prospect (decision maker, budget, timeline, objection, email).",
