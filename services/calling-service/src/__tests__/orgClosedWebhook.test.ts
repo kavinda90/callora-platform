@@ -558,6 +558,14 @@ describe("an opt-out in the final transcript (CAL-096)", () => {
     expect(dnc()).toContain("+14155550177");
   });
 
+  it("a deleted customer's claim has lost its number: Vapi's is listed (CAL-291)", async () => {
+    lead().phone = null;
+    db.seed("contactAttempt", { id: "a-1", organizationId: ORG, vendorId: "call-1", channel: "CALL", destination: "" });
+    axiosMock.get.mockResolvedValue({ data: { customer: { number: "+14155550177" } } });
+    await report("stop calling me", { customer: undefined });
+    expect(dnc()).toEqual(["+14155550177"]);
+  });
+
   it.each(["without one", "with an error"])("no number anywhere, Vapi answers %s: 500 and a reported error", async (how) => {
     lead().phone = null;
     reportError.mockClear();
