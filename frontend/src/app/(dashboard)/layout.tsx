@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect, unstable_rethrow } from "next/navigation";
@@ -100,7 +101,10 @@ export default async function DashboardLayout({
     <ToastProvider>
       <ErrorReports />
       <TrialBanner />
-      <AiUsageBanner />
+      {/* Only a hint: the page doesn't wait for it. */}
+      <Suspense fallback={null}>
+        <AiUsageBanner />
+      </Suspense>
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}
         isLowBalance={billing?.payg?.isLowBalance}

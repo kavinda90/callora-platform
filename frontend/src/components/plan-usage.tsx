@@ -1,6 +1,6 @@
 import { getPlanUsage } from "@/app/actions/usage";
 
-const LABELS: Record<string, string> = { calls: "Calls", leads: "Leads", searches: "Lead searches", emails: "Emails" };
+const LABELS: Record<string, string> = { calls: "Calls", minutes: "Call minutes", leads: "Leads", searches: "Lead searches", emails: "Emails" };
 const count = (n: number) => n.toLocaleString("en-US");
 
 function Row({ label, text, percent }: { label: string; text: string; percent: number | null }) {
@@ -33,7 +33,7 @@ export default async function PlanUsageCard() {
   if (!usage) return null;
   return (
     <div className="rounded-xl border border-ink-200 bg-white p-6">
-      <h2 className="text-sm text-ink-500">Used this month</h2>
+      <h2 className="text-sm text-ink-500">{usage.trial ? "Used in your trial" : "Used this month"}</h2>
       <ul className="mt-4 space-y-4">
         {usage.items.map(({ key, used, limit }) => (
           <Row
@@ -46,7 +46,10 @@ export default async function PlanUsageCard() {
         <Row label="AI usage" text={usage.aiPercent === null ? "No limit" : `${usage.aiPercent}%`} percent={usage.aiPercent} />
       </ul>
       <p className="mt-4 text-xs text-ink-500">
-        These limits start again on the 1st of each month. The AI needs usage to score leads, summarise calls and write emails.
+        {usage.trial
+          ? "Your trial includes 25 calls, 50 leads and some AI usage in total. "
+          : "These limits start again on the 1st of each month. "}
+        The AI needs usage to score leads, summarise calls and write emails.
       </p>
     </div>
   );
