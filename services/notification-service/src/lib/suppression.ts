@@ -51,7 +51,8 @@ async function writeSuppression(write: SuppressionWrite): Promise<void> {
     // Made stronger since it was read, or deleted: an admin can remove a block that was
     // set by hand, and this one must not be lost with it (CAL-312). Look again.
   }
-  // The caller fails, and Resend or the job tries again.
+  // Resend and the reply job try again. On the unsubscribe page and the one-click
+  // button only the person, or their mail program, can.
   throw new Error("suppression not saved: it kept changing");
 }
 
