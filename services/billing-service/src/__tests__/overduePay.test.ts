@@ -321,6 +321,7 @@ function org(options: OrgOptions = {}) {
     db.seed("subscription", {
       id: `dbsub-${id}`,
       organizationId: id,
+      planId: "plan_pro",
       status: "PAST_DUE",
       stripeCustomerId: subCustomer,
       stripeSubscriptionId: subscriptionId,
@@ -1262,6 +1263,7 @@ const CLOSED: [string, unknown][] = [
   ["POST /checkout", { planTier: "PRO" }],
   ["GET /credits", undefined],
   ["GET /spend-cap", undefined],
+  ["GET /usage", undefined],
   ["POST /credits/setup-intent", {}],
   ["POST /credits/payment-method", { paymentMethodId: "pm_2" }],
   ["POST /credits/topup", { amountCents: 500, key: "3f2b8c1e-9d4a-4f6b-8a2e-1c7d5e9f0a3b" }],
@@ -1328,7 +1330,7 @@ describe("the other billing routes", () => {
     const res = await request(route, body, o);
 
     expect(res.status).toBe(200);
-    if (!["GET /credits", "GET /spend-cap"].includes(route)) expect(stripe.requests.length).toBeGreaterThan(0);
+    if (!["GET /credits", "GET /spend-cap", "GET /usage"].includes(route)) expect(stripe.requests.length).toBeGreaterThan(0);
     if (route === "POST /credits/topup") {
       expect(db.rows("creditLedger")).toMatchObject([{ organizationId: o.id, balanceCents: 500 }]);
     }

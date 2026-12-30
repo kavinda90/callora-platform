@@ -70,7 +70,8 @@ async function missedCallsOf(organizationId: string): Promise<MissedCall[]> {
       lead: { organizationId, deletedAt: null, campaign: { name: { not: "__DEMO__" } } },
     },
     orderBy: { createdAt: "desc" },
-    take: PER_CUSTOMER,
+    // More than are judged: some have a newer conversation.
+    take: 10 * PER_CUSTOMER,
     select: {
       id: true, transcript: true, createdAt: true,
       lead: {
@@ -93,9 +94,11 @@ async function talkedSince(call: MissedCall): Promise<boolean> {
 
 async function judgeForCustomer(organizationId: string): Promise<void> {
   let failures = 0;
+  let judged = 0;
   for (const call of await missedCallsOf(organizationId)) {
-    if (stopping.aborted || !(await hasUsageToSpare(organizationId))) return;
+    if (stopping.aborted || judged === PER_CUSTOMER || !(await hasUsageToSpare(organizationId))) return;
     if (await talkedSince(call)) continue;
+    judged++;
     const verdict = await judgeCall(call.lead, call);
     // Still no room, so none for the rest either.
     if (verdict === "no_room") return;

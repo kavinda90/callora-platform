@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect, unstable_rethrow } from "next/navigation";
@@ -14,6 +15,7 @@ import {
 import CreditBanners from "@/components/credit-banners";
 import { ErrorReports } from "@/components/error-reports";
 import TrialBanner from "@/components/TrialBanner";
+import AiUsageBanner from "@/components/ai-usage-banner";
 import { getDeletionState } from "@/app/actions/gdpr";
 import ClosedScreen, { ClosedNotice } from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
@@ -99,6 +101,10 @@ export default async function DashboardLayout({
     <ToastProvider>
       <ErrorReports />
       <TrialBanner />
+      {/* Only a hint: the page doesn't wait for it. */}
+      <Suspense fallback={null}>
+        <AiUsageBanner />
+      </Suspense>
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}
         isLowBalance={billing?.payg?.isLowBalance}

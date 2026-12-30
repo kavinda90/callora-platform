@@ -45,6 +45,10 @@ function startOfUtcMonth(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 }
 
+/** A trial's money is for its whole life, and far less than the stored limit. */
+const capOfMonth = (storedCents: number, trial: boolean) =>
+  trial ? Math.min(storedCents, TRIAL_LIMITS.otherCents) : storedCents;
+
 /** During a trial these are limited by the number of calls, leads or runs, not by money. */
 const NO_TRIAL_MONEY = new Set(["call-trigger", "lead-scrape", "campaign-run"]);
 
@@ -116,7 +120,7 @@ export async function assertSpendCap(
     if (trial && action && (action === "call" || NO_TRIAL_MONEY.has(action))) {
       return { ok: true as const, dayCents, monthCents };
     }
-    const monthlyCap = trial ? Math.min(cap.monthlyCapCents, TRIAL_LIMITS.otherCents) : cap.monthlyCapCents;
+    const monthlyCap = capOfMonth(cap.monthlyCapCents, trial);
 
     // Not for a trial. `releaseSpendCap` relies on the old date to find its month.
     if (!trial && lastMonthResetAt < monthStart) {
@@ -199,7 +203,7 @@ export async function peekSpendCap(orgId: string) {
     return {
       organizationId: orgId,
       dailyCapCents: daily,
-      monthlyCapCents: monthly,
+      monthlyCapCents: capOfMonth(monthly, trial),
       currentDayCents: 0,
       currentMonthCents: 0,
       trial,
@@ -211,7 +215,7 @@ export async function peekSpendCap(orgId: string) {
   return {
     organizationId: orgId,
     dailyCapCents: cap.dailyCapCents,
-    monthlyCapCents: cap.monthlyCapCents,
+    monthlyCapCents: capOfMonth(cap.monthlyCapCents, trial),
     currentDayCents: cap.lastDayResetAt < dayStart ? 0 : cap.currentDayCents,
     currentMonthCents:
       !trial && cap.lastMonthResetAt < monthStart ? 0 : cap.currentMonthCents,

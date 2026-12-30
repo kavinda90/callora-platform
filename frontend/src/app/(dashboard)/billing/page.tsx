@@ -5,6 +5,7 @@ import { getPlanStatus } from "@/app/actions/plan";
 import PaygBillingControls from "@/components/payg-billing-controls";
 import ChoosePlan from "@/components/choose-plan";
 import PlanControls from "@/components/plan-controls";
+import PlanUsageCard from "@/components/plan-usage";
 import BlockedActions from "../blocked-actions";
 
 /**
@@ -108,6 +109,8 @@ export default async function BillingPage({
       ) : (
         plan && plan.choices.length > 0 && <ChoosePlan choices={plan.choices} />
       )}
+
+      <PlanUsageCard />
 
       {/* Balance card */}
       <div className="rounded-xl border border-ink-200 bg-white p-6">
