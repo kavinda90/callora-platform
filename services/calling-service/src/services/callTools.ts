@@ -613,7 +613,12 @@ export async function handleLogFact(
   if (!ctx || !ctx.leadId) return { ok: false, message: "Unable to record." };
 
   try {
-    const value = String(args.value ?? "").trim().slice(0, 1_000);
+    const value = args.value?.trim() ?? "";
+    if (!value) {
+      const out = { ok: false, message: "Nothing was noted: there was no text. Don't say that it was." };
+      await logEvent(ctx, "log_fact", args, out, Date.now() - t0);
+      return out;
+    }
     const email = value.toLowerCase();
     let saved = false;
     if (args.field === "email" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

@@ -115,7 +115,7 @@ describe("what the AI sends to a tool is its own text (CAL-043)", () => {
   const startIso = "2027-01-05T10:00:00.000Z";
 
   it("a meeting is booked although a note or a name is no text", async () => {
-    const res = await tool("book_meeting", { startIso, notes: ["bring", "slides"], name: { first: "Jo" }, email: 5 });
+    const res = await tool("book_meeting", { startIso, notes: { bring: "slides" }, name: { first: "Jo" }, email: 5 });
     expect(res.result.ok).toBe(true);
     expect(db.table("calendarBooking")[0].notes ?? null).toBeNull();
   });
@@ -123,7 +123,7 @@ describe("what the AI sends to a tool is its own text (CAL-043)", () => {
   it.each([
     ["book_meeting", { startIso: { at: startIso } }],
     ["book_meeting", [startIso]],
-    ["lookup_pricing", { sku: 5, query: ["x"] }],
+    ["lookup_pricing", { sku: 5, query: [{ x: 1 }] }],
     ["check_calendar_availability", { date: ["2027-01-05"] }],
     ["log_fact", { field: { a: 1 }, value: { b: 2 } }],
     ["request_call_back", { reason: { a: 1 } }],
@@ -132,6 +132,21 @@ describe("what the AI sends to a tool is its own text (CAL-043)", () => {
     const res = await tool(name, args);
     expect(res.status).toBe(200);
     expect(JSON.stringify([db.table("note"), db.table("task")])).not.toContain("[object");
+  });
+
+  it("a fact sent as a list is noted as text", async () => {
+    expect((await tool("log_fact", { field: "budget", value: ["5,000", 10] })).result.ok).toBe(true);
+    expect(db.table("note").map((n) => n.content)).toEqual(["[mid-call] budget: 5,000, 10"]);
+  });
+
+  it.each([{}, { value: " " }, { value: { a: 1 } }, { value: [] }])("a fact without text (%j): nothing is saved, and the AI isn't told that it was", async (value) => {
+    expect((await tool("log_fact", { field: "budget", ...value })).result.ok).toBe(false);
+    expect(db.table("note")).toEqual([]);
+  });
+
+  it("no half emoji is left where a text is cut", async () => {
+    await tool("book_meeting", { startIso, notes: `${"c".repeat(999)}🎉` });
+    expect(db.table("calendarBooking")[0].notes).toBe("c".repeat(999));
   });
 
   it("text is cut at 1,000 characters and loses what the database can't store", async () => {
