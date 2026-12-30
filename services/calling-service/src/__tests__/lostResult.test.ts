@@ -430,6 +430,21 @@ describe("the same result by either way", () => {
     expect(outreach()).toEqual([{ outreachRecipientId: "r1", callLogId: "cl-a", disposition, summary: "sum" }]);
   });
 
+  it.each(["report", "timer"])("the AI used its do-not-call tool: outreach stops, though our words don't match (%s, CAL-285)", async (who) => {
+    seedCall("a", 20 * MIN, { summary: "__outreach_recipient__:r1" });
+    const fields = {
+      endedReason: "assistant-ended-call", durationSeconds: 30, transcript: "AI: Hello\nUser: Laat me met rust",
+      artifact: { messages: [{ role: "tool_calls", toolCalls: [{ type: "function", function: { name: "do_not_call", arguments: "{}" } }] }] },
+    };
+    if (who === "report") expect(await report("call-a", fields)).toBe(200);
+    else {
+      vapi["call-a"] = ended(fields);
+      await readLostCalls();
+    }
+    await settle();
+    expect(outreach().map((o) => o.disposition)).toEqual(["NOT_INTERESTED"]);
+  });
+
   it("a read without costs or words leaves what the call log has", async () => {
     seedCall("a", 20 * MIN, { duration: 7, cost: 1.5, vapiCostCents: 150, summary: "kept", transcript: "kept words" });
     vapi["call-a"] = { status: "ended", endedReason: "customer-did-not-answer" };

@@ -209,17 +209,23 @@ export async function saveFinalOptOut(ev: {
 }): Promise<void> {
   const words = personsWords(ev.transcript ?? "");
   const spoken = optOutReason(words.split("\n").filter((line) => !isRecording(line)).join("\n"));
-  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) || ev.aiOptOut ? "opt_out" : null);
+  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) ? "opt_out" : null) ?? (ev.aiOptOut ? AI_OPT_OUT : null);
   if (reason) await saveOptOut({ ...ev, reason, everywhere: !!spoken && !ev.voicemail });
 }
 
-/** The AI's own tool, during the call (CAL-285): the model's judgement, so for this customer only. */
+/** Its own reason, so that a mistake of the model can be told from a person's words. */
+const AI_OPT_OUT = "ai_opt_out";
+
+/**
+ * The AI's own tool, during the call (CAL-285): the model's judgement, so for this
+ * customer only. Without a lead it throws, and the finished call's result decides.
+ */
 export async function saveAiOptOut(vapiCallId: string, eventPhone?: string): Promise<void> {
-  await saveOptOut({ vapiCallId, eventPhone, reason: "opt_out", everywhere: false });
+  await saveOptOut({ vapiCallId, eventPhone, reason: AI_OPT_OUT, everywhere: false, live: true });
 }
 
 /** Throws if it can't be saved. */
-async function saveOptOut(ev: { vapiCallId: string; eventPhone?: string; reason: string; everywhere: boolean }): Promise<void> {
+async function saveOptOut(ev: { vapiCallId: string; eventPhone?: string; reason: string; everywhere: boolean; live?: boolean }): Promise<void> {
   const { reason } = ev;
 
   const ctx = (await loadContext(ev.vapiCallId)) ?? (await attemptContext(ev.vapiCallId));
@@ -231,6 +237,7 @@ async function saveOptOut(ev: { vapiCallId: string; eventPhone?: string; reason:
     });
     if (!ev.everywhere) return;
   }
+  if (ev.live) throw Object.assign(new Error("no lead to mark yet"), { name: "OptOutNotSavedError" });
   // A call we have no record of at all has no lead to mark, so there an unclear
   // one goes on the shared list too: the safer mistake.
 

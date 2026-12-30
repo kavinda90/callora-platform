@@ -80,7 +80,8 @@ export async function saveCallResult(
         select: { id: true },
       })
     : null;
-  const outcome = callOutcome({ status, summary, transcript, booked: !!booking });
+  // Also when only the AI understood the opt-out: outreach must not go on (CAL-285).
+  const outcome = result.aiOptOut ? "NOT_INTERESTED" : callOutcome({ status, summary, transcript, booked: !!booking });
 
   // Set, never added. What has no value stays as it is. For an organisation that
   // is being deleted: what the call cost and nothing that was said (CAL-070).
