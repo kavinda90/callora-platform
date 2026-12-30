@@ -89,7 +89,8 @@ async function judge(where: ReturnType<typeof marked> & { id?: string }): Promis
       markedAt: lead.doNotCallAt,
       conversation: conversation.slice(-MAX_LENGTH),
       shortened: conversation.length > MAX_LENGTH,
-      summary: own[0]?.summary ?? null,
+      // An outreach call without a summary still has our own tag there.
+      summary: own[0]?.summary?.startsWith("__outreach_recipient__") ? null : own[0]?.summary ?? null,
       keptBecause: kept && REASONS[kept],
     };
   });

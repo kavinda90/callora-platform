@@ -86,6 +86,11 @@ it("leaves a request in a language we don't know to the admin", async () => {
   expect((await list())[0]).toMatchObject({ keptBecause: null, conversation: expect.stringContaining("Laat me met rust") });
 });
 
+it("doesn't show our own outreach tag as a summary", async () => {
+  seedLead("l", MISHEARD, {}, { summary: "__outreach_recipient__:r1\nprompt: x" });
+  expect((await list())[0].summary).toBeNull();
+});
+
 it("says when there are more than it shows", async () => {
   for (let i = 0; i < 100; i++) seedLead(`l${i}`, MISHEARD);
   expect((await send("GET", "/ai-opt-outs")).body).toMatchObject({ more: false, items: { length: 100 } });

@@ -18,7 +18,7 @@ export function AiOptOuts({ items, more, canUndo }: { items: AiOptOut[]; more: b
     try {
       const { explanation } = await undoAiOptOut(item.id);
       if (explanation) toast.error(explanation);
-      else toast.success(`${item.businessName} can be called again.`);
+      else toast.success(`The mark on ${item.businessName} is removed.`);
       setAsking(null);
       router.refresh();
     } catch (err) {

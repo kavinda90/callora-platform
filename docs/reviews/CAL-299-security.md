@@ -89,3 +89,43 @@ An admin can undo the AI's mark, and Callora refuses when it recognises the pers
 - **5:** the page says when there are more than 100.
 - **6:** fixed: erased words count as no words.
 - **Tests:** a misunderstanding is what is undone; the Dutch request is a named limit; tests added for the points above.
+
+## Recheck
+
+**Verdict: PASS WITH NOTES.** Nothing blocks the merge any more. The verdict at the top was for d10b241.
+
+Commit 9a0f18e, rechecked 2026-12-30.
+Run: all calling-service tests (1,778), all pass, and the type check, clean.
+Not run by me: the isolation check on a real database and the frontend's type check. That both pass is the main session's report.
+
+| Finding | Result |
+|---|---|
+| 1 | Fixed. Both sides of the conversation are shown, and its end if it is longer than 8,000 characters, with a note. The admin is told to read it to the end. Tested with the question and its answer, in a long conversation |
+| 2 | Fixed. The summary is shown above the conversation |
+| 3 | Fixed for the race: for an hour after the mark the server refuses the undo, and it still does while a call is open. If the marking call never got a call log, an older call is still judged. That is very rare |
+| 4 | Fixed. The confirmation and the comment say it |
+| 5 | Settled for now. The page says when only the newest 100 are shown. Older ones can't be reached until pages are added |
+| 6 | Fixed and tested |
+| Tests | Fixed. They now undo a misunderstanding, name the Dutch request as a limit, and show that a failed audit row leaves the mark in place |
+
+### What stays, by design
+
+A request that our patterns don't know, in another language or as an answer to the AI's question, can still be undone by an admin. They now see everything they need to judge it. That is what D-036 decided, and the question for the lawyer stands.
+
+### Notes
+
+**1. Low: an internal tag can appear as the summary.** `services/calling-service/src/services/aiOptOuts.ts:92`
+For an outreach call, the summary field first holds our tag with the recipient's id and the start of the prompt. If the result brings no summary, the page shows that text. It is the customer's own data, but confusing.
+*Fix:* leave out a summary that starts with `__outreach_recipient__:`.
+
+**2. Low: "can be called again" isn't always true.** `frontend/src/components/ai-opt-outs.tsx:21`
+If another lead with the same number is still marked, the number stays blocked. This errs on the safe side.
+*Fix:* say "The mark is removed" instead.
+
+### Summary for the human
+
+The admin now sees the whole end of the conversation, with the AI's questions and the summary, before undoing a mark, and has to wait an hour until the call is fully saved. Callora still refuses on its own when it recognises the person's request. This can be merged. What remains is the judgement of your customers' admins, which you accepted in D-036 and the lawyer should confirm.
+
+## After the recheck (main session)
+
+Both new notes are fixed: our outreach tag isn't shown as a summary, and the page says "The mark is removed".
