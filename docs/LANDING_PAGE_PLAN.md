@@ -580,7 +580,7 @@ Set up in under 15 minutes.
 
 ### Two CTAs
 - Primary: "Start Free Trial" → `/register` — white filled button with indigo text
-- Secondary: "Talk to Sales" → `mailto:hello@ezleads.ai` — white outlined button
+- Secondary: "Talk to Sales" → `mailto:hello@callora.ai` — white outlined button
 
 ---
 
@@ -606,7 +606,7 @@ Set up in under 15 minutes.
 
 **Column 3 — Company:**
 - About (placeholder `/about` — not built yet, just link)
-- Contact (`mailto:hello@ezleads.ai`)
+- Contact (`mailto:hello@callora.ai`)
 - Privacy Policy → `/privacy`
 - Terms of Service → `/terms`
 
@@ -683,7 +683,7 @@ export const metadata = {
   openGraph: {
     title: "Callora — Qualified leads, delivered automatically.",
     description: "AI-powered lead discovery, qualification, and outbound calling for businesses in Canada and Singapore.",
-    url: "https://ezleads.ai",
+    url: "https://callora.ai",
     type: "website",
   },
 };

@@ -163,6 +163,7 @@ services:
       LEAD_SERVICE_URL: http://core:4002
       TENANT_APP_ORIGIN: ${TENANT_APP_ORIGIN}
       APP_URL: ${TENANT_APP_ORIGIN}
+      COLD_EMAIL_REPLY_DOMAIN: ${COLD_EMAIL_REPLY_DOMAIN:-}
       # CAL-025: email tracking/reply-token key; empty = falls back to NEXTAUTH_SECRET
       COLD_EMAIL_TRACK_SECRET: ${COLD_EMAIL_TRACK_SECRET:-}
     healthcheck:

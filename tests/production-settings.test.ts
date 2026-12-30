@@ -38,6 +38,12 @@ describe.each(["docker-compose.compact.yml", "docker-compose.tiny.yml"])("%s", (
     expect(settings(file, "io").VAPI_WEBHOOK_SECRET).toMatch(/^\$\{VAPI_WEBHOOK_SECRET:\?/);
   });
 
+  // Without the address, unsubscribe links point to localhost (CAL-059).
+  it("io knows the app's address and the reply domain", () => {
+    expect(settings(file, "io").APP_URL).toBe("${TENANT_APP_ORIGIN}");
+    expect(settings(file, "io").COLD_EMAIL_REPLY_DOMAIN).toBe("${COLD_EMAIL_REPLY_DOMAIN:-}");
+  });
+
   it("only edge has the platform secret", () => {
     expect(BUNDLES.filter((b) => "PLATFORM_JWT_SECRET" in settings(file, b))).toEqual(["edge"]);
   });

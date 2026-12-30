@@ -109,9 +109,11 @@ export function createSuppressionDb() {
         const row = scan().find((r) => matches(r, args.where));
         return row ? project(row, args.select) : null;
       },
-      async delete(args: { where: { id: string } }) {
-        const index = rows.findIndex((r) => r.id === args.where.id);
-        if (!args.where.id || index < 0) throw new Error("fake prisma: record to delete does not exist");
+      async delete(args: { where: Where & { id: string } }) {
+        const index = rows.findIndex((r) => matches(r, args.where));
+        if (!args.where.id || index < 0) {
+          throw Object.assign(new Error("fake prisma: record to delete does not exist"), { code: "P2025" });
+        }
         return rows.splice(index, 1)[0];
       },
     },

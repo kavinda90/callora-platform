@@ -323,4 +323,11 @@ describe("criterion 6: DELETE /suppressions/:id", () => {
     expect(db.ids()).toContain(id);
     expect(remove).not.toHaveBeenCalled();
   });
+
+  it("keeps a row that a complaint locked after it was read (CAL-066)", async () => {
+    findFirst.mockResolvedValueOnce({ ...A_ROWS[1], reason: "MANUAL" });
+    expect((await del("sup_a_4")).status).toBe(404);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(db.ids()).toContain("sup_a_4");
+  });
 });

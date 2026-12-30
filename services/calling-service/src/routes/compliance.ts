@@ -252,14 +252,15 @@ router.delete("/suppressions/:id", requireRole("ADMIN"), async (req: Request, re
       });
     }
     await prisma.$transaction([
-      prisma.emailSuppression.delete({ where: { id: row.id, organizationId } }),
+      // Still MANUAL: a bounce or complaint may have locked it since it was read (CAL-066).
+      prisma.emailSuppression.delete({ where: { id: row.id, organizationId, reason: "MANUAL" } }),
       prisma.auditLog.create({
         data: auditRow((req as AuthRequest).user!, "SUPPRESSION_REMOVED", "EmailSuppression", row.id, { reason: row.reason }),
       }),
     ]);
     res.status(204).end();
   } catch (err) {
-    // Another request deleted it first.
+    // Another request deleted or locked it first.
     if ((err as { code?: unknown } | null)?.code === "P2025") return res.status(404).json({ error: "Suppression not found" });
     serverError(res, err);
   }
