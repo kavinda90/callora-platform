@@ -1,5 +1,5 @@
 /** Audit rows for what an operator changes on sender domains and mailboxes (CAL-148). */
-import { prisma, logger } from "@callora/shared";
+import { type Prisma, prisma, logger } from "@callora/shared";
 
 type Db = Pick<typeof prisma, "auditLog">;
 
@@ -21,7 +21,7 @@ export async function auditOperator(db: Db, change: OperatorChange): Promise<voi
       actorId: "cold-email-admin", // The shared token names nobody.
       organizationId,
       targetOrganizationId: organizationId,
-      metadata: metadata as never,
+      metadata: metadata as Prisma.InputJsonValue,
     },
   });
 }

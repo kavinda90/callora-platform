@@ -663,21 +663,31 @@ router.get("/transcript-search", async (req: Request, res: Response) => {
   }
 });
 
+const signalQuery = z.object({
+  kind: z.enum(["", "HARD_STOP", "OBJECTION", "SENTIMENT_SPIKE", "TALK_RATIO_ALERT", "COMPETITOR_MENTION"]).optional(),
+  callLogId: z.string().optional(),
+});
+
 // Wave F6 — Real-time signals + number reputation read views.
 router.get("/signals", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  const kind = (req.query.kind as string | undefined) || undefined;
-  const callLogId = (req.query.callLogId as string | undefined) || undefined;
-  const items = await prisma.callSignal.findMany({
-    where: {
-      organizationId,
-      ...(kind ? { kind: kind as never } : {}),
-      ...(callLogId ? { callLogId } : {}),
-    },
-    orderBy: { occurredAt: "desc" },
-    take: 200,
-  });
-  res.json({ items });
+  const query = signalQuery.safeParse(req.query);
+  if (!query.success) return res.status(400).json({ error: "invalid_query" });
+  const { kind, callLogId } = query.data;
+  try {
+    const items = await prisma.callSignal.findMany({
+      where: {
+        organizationId,
+        ...(kind ? { kind } : {}),
+        ...(callLogId ? { callLogId } : {}),
+      },
+      orderBy: { occurredAt: "desc" },
+      take: 200,
+    });
+    res.json({ items });
+  } catch (err) {
+    serverError(res, err);
+  }
 });
 
 router.get("/local-presence/:id/reputation", async (req: Request, res: Response) => {

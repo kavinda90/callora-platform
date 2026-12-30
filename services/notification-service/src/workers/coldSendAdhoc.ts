@@ -20,6 +20,7 @@
  */
 
 import {
+  type Prisma,
   prisma,
   logger,
   reportError,
@@ -103,7 +104,7 @@ async function ensureShadowRecipient(args: {
       sequenceId: args.shadowSequenceId,
       organizationId: args.organizationId,
       email: args.email,
-      vars: args.vars as never,
+      vars: args.vars as Prisma.InputJsonValue,
       status: "ACTIVE",
     },
   });
@@ -261,7 +262,7 @@ async function dispatchStep(input: AdhocSendInput, reached: Reached): Promise<Ad
       vars = { ...vars, aiOpener };
       await prisma.outreachRecipient.updateMany({
         where: { id: input.outreachRecipientId, organizationId },
-        data: { vars: vars as never },
+        data: { vars: vars as Prisma.InputJsonValue },
       });
     }
   }

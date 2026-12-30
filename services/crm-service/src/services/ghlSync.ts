@@ -554,7 +554,7 @@ export async function handleInboundMessage(args: {
       externalId: args.ghlContactId,
       status: "PROCESSED",
       processedAt: new Date(),
-      payloadJson: { stopped: recipients.length, body: args.body?.slice(0, 500) } as never,
+      payloadJson: { stopped: recipients.length, body: args.body?.slice(0, 500) },
     },
   });
   return { stopped: recipients.length };
@@ -679,7 +679,7 @@ export async function pushContactCustomFields(args: { organizationId: string; co
     }
     await prisma.ghlSyncEvent.update({
       where: { id: ev.id },
-      data: { status: "PROCESSED", processedAt: new Date(), payloadJson: { count: values.length } as never },
+      data: { status: "PROCESSED", processedAt: new Date(), payloadJson: { count: values.length } },
     });
   } catch (err) {
     reportError("job", "crm-service", err); // name, code and place only
@@ -746,7 +746,7 @@ export async function bulkImportContacts(args: {
       eventType: "contacts.bulk-import",
       status: "PROCESSED",
       processedAt: new Date(),
-      payloadJson: summary as never,
+      payloadJson: { ...summary },
     },
   });
   return summary;

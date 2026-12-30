@@ -329,7 +329,7 @@ router.post("/scrape", async (req: Request, res: Response) => {
           await prisma.lead.update({
             where: { id: lead.id },
             data: {
-              enrichmentJson: enrichment as never,
+              enrichmentJson: { ...enrichment },
               enrichedAt: new Date(),
               industry: enrichment.industry ?? null,
               score: score.score,

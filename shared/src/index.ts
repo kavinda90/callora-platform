@@ -117,3 +117,5 @@ export * from "./quota/gemini.js";
 export * from "./quota/minutes.js";
 export * from "./page.js";
 export * from "./signingSecrets.js";
+// Types only: what the database client takes, for example for a JSON column.
+export type { Prisma } from "./prisma/generated/index.js";

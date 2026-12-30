@@ -15,7 +15,7 @@
  * compare-and-set on status, step and `_next.at`.
  */
 import type { Job } from "bullmq";
-import { prisma, logger, isOrgBlocked, reportError, stopping, describeVendorError } from "@callora/shared";
+import { type Prisma, prisma, logger, isOrgBlocked, reportError, stopping, describeVendorError } from "@callora/shared";
 import { sendTenantEmail, sendCheck, SpendCapWaitError, type RunChange } from "../lib/email.js";
 import { automationStepKey, findEmailAttempt, type Tx } from "../lib/emailClaim.js";
 import { branchMatches } from "../lib/branchFields.js";
@@ -72,7 +72,7 @@ async function changeRun(db: Tx, seen: Seen, change: Change): Promise<boolean> {
     data: {
       status: change.status,
       currentStep: change.step,
-      context: change.next && ({ ...seen.context, _next: change.next } as never),
+      context: change.next && ({ ...seen.context, _next: { ...change.next } } as Prisma.InputJsonValue),
     },
   });
   return count === 1;

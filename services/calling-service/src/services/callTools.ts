@@ -22,7 +22,7 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
+import { type Prisma, prisma, logger, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { within } from "../lib/within.js";
 import { CALL_BACK, DO_NOT_CALL } from "../lib/vapiEvent.js";
@@ -89,8 +89,8 @@ async function logEvent(
         callLogId: ctx?.callLogId ?? null,
         vapiCallId: ctx?.vapiCallId ?? null,
         toolName,
-        argsJson: argsJson as never,
-        resultJson: resultJson as never,
+        argsJson: argsJson as Prisma.InputJsonValue,
+        resultJson: resultJson as Prisma.InputJsonValue,
         errorMessage: errorMessage ?? null,
         durationMs,
       },
@@ -247,7 +247,7 @@ export async function handleCheckAvailability(
 const booked = (start: Date) => `Booked for ${start.toISOString()}. No confirmation is emailed, so don't promise one.`;
 
 interface BookMeetingArgs {
-  startIso: string;
+  startIso?: string;
   name?: string;
   email?: string;
   notes?: string;
@@ -261,7 +261,7 @@ export async function handleBookMeeting(
   const ctx = await resolveContext(vapiCallId);
   if (!ctx) return { ok: false, message: "Unable to book — call context missing." };
 
-  const start = new Date(args.startIso);
+  const start = new Date(args.startIso ?? "");
   if (isNaN(start.getTime())) {
     const out = { ok: false, message: "Invalid start time." };
     await logEvent(ctx, "book_meeting", args, out, Date.now() - t0);
@@ -599,8 +599,9 @@ export async function saveLostCallBack(vapiCallId: string, reason: string): Prom
 // ---------------------------------------------------------------------
 
 interface LogFactArgs {
-  field: "email" | "decision_maker" | "budget" | "timeline" | "objection" | "note";
-  value: string;
+  /** email, decision_maker, budget, timeline, objection or note. */
+  field?: string;
+  value?: string;
 }
 
 export async function handleLogFact(
@@ -612,7 +613,12 @@ export async function handleLogFact(
   if (!ctx || !ctx.leadId) return { ok: false, message: "Unable to record." };
 
   try {
-    const value = String(args.value ?? "").trim().slice(0, 1_000);
+    const value = args.value?.trim() ?? "";
+    if (!value) {
+      const out = { ok: false, message: "Nothing was noted: there was no text. Don't say that it was." };
+      await logEvent(ctx, "log_fact", args, out, Date.now() - t0);
+      return out;
+    }
     const email = value.toLowerCase();
     let saved = false;
     if (args.field === "email" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -630,7 +636,7 @@ export async function handleLogFact(
       }
     }
     if (!saved) {
-      const content = `[mid-call] ${args.field}: ${value}`;
+      const content = `[mid-call] ${args.field ?? "note"}: ${value}`;
       const same = { organizationId: ctx.organizationId, leadId: ctx.leadId, content };
       // Vapi may send the same request again.
       if (!(await prisma.note.findFirst({ where: same, select: { id: true } }))) {
@@ -684,10 +690,12 @@ export async function handleDoNotCall(vapiCallId: string, eventPhone?: string): 
 // Wave F4 — RAG-backed playbook lookup ("how do my best reps handle X")
 // ---------------------------------------------------------------------
 
+const OUTCOMES = ["WON", "LOST", "OPEN", "UNKNOWN"] as const;
+
 interface FindSimilarCallsArgs {
-  query: string;
-  outcome?: "WON" | "LOST" | "OPEN" | "UNKNOWN";
-  topK?: number;
+  query?: string;
+  outcome?: string;
+  topK?: string;
 }
 
 export async function handleFindSimilarCalls(
@@ -707,8 +715,8 @@ export async function handleFindSimilarCalls(
   const hits = await findSimilarChunks({
     organizationId: ctx.organizationId,
     query: args.query,
-    outcome: args.outcome ?? "WON",
-    topK: args.topK ?? 3,
+    outcome: OUTCOMES.find((o) => o === args.outcome) ?? "WON",
+    topK: Number(args.topK) || 3,
   });
   const snippets = hits.map((h) => ({
     outcome: h.outcome,
