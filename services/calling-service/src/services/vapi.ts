@@ -11,7 +11,7 @@ import {
   describeVendorError,
   TRIAL_LIMITS,
 } from "@callora/shared";
-import { assertVapiReady, createCall, getCall, VapiCallError } from "./vapiClient.js";
+import { assertVapiReady, createCall, getCall, VapiCallError, VapiBusyError } from "./vapiClient.js";
 import { claimCall, settleAccepted, settleReleased, settleUnknown, type CallClaim, type CallTarget } from "./callClaim.js";
 import { assertMinutesLeft } from "./planMinutes.js";
 import { assertWithinTrialCap, TrialCallCapExceededError } from "./trialCap.js";
@@ -362,6 +362,11 @@ export class VapiService {
       destination: dial.phone,
       units: dial.sandbox ? 0 : 1,
       target,
+    }).catch((err: unknown) => {
+      // The database was too busy and undid the claim, so nothing was sent: as if
+      // Vapi were busy, the caller waits and asks again (CAL-298).
+      if ((err as { code?: unknown } | null)?.code === "P2028") throw new VapiBusyError();
+      throw err;
     });
 
     if (dial.sandbox) {

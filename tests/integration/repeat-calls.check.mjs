@@ -714,7 +714,9 @@ test("twenty leads with one number, asked for at the same moment, give one call"
       }).then((r) => r.status),
     ),
   );
-  assert.deepEqual(answers.sort(), [200, ...Array(19).fill(409)]);
+  assert.equal(answers.filter((status) => status === 200).length, 1, String(answers));
+  // 503: the database was too busy to claim it, so the caller may ask again (CAL-298).
+  assert.ok(answers.every((status) => [200, 409, 503].includes(status)), String(answers));
   assert.equal(ctx.vendor.requests.length, 1);
   assert.equal(await ctx.used(t), 1);
 });
