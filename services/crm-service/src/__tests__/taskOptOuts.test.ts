@@ -57,6 +57,9 @@ it.each<[string, () => void]>([
   ["the task's own lead is written as Google does", () => { db.reset(); lead("l", { phone: "(415) 555-0100" }); lead("l2", { doNotCall: true }); task("t", "l"); }],
   ["the blacklist, written with dashes", () => db.seed("blacklist", { id: "b", organizationId: "a", phoneNumber: "415-555-0100" })],
   ["a task with only a contact", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: PHONE }); lead("l2", { doNotCall: true }); task("t", null, { contactId: "c" }); }],
+  ["another lead of the same contact, with another number", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: PHONE }); lead("l2", { phone: "+14155550199", doNotCall: true, contactId: "c" }); task("t", null, { contactId: "c" }); }],
+  ["the same from the task's lead, without a number", () => { db.reset(); lead("l", { phone: null, contactId: "c" }); lead("l2", { phone: null, doNotCall: true, contactId: "c" }); task("t", "l"); }],
+  ["a task whose lead belongs to another contact than the task's", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: null }); lead("l", { phone: null, contactId: "c2" }); lead("l2", { phone: null, doNotCall: true, contactId: "c2" }); task("t", "l", { contactId: "c" }); }],
   ["also a deleted one", () => lead("l2", { doNotCall: true, deletedAt: new Date() })],
   ["the Blacklist page", () => db.seed("blacklist", { id: "b", organizationId: "a", phoneNumber: PHONE })],
   ["the shared list", () => db.seed("dncEntry", { id: "d", phoneE164: PHONE, source: "x", expiresAt: null })],
@@ -70,12 +73,25 @@ it.each<[string, () => void]>([
   ["another customer's blacklist", () => db.seed("blacklist", { id: "b", organizationId: "b", phoneNumber: PHONE })],
   ["an entry that has expired", () => db.seed("dncEntry", { id: "d", phoneE164: PHONE, source: "x", expiresAt: new Date(0) })],
   ["another number", () => lead("l2", { phone: "+14155550199", doNotCall: true })],
+  ["a marked lead of another contact, or of none", () => { db.reset(); lead("l", { contactId: null }); lead("l2", { phone: "+14155550199", doNotCall: true, contactId: null }); lead("l3", { phone: "+14155550198", doNotCall: true, contactId: "c2" }); task("t", "l"); }],
   ["a finished task", () => { db.reset(); lead("l", { doNotCall: true }); task("t", "l", { completed: true }); }],
   ["an old wrong link to another customer's contact", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "b", phone: PHONE }); lead("l2", { doNotCall: true }); task("t", null, { contactId: "c" }); }],
   ["an old wrong link to another customer's lead", () => { db.reset(); lead("l", { organizationId: "b", doNotCall: true }); task("t", "l"); }],
 ])("no warning: %s", async (_what, given) => {
   given();
   expect(await warned()).toEqual([]);
+});
+
+it("a number that can't be read is said to be so; no number isn't", async () => {
+  db.reset();
+  lead("l", { phone: "call reception" });
+  lead("none", { phone: null });
+  task("t", "l");
+  task("t2", "none");
+  task("done", "l", { completed: true });
+  const said = await tasks();
+  expect(Object.fromEntries(said.map((t) => [t.id, t.phoneUnclear]))).toEqual({ t: true, t2: false, done: false });
+  expect(JSON.stringify(said)).not.toContain("reception");
 });
 
 it("very many tasks: each is checked, in several queries", async () => {
