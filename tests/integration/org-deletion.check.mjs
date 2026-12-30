@@ -533,7 +533,7 @@ const DELETED_TABLES = new Set([
 function eraseRule(table, row) {
   // A call that may still be reported keeps its claim for a day, without the number (CAL-291).
   if (table === "ContactAttempt" && row.channel === "CALL" && ["CLAIMED", "UNKNOWN"].includes(row.state) && Date.now() - Date.parse(`${row.claimedAt}Z`) < 86_400_000) {
-    return row.destination === "" ? null : { destination: "" };
+    return row.destination === "" ? null : { destination: "", stepKey: row.campaignId ? row.stepKey : row.id };
   }
   if (DELETED_TABLES.has(table) || table === "ResendWebhookEvent") return "delete";
   const stopped = stopRule(table, row);
@@ -1162,9 +1162,10 @@ async function child() {
       await row("GhlConnection", "a", 0);
       await row("GhlSyncEvent", "a", 7);
       await row("CalendarConnection", "a", 7);
-      const claim = (id, channel, state, hoursAgo) => db.contactAttempt.create({
-        data: { id, stepKey: id, organizationId: ORGS.a, channel, state, destination: "+14165550188", claimedAt: new Date(Date.now() - hoursAgo * 3_600_000) },
+      const claim = (id, channel, state, hoursAgo, more = {}) => db.contactAttempt.create({
+        data: { id, stepKey: `${id}:+14165550188`, organizationId: ORGS.a, channel, state, destination: "+14165550188", claimedAt: new Date(Date.now() - hoursAgo * 3_600_000), ...more },
       });
+      await claim("late-campaign", "CALL", "CLAIMED", 1, { stepKey: "lead:late:1", campaignId: "late-c" });
       await claim("late-open", "CALL", "UNKNOWN", 1);
       await claim("late-old", "CALL", "UNKNOWN", 25);
       await claim("late-done", "CALL", "ACCEPTED", 1);
@@ -1177,8 +1178,9 @@ async function child() {
       assert.equal(await eraseLateRows(ORGS.a), true);
       const after = await snapshot(db);
       assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule }, "late rows");
-      const claims = await db.contactAttempt.findMany({ where: { organizationId: ORGS.a }, select: { id: true, destination: true } });
-      assert.deepEqual(claims, [{ id: "late-open", destination: "" }]);
+      const claims = await db.contactAttempt.findMany({ where: { organizationId: ORGS.a }, orderBy: { id: "asc" } });
+      assert.deepEqual(claims.map((c) => [c.id, c.stepKey]), [["late-campaign", "lead:late:1"], ["late-open", "late-open"]]);
+      assert.ok(!JSON.stringify(claims).includes("4165550188"), "no number in a kept claim");
 
       assert.equal(await eraseLateRows(ORGS.a), true);
       const second = await snapshot(db);

@@ -430,7 +430,10 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   // number: Vapi's first event finds the call by it, and then it is deleted there (CAL-291).
   const open = { organizationId, channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] }, claimedAt: { gt: new Date(now.getTime() - OPEN_CALL_MS) } } as const;
   await tx.contactAttempt.deleteMany({ where: { organizationId, NOT: open } });
-  await tx.contactAttempt.updateMany({ where: { ...open, destination: { not: "" } }, data: { destination: "" } });
+  // Only those are left. The step key of a demo or outreach call holds the number too.
+  await tx.$executeRaw`
+    UPDATE "ContactAttempt" SET "destination" = '', "stepKey" = CASE WHEN "campaignId" IS NULL THEN "id" ELSE "stepKey" END
+    WHERE "organizationId" = ${organizationId} AND "destination" <> ''`;
   await tx.publicApiKey.deleteMany({ where: { organizationId } });
   await tx.teamInvitation.deleteMany({ where: { organizationId } });
   await tx.ghlSyncEvent.deleteMany({ where: { organizationId } });
