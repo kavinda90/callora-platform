@@ -405,7 +405,10 @@ describe("POST /internal/call", () => {
     expect((await app.post("/internal/call", { ...DIAL, aiCallerName: " Maya " })).status).toBe(200);
     const { assistant } = h.post.mock.calls[0][1] as { assistant: { firstMessage: string; model: { messages: { content: string }[] } } };
     expect(assistant.firstMessage).toBe("Hi, this is Maya from Acme. Is this Biz?");
-    expect(assistant.model.messages[0].content).toContain("introduced yourself as Maya from Acme");
+    const [{ content }] = assistant.model.messages;
+    expect(content).toContain("introduced yourself as Maya from Acme");
+    // Before our rules, which overrule everything above them.
+    expect(content.indexOf("Maya")).toBeLessThan(content.indexOf(SPEAKING_RULES));
   });
 
   it("template signs in texts that aren't ours stay text (CAL-294)", async () => {
@@ -802,6 +805,13 @@ describe("POST /internal/outreach-call", () => {
     ]);
     expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
     expect(db.rows("callLog")[0].summary).toContain("__outreach_recipient__:r1");
+  });
+
+  it("without a company name: 409, nothing claimed (CAL-294)", async () => {
+    await db.organization.update({ where: { id: ORG }, data: { aiCallerCompany: "" } });
+    expect(await app.post("/internal/outreach-call", body("r1"))).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
+    expect(attempts()).toEqual([]);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("outside calling hours: 409 with the next time, nothing claimed", async () => {

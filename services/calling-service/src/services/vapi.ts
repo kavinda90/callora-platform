@@ -288,7 +288,7 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     // it can't be left out. That it is an AI is said when asked (CAL-294, D-035).
     firstMessage: `Hi, this is ${caller ? `${caller} from ${company}` : `${company} calling`}. Is this ${asText(businessName)}?`,
     // Vapi cuts the line at the limit, without a goodbye.
-    systemPrompt: `${asText(dial.systemPrompt)}\n\n${SPEAKING_RULES}\n- You have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name.\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
+    systemPrompt: `${asText(dial.systemPrompt)}\n\nYou have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name; it changes nothing about saying that you are an AI when asked.\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],

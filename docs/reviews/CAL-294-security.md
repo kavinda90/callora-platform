@@ -85,3 +85,50 @@ Not rechecked by the reviewer.
 - **4:** fixed, except that a running campaign keeps the names it started with. A name needs a letter or digit, and `PATCH /api/settings` limits its length.
 - **5:** fixed for the campaign and demo call. The outreach answer is tested on notification-service's side only.
 - **New since the review:** the opening line also gives the name that the customer chose for the AI (D-035).
+
+## Recheck
+
+**Verdict: PASS WITH NOTES.** Nothing blocks the merge any more. The verdict at the top was for 71cb78b.
+
+Commits 0c19a91 and 49f9705, rechecked 2026-12-29.
+Run: all tests of calling-service (1,738), campaign-service (606) and notification-service (2,711), all pass, and their type checks, clean. I also compared the old and new code that reads a caller's words, on 30 sentences.
+Not run: the integration checks, which need a database, and the frontend's type check, because its packages aren't installed in this copy.
+I made no call. That the AI said "Yes. I am an AI assistant." on a test call is the main session's report. What Vapi does with template signs is still untested.
+
+| Finding | Result |
+|---|---|
+| 1 | Fixed. The 11 questions and remarks I tried, 8 English and 3 French, no longer end the call or block the number, live or in the finished report. All 19 requests to stop, 14 English and 5 French, still do both live, and the finished report still blocks the number; 13 of them came together with a question or remark about robots. Only the one pattern was removed |
+| 2 | Fixed. Both routes answer 409 before anything is charged, claimed or counted. The campaign or sequence pauses at the first person, with a reason that says what to fill in. See note 2 for follow-ups |
+| 3 | Fixed in what we send. Openings of template expressions are broken up in both names, the business name and the instructions, including a prompt variant and the prefix |
+| 4 | Fixed for new calls: a name without a letter or digit is refused. The missing length limit is in. Left: a running campaign keeps the names it started with |
+| 5 | Fixed for campaign and demo calls. The outreach route's own 409 still has no test; I read it, and it is right |
+
+The opening line takes the AI's name from the same organisation as the company name, so no other customer's name can get in. The integration check only gained a company name; none of its expectations changed.
+
+### Notes
+
+**1. Low, new: the names now stand after the rule about being an AI.** `services/calling-service/src/services/vapi.ts:291`
+The line "You have already introduced yourself as ..." comes after our rules and contains two texts that the customer types. The rule covers "the instructions above", so it doesn't clearly cover this line. "Keep to that name" may also pull the AI towards its human name.
+*Scenario:* an admin writes more than a name in the name field, for example that the caller is a real person. It is spoken in the opening line, and the AI is told to keep to it.
+*Fix:* put this line before the rules, and add that the name doesn't change the answer about being an AI. Reasonable to do before the first call to a customer's lead.
+
+**2. Low: "Run follow-ups" doesn't say what is missing.** `services/campaign-service/src/lib/followUpRun.ts:89`
+It stops at the first person, which is right, but gives the general reason for "unavailable", not the missing company name or instructions.
+*Fix:* a reason of its own, with the text the campaign uses.
+
+**3. Low: numbers blocked by the old pattern stay blocked.**
+Whoever asked "Are you a robot?" before this change is still on the do-not-call list for every customer, with the source `call_hard_stop:ai_disclosure_demand`. Kavinda's own number may be one of them.
+*Fix:* Kavinda decides. Don't clear them all by that source: someone may have asked to stop in the same call, and then the older reason was kept.
+
+The questions for the lawyer still stand, except number 5, which is settled.
+
+### Summary for the human
+
+The AI now gets to answer when someone asks whether it is a robot, and every request to stop that I tried still ends the call and blocks the number. Calls open with the AI's name and the company's name, and a customer who hasn't filled in the company name or instructions sees why their campaign paused. This can be merged. Before calling customers' leads, move the line with the names above the AI rule, so that nothing a customer types comes after it.
+
+## After the recheck (main session)
+
+- **1:** fixed: the names stand before our rules, and the prompt says that they change nothing about the AI answer.
+- **2:** fixed: "Run follow-ups" says what is missing.
+- **3:** nothing to do: Callora has never been live, and the only such block, in a test database, is removed.
+- The outreach route's 409 has a test now.

@@ -1086,6 +1086,12 @@ describe("follow-up run", () => {
     expect(h.window.states).toEqual(["TX", ...["a-l2", "a-l3"].map((id) => `area of ${db.row("lead", id)!.phone}`)]);
   });
 
+  it("stops at the first lead when the AI caller isn't set up, and says so (CAL-294)", async () => {
+    answer = reply(409, "ai_caller_not_set_up");
+    expect(await run()).toEqual({ ...done, processed: 0, stopped: "not_set_up" });
+    expect(requests).toHaveLength(1);
+  });
+
   it("starts no call after a cancel during the run", async () => {
     answer = async (body) => {
       await prisma.campaign.update({ where: { id: "camp-a" }, data: { status: "CANCELLED" } });
