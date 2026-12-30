@@ -38,6 +38,9 @@ RUN cd shared && npx prisma generate --schema=src/prisma/schema.prisma && npm ru
 
 # Prune dev dependencies for slim runtime image.
 RUN npm prune --omit=dev --no-audit --no-fund
+# Packages whose version differs from the root's are kept in the service's own folder.
+# Most services have none, and COPY needs the folder to exist.
+RUN for d in services/*/; do mkdir -p "$d/node_modules"; done
 
 # ---- Runtime stage ------------------------------------------------------
 FROM node:22-alpine
@@ -53,10 +56,13 @@ COPY --from=builder /repo/shared/dist ./shared/dist
 COPY --from=builder /repo/shared/src/prisma ./shared/src/prisma
 COPY --from=builder /repo/services/api-gateway/package.json ./services/api-gateway/package.json
 COPY --from=builder /repo/services/api-gateway/dist ./services/api-gateway/dist
+COPY --from=builder /repo/services/api-gateway/node_modules ./services/api-gateway/node_modules
 COPY --from=builder /repo/services/auth-service/package.json ./services/auth-service/package.json
 COPY --from=builder /repo/services/auth-service/dist ./services/auth-service/dist
+COPY --from=builder /repo/services/auth-service/node_modules ./services/auth-service/node_modules
 COPY --from=builder /repo/services/platform-service/package.json ./services/platform-service/package.json
 COPY --from=builder /repo/services/platform-service/dist ./services/platform-service/dist
+COPY --from=builder /repo/services/platform-service/node_modules ./services/platform-service/node_modules
 COPY --from=builder /repo/bundles/edge/package.json ./bundles/edge/package.json
 COPY --from=builder /repo/bundles/edge/dist ./bundles/edge/dist
 

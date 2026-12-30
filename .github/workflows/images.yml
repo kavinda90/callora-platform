@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
+      fail-fast: false # show what is wrong with each
       matrix:
         bundle: [edge, core, io]
     steps:

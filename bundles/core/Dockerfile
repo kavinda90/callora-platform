@@ -35,6 +35,9 @@ RUN cd shared && npx prisma generate --schema=src/prisma/schema.prisma && npm ru
  && cd ../../bundles/core && npm run build
 
 RUN npm prune --omit=dev --no-audit --no-fund
+# Packages whose version differs from the root's are kept in the service's own folder.
+# Most services have none, and COPY needs the folder to exist.
+RUN for d in services/*/; do mkdir -p "$d/node_modules"; done
 
 # ---- Runtime stage ------------------------------------------------------
 FROM node:22-alpine
@@ -49,14 +52,19 @@ COPY --from=builder /repo/shared/dist ./shared/dist
 COPY --from=builder /repo/shared/src/prisma ./shared/src/prisma
 COPY --from=builder /repo/services/campaign-service/package.json ./services/campaign-service/package.json
 COPY --from=builder /repo/services/campaign-service/dist ./services/campaign-service/dist
+COPY --from=builder /repo/services/campaign-service/node_modules ./services/campaign-service/node_modules
 COPY --from=builder /repo/services/lead-service/package.json ./services/lead-service/package.json
 COPY --from=builder /repo/services/lead-service/dist ./services/lead-service/dist
+COPY --from=builder /repo/services/lead-service/node_modules ./services/lead-service/node_modules
 COPY --from=builder /repo/services/crm-service/package.json ./services/crm-service/package.json
 COPY --from=builder /repo/services/crm-service/dist ./services/crm-service/dist
+COPY --from=builder /repo/services/crm-service/node_modules ./services/crm-service/node_modules
 COPY --from=builder /repo/services/analytics-service/package.json ./services/analytics-service/package.json
 COPY --from=builder /repo/services/analytics-service/dist ./services/analytics-service/dist
+COPY --from=builder /repo/services/analytics-service/node_modules ./services/analytics-service/node_modules
 COPY --from=builder /repo/services/platform-service/package.json ./services/platform-service/package.json
 COPY --from=builder /repo/services/platform-service/dist ./services/platform-service/dist
+COPY --from=builder /repo/services/platform-service/node_modules ./services/platform-service/node_modules
 COPY --from=builder /repo/bundles/core/package.json ./bundles/core/package.json
 COPY --from=builder /repo/bundles/core/dist ./bundles/core/dist
 
