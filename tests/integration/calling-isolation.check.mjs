@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { NOT_FOUND, runIsolationCheck } from "./_isolation.mjs";
 
@@ -172,7 +173,54 @@ async function seed({ db, organizationId, mark, id, phone }) {
   };
 }
 
+/** Makes `change` in a transaction, starts `other`, and commits only once `other` waits for that row. */
+async function whileOpen(db, change, other) {
+  let running;
+  await db.$transaction(async (tx) => {
+    await change(tx);
+    running = other();
+    running.catch(() => {}); // awaited below
+    for (let i = 0; ; i++) {
+      const [{ n }] = await db.$queryRaw`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())`;
+      if (n) break;
+      assert.ok(i < 60, "the other request never waited for the row");
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }, { timeout: 15_000 });
+  return running;
+}
+
 async function cases({ check, db, org, a, b, send, assertUntouched }) {
+  // CAL-066 and CAL-312: what a removed block does while a stronger one is being saved.
+  const blockByHand = (email) => db.emailSuppression.create({ data: { organizationId: org.a, email, reason: "MANUAL" } });
+
+  await check("a block that a complaint locks at that moment stays, and no removal is logged", async () => {
+    const { id } = await blockByHand("locked@example.test");
+    const { status } = await whileOpen(
+      db,
+      (tx) => tx.emailSuppression.update({ where: { id }, data: { reason: "COMPLAINED" } }),
+      () => send(a.token, "DELETE /api/compliance/suppressions/:id", { params: { id } }),
+    );
+    assert.equal(status, 404);
+    assert.equal((await db.emailSuppression.findUnique({ where: { id } }))?.reason, "COMPLAINED");
+    assert.equal(await db.auditLog.count({ where: { entityId: id } }), 0, "a removal that didn't happen is logged");
+    await db.emailSuppression.delete({ where: { id } });
+  });
+
+  await check("an unsubscribe is saved although the block set by hand is removed at that moment", async () => {
+    const { upsertSuppression } = createRequire(import.meta.url)("../../services/notification-service/dist/lib/suppression.js");
+    const email = "removed@example.test";
+    const { id } = await blockByHand(email);
+    await whileOpen(
+      db,
+      (tx) => tx.emailSuppression.delete({ where: { id } }),
+      () => upsertSuppression({ email, organizationId: org.a, reason: "UNSUBSCRIBED", source: "check" }),
+    );
+    const rows = await db.emailSuppression.findMany({ where: { email }, select: { organizationId: true, reason: true } });
+    assert.deepEqual(rows, [{ organizationId: org.a, reason: "UNSUBSCRIBED" }]);
+    await db.emailSuppression.deleteMany({ where: { email } });
+  });
+
   await check("the number shown is the caller's own, and only while it is active", async () => {
     const shown = async (who, other) =>
       JSON.parse((await send(who.token, `GET ${C}/number`, { query: { organizationId: other } })).text);
