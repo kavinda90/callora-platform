@@ -31,12 +31,14 @@ import {
   serverError,
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
+import { auditChanges } from "../lib/auditChanges.js";
 import { validateBody } from "../lib/validate.js";
 import { listAiOptOuts, undoAiOptOut } from "../services/aiOptOuts.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
 
 const router = express.Router();
 router.use(authenticate);
+router.use(auditChanges);
 
 // Public OAuth callback router — mounted on /api/calendar-oauth (no
 // tenant auth) by app.ts so the browser redirect from Google/Microsoft

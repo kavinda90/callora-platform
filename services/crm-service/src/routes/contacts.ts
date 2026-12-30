@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import { z } from "zod";
 import { oldPhoneForms, parsePhone, phoneKey, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { writeAuditLog } from "../lib/audit.js";
 
 const router = express.Router();
 
@@ -194,6 +195,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
   try {
     const { count } = await prisma.contact.deleteMany({ where: { id: req.params.id, organizationId } });
     if (!count) return res.status(404).json({ error: "Not found" });
+    await writeAuditLog(req, "CONTACT_DELETE", "Contact", req.params.id);
     res.json({ success: true });
   } catch (err) {
     if (codeOf(err) === "P2003") {

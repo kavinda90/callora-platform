@@ -17,6 +17,7 @@ import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma, startConnection } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
+import { writeAuditLog } from "../lib/audit.js";
 import {
   buildAuthorizeUrl,
   listCalendars,
@@ -74,12 +75,14 @@ router.patch("/connection", async (req: Request, res: Response) => {
     where: { organizationId },
     data: { ...flags, fieldMapJson: fieldMap },
   });
+  await writeAuditLog(req, "GHL_CONNECTION_UPDATE", "GhlConnection", r.id, { fields: Object.keys(parsed.data) });
   res.json({ ok: true, connection: { id: r.id, fieldMapJson: r.fieldMapJson } });
 });
 
 router.delete("/connection", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
-  await prisma.ghlConnection.deleteMany({ where: { organizationId } });
+  const { count } = await prisma.ghlConnection.deleteMany({ where: { organizationId } });
+  if (count) await writeAuditLog(req, "GHL_CONNECTION_DELETE", "GhlConnection");
   res.status(204).end();
 });
 
@@ -144,6 +147,7 @@ router.post("/bulk-import", async (req: Request, res: Response) => {
     startCursor: startCursor ?? null,
     maxPages: maxPages ?? 20,
   });
+  await writeAuditLog(req, "GHL_CONTACTS_IMPORT", "GhlConnection");
   res.json(summary);
 });
 
@@ -172,6 +176,7 @@ router.put("/field-map", async (req: Request, res: Response) => {
     where: { organizationId },
     data: { fieldMapJson: merged },
   });
+  await writeAuditLog(req, "GHL_FIELD_MAP_UPDATE", "GhlConnection", r.id, { fields: Object.keys(parsed.data) });
   res.json({ ok: true, fieldMapJson: r.fieldMapJson });
 });
 

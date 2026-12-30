@@ -33,6 +33,15 @@ beforeEach(() => {
   db.seed("contact", { id: "b1", organizationId: "b", businessName: "Theirs", phone: "+14155550100" });
 });
 
+it("deleting a contact leaves a row in the audit log, without its data (CAL-278)", async () => {
+  db.seed("contact", { id: "a1", organizationId: "a", businessName: "Old", phone: "+14155550101" });
+  expect((await call("DELETE", "/b1")).status).toBe(404);
+  expect(db.rows("auditLog")).toEqual([]);
+  expect((await call("DELETE", "/a1")).status).toBe(200);
+  expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "CONTACT_DELETE", actorId: "u", organizationId: "a", entityId: "a1" })]);
+  expect(JSON.stringify(db.rows("auditLog"))).not.toMatch(/Old|4155550101/);
+});
+
 it("a new contact is stored with its country code, and without empty fields", async () => {
   const res = await call("POST", "/", { businessName: " Acme ", phone: "(415) 555-0100", email: "", address: " ", organizationId: "b" });
   expect(res.status).toBe(201);
