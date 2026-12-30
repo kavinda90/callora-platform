@@ -13,6 +13,7 @@ const REASONS = {
   WORK_PAUSED_NO_PLAN: "Callora paused this because your account has no plan. Choose a plan, then press Start.",
   WORK_PAUSED_CHECK_FAILED: "Callora paused this because your plan couldn't be checked. Press Start to continue.",
   WORK_PAUSED_CALLING_OFF: "Callora paused this because calling isn't available at the moment. Press Start later. If it happens again, contact us.",
+  WORK_PAUSED_CALLS_REFUSED: "Callora paused this because several calls in a row were refused. Those leads are marked as failed and won't be called again. Check the other leads' phone numbers and your AI caller's settings, then press Start. If it happens again, contact us.",
   WORK_STOPPED_NO_NUMBER: "Callora stopped this because there was no phone number to call from. Check your phone number, then press Start.",
   WORK_STOPPED_UNAVAILABLE: "Callora stopped this because calls couldn't be made for a while. Press Start to continue. If it happens again, contact us.",
   WORK_STOPPED_INTERRUPTED: "This stopped before finishing. Press Start to continue.",

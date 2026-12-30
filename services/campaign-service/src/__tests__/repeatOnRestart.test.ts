@@ -347,6 +347,43 @@ describe("worker: the answers of calling-service", () => {
     expect(db.rows("auditLog").map((a) => a.action)).toEqual([action]);
   });
 
+  describe("calls that Vapi refuses for good (CAL-307)", () => {
+    const refusal = reply(422, "call_rejected");
+    const ids = Array.from({ length: 12 }, (_, i) => `r${i}`);
+    const many = (status = "NEW") => {
+      seed();
+      const { id: _id, ...lead } = db.row("lead", "a-l1")!;
+      for (const id of ids) db.seed("lead", { ...lead, id, status });
+    };
+    const runMany = () => run({ leadIds: ids, attempts: ids.map(() => 0) });
+
+    it("five in a row pause the campaign", async () => {
+      many();
+      answer = refusal;
+      await expect(runMany()).resolves.toEqual({ status: "PAUSED_QUOTA", processed: 5 });
+      expect(requests).toHaveLength(5);
+      expect(campaignStatus()).toBe("PAUSED_QUOTA");
+      expect(db.rows("auditLog").map((a) => a.action)).toEqual(["WORK_PAUSED_CALLS_REFUSED"]);
+    });
+
+    it("counts on after the run was put back", async () => {
+      many();
+      let n = 0;
+      answer = () => (++n % 4 ? refusal() : reply(503, "vendor_busy")());
+      await expect(runMany()).rejects.toThrow(DelayedError);
+      const saved = updateData.mock.lastCall![0] as Row;
+      expect(saved.refused).toBe(3);
+      await expect(run({ ...saved, leadIds: ids.slice(4), attempts: ids.slice(4).map(() => 0) })).resolves.toEqual({ status: "PAUSED_QUOTA", processed: 2 });
+    });
+
+    it("a call in between starts the count again", async () => {
+      many();
+      let n = 0;
+      answer = () => (++n % 5 ? refusal() : ok());
+      await expect(runMany()).resolves.toEqual({ status: "COMPLETED", processed: 12 });
+    });
+  });
+
   it.each([
     ["dnc_blocked", "SKIPPED_DNC"],
     ["consent_required", "SKIPPED_NO_CONSENT"],
@@ -990,6 +1027,14 @@ describe("follow-up run", () => {
 
   const run = async () => (await api("POST", "camp-a/followups")).body;
   const done = { success: true, processed: 3, outsideHours: 0, notCalled: 0, stopped: null, running: false };
+
+  it("stops after five calls in a row that Vapi refuses for good (CAL-307)", async () => {
+    const { id: _id, ...lead } = db.row("lead", "a-l1")!;
+    for (let i = 0; i < 6; i++) db.seed("lead", { ...lead, id: `more-${i}` });
+    answer = reply(422, "call_rejected");
+    expect(await run()).toMatchObject({ processed: 0, notCalled: 5, stopped: "refused" });
+    expect(requests).toHaveLength(5);
+  });
 
   it("names the attempt, and writes no result: the lead stays as calling-service left it", async () => {
     answer = (body) => dialled(body, body.leadId === "a-l2" ? { status: "PENDING_FOLLOWUP" } : {});

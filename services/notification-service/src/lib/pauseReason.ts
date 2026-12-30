@@ -14,6 +14,7 @@ const REASONS: Record<PauseAction, string> = {
   WORK_PAUSED_EMAIL_JOB_LOST: "Callora paused this because sending stopped unexpectedly. Press Resume to go on. Nobody gets the same email twice.",
   WORK_PAUSED_EMAIL_QUOTA: "Callora paused this because your plan's emails for this month are used up. Upgrade, or press Resume next month.",
   WORK_PAUSED_CALL_QUOTA: "Callora paused this because your plan's calls or call minutes for this month are used up. Upgrade, or press Resume next month.",
+  WORK_PAUSED_CALLS_REFUSED: "Callora paused this because several calls in a row were refused. Those people get nothing more from this sequence. Check the phone numbers and your AI caller's settings, then press Resume. If it happens again, contact us.",
   WORK_PAUSED_SPEND_CAP: "Callora paused this because your spending limit was reached. Wait until it starts again, then press Resume, or contact us to raise it.",
   WORK_PAUSED_EMAIL_TOO_LARGE: "Callora paused this because the finished email is too large. Shorten it, then press Resume.",
   WORK_PAUSED_EMAIL_SEND_FAILED: "Callora paused this because the emails couldn't be sent. Press Resume later. If it happens again, contact us.",

@@ -3,7 +3,7 @@
  * writes no result. The Vapi webhook brings those, as for a campaign's calls.
  */
 import { prisma, stopping } from "@callora/shared";
-import { placeCall } from "../workers/campaignWorker.js";
+import { MAX_REFUSED, placeCall } from "../workers/campaignWorker.js";
 import { callStates, isWithinAllowedWindow } from "./callWindow.js";
 
 export interface FollowUpProgress {
@@ -14,7 +14,7 @@ export interface FollowUpProgress {
   /** Tried, but not called: refused, already being called, or it failed. */
   notCalled: number;
   /** Why the rest was not tried; it is still due. */
-  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "not_set_up" | null;
+  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "refused" | "not_set_up" | null;
 }
 
 /**
@@ -48,6 +48,7 @@ export async function runFollowUps(
     ...(await prisma.lead.findMany({ where: due.followUps })),
   ];
 
+  let refused = 0;
   for (const lead of leads) {
     // A shutdown starts no new call (CAL-081).
     if (stopping.aborted) {
@@ -81,7 +82,15 @@ export async function runFollowUps(
       progress.notCalled++;
       continue;
     }
-    if (outcome === "called") progress.processed++;
+    if (outcome === "called") {
+      progress.processed++;
+      refused = 0;
+    }
+    if (outcome === "refused" && ++refused >= MAX_REFUSED) {
+      progress.notCalled++;
+      progress.stopped = "refused";
+      return;
+    }
     if (outcome === "blocked" || outcome === "quota" || outcome === "trial_cap" || outcome === "spend_cap") {
       progress.stopped = outcome === "blocked" ? "blocked" : "quota";
       return;

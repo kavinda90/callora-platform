@@ -68,7 +68,7 @@ export async function assertSpendCap(
   orgId: string,
   costCents: number,
   action?: string
-): Promise<{ ok: true; dayCents: number; monthCents: number }> {
+): Promise<{ ok: true; reserved: boolean; dayCents: number; monthCents: number }> {
   if (!Number.isFinite(costCents) || costCents < 0) {
     throw new Error(`assertSpendCap: invalid costCents=${costCents}`);
   }
@@ -118,7 +118,7 @@ export async function assertSpendCap(
       }
     }
     if (trial && action && (action === "call" || NO_TRIAL_MONEY.has(action))) {
-      return { ok: true as const, dayCents, monthCents };
+      return { ok: true as const, reserved: false, dayCents, monthCents };
     }
     const monthlyCap = capOfMonth(cap.monthlyCapCents, trial);
 
@@ -160,7 +160,7 @@ export async function assertSpendCap(
       },
     });
 
-    return { ok: true as const, dayCents: projectedDay, monthCents: projectedMonth };
+    return { ok: true as const, reserved: true, dayCents: projectedDay, monthCents: projectedMonth };
   });
 }
 

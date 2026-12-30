@@ -117,7 +117,7 @@ describe("assertSpendCap", () => {
       lastMonthResetAt: yesterday,
     } as CapRow);
     const out = await assertSpendCap("org_c", 200);
-    expect(out).toMatchObject({ dayCents: 200, monthCents: 200 });
+    expect(out).toMatchObject({ reserved: true, dayCents: 200, monthCents: 200 });
     expect(mocks.store.get("org_c").lastDayResetAt.getTime()).toBeGreaterThan(yesterday.getTime());
     // The new day and month are stored, so the next check doesn't start at 0 again.
     expect(await assertSpendCap("org_c", 200)).toMatchObject({ dayCents: 400, monthCents: 400 });
@@ -237,7 +237,8 @@ describe("a free trial (CAL-076)", () => {
     await assertSpendCap("t", 150);
     mocks.calls.set("t", 24);
     mocks.calls.set("other", 99);
-    await assertSpendCap("t", 50, "call");
+    // Nothing taken, so nothing to give back (CAL-307).
+    expect(await assertSpendCap("t", 50, "call")).toMatchObject({ reserved: false });
     expect(month("t")).toBe(150);
     mocks.calls.set("t", 25);
     await expect(assertSpendCap("t", 50, "call")).rejects.toMatchObject({ scope: "trial", capCents: 25 });

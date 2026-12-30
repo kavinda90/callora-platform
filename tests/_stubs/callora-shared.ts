@@ -42,7 +42,8 @@ export class QuotaExceededError extends Error {
   name = "QuotaExceededError";
 }
 // CAL-174: the Gemini check, allowing everything.
-export const reserveSpend = async (..._args: any[]) => undefined;
+export const reserveSpend = async (..._args: any[]): Promise<Date | null> => null;
+export const releaseSpend = async (..._args: any[]) => undefined;
 export const assertPlanLimitLeft = async (..._args: any[]) => undefined;
 export const reserveGemini = async (..._args: any[]) => ({
   next: async () => undefined,

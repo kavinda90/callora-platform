@@ -11,6 +11,7 @@ import {
   geminiTokens,
   refusalAnswer,
   reserveGemini,
+  releaseSpend,
   reserveSpend,
   SpendCapCheckError,
   SpendCapRefusedError,
@@ -135,7 +136,32 @@ describe("the money", () => {
 
   it.each([201, 204])("billing answers %i: allowed", async (status) => {
     billing.mockResolvedValue(new Response(null, { status }));
-    await expect(reserveSpend("a", 1)).resolves.toBeUndefined();
+    await expect(reserveSpend("a", 1)).resolves.toBeNull();
+  });
+
+  it.each([[{ ok: true, reserved: true }, true], [{ ok: true, reserved: false }, false], [{ ok: true }, false]])(
+    "%j: can be given back is %s (CAL-307)", async (answer, can) => {
+      const before = Date.now();
+      billing.mockImplementation(async () => Response.json(answer));
+      const reservedAt = await reserveSpend("a", 50, { action: "call" });
+      expect(reservedAt !== null).toBe(can);
+      if (can) expect(reservedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      billing.mockClear();
+      await releaseSpend("a", 50, reservedAt);
+      expect(sent().map(({ url, body }) => [url, body])).toEqual(
+        can ? [["http://billing.test/internal/spend-cap/release", { orgId: "a", costCents: 50, reservedAt: reservedAt!.toISOString() }]] : []
+      );
+    });
+
+  it.each([
+    ["answers 500", async () => new Response("VENDOR-WORDS", { status: 500 })],
+    ["doesn't answer", async () => Promise.reject(new TypeError("VENDOR-WORDS"))],
+  ])("giving back when billing %s: tried once, never throws", async (_what, answer) => {
+    billing.mockImplementation(answer);
+    await releaseSpend("a", 50, new Date());
+    expect(billing).toHaveBeenCalledTimes(1);
+    expect(inspect(h.lines)).toContain("reservation not given back");
+    expect(inspect(h.lines, { depth: 8 })).not.toContain("VENDOR-WORDS");
   });
 
   it.each([301, 400, 401, 404, 409, 500, 503])("billing answers %i: refused", async (status) => {

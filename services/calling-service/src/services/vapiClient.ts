@@ -97,9 +97,8 @@ export class VapiBusyError extends VapiCallError {
 }
 
 /**
- * Each refusal costs a customer a reservation of their spend cap that can't be
- * given back yet (CAL-188), so nobody asks again for 30 seconds, then a minute,
- * up to five.
+ * Asking again at once would only be refused again, so nobody does for 30 seconds,
+ * then a minute, up to five.
  */
 export const busy = { until: 0, refusals: 0 };
 export function setBusy(refused: boolean): void {
@@ -293,7 +292,10 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
           logger.error({ err: redactErr(err) }, "[vapi.createCall] failed");
           // Vapi works, so this must not open the breaker that all calls share.
           if (isBusy(err)) return BUSY;
-          throw new VapiCallError(outcomeOf(err), err);
+          const failure = new VapiCallError(outcomeOf(err), err);
+          // The same for a call it won't make: other customers' calls must go on (CAL-307).
+          if (failure.outcome === "rejected") return failure;
+          throw failure;
         }
       }
     )));
@@ -301,6 +303,7 @@ export async function createCall(input: CreateCallInput): Promise<{ id: string }
     if (err instanceof VapiCallError) throw err;
     throw new VapiCallError(err instanceof CircuitOpenError ? "unavailable" : "unknown", err);
   }
+  if (id instanceof VapiCallError) throw id;
   setBusy(id === BUSY);
   if (id === BUSY) throw new VapiBusyError();
   if (typeof id !== "string" || !id) throw new VapiCallError("unknown", { message: "Vapi returned no call id" });

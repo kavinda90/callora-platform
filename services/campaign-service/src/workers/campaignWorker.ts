@@ -34,6 +34,7 @@ import { quotaPause, recordRun, type PauseAction, type RunStopAction } from "../
  *     Every pause and stop writes one audit row with its reason (CAL-167). A pause never replaces CANCELLED (CAL-124).
  *   - Cancelled, or started again → return without writing anything.
  *   - calling-service has no Vapi key → the same pause.
+ *   - Vapi refuses several calls in a row for good → the same pause (CAL-307).
  *   - No lead is ever marked FAILED because of an exception. What could not be
  *     handled is left as it is and tried again 30 s later; after 20 rounds that
  *     handled nothing the campaign is STOPPED.
@@ -47,6 +48,8 @@ export type { CampaignCallJobData };
 const RETRY_MS = 30_000;
 const HAND_BACK_MS = 1_000;
 const MAX_EMPTY_ROUNDS = 20;
+/** Refused for good, one after the other: the cause is then not the person (CAL-307). */
+export const MAX_REFUSED = 5;
 
 type Lead = NonNullable<Awaited<ReturnType<typeof prisma.lead.findFirst>>>;
 type Organization = {
@@ -59,6 +62,7 @@ type Organization = {
 type Outcome =
   | "called" // done with, and a call was made
   | "handled" // done with for this run
+  | "refused" // the same: Vapi refused this call for good
   | "leftover" // left as it is, to be tried again
   | "no_number" // the same: there is no number to call from
   | "run_stopped"
@@ -330,8 +334,9 @@ export async function placeCall(
     if (error === "ai_caller_not_set_up") return "not_set_up";
     if (error === "already_handled" || error === "duplicate") return "handled";
   }
-  // Refused for good (the lead is FAILED) or maybe made (CALL_UNKNOWN).
-  if (resp.status === 422 && error === "call_rejected") return "handled";
+  // The lead is FAILED.
+  if (resp.status === 422 && error === "call_rejected") return "refused";
+  // Maybe made (CALL_UNKNOWN).
   if (resp.status === 504 && error === "result_unknown") return "handled";
   if (resp.status === 503 && (error === "vendor_unavailable" || error === "spend_cap_check_failed")) return "unavailable";
   if (resp.status === 503 && error === "vendor_busy") return "busy";
@@ -359,6 +364,8 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
 
   let handled = 0;
   let leftovers = 0;
+  // On the job, so that it is saved when a round is put back (not by a shutdown).
+  let refused = job.data.refused ?? 0;
   let noNumber = false;
 
   try {
@@ -412,7 +419,15 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       }
       if (outcome === "unavailable") return await retryRound(job, token, handled, "WORK_STOPPED_UNAVAILABLE");
       if (outcome === "no_number") noNumber = true;
-      if (outcome === "handled" || outcome === "called") handled++;
+      if (outcome === "called") refused = 0;
+      if (outcome === "refused") refused++;
+      job.data.refused = refused;
+      if (outcome === "refused" && refused >= MAX_REFUSED) {
+        await pauseCampaign(campaignId, organizationId, "WORK_PAUSED_CALLS_REFUSED", runId);
+        console.warn(`[campaignWorker] campaign ${campaignId} paused: ${refused} calls refused in a row`);
+        return { status: "PAUSED_QUOTA", processed: index + 1 };
+      }
+      if (outcome === "handled" || outcome === "refused" || outcome === "called") handled++;
       else leftovers++;
 
       const progress = { completed: index + 1, total: leadIds.length };

@@ -35,7 +35,8 @@ const mocks = vi.hoisted(() => {
 vi.mock("@callora/shared", async () => ({
   ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: mocks.prisma,
-  reserveSpend: async () => undefined,
+  reserveSpend: async () => null,
+  releaseSpend: async () => undefined,
   refusalAnswer: () => null,
   meterAndCharge: mocks.meterAndCharge,
   claimStep: async () => "attempt-1",

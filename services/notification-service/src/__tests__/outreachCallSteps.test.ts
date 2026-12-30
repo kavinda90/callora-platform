@@ -169,6 +169,51 @@ describe("outreach call step", () => {
     for (const id of ["r1", "r2"]) expect(recipient(id)).toMatchObject({ status: "ACTIVE", currentStep: 3 });
   });
 
+  describe("calls that Vapi refuses for good (CAL-307)", () => {
+    const refused = reply(422, { error: "call_rejected" });
+    const ids = Array.from({ length: 8 }, (_, i) => `p${i}`);
+    // The count outlives a test: a call that was made ends it.
+    beforeEach(async () => {
+      seed();
+      await tick();
+      db.reset();
+      requests.length = 0;
+    });
+
+    it("five in a row pause the sequence, and the others stay in it", async () => {
+      seed(ids);
+      answer = refused;
+      await tick();
+      expect(requests).toHaveLength(5);
+      expect(db.row("outreachSequence", "s1")!.status).toBe("PAUSED");
+      expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "WORK_PAUSED_CALLS_REFUSED", entityId: "s1" })]);
+      expect(ids.map((id) => recipient(id).status)).toEqual([...Array(5).fill("STOPPED"), ...Array(3).fill("ACTIVE")]);
+    });
+
+    it("counts over several rounds, and from none after a call that was made", async () => {
+      const due = (...some: string[]) =>
+        some.forEach((id) => void prisma.outreachRecipient.update({ where: { id }, data: { nextActionAt: new Date(Date.now() - 1000) } }));
+      seed(ids);
+      await prisma.outreachRecipient.updateMany({ where: { sequenceId: "s1" }, data: { nextActionAt: null } });
+      const status = () => db.row("outreachSequence", "s1")!.status;
+      answer = refused;
+      due("p0", "p1", "p2", "p3");
+      await tick();
+      answer = reply(200, { callLogId: "call-1" });
+      due("p4");
+      await tick();
+      answer = refused;
+      due("p5", "p6");
+      await tick();
+      expect([requests.length, status()]).toEqual([7, "RUNNING"]);
+      for (const id of ["q1", "q2", "q3"]) {
+        db.seed("outreachRecipient", { ...recipient("p7"), id, nextActionAt: new Date(Date.now() - 1000) });
+        await tick();
+      }
+      expect([requests.length, status()]).toEqual([10, "PAUSED"]);
+    });
+  });
+
   it.each([
     ["replied", { status: "REPLIED", nextActionAt: null }],
     ["moved on by another copy", { currentStep: 4 }],

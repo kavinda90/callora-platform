@@ -45,6 +45,7 @@ vi.mock("@callora/shared", async () => {
     checkTenantSession: (await actual("auth/index")).checkTenantSession,
     internalHeaders: (await actual("internal")).internalHeaders,
     reserveSpend: h.reserve,
+    releaseSpend: async () => undefined,
     reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     prisma: fakeOrgDb(),
     logger,
