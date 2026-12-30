@@ -21,3 +21,11 @@ describe("the qualified lead email (CAL-177)", () => {
     expect(email("<script>x</script>", 8).html).not.toContain("<script>");
   });
 });
+
+it("a call that was judged late: says when it was, and doesn't hurry (CAL-287)", () => {
+  const lead = { businessName: "Biz", phone: "+14155550100", interestScore: 9 };
+  const { subject, html } = qualifiedLeadEmail("Ann", lead, "Spring", "https://app.test/c", new Date("2026-12-20T12:00:00Z"));
+  expect(html).toContain("The call was on December 20.");
+  expect(subject + html).not.toMatch(/just qualified|Strike|respond now/);
+  expect(qualifiedLeadEmail("Ann", lead, "Spring", "https://app.test/c", new Date("x")).html).toContain("Strike");
+});

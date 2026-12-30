@@ -9,6 +9,7 @@ import { inspect } from "node:util";
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { expireClaims, prisma } from "@callora/shared";
 import { callCompletedWorker } from "../workers/callCompletedWorker.js";
+import { judgeMissedCalls } from "../workers/missedCalls.js";
 
 const h = vi.hoisted(() => {
   process.env.LEAD_SERVICE_URL = "http://lead.test";
@@ -109,7 +110,7 @@ function seedLead(id: string, extra: Row = {}) {
   });
 }
 function seedCall(id: string, leadId: string, extra: Row = {}) {
-  db.seed("callLog", { id, leadId, status: "COMPLETED", transcript: TRANSCRIPT, vapiCallId: `v-${id}`, summary: null, ...extra });
+  db.seed("callLog", { id, leadId, status: "COMPLETED", transcript: TRANSCRIPT, vapiCallId: `v-${id}`, summary: null, createdAt: new Date(), ...extra });
 }
 /** The claim of a campaign call, whose call log is `v-<callId>`. */
 function seedAttempt(callId: string, leadId: string, extra: Row = {}) {
@@ -160,6 +161,7 @@ describe("once per call", () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     await run();
     expect(emails.map((e) => e.to)).toEqual([ADMIN]);
+    expect(emails[0].data).not.toHaveProperty("calledAt");
     expect(db.row("organization", "a")!.obFirstQualifiedAt).toBeInstanceOf(Date);
     expect(db.row("organization", "b")!.obFirstQualifiedAt).toBeNull();
     expect(timeout).toHaveBeenCalledWith(60_000);
@@ -346,6 +348,137 @@ describe("the AI promised a call back (CAL-301)", () => {
     await run();
     expect(callBacks()).toHaveLength(2);
     for (const secret of [ADMIN, PHONE, "ten seats"]) expect(logged()).not.toContain(secret);
+  });
+});
+
+describe("calls missed because no AI usage was left (CAL-287)", () => {
+  const HOUR = 3_600_000;
+  const missedCall = (id: string, extra: Row = {}, claim: Row = {}) => {
+    seedLead(`l-${id}`);
+    seedCall(id, `l-${id}`, { createdAt: new Date(Date.now() - 72 * HOUR), ...extra });
+    db.seed("contactAttempt", {
+      id: `m-${id}`, organizationId: "a", leadId: `l-${id}`, channel: "EMAIL", state: "RELEASED", stepKey: `after-call:${id}`,
+      destination: "", units: 0, claimedAt: new Date(Date.now() - HOUR), settledAt: new Date(Date.now() - HOUR), ...claim,
+    });
+  };
+  const asked = () => qualifies.map((q) => q.callLogId);
+  beforeEach(() => {
+    db.seed("plan", { id: "p", maxGeminiTokensPerMonth: 1000 });
+    for (const org of ["a", "b"]) db.seed("subscription", { id: `s-${org}`, organizationId: org, planId: "p" });
+  });
+  const used = (aiTokens: number) =>
+    db.seed("usageRecord", { id: "u", organizationId: "a", aiTokens, periodStart: new Date(Date.now() - HOUR), periodEnd: new Date(Date.now() + HOUR) });
+
+  it("refused when it ends, judged later, once, and the email says when the call was", async () => {
+    seedLead("l1");
+    const createdAt = new Date(Date.now() - 30 * HOUR);
+    seedCall("c1", "l1", { createdAt });
+    lead = status(429);
+    await expect(run()).resolves.toMatchObject({ ok: true });
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(1); // its own job may still be trying
+
+    await prisma.contactAttempt.updateMany({ where: { stepKey: "after-call:c1" }, data: { claimedAt: new Date(Date.now() - HOUR) } });
+    lead = qualified;
+    await judgeMissedCalls();
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(2);
+    expect(emails).toEqual([expect.objectContaining({ template: "qualifiedLead", to: ADMIN })]);
+    expect(emails[0].data.calledAt).toBe(createdAt.toISOString());
+    expect(db.row("callLog", "c1")!.summary).toBe("keen");
+  });
+
+  it("still no room: one question for the customer, not one per call", async () => {
+    for (const id of ["m1", "m2", "m3"]) missedCall(id);
+    lead = status(429);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(1);
+    expect(emails).toEqual([]);
+  });
+
+  it("a call that is refused doesn't stand in the way of the others", async () => {
+    missedCall("bad", { createdAt: new Date(Date.now() - HOUR) });
+    missedCall("m1");
+    lead = () => (qualifies.at(-1)!.callLogId === "bad" ? status(404)() : qualified());
+    await judgeMissedCalls();
+    expect(asked()).toEqual(["bad", "m1"]);
+  });
+
+  it("20 a round for each customer, the newest first, and those that can't be judged don't count", async () => {
+    for (let i = 0; i < 25; i++) missedCall(`gone${i}`, { transcript: null, createdAt: new Date() });
+    for (let i = 0; i < 25; i++) missedCall(`m${i}`, { createdAt: new Date(Date.now() - (72 + i) * HOUR) });
+    await judgeMissedCalls();
+    expect(asked()).toEqual(Array.from({ length: 20 }, (_, i) => `m${i}`));
+    await judgeMissedCalls();
+    expect(new Set(asked()).size).toBe(25);
+  });
+
+  it.each([[799, 1], [800, 0]])("a fifth of the month's AI usage is kept for new calls: %i of 1000 used", async (tokens, times) => {
+    missedCall("m1");
+    used(tokens);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(times);
+  });
+
+  it("stops after three without an answer, and after three customers whose calls can't be sent", async () => {
+    for (let i = 0; i < 6; i++) missedCall(`m${i}`);
+    lead = status(500);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(3);
+
+    qualifies.length = 0;
+    for (const org of ["c", "d", "e", "f"]) {
+      db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null });
+      db.seed("subscription", { id: `s-${org}`, organizationId: org, planId: "p" });
+      missedCall(`of-${org}`, {}, { organizationId: org });
+      await prisma.lead.update({ where: { id: `l-of-${org}` }, data: { organizationId: org } });
+      await prisma.campaign.create({ data: { id: `camp-${org}`, organizationId: org, name: "Own" } });
+    }
+    lead = status(503);
+    await judgeMissedCalls();
+    expect(qualifies).toHaveLength(3);
+  });
+
+  it("two rounds at once: judged once", async () => {
+    missedCall("m1");
+    await Promise.all([judgeMissedCalls(), judgeMissedCalls()]);
+    expect(qualifies).toHaveLength(1);
+    expect(emails).toHaveLength(1);
+  });
+
+  it.each<[string, () => unknown]>([
+    ["overdue", () => prisma.organization.update({ where: { id: "a" }, data: { status: "PAST_DUE" } })],
+    ["being deleted", () => prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } })],
+    ["a call older than 35 days", () => prisma.callLog.update({ where: { id: "m1" }, data: { createdAt: new Date(Date.now() - 36 * 24 * HOUR) } })],
+    ["a demo", () => prisma.campaign.update({ where: { id: "camp-a" }, data: { name: "__DEMO__" } })],
+    ["an erased conversation", () => prisma.callLog.update({ where: { id: "m1" }, data: { transcript: "[REDACTED]" } })],
+    ["they have talked since", () => seedCall("newer", "l-m1", { createdAt: new Date() })],
+    ["no subscription", () => prisma.subscription.deleteMany({ where: { organizationId: "a" } })],
+    ["a deleted lead", () => prisma.lead.update({ where: { id: "l-m1" }, data: { deletedAt: new Date() } })],
+    ["another customer's lead", () => prisma.lead.update({ where: { id: "l-m1" }, data: { organizationId: "b" } })],
+    ["judged already", () => prisma.contactAttempt.update({ where: { id: "m-m1" }, data: { state: "ACCEPTED" } })],
+    ["another kind of claim", () => prisma.contactAttempt.update({ where: { id: "m-m1" }, data: { stepKey: "lead:l1:1" } })],
+  ])("nothing is asked: %s", async (_what, given) => {
+    missedCall("m1");
+    await given();
+    await judgeMissedCalls();
+    expect(qualifies).toEqual([]);
+  });
+
+  it("the AI can't be reached for one customer: the next one's calls are judged", async () => {
+    missedCall("m1");
+    missedCall("m2", {}, { organizationId: "b" });
+    await prisma.lead.update({ where: { id: "l-m2" }, data: { organizationId: "b" } });
+    lead = () => (qualifies.at(-1)!.organizationId === "a" ? status(503)() : qualified());
+    await judgeMissedCalls();
+    expect(asked().sort()).toEqual(["m1", "m2"]);
+  });
+
+  it("no email about someone who doesn't want to be called", async () => {
+    missedCall("m1");
+    await prisma.lead.update({ where: { id: "l-m1" }, data: { doNotCall: true } });
+    await judgeMissedCalls();
+    expect(emails).toEqual([]);
   });
 });
 

@@ -75,6 +75,7 @@ function seed(campaign: "__DEMO__" | "Spring", lead: Row = {}, call: Row = {}, c
     status: campaign === "__DEMO__" ? "NEW" : "CALLED", callAttempts: 1, doNotCall: false, deletedAt: null, ...lead,
   });
   db.seed("callLog", {
+    createdAt: new Date(),
     id: "c1", leadId: "l1", status: "COMPLETED", transcript: "User: yes", vapiCallId: "v1", summary: null, ...call,
   });
   db.seed("contactAttempt", {

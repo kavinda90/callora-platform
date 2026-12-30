@@ -15,6 +15,8 @@ export function qualifiedLeadEmail(
   lead: { businessName: string; phone: string; interestScore: number },
   campaignName: string,
   leadUrl: string,
+  /** Only for a call that was judged late (CAL-287). */
+  calledAt: Date | null = null,
 ): { subject: string; html: string } {
   const safeName = (adminName && adminName.trim()) || "there";
   const safeBiz = escapeHtml(lead.businessName);
@@ -28,11 +30,16 @@ export function qualifiedLeadEmail(
     .map((w) => w[0]?.toUpperCase() ?? "")
     .join("");
 
+  const day = calledAt && !Number.isNaN(calledAt.getTime())
+    ? new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" }).format(calledAt)
+    : null;
+  const qualified = day ? "qualified" : "just qualified";
+
   const content = section(`
-    ${eyebrow("Hot lead · respond now", E.red)}
-    ${h1(`<span style="color:${E.red};">${safeBiz}</span> just qualified.`)}
+    ${eyebrow(day ? `Qualified lead · called on ${day}` : "Hot lead · respond now", E.red)}
+    ${h1(`<span style="color:${E.red};">${safeBiz}</span> ${qualified}.`)}
     ${bodyText(
-      `Hi ${escapeHtml(safeName)} — your AI caller scored this lead at <strong>${score}/10</strong> during the <strong>${safeCampaign}</strong> campaign. Strike while it's hot.`,
+      `Hi ${escapeHtml(safeName)} — your AI caller scored this lead at <strong>${score}/10</strong> during the <strong>${safeCampaign}</strong> campaign. ${day ? `The call was on ${day}. It is judged only now, because no AI usage was left or the AI couldn't be reached.` : "Strike while it's hot."}`,
     )}
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#ffffff; border:2px solid ${E.red}; border-radius:12px; margin-top:22px;">
@@ -60,7 +67,7 @@ export function qualifiedLeadEmail(
   `);
 
   return {
-    subject: `🔥 ${lead.businessName} just qualified (${score}/10)`,
+    subject: `🔥 ${lead.businessName} ${qualified} (${score}/10)`,
     html: composeEmail({
       preheader: `${lead.businessName} scored ${score}/10. The transcript is in the campaign.`,
       content,
