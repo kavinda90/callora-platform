@@ -17,7 +17,7 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma, parsePhone, PHONE_NOT_CALLABLE, PHONE_PROBLEMS } from "@callora/shared";
+import { type Prisma, prisma, parsePhone, PHONE_NOT_CALLABLE, PHONE_PROBLEMS } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { pauseReason, STEPS_LOCKED } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
@@ -312,7 +312,7 @@ router.post(
             phone,
             contactId: r.contactId ?? null,
             leadId: r.leadId ?? null,
-            vars: (r.vars ?? {}) as never,
+            vars: (r.vars ?? {}) as Prisma.InputJsonValue,
           },
         });
         known.add(key);

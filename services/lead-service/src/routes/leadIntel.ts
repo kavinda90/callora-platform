@@ -12,7 +12,7 @@
 
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
-import { prisma } from "@callora/shared";
+import { type Prisma, prisma } from "@callora/shared";
 import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { enrichLead, type Enrichment } from "../services/enrichment.js";
@@ -75,7 +75,7 @@ router.post("/:id/enrich", async (req: Request, res: Response) => {
   const updated = await prisma.lead.update({
     where: { id: lead.id },
     data: {
-      enrichmentJson: enrichment as never,
+      enrichmentJson: { ...enrichment },
       enrichedAt: new Date(),
       industry: enrichment.industry ?? lead.industry,
       score: score.score,
@@ -149,7 +149,7 @@ router.post(
         organizationId,
         kind: body.kind,
         weight: body.weight ?? defaultWeight(body.kind),
-        metadata: body.metadata as never,
+        metadata: body.metadata as Prisma.InputJsonValue,
       },
     });
 

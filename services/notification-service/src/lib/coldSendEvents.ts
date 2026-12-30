@@ -12,7 +12,7 @@
  * Write order (coldSend -> coldRecipient -> coldSequence -> sender read ->
  * coldEmailDomain) matches coldEmailInbound's lock order to avoid deadlocks.
  */
-import { prisma } from "@callora/shared";
+import { type Prisma, prisma } from "@callora/shared";
 import { COLD_SEND_ORDER, mayBecome } from "./emailStatus.js";
 import { BOUNCE_POINTS, COMPLAINT_POINTS, poolClosedTo } from "./poolUse.js";
 import { auditStatusChange, cooldownEnd, MIN_REPUTATION, type DomainRead } from "./domainStatus.js";
@@ -41,9 +41,9 @@ export type ColdSequenceCounter =
 
 export interface ColdSendPlan {
   /** Merged into where: { id, ...guard } */
-  guard: Record<string, unknown>;
+  guard: Prisma.ColdSendWhereInput;
   /** ColdSend update data (timestamps from `now`). */
-  data: Record<string, unknown>;
+  data: Prisma.ColdSendUpdateManyMutationInput;
   /** Saved only if the send isn't further already (CAL-044). */
   status: (typeof COLD_SEND_ORDER)[number];
   counter: ColdSequenceCounter;
@@ -139,12 +139,10 @@ export async function applyColdSendPlan(
   let stopped: DomainRead | null = null;
   const applied = await prisma.$transaction(
     async (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => {
-      // `as never`: guard/data are built dynamically per event; Prisma's input
-      // unions can't be narrowed from Record<string, unknown> without `any`.
       const claimed = await tx.coldSend.updateMany({
         // id last: a guard key can never override or widen the id filter.
-        where: { ...plan.guard, id: coldSend.id } as never,
-        data: plan.data as never,
+        where: { ...plan.guard, id: coldSend.id },
+        data: plan.data,
       });
       if (claimed.count === 0) return false;
       if (claimed.count > 1) {
@@ -180,7 +178,7 @@ export async function applyColdSendPlan(
 
       await tx.coldSequence.update({
         where: { id: coldSend.sequenceId },
-        data: { [plan.counter]: { increment: 1 } } as never,
+        data: { [plan.counter]: { increment: 1 } },
       });
 
       if (plan.penalty !== null && coldSend.senderId) {

@@ -13,7 +13,7 @@ import multer from "multer";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage, describeVendorError, serverError } from "@callora/shared";
+import { type Prisma, prisma, meterAndCharge, isOrgBlocked, isOrgClosed, QuotaExceededError, reportError, pageQuery, readPage, describeVendorError, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -304,14 +304,14 @@ const findOwnCampaign = (id: string, organizationId: string) =>
  * does anything. False if it changed in between.
  */
 async function changeCampaign(
-  campaign: { id: string; organizationId: string; status: string; scheduledAt?: Date | null },
-  data: Record<string, unknown>,
+  campaign: { id: string; organizationId: string; status: Prisma.EmailCampaignUncheckedCreateInput["status"]; scheduledAt?: Date | null },
+  data: Prisma.EmailCampaignUpdateManyMutationInput,
 ): Promise<boolean> {
   const { count } = await prisma.emailCampaign.updateMany({
     where: {
       id: campaign.id,
       organizationId: campaign.organizationId,
-      status: campaign.status as never,
+      status: campaign.status,
       scheduledAt: campaign.scheduledAt ?? null,
       deletedAt: null,
     },
@@ -370,7 +370,7 @@ router.post("/campaigns/:id/send", campaignsUnavailable, emailSendLimiter, async
     }
 
     // Sending now clears the date, so that the job of a schedule does nothing.
-    const data = { status: "SENDING", totalRecipients, sentAt: new Date(), scheduledAt: null };
+    const data = { status: "SENDING" as const, totalRecipients, sentAt: new Date(), scheduledAt: null };
     if (!(await changeCampaign(campaign, data))) {
       return res.status(409).json({ error: "invalid_status" });
     }

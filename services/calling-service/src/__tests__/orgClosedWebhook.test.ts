@@ -110,6 +110,49 @@ describe("book_meeting for a lead with an old link to another customer's contact
   });
 });
 
+describe("what the AI sends to a tool is its own text (CAL-043)", () => {
+  beforeEach(seedToolData);
+  const startIso = "2027-01-05T10:00:00.000Z";
+
+  it("a meeting is booked although a note or a name is no text", async () => {
+    const res = await tool("book_meeting", { startIso, notes: ["bring", "slides"], name: { first: "Jo" }, email: 5 });
+    expect(res.result.ok).toBe(true);
+    expect(db.table("calendarBooking")[0].notes ?? null).toBeNull();
+  });
+
+  it.each([
+    ["book_meeting", { startIso: { at: startIso } }],
+    ["book_meeting", [startIso]],
+    ["lookup_pricing", { sku: 5, query: ["x"] }],
+    ["check_calendar_availability", { date: ["2027-01-05"] }],
+    ["log_fact", { field: { a: 1 }, value: { b: 2 } }],
+    ["request_call_back", { reason: { a: 1 } }],
+    ["find_similar_calls", { query: ["x"], outcome: "BEST", topK: "many" }],
+  ])("%s with %j: answered, not 500", async (name, args) => {
+    const res = await tool(name, args);
+    expect(res.status).toBe(200);
+    expect(JSON.stringify([db.table("note"), db.table("task")])).not.toContain("[object");
+  });
+
+  it("text is cut at 1,000 characters and loses what the database can't store", async () => {
+    await tool("book_meeting", { startIso, notes: `a\0b${"c".repeat(2_000)}` });
+    expect(db.table("calendarBooking")[0].notes).toBe(`ab${"c".repeat(998)}`);
+  });
+
+  it("one tool that fails doesn't take the other's answer with it", async () => {
+    db.failures.set("pricingItem.findMany", new Error("MARKER down"));
+    const ask = (id: string, name: string, args: unknown) => ({ id, function: { name, arguments: args } });
+    const { status, body } = await app.webhook({
+      type: "tool-calls", call: { id: "call-1" },
+      toolCallList: [ask("t1", "lookup_pricing", { query: "starter" }), ask("t2", "book_meeting", { startIso })],
+    });
+    db.failures.clear();
+    expect(status).toBe(200);
+    expect(body.results.map((x: { toolCallId: string; result: string }) => [x.toolCallId, JSON.parse(x.result).ok])).toEqual([["t1", false], ["t2", true]]);
+    expect(JSON.stringify(body)).not.toContain("MARKER");
+  });
+});
+
 describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
   beforeEach(seedToolData);
 
@@ -140,7 +183,8 @@ describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
     failOrgLookup();
     const res = await tool(name, args);
     await settle();
-    expect(res.status).toBe(500);
+    // The AI is told, so that it doesn't claim the opposite.
+    expect(res).toEqual({ status: 200, result: { ok: false, message: expect.stringContaining("couldn't be done") } });
     expect(db.writes).toEqual([]);
     expect(vendor).toEqual([]);
     expect(logText()).not.toContain("WORDS");

@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import crypto from "crypto";
 import { requireEnv } from "../lib/env.js";
 import { signedBody } from "../lib/webhookBody.js";
+import { toolArgs } from "../lib/toolArgs.js";
 import { CALL_BACK, DO_NOT_CALL, controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
 import { saveCallResult } from "../services/callResult.js";
 import {
@@ -121,42 +122,41 @@ router.post(
         for (const tc of toolCalls) {
           const fn = tc?.function ?? tc;
           const name: string = fn?.name ?? "";
-          const argsRaw = fn?.arguments ?? "{}";
-          let args: Record<string, unknown> = {};
-          try {
-            const parsed: unknown = typeof argsRaw === "string" ? JSON.parse(argsRaw) : argsRaw;
-            if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
-          } catch {
-            args = {};
-          }
+          const args = toolArgs(fn?.arguments);
 
           let result: unknown = { ok: false, message: "Unknown tool." };
-          switch (name) {
-            case "check_calendar_availability":
-              result = await handleCheckAvailability(vapiCallId, args as never);
-              break;
-            case "book_meeting":
-              result = await handleBookMeeting(vapiCallId, args as never);
-              break;
-            case "lookup_pricing":
-              result = await handleLookupPricing(vapiCallId, args as never);
-              break;
-            case "send_followup_email":
-              result = await handleSendFollowup(vapiCallId, args as never);
-              break;
-            case CALL_BACK:
-            case "escalate_to_human":
-              result = await handleCallBack(vapiCallId, args as never);
-              break;
-            case DO_NOT_CALL:
-              result = await handleDoNotCall(vapiCallId, eventPhone);
-              break;
-            case "log_fact":
-              result = await handleLogFact(vapiCallId, args as never);
-              break;
-            case "find_similar_calls":
-              result = await handleFindSimilarCalls(vapiCallId, args as never);
-              break;
+          // One tool that fails doesn't take the others' answers with it.
+          try {
+            switch (name) {
+              case "check_calendar_availability":
+                result = await handleCheckAvailability(vapiCallId, args);
+                break;
+              case "book_meeting":
+                result = await handleBookMeeting(vapiCallId, args);
+                break;
+              case "lookup_pricing":
+                result = await handleLookupPricing(vapiCallId, args);
+                break;
+              case "send_followup_email":
+                result = await handleSendFollowup(vapiCallId, args);
+                break;
+              case CALL_BACK:
+              case "escalate_to_human":
+                result = await handleCallBack(vapiCallId, args);
+                break;
+              case DO_NOT_CALL:
+                result = await handleDoNotCall(vapiCallId, eventPhone);
+                break;
+              case "log_fact":
+                result = await handleLogFact(vapiCallId, args);
+                break;
+              case "find_similar_calls":
+                result = await handleFindSimilarCalls(vapiCallId, args);
+                break;
+            }
+          } catch (err) {
+            console.error("[Vapi tool-call] error:", name, describeVendorError(err));
+            result = { ok: false, message: "That couldn't be done. Don't say that it was." };
           }
 
           results.push({ name, toolCallId: tc?.id, result });

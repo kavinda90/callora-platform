@@ -19,6 +19,7 @@
 
 import type { Job } from "bullmq";
 import {
+  type Prisma,
   prisma,
   isOrgBlocked,
   logger,
@@ -387,7 +388,7 @@ async function dispatchStep(job: Job<ColdSendJob>, reached: Reached): Promise<vo
       vars = { ...vars, aiOpener };
       await prisma.coldRecipient.updateMany({
         where: { id: recipient.id, organizationId },
-        data: { vars: vars as never },
+        data: { vars: vars as Prisma.InputJsonValue },
       });
     }
   }

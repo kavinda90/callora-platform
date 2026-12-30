@@ -18,7 +18,7 @@
  * runs the answer-rate path so the defense works out-of-the-box.
  */
 
-import { prisma, logger, isOrgBlocked, describeVendorError } from "@callora/shared";
+import { type Prisma, prisma, logger, isOrgBlocked, describeVendorError } from "@callora/shared";
 import { getServiceSecret } from "../config.js";
 
 const ANSWER_RATE_QUARANTINE = Number(process.env.NUMBER_ANSWER_RATE_QUARANTINE || 0.1);
@@ -149,7 +149,7 @@ export async function runReputationCheck(): Promise<{ checked: number; quarantin
             spamScore: r.spamScore,
             flags: r.flags,
             reportedComplaints: r.reportedComplaints,
-            rawJson: r.raw as never,
+            rawJson: r.raw as Prisma.InputJsonValue,
           },
         });
       }

@@ -64,7 +64,7 @@ describe("send_followup_email", () => {
 
   it("contacts nobody and writes nothing when the organisation can't be read", async () => {
     failOrgLookup();
-    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).status).toBe(500);
+    expect((await ask({ template: "welcome", recipientEmail: "x@victim.test" })).result.ok).toBe(false);
     expect(vendor).toEqual([]);
     expect(db.writes).toEqual([]);
   });
