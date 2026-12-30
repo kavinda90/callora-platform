@@ -33,6 +33,7 @@ const optOutOf = (vapiCallId: string, result: VapiResult) => ({
   transcript: result.transcript,
   summary: result.summary,
   eventPhone: result.customerNumber,
+  aiOptOut: result.aiOptOut,
   voicemail: result.status === "VOICEMAIL",
 });
 

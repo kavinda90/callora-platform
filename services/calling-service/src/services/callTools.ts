@@ -13,6 +13,7 @@
  *   send_followup_email → refused, and no longer offered (CAL-131)
  *   escalate_to_human(reason) → returns the best EscalationRoute number;
  *       Vapi handles the actual warm-transfer
+ *   do_not_call() → marks the lead do-not-call for this customer (CAL-285)
  *   log_fact(field, value) → records prospect-supplied data on the Lead
  *
  * Each handler is org-scoped; we resolve `organizationId` from the
@@ -22,9 +23,11 @@
  * Every invocation logs to CallToolEvent for analytics + debugging.
  */
 
-import { prisma, logger, isOrgClosed, internalHeaders } from "@callora/shared";
+import { prisma, logger, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { within } from "../lib/within.js";
+import { DO_NOT_CALL } from "../lib/vapiEvent.js";
+import { saveAiOptOut } from "./callSignals.js";
 import { errorCode, syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
 import { TRANSCRIPT_SEARCH_ENABLED } from "../lib/transcriptSearch.js";
@@ -629,6 +632,31 @@ export async function handleLogFact(
 }
 
 // ---------------------------------------------------------------------
+// Do not call (CAL-285)
+// ---------------------------------------------------------------------
+
+/**
+ * Unlike the other tools it acts for a demo, and for an organisation that is being
+ * deleted: an opt-out always counts. If it fails here, the finished call's result
+ * still says that the AI asked for it.
+ */
+export async function handleDoNotCall(vapiCallId: string, eventPhone?: string): Promise<{ ok: boolean; message: string }> {
+  const t0 = Date.now();
+  let error: string | undefined;
+  try {
+    await saveAiOptOut(vapiCallId, eventPhone);
+  } catch (err) {
+    error = (err as Error).name;
+    logger.warn({ err: describeVendorError(err), vapiCallId }, "[callTools] do-not-call not saved yet");
+  }
+  // The assistant may read this aloud.
+  const out = { ok: !error, message: "Say in one short sentence that you are sorry for the interruption, then end the call." };
+  const ctx = await resolveContext(vapiCallId).catch(() => null);
+  if (ctx) await logEvent(ctx, DO_NOT_CALL, {}, out, Date.now() - t0, error);
+  return out;
+}
+
+// ---------------------------------------------------------------------
 // Wave F4 — RAG-backed playbook lookup ("how do my best reps handle X")
 // ---------------------------------------------------------------------
 
@@ -678,6 +706,15 @@ export async function handleFindSimilarCalls(
 // ---------------------------------------------------------------------
 
 const ALL_TOOLS = [
+  {
+    type: "function",
+    async: false,
+    function: {
+      name: DO_NOT_CALL,
+      description: "Put this person on the do-not-call list. Use it at once when they ask in any words or language not to be called again, or to be taken off the list. Not when they are only busy, not interested or want a call at another time.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
   {
     type: "function",
     async: false,

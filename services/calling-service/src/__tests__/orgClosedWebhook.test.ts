@@ -354,6 +354,39 @@ const endOfCall = () =>
     costBreakdown: { llmPromptTokens: 11, llmCompletionTokens: 7 },
   });
 
+describe("the AI's do-not-call tool (CAL-285)", () => {
+  beforeEach(seedToolData);
+  const marked = { doNotCall: true, status: "DO_NOT_CALL", doNotCallReason: "hard_stop:opt_out" };
+
+  it.each([["an open", false], ["a closing", true]])("marks the lead for this customer only: %s organisation", async (_what, closed) => {
+    if (closed) mark();
+    expect((await tool("do_not_call", {})).result.ok).toBe(true);
+    await settle();
+    expect(lead()).toMatchObject(marked);
+    expect(dnc()).toEqual([]);
+    expect(db.table("callToolEvent").map((e) => e.toolName)).toEqual(closed ? [] : ["do_not_call"]);
+  });
+
+  it("can't be saved: says so, and the finished call saves it", async () => {
+    db.failures.set("lead.updateMany", new Error("down"));
+    const res = await tool("do_not_call", {});
+    expect(res.status).toBe(200);
+    expect(res.result.ok).toBe(false);
+    expect(lead().doNotCall).toBe(false);
+    db.failures.clear();
+    const used = [{ role: "tool_calls", toolCalls: [{ type: "function", function: { name: "do_not_call", arguments: "{}" } }] }];
+    const end = (messages: unknown) => app.webhook({
+      type: "end-of-call-report", call: { id: "call-1" }, endedReason: "assistant-ended-call",
+      artifact: { transcript: "AI: Hello\nUser: Laat me met rust", messages },
+    });
+    expect((await end([{ role: "bot", message: "Hello" }])).status).toBe(200);
+    expect(lead().doNotCall).toBe(false);
+    expect((await end(used)).status).toBe(200);
+    expect(lead()).toMatchObject(marked);
+    expect(dnc()).toEqual([]);
+  });
+});
+
 describe("an opt-out in the final transcript (CAL-096)", () => {
   const report = (words: string, extra: Record<string, unknown> = {}) =>
     app.webhook({

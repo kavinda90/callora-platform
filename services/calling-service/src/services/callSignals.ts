@@ -205,11 +205,22 @@ export async function saveFinalOptOut(ev: {
   summary: string | null;
   eventPhone?: string;
   voicemail: boolean;
+  aiOptOut?: boolean;
 }): Promise<void> {
   const words = personsWords(ev.transcript ?? "");
   const spoken = optOutReason(words.split("\n").filter((line) => !isRecording(line)).join("\n"));
-  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) ? "opt_out" : null);
-  if (!reason) return;
+  const reason = spoken ?? optOutReason(words) ?? (askedToStop(null, words) ? "opt_out" : null) ?? (askedToStop(ev.summary, null) || ev.aiOptOut ? "opt_out" : null);
+  if (reason) await saveOptOut({ ...ev, reason, everywhere: !!spoken && !ev.voicemail });
+}
+
+/** The AI's own tool, during the call (CAL-285): the model's judgement, so for this customer only. */
+export async function saveAiOptOut(vapiCallId: string, eventPhone?: string): Promise<void> {
+  await saveOptOut({ vapiCallId, eventPhone, reason: "opt_out", everywhere: false });
+}
+
+/** Throws if it can't be saved. */
+async function saveOptOut(ev: { vapiCallId: string; eventPhone?: string; reason: string; everywhere: boolean }): Promise<void> {
+  const { reason } = ev;
 
   const ctx = (await loadContext(ev.vapiCallId)) ?? (await attemptContext(ev.vapiCallId));
   if (ctx?.leadId) {
@@ -218,7 +229,7 @@ export async function saveFinalOptOut(ev: {
       where: { id: ctx.leadId, organizationId: ctx.organizationId, doNotCall: false },
       data: { status: "DO_NOT_CALL", doNotCall: true, doNotCallReason: `hard_stop:${reason}`, doNotCallAt: new Date() },
     });
-    if (!spoken || ev.voicemail) return;
+    if (!ev.everywhere) return;
   }
   // A call we have no record of at all has no lead to mark, so there an unclear
   // one goes on the shared list too: the safer mistake.

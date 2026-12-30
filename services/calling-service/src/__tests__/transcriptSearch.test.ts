@@ -53,7 +53,7 @@ it("embeds and stores nothing, also when asked to again", async () => {
 
 it("the assistant isn't offered the tool, and an older assistant gets an empty answer", async () => {
   expect(VAPI_TOOLS.map((t) => t.function.name)).not.toContain("find_similar_calls");
-  expect(VAPI_TOOLS).toHaveLength(5);
+  expect(VAPI_TOOLS).toHaveLength(6);
   await expect(handleFindSimilarCalls("call-1", { query: "pricing" })).resolves.toEqual({
     snippets: [],
     explanation: "Search unavailable.",

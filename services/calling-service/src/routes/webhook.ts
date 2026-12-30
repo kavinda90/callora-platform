@@ -2,7 +2,7 @@ import express, { Request, Response } from "express";
 import crypto from "crypto";
 import { requireEnv } from "../lib/env.js";
 import { signedBody } from "../lib/webhookBody.js";
-import { controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
+import { DO_NOT_CALL, controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
 import { saveCallResult } from "../services/callResult.js";
 import {
   handleCheckAvailability,
@@ -11,6 +11,7 @@ import {
   handleSendFollowup,
   handleEscalate,
   handleLogFact,
+  handleDoNotCall,
   handleFindSimilarCalls,
 } from "../services/callTools.js";
 import { handleTranscriptTurn } from "../services/callSignals.js";
@@ -145,6 +146,9 @@ router.post(
               break;
             case "escalate_to_human":
               result = await handleEscalate(vapiCallId, args as never);
+              break;
+            case DO_NOT_CALL:
+              result = await handleDoNotCall(vapiCallId, eventPhone);
               break;
             case "log_fact":
               result = await handleLogFact(vapiCallId, args as never);

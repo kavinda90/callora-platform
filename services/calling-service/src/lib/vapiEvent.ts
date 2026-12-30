@@ -47,6 +47,16 @@ export interface VapiResult {
   customerNumber: string | undefined;
   /** When the call ended, in ms, if Vapi says. */
   endedAt: number | null;
+  /** The AI used its do-not-call tool. Its request may have been lost, so the result counts too (CAL-285). */
+  aiOptOut: boolean;
+}
+
+export const DO_NOT_CALL = "do_not_call";
+
+function usedDoNotCall(source: any): boolean {
+  const messages: unknown = source?.artifact?.messages ?? source?.messages;
+  return Array.isArray(messages) && messages.some((m: any) =>
+    Array.isArray(m?.toolCalls) && m.toolCalls.some((t: any) => t?.function?.name === DO_NOT_CALL));
 }
 
 /** The one reader of a result (CAL-210). */
@@ -80,5 +90,6 @@ export function readResult(source: any): VapiResult {
     geminiTokensOut: source?.costBreakdown?.llmCompletionTokens ?? source?.usage?.completionTokens ?? null,
     customerNumber: customerNumber(source),
     endedAt: Number.isNaN(endedAt) ? null : endedAt,
+    aiOptOut: usedDoNotCall(source),
   };
 }
