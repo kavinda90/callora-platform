@@ -26,7 +26,7 @@ vi.mock("../lib/queue.js", () => ({ tenantWebhookQueue: { add: h.add } }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: h.audit }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: "u", organizationId: req.headers["x-org"], role: req.headers["x-role"] };
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role: req.headers["x-role"], ...(req.headers["x-operator"] && { impersonatedBy: "op" }) };
     next();
   },
   requireRole: (role: string) => (req: any, res: any, next: () => void) =>
@@ -102,6 +102,85 @@ describe.each([["test", "w/test"], ["redeliver", "w/deliveries/old/redeliver"]])
     expect((await press(path, "org-b")).status).toBe(404);
     expect(added()).toEqual([]);
     expect(h.add).not.toHaveBeenCalled();
+  });
+});
+
+describe("the list says who set up each webhook (CAL-254)", () => {
+  const list = async (org = "org-a", role = "ADMIN") => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/`, { headers: { "x-org": org, "x-role": role } });
+    return (await res.json()) as Row[];
+  };
+  let n = 0;
+  const log = (action: string, actorId: string, metadata: Row | null = null, more: Row = {}) =>
+    db.seed("auditLog", { id: `log-${++n}`, organizationId: "org-a", entity: "TenantWebhook", entityId: "w", action, actorId, metadata, createdAt: new Date(n * 1000), ...more });
+  const person = (id: string, more: Row = {}) =>
+    db.seed("user", { id, organizationId: "org-a", name: null, email: `${id}@a.test`, role: "ADMIN", deletedAt: null, ...more });
+  const address = { diff: { url: "https://hook.test" } };
+
+  it.each<[string, () => void, unknown]>([
+    ["an admin", () => { person("u", { name: "Ann" }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: true }],
+    ["an admin without a name", () => { person("u"); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "u@a.test", admin: true }],
+    ["no longer an admin", () => { person("u", { name: "Ann", role: "MEMBER" }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: false }],
+    ["removed", () => { person("u", { name: "Ann", deletedAt: new Date() }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: false }],
+    ["removed, without a name", () => { person("u", { deletedAt: new Date() }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Someone who has left", admin: false }],
+    ["someone else changed the address", () => { person("u"); person("v", { name: "Vic", role: "MEMBER" }); log("WEBHOOK_CREATE", "u", address); log("WEBHOOK_UPDATE", "v", address); }, { kind: "person", name: "Vic", admin: false }],
+    ["someone else only paused it", () => { person("u", { name: "Ann", role: "MEMBER" }); person("v"); log("WEBHOOK_CREATE", "u", address); log("WEBHOOK_UPDATE", "v", { diff: { active: false } }); }, { kind: "person", name: "Ann", admin: false }],
+    ["an operator", () => { person("u"); log("WEBHOOK_CREATE", "u", { ...address, byOperator: true }); }, { kind: "callora" }],
+    ["no record", () => undefined, null],
+    ["a record of another customer", () => { person("x", { organizationId: "org-b" }); log("WEBHOOK_CREATE", "x", address, { organizationId: "org-b" }); }, null],
+  ])("%s", async (_what, given, expected) => {
+    given();
+    expect((await list()).map((w) => [w.id, w.setUpBy])).toEqual([["w", expected]]);
+  });
+
+  it.each([["an admin left later", 9000, true, true], ["an admin left before", 0, true, false], ["a member changed role", 9000, false, false]])(
+    "through Zapier, and %s", async (_what, at, zapierTokenRemoved, old) => {
+      log("WEBHOOK_ZAPIER_CREATE", "zapier", address, { createdAt: new Date(5000) });
+      log("TEAM_ROLE_CHANGED", "u", { zapierTokenRemoved }, { entity: "User", entityId: "x", createdAt: new Date(at) });
+      log("TEAM_MEMBER_REMOVED", "y", { zapierTokenRemoved: true }, { organizationId: "org-b", createdAt: new Date(9000) });
+      expect((await list())[0].setUpBy).toEqual({ kind: "zapier", old });
+    });
+
+  it("adding one and changing its address leave a row each", async () => {
+    const send = (method: string, path: string, body: Row) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/${path}`, {
+        method, headers: { "x-org": "org-a", "x-role": "ADMIN", "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+    const made = (await (await send("POST", "", { url: "https://new.test", events: ["DEAL_WON"] })).json()) as Row;
+    expect((await send("PATCH", String(made.id), { url: "https://newer.test" })).status).toBe(200);
+    expect((await send("PATCH", "missing", { active: false })).status).toBe(404);
+    expect(db.rows("auditLog").map((r) => [r.action, r.actorId, r.entityId])).toEqual([
+      ["WEBHOOK_CREATE", "u", made.id], ["WEBHOOK_UPDATE", "u", made.id],
+    ]);
+  });
+
+  it("an operator signed in as the customer doesn't get the Zapier address", async () => {
+    db.seed("organization", { id: "org-a", zapierTriggerToken: "zap_1", gdprDeletedAt: null });
+    person("u");
+    const ask = (more: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/zapier/trigger-url`, { headers: { "x-org": "org-a", "x-role": "ADMIN", ...more } });
+    expect((await ask({})).status).toBe(200);
+    const refused = await ask({ "x-operator": "1" });
+    expect([refused.status, await refused.text()]).toEqual([403, expect.not.stringContaining("zap_1")]);
+  });
+
+  it("only for admins", async () => {
+    log("WEBHOOK_CREATE", "u", address);
+    expect((await list("org-a", "MEMBER"))[0]).not.toHaveProperty("setUpBy");
+  });
+
+  it("one added and removed through Zapier leaves both rows, without the customer's address", async () => {
+    db.seed("organization", { id: "org-a", zapierTriggerToken: "zap_1", gdprDeletedAt: null });
+    const zap = (method: string, query: string) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/zapier/${query}`, { method }).then((r) => r.json() as Promise<Row>);
+    const { id } = await zap("POST", "subscribe?token=zap_1&url=https://zap.test&event=DEAL_WON");
+    expect((await list()).find((w) => w.id === id)!.setUpBy).toEqual({ kind: "zapier", old: false });
+    await zap("DELETE", `unsubscribe?token=zap_1&webhookId=${id}`);
+    const rows = db.rows("auditLog");
+    expect(rows.map((r) => [r.action, r.actorType, r.actorId, r.organizationId, r.entityId])).toEqual([
+      ["WEBHOOK_ZAPIER_CREATE", "SYSTEM", "zapier", "org-a", id], ["WEBHOOK_ZAPIER_DELETE", "SYSTEM", "zapier", "org-a", id],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("zap_1");
   });
 });
 

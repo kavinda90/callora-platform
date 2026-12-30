@@ -150,7 +150,7 @@ describe("Zapier token", () => {
 
   it("control, unmarked: subscribe creates the webhook", async () => {
     expect((await subscribe("b")).status).toBe(201);
-    expect(db.writes).toEqual(["tenantWebhook.create"]);
+    expect(db.writes).toEqual(["tenantWebhook.create", "auditLog.create"]);
   });
 
   it("marked: unsubscribe is 401 and changes nothing", async () => {
