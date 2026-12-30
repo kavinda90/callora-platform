@@ -5,6 +5,7 @@
  *   /api/call-config/availability       AvailabilityRule CRUD
  *   /api/call-config/pricing            PricingItem CRUD
  *   /api/call-config/escalation         EscalationRoute CRUD
+ *   /api/call-config/ai-opt-outs        do-not-call marks of the AI, and their undo
  *   /api/call-config/number             the organisation's own number (read-only)
  *   /api/call-config/bookings           CalendarBooking list (read-only)
  *   /api/call-config/tool-events        CallToolEvent list (read-only,
@@ -30,6 +31,7 @@ import {
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
+import { listAiOptOuts, undoAiOptOut } from "../services/aiOptOuts.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
 
 const router = express.Router();
@@ -297,6 +299,22 @@ router.delete("/escalation/:id", async (req: Request, res: Response) => {
   });
   if (!r.count) return res.status(404).json({ error: "not_found" });
   res.status(204).end();
+});
+
+// ---------------------------------------------------------------------
+// Do-not-call marks that the AI made (CAL-299)
+// ---------------------------------------------------------------------
+
+router.get("/ai-opt-outs", async (req: Request, res: Response) => {
+  res.json({ items: await listAiOptOuts((req as AuthRequest).user!.organizationId) });
+});
+
+// Admins only: afterwards the person can be called again.
+router.post("/ai-opt-outs/:leadId/undo", requireRole("ADMIN"), async (req: Request, res: Response) => {
+  const result = await undoAiOptOut((req as AuthRequest).user!, req.params.leadId);
+  if (result === "not_found") return res.status(404).json({ error: "not_found" });
+  if (result !== "done") return res.status(409).json({ error: "mark_stays", explanation: result.keptBecause });
+  res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------------
