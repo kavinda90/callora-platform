@@ -9,7 +9,7 @@ import { logger } from "../observability/logger.js";
 import { QuotaExceededError, recordUsage } from "./index.js";
 
 const CAP_TIMEOUT_MS = 5_000;
-// Billing takes whole cents and can't give them back; 25 requests cost less than one.
+// Billing takes whole cents; 25 requests cost less than one.
 const REQUESTS_PER_CENT = 25;
 
 export class SpendCapRefusedError extends Error {

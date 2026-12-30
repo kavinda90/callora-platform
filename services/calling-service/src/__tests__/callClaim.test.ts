@@ -670,6 +670,25 @@ describe("what Vapi answers", () => {
     await released(http4(status), 422, "FAILED");
   });
 
+  it("a call it won't make doesn't stop the next customer's (CAL-307)", async () => {
+    h.post.mockRejectedValue(http4(400));
+    for (let i = 0; i < 6; i++) {
+      seedLead(`bad-${i}`, { phone: `+1415555020${i}` });
+      expect((await app.post("/internal/call", { ...DIAL, leadId: `bad-${i}` })).status).toBe(422);
+    }
+    h.post.mockResolvedValue({ data: { id: "vapi-call-2" } });
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+  });
+
+  it("a refusal that can't be saved gives nothing back", async () => {
+    h.post.mockRejectedValue(http4(400));
+    const real = (prisma as any).$transaction.bind(prisma);
+    let n = 0;
+    vi.spyOn(prisma as any, "$transaction").mockImplementation((...a: unknown[]) => (++n > 1 ? Promise.reject(new Error("down")) : real(...a)));
+    expect((await app.post("/internal/call", DIAL)).status).toBe(504);
+    expect(h.release).not.toHaveBeenCalled();
+  });
+
   const tooMany = Object.assign(new Error("vendor"), { response: { status: 400, data: { message: "Over Concurrency Limit." } } });
   it.each([["400 that names it", tooMany], ["429", http4(429)]])("too many calls at once (%s): the lead waits", async (_what, failure) => {
     await released(failure, 503, "NEW");

@@ -141,7 +141,7 @@ _Feature proposals accepted for after launch go here._
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-307 | The 50 cents that a call takes from the spending limit are given back when it certainly wasn't made: the claim was refused, or Vapi didn't take it. Not when that is uncertain, and nothing for a trial, which reserves nothing | billing | main session | PR of `cal-270-trial-race` |
+| CAL-307 | The 50 cents that a call takes from the spending limit are given back when it certainly wasn't made: the claim was refused, or Vapi didn't take it. Not when that is uncertain, and nothing for a trial, which reserves nothing. Five calls in a row that Vapi refuses for good pause the campaign, and such refusals no longer hold up other customers' calls | billing | main session | PR of `cal-270-trial-race` |
 | CAL-270 | On a real database: a trial that is paused at the very moment its payment is saved ends up open, whichever comes first | test | main session | PR of `cal-270-trial-race` |
 | CAL-310 | The build puts the generated Prisma client into `shared/dist`, so that database calls are type-checked in every service, here and in CI (main part of CAL-043); the 14 places that failed are fixed, and a lead search without a campaign is refused at once instead of failing after Google was paid | test | main session | PR of `cal-310-typed-queries` |
 | CAL-085 | Part: the button on the Coaching page makes the team's digest, once a week, without an email | bug | main session | PR of `cal-310-typed-queries` |

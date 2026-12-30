@@ -254,7 +254,10 @@ async function prepareDial(
   return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, contactPhone: spokenName(orgConfig.aiCallerPhone), trial: org?.status === "TRIAL" };
 }
 
-/** What one call takes from the spend cap. Given back only if it certainly wasn't placed (CAL-307). */
+/**
+ * What one call takes from the spend cap. Given back only if it certainly wasn't placed
+ * (CAL-307), and only up to 100: billing gives no more back at once.
+ */
 const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
 
 /**

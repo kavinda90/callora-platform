@@ -139,7 +139,7 @@ async function dispatchCallStep(args: {
     if (res.status === 429 && body?.error === "trial_call_cap_exceeded") {
       return { next: "pause", action: "WORK_PAUSED_TRIAL_CALL_CAP" };
     }
-    // Each request takes from the spend cap, so none until the customer resumes (CAL-284).
+    // Asking again changes nothing until the customer upgrades or resumes (CAL-284).
     if (res.status === 429 && body?.error === "quota_exceeded") {
       return { next: "pause", action: body.blocked ? "WORK_PAUSED_ORG_BLOCKED" : "WORK_PAUSED_CALL_QUOTA" };
     }

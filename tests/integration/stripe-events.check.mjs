@@ -9,6 +9,8 @@
 //   DATABASE_URL=postgresql://...@localhost:5432/... \
 //     node tests/integration/stripe-events.check.mjs
 //
+// Use a throwaway database: campaign-service's daily job runs for every organisation in it.
+//
 // The name does not match tests/**/*.test.ts, so `npm run test:all` skips it.
 // It never skips: without a local DATABASE_URL it exits 1.
 //
