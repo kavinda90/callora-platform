@@ -705,18 +705,16 @@ test("twenty leads with one number, asked for at the same moment, give one call"
   const t = await ctx.seed({ leads: 20, campaign: { status: "COMPLETED" } });
   await ctx.db.lead.updateMany({ where: { campaignId: t.campaignId }, data: { phone: t.phones[0] } });
   await ctx.both();
-  const answers = await Promise.all(
-    t.leads.map((lead) =>
-      fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
-        method: "POST",
-        headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
-        body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }),
-      }).then((r) => r.status),
-    ),
-  );
-  assert.equal(answers.filter((status) => status === 200).length, 1, String(answers));
-  // 503: the database was too busy to claim it, so the caller may ask again (CAL-298).
-  assert.ok(answers.every((status) => [200, 409, 503].includes(status)), String(answers));
+  const ask = (lead) =>
+    fetch(`http://127.0.0.1:${ctx.ports.io}/internal/call`, {
+      method: "POST",
+      headers: { "x-internal-token": SECRETS.INTERNAL_SERVICE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ leadId: lead.id, organizationId: t.orgId, attempt: 0, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }),
+    }).then((r) => r.status);
+  const answers = await Promise.all(t.leads.map(ask));
+  // 503: the database was too busy to claim it. Asked again, it must be refused too (CAL-298).
+  for (const [i, status] of answers.entries()) if (status === 503) answers[i] = await ask(t.leads[i]);
+  assert.deepEqual(answers.sort(), [200, ...Array(19).fill(409)]);
   assert.equal(ctx.vendor.requests.length, 1);
   assert.equal(await ctx.used(t), 1);
 });
