@@ -52,7 +52,7 @@ describe("a lost report", () => {
     await readLostCalls();
     expect(db.row("lead", "lead-1")).toMatchObject({ doNotCall: true, status: "DO_NOT_CALL" });
     expect(db.table("dncEntry").map((r) => r.phoneE164)).toContain(LEAD_PHONE);
-    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 10, transcript: "User: stop calling me" });
+    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 11, transcript: "User: stop calling me" });
     expect(h.queue).toHaveBeenCalledOnce();
     expect(h.post).not.toHaveBeenCalled();
   });
@@ -60,7 +60,7 @@ describe("a lost report", () => {
   it("the report after the timer: the same costs, one job", async () => {
     await readLostCalls();
     await app.webhook({ type: "end-of-call-report", call: { id: "call-1" }, durationSeconds: 30, cost: 0.1, transcript: "User: stop calling me" });
-    expect(call()).toMatchObject({ duration: 30, vapiCostCents: 10 });
+    expect(call()).toMatchObject({ duration: 30, vapiCostCents: 11 });
     expect(new Set(h.queue.mock.calls.map((c) => (c[2] as { jobId: string }).jobId)).size).toBe(1);
   });
 

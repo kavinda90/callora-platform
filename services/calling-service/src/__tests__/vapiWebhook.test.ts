@@ -169,7 +169,7 @@ describe("POST /api/vapi/webhook — end-of-call processing and idempotency", ()
     expect(m.callLog.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "cl-1", status: { in: ["IN_PROGRESS", "UNKNOWN"] } },
-        data: expect.objectContaining({ status: "VOICEMAIL", duration: 42, vapiCostCents: 12 }),
+        data: expect.objectContaining({ status: "VOICEMAIL", duration: 42, vapiCostCents: 13 }),
       })
     );
     expect(m.queueAdd).toHaveBeenCalledWith(

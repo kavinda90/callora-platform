@@ -137,7 +137,7 @@ export async function saveCallResult(
   const wordless = timer && status === "COMPLETED" && !transcript;
   const followUps = !wordless && Date.now() - existing.createdAt.getTime() <= FOLLOW_UP_WITHIN_MS;
 
-  if (first && owner && (result.vapiCostCents ?? 0) + TRIAL_LIMITS.lineCents > TRIAL_LIMITS.callCents) {
+  if (first && owner && (result.vapiCostCents ?? 0) > TRIAL_LIMITS.callCents) {
     await reportCostlyTrialCall(owner.organizationId);
   }
 

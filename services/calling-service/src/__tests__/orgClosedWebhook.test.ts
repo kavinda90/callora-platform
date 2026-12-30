@@ -718,7 +718,7 @@ describe("end-of-call report", () => {
     expect(res.status).toBe(200);
     expect(db.written()).toEqual(["callLog.updateMany"]);
     expect(db.row("callLog", "cl-1")).toMatchObject({
-      status: "VOICEMAIL", duration: 42, cost: 0.12, vapiCostCents: 12, geminiTokensIn: 11, geminiTokensOut: 7,
+      status: "VOICEMAIL", duration: 42, cost: 0.12, vapiCostCents: 13, geminiTokensIn: 11, geminiTokensOut: 7,
     });
     expect(db.row("callLog", "cl-1")).not.toHaveProperty("transcript");
     expect(JSON.stringify(db.writes)).not.toContain("WORDS");

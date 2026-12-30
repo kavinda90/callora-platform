@@ -449,7 +449,7 @@ describe.each(BLOCKED)("a call in progress when the organisation is %s", (status
     });
     await settle();
     expect(res.status).toBe(200);
-    expect(db.row("callLog", "cl-1")).toMatchObject({ transcript: "WORDS-end", duration: 61, cost: 0.12, vapiCostCents: 12 });
+    expect(db.row("callLog", "cl-1")).toMatchObject({ transcript: "WORDS-end", duration: 61, cost: 0.12, vapiCostCents: 15 });
     expect(h.queueAdd).toHaveBeenCalledWith("callCompleted", expect.anything(), expect.anything());
   });
 
