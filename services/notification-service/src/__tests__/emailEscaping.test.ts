@@ -35,6 +35,12 @@ it.each([
   expect(html).not.toContain('app.test/"');
 });
 
+it.each(["https://evil.test/x?y=1", "www.evil.test", "evil.test/login", "HTTP://EVIL.TEST"])("a web address that a caller spelled out isn't in the email: %s", (address) => {
+  const { html } = callBackEmail({ adminName: "Kim", businessName: "Biz", phone: "+14155550100", reason: `Go to ${address} now. Price for 2.5 hours.\nMornings`, tasksUrl: "https://app.test/tasks" });
+  expect(html).toContain("Go to [web address removed] now. Price for 2.5 hours.<br>Mornings");
+  expect(html.toLowerCase()).not.toContain("evil");
+});
+
 it("a link with a query is escaped once", () => {
   for (const { html } of [paymentFailedEmail("Kim", "https://app.test/b?x=1&y=2"), passwordResetEmail("Kim", "https://app.test/b?x=1&y=2")]) {
     expect(html).toContain('href="https://app.test/b?x=1&amp;y=2"');

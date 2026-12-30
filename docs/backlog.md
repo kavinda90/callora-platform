@@ -142,7 +142,7 @@ _Feature proposals accepted for after launch go here._
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-301 | The customer's admins get an email when the AI has promised someone a call back, once per call; a request that was lost during the call is made up for from its result (D-037) | product | main session | PR of `cal-301-call-back-email` |
+| CAL-301 | The customer's admins get an email when someone asked the AI caller for a person, once per call; a request that was lost during the call is made up for from its result (D-037) | product | main session | PR of `cal-301-call-back-email` |
 | CAL-299 | An admin can undo a do-not-call mark that only the AI made, on the Blacklist page, never one where the person asked in their own words (D-036) | product | main session | PR of `cal-299-undo-ai-marks` |
 | CAL-286 | Someone who wants to talk to a person is promised a call back, and the team gets a task; the AI no longer announces a transfer (D-036) | bug | main session | PR of `cal-286-call-back` |
 | CAL-297 | A script is required, with an example to start from, and the AI can give the contact number (D-036) | product | main session | PR of `cal-286-call-back` |
