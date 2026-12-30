@@ -487,6 +487,17 @@ describe("weekly coaching digest", () => {
     expect(claimed).toBeInstanceOf(Date);
   });
 
+  it("a second run doesn't make or send the team's digest again", async () => {
+    seedCoaching("a");
+    const run = () => coachingDigestWorker({} as never, { teamDigest: true });
+    await run();
+    expect(emails).toHaveLength(2);
+    const asked = h.gemini.mock.calls.length;
+    await run();
+    expect(emails).toHaveLength(2);
+    expect(h.gemini).toHaveBeenCalledTimes(asked);
+  });
+
   it("doesn't generate or send an emailed digest again", async () => {
     seedCoaching("a");
     const emailedAt = new Date();
@@ -502,12 +513,12 @@ describe("weekly coaching digest", () => {
 });
 
 describe("POST /api/coaching/generate", () => {
-  const generate = () => {
-    const token = jwt.sign({ userId: "u-a", organizationId: "a", role: "ADMIN", tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
+  const generate = (body: Row = { userId: "u-a" }, role = "ADMIN") => {
+    const token = jwt.sign({ userId: "u-a", organizationId: "a", role, tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
     return realFetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "u-a" }),
+      body: JSON.stringify(body),
     });
   };
 
@@ -565,6 +576,29 @@ describe("POST /api/coaching/generate", () => {
     expect(made).toHaveLength(2);
     expect(made.every((d) => d.userId === null)).toBe(true);
     expect(emails).toEqual([]);
+  });
+
+  it("an admin gets the team's digest, a member their own", async () => {
+    seedCoaching("a");
+    const made = async (role: "ADMIN" | "MEMBER") => {
+      await prisma.user.update({ where: { id: "u-a" }, data: { role } });
+      const res = await generate({ userId: null }, role);
+      expect(await res.json()).toMatchObject({ status: "READY" });
+      return digests("a").at(-1)!.userId;
+    };
+    expect(await made("ADMIN")).toBeNull();
+    expect(await made("MEMBER")).toBe("u-a");
+  });
+
+  it("any moment of a week means that week; a future one is refused", async () => {
+    seedCoaching("a");
+    for (const hours of [0, 5, 167]) {
+      await generate({ userId: null, weekStartUtc: new Date(weekStart().getTime() + hours * 3_600_000).toISOString() });
+    }
+    expect(digests("a").map((d) => d.weekStartUtc)).toEqual([weekStart()]);
+    const res = await generate({ userId: null, weekStartUtc: new Date(Date.now() + 7 * 24 * 3_600_000).toISOString() });
+    expect(res.status).toBe(400);
+    expect(digests("a")).toHaveLength(1);
   });
 
   it("generates when the check passes", async () => {

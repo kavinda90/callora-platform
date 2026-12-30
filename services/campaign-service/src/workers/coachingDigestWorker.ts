@@ -207,6 +207,12 @@ export async function coachingDigestWorker(
     // Org-wide digest.
     try {
       if (await isOrgBlocked(org.id)) continue;
+      // As for the users' digests: not paid for twice.
+      const sent = await prisma.coachingDigest.findFirst({
+        where: { organizationId: org.id, userId: null, weekStartUtc: weekStart, emailedAt: { not: null } },
+        select: { id: true },
+      });
+      if (sent) continue;
       const r = await generateDigest({
         organizationId: org.id,
         userId: null,
