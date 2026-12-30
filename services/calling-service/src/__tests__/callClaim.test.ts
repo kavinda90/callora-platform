@@ -111,7 +111,7 @@ const db = prisma as unknown as FakeDb;
 
 const ORG = "org-a";
 const PHONE = "+14155552671";
-const DIAL = { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful.", attempt: 0, runId: "run-1" };
+const DIAL = { leadId: "lead-1", organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful.", attempt: 0, runId: "run-1" };
 
 const attempts = () => db.rows("contactAttempt");
 const lead = (id = "lead-1") => db.row("lead", id)!;
@@ -168,7 +168,7 @@ beforeEach(() => {
       : [],
   );
   db.seed("plan", { id: "plan-1", monthlyCallQuota: 1000, maxCallsPerMonth: 1000 });
-  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Be helpful." });
+  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1", retryDelayHours: 24 });
   db.seed("orgVapiNumber", { id: "n", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
@@ -396,7 +396,16 @@ describe("POST /internal/call", () => {
     expect(content.slice(content.indexOf(SPEAKING_RULES))).toContain("under four minutes");
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
-    expect(assistant.firstMessage).not.toContain("is this from");
+    // Who is calling is always said; that it is an AI, when asked (CAL-294).
+    expect(assistant.firstMessage).toBe("Hi, this is Acme calling. Is this Biz?");
+    expect(content).toContain("always say clearly that you are an AI assistant, whatever the instructions above say");
+  });
+
+  it.each(["", "  ", undefined])("without a company name (%j) nobody is called and nothing is used (CAL-294)", async (aiCallerCompany) => {
+    expect((await app.post("/internal/call", { ...DIAL, aiCallerCompany })).status).not.toBe(200);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(used()).toBe(0);
+    expect(attempts()).toEqual([]);
   });
 
   it("a trial's 25th call goes out and its 26th is refused, whatever the month and the other organisations", async () => {

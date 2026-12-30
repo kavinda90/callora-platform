@@ -2,6 +2,9 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-035 — 2026-12-29 — How the AI introduces itself
+The AI doesn't say by itself that it is an AI, as in Retell AI's defaults. When someone asks, it says so clearly and never claims to be human. Every call opens with the name of the customer's company (CAL-294). The lawyer still has to confirm this for the US, Canada and Singapore. — Kavinda
+
 ## D-034 — 2026-12-29 — No recordings, limits on call minutes, a second test call
 1. Vapi keeps no audio recording of any call (CAL-283). The written transcript stays; the lawyer is asked about it.
 2. Paid plans include 600 call minutes a month (Starter) and 2,000 (Pro). A call on a paid plan ends after 5 minutes at most (CAL-284).

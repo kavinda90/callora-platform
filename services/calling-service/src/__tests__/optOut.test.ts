@@ -169,7 +169,7 @@ beforeEach(() => {
   raw.length = 0;
   rolledBack.length = 0;
   db.seed("plan", { id: "plan-1", tier: "PRO", monthlyCallQuota: 1000, maxCallsPerMonth: 1000 });
-  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Be helpful." });
+  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1", retryDelayHours: 24 });
   db.seed("orgVapiNumber", { id: "n", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
@@ -183,7 +183,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const used = () => db.rows("usageRecord").reduce((n: number, r: Row) => n + r.callsMade, 0);
 const lead = () => db.row("lead", "lead-1");
-const call = () => app.post("/internal/call", { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful." });
+const call = () => app.post("/internal/call", { leadId: "lead-1", organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." });
 const outreach = (phone = TYPED) =>
   app.post("/internal/outreach-call", { organizationId: ORG, phone, source: { kind: "outreach", sequenceId: "s", step: 0 } });
 const demo = (phone = TYPED) => app.post("/api/demo/call", { phone, name: "Biz" });

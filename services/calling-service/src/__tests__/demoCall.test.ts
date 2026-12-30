@@ -244,7 +244,7 @@ beforeEach(() => {
   db.onRaw(() => []);
   db.seed("plan", { id: "plan-1", monthlyCallQuota: 1000, maxCallsPerMonth: 1000 });
   for (const org of ["a", "b"]) {
-    db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Be helpful." });
+    db.seed("organization", { id: org, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." });
     db.seed("subscription", { id: `sub-${org}`, organizationId: org, planId: "plan-1" });
     db.seed("orgVapiNumber", { id: `n-${org}`, organizationId: org, status: "ACTIVE", vapiPhoneNumberId: `own-${org}` });
     for (const role of ["ADMIN", "MEMBER"]) {
@@ -503,7 +503,7 @@ describe("refusals: nobody called, no unit, and each says why", () => {
 
   it("quota used up", async () => {
     db.seed("plan", { id: "plan-0", monthlyCallQuota: 0, maxCallsPerMonth: 0 });
-    db.seed("organization", { id: "c", status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Hi." });
+    db.seed("organization", { id: "c", status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "Hi." });
     db.seed("subscription", { id: "sub-c", organizationId: "c", planId: "plan-0" });
     db.seed("orgVapiNumber", { id: "n-c", organizationId: "c", status: "ACTIVE", vapiPhoneNumberId: "own-c" });
     db.seed("user", { id: "user-c-ADMIN", organizationId: "c", role: "ADMIN", tokenVersion: 0, emailVerified: true });
@@ -535,7 +535,7 @@ describe("refusals: nobody called, no unit, and each says why", () => {
   it("no number of its own yet", async () => {
     db.reset();
     db.onRaw(() => []);
-    db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "x" });
+    db.seed("organization", { id: "a", status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "x" });
     db.seed("subscription", { id: "s", organizationId: "a", planId: "p" });
     db.seed("user", { id: "user-a-ADMIN", organizationId: "a", role: "ADMIN", tokenVersion: 0, emailVerified: true });
     const res = await press();

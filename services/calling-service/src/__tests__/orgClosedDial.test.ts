@@ -65,7 +65,7 @@ const sandbox = (on: boolean) => void (db.row("organization", ORG).sandboxMode =
 const VAPI_DIAL = "axios.post https://api.vapi.ai/call";
 
 const ROUTES = [
-  ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful." }],
+  ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }],
   // A number that already has a consented lead: the stub lead for a new one has no consent.
   ["/internal/outreach-call", { organizationId: ORG, phone: LEAD_PHONE, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } }],
 ] as const;
@@ -448,7 +448,7 @@ it("a sandbox dial logs no prospect phone number", async () => {
 
 // CAL-089 / CAL-093, through the real routes.
 describe("who may be called", () => {
-  const call = (leadId = "lead-1") => app.post("/internal/call", { leadId, organizationId: ORG, aiSystemPrompt: "x" });
+  const call = (leadId = "lead-1") => app.post("/internal/call", { leadId, organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "x" });
   const outreach = (phone: string) =>
     app.post("/internal/outreach-call", { organizationId: ORG, phone, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } });
   const seedLead = (row: Record<string, unknown>) =>

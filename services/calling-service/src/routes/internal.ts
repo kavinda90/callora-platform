@@ -220,7 +220,7 @@ router.post("/call", async (req: Request, res: Response) => {
 
     const orgConfig: VapiOrgConfig = {
       aiCallerName: aiCallerName || "Alex",
-      aiCallerCompany: aiCallerCompany || "Callora",
+      aiCallerCompany: aiCallerCompany || "",
       aiCallerPhone: aiCallerPhone || "",
       aiSystemPrompt: finalPrompt,
     };
@@ -450,7 +450,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
 
     const orgConfig: VapiOrgConfig = {
       aiCallerName: org.aiCallerName || "Alex",
-      aiCallerCompany: org.aiCallerCompany || "Callora",
+      aiCallerCompany: org.aiCallerCompany,
       aiCallerPhone: org.aiCallerPhone || "",
       aiSystemPrompt: prompt || org.aiSystemPrompt || null,
     };
