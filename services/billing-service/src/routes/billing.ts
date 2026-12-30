@@ -1,8 +1,9 @@
 import express, { NextFunction, Request, Response } from "express";
 import { peekSpendCap } from "../spendCap.js";
+import { planUsage } from "../services/usage.js";
 import type Stripe from "stripe";
 import { z } from "zod";
-import { prisma, isOrgClosed, internalHeaders, describeVendorError, neverPaid } from "@callora/shared";
+import { prisma, isOrgClosed, internalHeaders, describeVendorError, neverPaid, serverError } from "@callora/shared";
 import { authenticate, authenticateBilling, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { refuseOverdue } from "../middleware/refuseOverdue.js";
 import { orgRateLimit } from "../lib/rateLimit.js";
@@ -418,6 +419,15 @@ router.get(
     });
   }
 );
+
+/** The plan's monthly limits and what is used of them (CAL-287). */
+router.get("/usage", authenticate, async (req: Request, res: Response) => {
+  try {
+    res.json({ usage: await planUsage((req as AuthRequest).user!.organizationId) });
+  } catch (err) {
+    serverError(res, err);
+  }
+});
 
 /** The limits and what is used of them, in fixed estimates: never what a call cost Callora (CAL-232). */
 router.get("/spend-cap", authenticate, async (req: Request, res: Response) => {

@@ -413,6 +413,16 @@ describe("calls missed because no AI usage was left (CAL-287)", () => {
     expect(new Set(asked()).size).toBe(25);
   });
 
+  it("calls with a newer conversation don't stand in the way of older ones", async () => {
+    for (let i = 0; i < 20; i++) {
+      missedCall(`old${i}`, { createdAt: new Date(Date.now() - 2 * HOUR) });
+      seedCall(`new${i}`, `l-old${i}`);
+    }
+    missedCall("m1");
+    await judgeMissedCalls();
+    expect(asked()).toEqual(["m1"]);
+  });
+
   it.each([[799, 1], [800, 0]])("a fifth of the month's AI usage is kept for new calls: %i of 1000 used", async (tokens, times) => {
     missedCall("m1");
     used(tokens);

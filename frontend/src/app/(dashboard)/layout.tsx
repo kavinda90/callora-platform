@@ -14,6 +14,7 @@ import {
 import CreditBanners from "@/components/credit-banners";
 import { ErrorReports } from "@/components/error-reports";
 import TrialBanner from "@/components/TrialBanner";
+import AiUsageBanner from "@/components/ai-usage-banner";
 import { getDeletionState } from "@/app/actions/gdpr";
 import ClosedScreen, { ClosedNotice } from "./settings/data/closed-screen";
 import DataView from "./settings/data/data-view";
@@ -99,6 +100,7 @@ export default async function DashboardLayout({
     <ToastProvider>
       <ErrorReports />
       <TrialBanner />
+      <AiUsageBanner />
       <CreditBanners
         isOutOfCredits={billing?.payg?.isOutOfCredits}
         isLowBalance={billing?.payg?.isLowBalance}

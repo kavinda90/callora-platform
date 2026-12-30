@@ -34,6 +34,7 @@ const ROUTES = [
   [`GET ${B}/owed`, () => ({}), 200, 200],
   [`GET ${B}/credits`, () => ({}), 200, 200],
   [`GET ${B}/spend-cap`, () => ({}), 200, 200],
+  [`GET ${B}/usage`, () => ({}), 200, 200],
   [`POST ${B}/checkout`, (it) => ({ body: { planTier: "PRO", organizationId: it.org } }), 200, 200],
   [`POST ${B}/portal`, (it) => ({ body: { organizationId: it.org } }), 200, 200],
   [`POST ${B}/sync`, () => ({ body: {} }), 200, 200],
@@ -262,7 +263,7 @@ await runIsolationCheck({
   routes: ROUTES,
   elsewhere: ELSEWHERE,
   // Their answers name no customer. For the plan, what is sent to Stripe does; the credit has a case.
-  unmarked: /billing\/(plan|credits|spend-cap)$/,
+  unmarked: /billing\/(plan|credits|spend-cap|usage)$/,
   vendorAnswer: stripe,
   seed,
   prepare,
