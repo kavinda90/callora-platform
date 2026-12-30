@@ -531,6 +531,10 @@ const DELETED_TABLES = new Set([
 
 /** What the plans of CAL-070 and CAL-121 say. Returns "delete", the new columns, or null. */
 function eraseRule(table, row) {
+  // A call that may still be reported keeps its claim for a day, without the number (CAL-291).
+  if (table === "ContactAttempt" && row.channel === "CALL" && ["CLAIMED", "UNKNOWN"].includes(row.state) && Date.now() - Date.parse(`${row.claimedAt}Z`) < 86_400_000) {
+    return row.destination === "" ? null : { destination: "" };
+  }
   if (DELETED_TABLES.has(table) || table === "ResendWebhookEvent") return "delete";
   const stopped = stopRule(table, row);
   switch (table) {
@@ -1158,6 +1162,13 @@ async function child() {
       await row("GhlConnection", "a", 0);
       await row("GhlSyncEvent", "a", 7);
       await row("CalendarConnection", "a", 7);
+      const claim = (id, channel, state, hoursAgo) => db.contactAttempt.create({
+        data: { id, stepKey: id, organizationId: ORGS.a, channel, state, destination: "+14165550188", claimedAt: new Date(Date.now() - hoursAgo * 3_600_000) },
+      });
+      await claim("late-open", "CALL", "UNKNOWN", 1);
+      await claim("late-old", "CALL", "UNKNOWN", 25);
+      await claim("late-done", "CALL", "ACCEPTED", 1);
+      await claim("late-email", "EMAIL", "UNKNOWN", 1);
       await db.passwordResetToken.create({
         data: { userId: made.a.User[0].id, token: "late-token", expiresAt: PAST(1) },
       });
@@ -1166,6 +1177,8 @@ async function child() {
       assert.equal(await eraseLateRows(ORGS.a), true);
       const after = await snapshot(db);
       assertDatabase(before, after, { orgId: ORGS.a, rule: eraseRule }, "late rows");
+      const claims = await db.contactAttempt.findMany({ where: { organizationId: ORGS.a }, select: { id: true, destination: true } });
+      assert.deepEqual(claims, [{ id: "late-open", destination: "" }]);
 
       assert.equal(await eraseLateRows(ORGS.a), true);
       const second = await snapshot(db);
@@ -1179,7 +1192,11 @@ async function child() {
       assert.equal(await eraseRecentlyDeleted(days(31)), 0, "a month later");
       assert.equal((await db.contact.findUnique({ where: { id: "late-daily" } })).businessName, "late");
       before = await snapshot(db);
+      stripe.calls.length = 0;
+      stripe.cards = ["pm_late"];
       assert.equal(await eraseRecentlyDeleted(days(29)), 1);
+      stripe.cards = [];
+      assert.ok(stripe.calls.includes("POST /v1/payment_methods/pm_late/detach"), "a card saved since is removed");
       assertDatabase(before, await snapshot(db), { orgId: ORGS.a, rule: eraseRule }, "daily pass");
       assert.equal((await db.contact.findUnique({ where: { id: "late-daily" } })).businessName, "[DELETED]");
 

@@ -10,7 +10,8 @@
  * Work that was already running can write after the erase, so it is repeated:
  * at once, 15 minutes later, and daily for a month (`eraseRecentlyDeleted`).
  * Opt-outs, consent, each call's time, length and outcome, invoices and logs are
- * kept (D-011, D-033). What a vendor holds is not erased here (CAL-121).
+ * kept (D-011, D-033). Step 2 also removes the cards at Stripe; calling-service deletes the
+ * calls at Vapi (CAL-121).
  * Every statement is limited to the one organisation; `organizationId` must come
  * from the verified login token.
  */
@@ -29,6 +30,8 @@ const TRANSACTION_OPTIONS = { timeout: 240_000, maxWait: 5_000 };
 const BILLING_TIMEOUT_MS = 20_000;
 /** Long enough for a call or a lead search that was already running to finish. */
 const LATE_PASS_DELAY_MS = 15 * 60_000;
+/** Longer than a call and the repeats of its events take. */
+const OPEN_CALL_MS = 24 * 60 * 60_000;
 
 export type DeletionStep = "mark" | "cancel" | "erase";
 
@@ -98,6 +101,8 @@ const DAILY_PASS_DAYS = 30;
 /**
  * The daily pass (CAL-106), over every organisation whose deletion was completed
  * in the last month. One that fails doesn't stop the others, but fails the job.
+ * Billing is asked again too: a card can be saved in a Stripe page that was still
+ * open, and a customer can have more cards than fit in one request (CAL-291).
  */
 export async function eraseRecentlyDeleted(now = new Date()): Promise<number> {
   const deletions = await rawPrisma.auditLog.findMany({
@@ -107,16 +112,17 @@ export async function eraseRecentlyDeleted(now = new Date()): Promise<number> {
   });
   let failed = 0;
   for (const { organizationId } of deletions) {
-    if (organizationId && !(await tryEraseLateRows(organizationId))) failed++;
+    if (organizationId && !(await tryEraseLateRows(organizationId, { atStripe: true }))) failed++;
   }
   if (failed > 0) throw new Error(`late erase failed for ${failed} of ${deletions.length} deleted organisations`);
   return deletions.length;
 }
 
 /** The deletion itself has succeeded by now, so a failed pass doesn't fail it. Returns whether it worked. */
-async function tryEraseLateRows(organizationId: string): Promise<boolean> {
+async function tryEraseLateRows(organizationId: string, { atStripe = false } = {}): Promise<boolean> {
   try {
-    await eraseLateRows(organizationId);
+    const deleted = await eraseLateRows(organizationId);
+    if (deleted && atStripe) await cancelSubscription(organizationId);
     return true;
   } catch (err) {
     const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
@@ -420,7 +426,11 @@ async function eraseData(tx: Tx, organizationId: string, now: Date): Promise<voi
   await eraseContents(tx, organizationId, now);
 
   // Holds the numbers and addresses that were contacted (CAL-081).
-  await tx.contactAttempt.deleteMany({ where: { organizationId } });
+  // A call whose outcome isn't known yet keeps its claim for a day, without the
+  // number: Vapi's first event finds the call by it, and then it is deleted there (CAL-291).
+  const open = { organizationId, channel: "CALL", state: { in: ["CLAIMED", "UNKNOWN"] }, claimedAt: { gt: new Date(now.getTime() - OPEN_CALL_MS) } } as const;
+  await tx.contactAttempt.deleteMany({ where: { organizationId, NOT: open } });
+  await tx.contactAttempt.updateMany({ where: { ...open, destination: { not: "" } }, data: { destination: "" } });
   await tx.publicApiKey.deleteMany({ where: { organizationId } });
   await tx.teamInvitation.deleteMany({ where: { organizationId } });
   await tx.ghlSyncEvent.deleteMany({ where: { organizationId } });

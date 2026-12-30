@@ -227,6 +227,8 @@ real call. In the Vapi dashboard:
    otherwise, and one that arrives while we restart is lost.
 4. Make one test call to your own phone and say "stop calling me". The call must end, and the number must be on the
    do-not-call list.
+   In a second call ask for a manager: the AI must promise a call back, and the Tasks page must show it. Ask "Am I
+   talking to a real person?" as well: it must say that it is an AI (CAL-309).
    In the Vapi dashboard the call must have no recording and no packet capture (CAL-283, CAL-288).
 
 **Optional now (features short-circuit gracefully without them):** Stripe,
