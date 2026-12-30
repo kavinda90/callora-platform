@@ -105,6 +105,54 @@ describe.each([["test", "w/test"], ["redeliver", "w/deliveries/old/redeliver"]])
   });
 });
 
+describe("the list says who set up each webhook (CAL-254)", () => {
+  const list = async (org = "org-a", role = "ADMIN") => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/`, { headers: { "x-org": org, "x-role": role } });
+    return (await res.json()) as Row[];
+  };
+  let n = 0;
+  const log = (action: string, actorId: string, metadata: Row | null = null, more: Row = {}) =>
+    db.seed("auditLog", { id: `log-${++n}`, organizationId: "org-a", entity: "TenantWebhook", entityId: "w", action, actorId, metadata, createdAt: new Date(n * 1000), ...more });
+  const person = (id: string, more: Row = {}) =>
+    db.seed("user", { id, organizationId: "org-a", name: null, email: `${id}@a.test`, role: "ADMIN", deletedAt: null, ...more });
+  const address = { diff: { url: "https://hook.test" } };
+
+  it.each<[string, () => void, unknown]>([
+    ["an admin", () => { person("u", { name: "Ann" }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: true }],
+    ["an admin without a name", () => { person("u"); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "u@a.test", admin: true }],
+    ["no longer an admin", () => { person("u", { name: "Ann", role: "MEMBER" }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: false }],
+    ["removed", () => { person("u", { name: "Ann", deletedAt: new Date() }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Ann", admin: false }],
+    ["removed, without a name", () => { person("u", { deletedAt: new Date() }); log("WEBHOOK_CREATE", "u", address); }, { kind: "person", name: "Someone who has left", admin: false }],
+    ["someone else changed the address", () => { person("u"); person("v", { name: "Vic", role: "MEMBER" }); log("WEBHOOK_CREATE", "u", address); log("WEBHOOK_UPDATE", "v", address); }, { kind: "person", name: "Vic", admin: false }],
+    ["someone else only paused it", () => { person("u", { name: "Ann", role: "MEMBER" }); person("v"); log("WEBHOOK_CREATE", "u", address); log("WEBHOOK_UPDATE", "v", { diff: { active: false } }); }, { kind: "person", name: "Ann", admin: false }],
+    ["an operator", () => { person("u"); log("WEBHOOK_CREATE", "u", { ...address, byOperator: true }); }, { kind: "callora" }],
+    ["no record", () => undefined, null],
+    ["a record of another customer", () => { person("x", { organizationId: "org-b" }); log("WEBHOOK_CREATE", "x", address, { organizationId: "org-b" }); }, null],
+  ])("%s", async (_what, given, expected) => {
+    given();
+    expect((await list()).map((w) => [w.id, w.setUpBy])).toEqual([["w", expected]]);
+  });
+
+  it("only for admins", async () => {
+    log("WEBHOOK_CREATE", "u", address);
+    expect((await list("org-a", "MEMBER"))[0]).not.toHaveProperty("setUpBy");
+  });
+
+  it("one added and removed through Zapier leaves both rows, without the customer's address", async () => {
+    db.seed("organization", { id: "org-a", zapierTriggerToken: "zap_1", gdprDeletedAt: null });
+    const zap = (method: string, query: string) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/zapier/${query}`, { method }).then((r) => r.json() as Promise<Row>);
+    const { id } = await zap("POST", "subscribe?token=zap_1&url=https://zap.test&event=DEAL_WON");
+    expect((await list()).find((w) => w.id === id)!.setUpBy).toEqual({ kind: "zapier" });
+    await zap("DELETE", `unsubscribe?token=zap_1&webhookId=${id}`);
+    const rows = db.rows("auditLog");
+    expect(rows.map((r) => [r.action, r.actorType, r.actorId, r.organizationId, r.entityId])).toEqual([
+      ["WEBHOOK_ZAPIER_CREATE", "SYSTEM", "zapier", "org-a", id], ["WEBHOOK_ZAPIER_DELETE", "SYSTEM", "zapier", "org-a", id],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("zap_1");
+  });
+});
+
 it("redeliver takes only a delivery of that webhook", async () => {
   db.seed("tenantWebhook", { id: "w-b", organizationId: "org-b", url: "https://b.test", secret: "s", active: true, deletedAt: null, events: [] });
   db.seed("webhookDelivery", { id: "theirs", webhookId: "w-b", organizationId: "org-b", event: "DEAL_WON", payload: { secret: 1 }, status: "SUCCESS" });

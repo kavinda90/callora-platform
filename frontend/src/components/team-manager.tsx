@@ -19,7 +19,7 @@ const nameOf = (member: TeamMember) => member.name || member.email;
 
 const KEYS = "The API keys they created stop working at once, so any tool that uses one stops until an admin creates a new key.";
 const ZAPIER = "Your Zapier address stops working too.";
-const CHECK_WEBHOOKS = "Webhooks they added, also through Zapier, keep sending: check your webhook list.";
+const CHECK_WEBHOOKS = "Webhooks they added, also through Zapier, keep sending. Your webhook list shows which ones they set up.";
 const CHECK_ALL =
   "Some things they set up keep working, so check them: webhooks, also through Zapier, and a calendar connected with their account. Billing emails from Stripe may also still go to their address.";
 

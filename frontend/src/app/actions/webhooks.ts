@@ -3,6 +3,7 @@
 import { fetchWithAuth } from "@/lib/api";
 import { explained } from "@/lib/explained";
 import { revalidatePath } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 
 export interface TenantWebhook {
   id: string;
@@ -11,6 +12,8 @@ export interface TenantWebhook {
   active: boolean;
   createdAt: string;
   updatedAt: string;
+  /** For admins only. Null: there is no record. */
+  setUpBy?: { kind: "person"; name: string; admin: boolean } | { kind: "callora" } | { kind: "zapier" } | null;
 }
 
 export interface WebhookDelivery {
@@ -85,6 +88,13 @@ export async function testWebhook(id: string) {
   return explained(fetchWithAuth(`/webhooks/${id}/test`, { method: "POST" }));
 }
 
-export async function getZapierTriggerUrl() {
-  return fetchWithAuth("/webhooks/zapier/trigger-url");
+/** Null if there is no answer. The address works like a password. */
+export async function getZapierTriggerUrl(): Promise<string | null> {
+  try {
+    const { subscribeUrl } = await fetchWithAuth("/webhooks/zapier/trigger-url");
+    return typeof subscribeUrl === "string" ? subscribeUrl : null;
+  } catch (err) {
+    unstable_rethrow(err);
+    return null;
+  }
 }

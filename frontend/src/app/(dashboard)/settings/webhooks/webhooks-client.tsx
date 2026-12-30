@@ -6,6 +6,7 @@ import {
  TenantWebhook,
  createWebhook,
  deleteWebhook,
+ getZapierTriggerUrl,
  testWebhook,
  rotateWebhookSecret,
  updateWebhook,
@@ -21,6 +22,21 @@ const EVENTS = [
  "EMAIL_CLICKED",
 ];
 
+/** Who chose the address, and whether they may still do so. */
+function SetUpBy({ by }: { by: TenantWebhook["setUpBy"] }) {
+ if (by === undefined) return null;
+ if (!by) return <p className="mt-1 text-xs text-ink-500">Set up by: not recorded</p>;
+ if (by.kind === "zapier") return <p className="mt-1 text-xs text-ink-500">Set up through Zapier</p>;
+ if (by.kind === "callora") return <p className="mt-1 text-xs text-ink-500">Set up by Callora support</p>;
+ return by.admin ? (
+ <p className="mt-1 text-xs text-ink-500">Set up by {by.name}</p>
+ ) : (
+ <p className="mt-1 whitespace-normal text-xs font-medium text-amber-700">
+ Set up by {by.name}, who is no longer an admin. If you don&apos;t know this address, pause or delete it.
+ </p>
+ );
+}
+
 export default function WebhooksClient({
  initial,
  error,
@@ -34,6 +50,16 @@ export default function WebhooksClient({
  const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
  const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
  const [busy, startTransition] = useTransition();
+ const [zapier, setZapier] = useState<string | null>(null);
+ const [zapierFailed, setZapierFailed] = useState(false);
+
+ function showZapier() {
+ startTransition(async () => {
+ const address = await getZapierTriggerUrl().catch(() => null);
+ setZapier(address);
+ setZapierFailed(!address);
+ });
+ }
 
  function toggleEvent(ev: string) {
  setSelectedEvents((s) => (s.includes(ev) ? s.filter((x) => x !== ev) : [...s, ev]));
@@ -199,6 +225,7 @@ export default function WebhooksClient({
  <a className="text-red-500 underline" href={`/settings/webhooks/${wh.id}`}>
  {wh.url}
  </a>
+ <SetUpBy by={wh.setUpBy} />
  </td>
  <td className="p-3">
  <div className="flex flex-wrap gap-1">
@@ -236,6 +263,26 @@ export default function WebhooksClient({
  ))}
  </tbody>
  </table>
+ </div>
+
+ <div className="rounded-xl border bg-white p-4 text-sm">
+ <h2 className="font-semibold text-ink-900">Zapier</h2>
+ <p className="mt-1 text-ink-500">
+ With this address, Zapier can add webhooks for your account. Keep it secret, like a password. It changes when an admin leaves
+ the team or loses admin access.
+ </p>
+ {zapier ? (
+ <pre className="mt-2 overflow-x-auto rounded bg-ink-50 p-3 font-mono text-xs">{zapier}</pre>
+ ) : (
+ <Button variant="secondary" size="sm" className="mt-2" onClick={showZapier} disabled={busy}>
+ Show address
+ </Button>
+ )}
+ {zapierFailed && (
+ <p role="alert" className="mt-2 text-red-700">
+ We couldn&apos;t show the address. Only admins can see it. Please try again.
+ </p>
+ )}
  </div>
  </div>
  );

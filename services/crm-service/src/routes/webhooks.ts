@@ -19,12 +19,13 @@
 import express, { Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { pageQuery, prisma, readPage } from "@callora/shared";
+import { describeVendorError, pageQuery, prisma, readPage, serverError } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { tenantWebhookQueue } from "../lib/queue.js";
 import { within } from "../lib/within.js";
+import { whoSetUp, ZAPIER_CREATE } from "../lib/webhookOwners.js";
 
 const router = express.Router();
 
@@ -42,6 +43,20 @@ function generateSecret(): string {
 }
 function generateZapierToken(): string {
   return `zap_${crypto.randomBytes(24).toString("hex")}`;
+}
+
+/** Zapier has no signed-in user: the customer's address is its key. */
+async function auditZapier(organizationId: string, action: string, webhookId: string, diff?: { url: string; events: string[] }) {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorType: "SYSTEM", actorId: "zapier", organizationId, targetOrganizationId: organizationId,
+        action, entity: "TenantWebhook", entityId: webhookId, ...(diff && { metadata: { diff } }),
+      },
+    });
+  } catch (err) {
+    console.error("[webhooks] audit row not written:", describeVendorError(err));
+  }
 }
 
 function isValidUrl(url: string): boolean {
@@ -135,6 +150,7 @@ router.post("/zapier/subscribe", async (req: Request, res: Response) => {
     },
     select: { id: true },
   });
+  await auditZapier(org.id, ZAPIER_CREATE, wh.id, { url, events });
   res.status(201).json({ id: wh.id, secret });
 });
 
@@ -153,6 +169,7 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
     data: { deletedAt: new Date(), active: false },
   });
   if (result.count === 0) return res.status(404).json({ error: "not found" });
+  await auditZapier(org.id, "WEBHOOK_ZAPIER_DELETE", webhookId);
   res.json({ ok: true });
 });
 
@@ -223,20 +240,26 @@ router.post(
 );
 
 router.get("/", async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
-  const rows = await prisma.tenantWebhook.findMany({
-    where: { organizationId, deletedAt: null },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      url: true,
-      events: true,
-      active: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
-  res.json(rows);
+  const { organizationId, role } = (req as AuthRequest).user!;
+  try {
+    const rows: { id: string }[] = await prisma.tenantWebhook.findMany({
+      where: { organizationId, deletedAt: null },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        url: true,
+        events: true,
+        active: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    // For those who can switch one off.
+    const owners = role === "ADMIN" ? await whoSetUp(organizationId, rows.map((row) => row.id)) : null;
+    res.json(rows.map((row) => ({ ...row, ...(owners && { setUpBy: owners.get(row.id) ?? null }) })));
+  } catch (err) {
+    serverError(res, err);
+  }
 });
 
 router.get("/:id", async (req: Request, res: Response) => {
