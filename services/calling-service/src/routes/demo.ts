@@ -165,7 +165,7 @@ function sendRefusal(res: Response, err: unknown): boolean {
   } else if (name === "NumberNotProvisionedError") {
     refuse(res, 409, name, "Nobody was called: your phone number is still being prepared. Try again in a moment.");
   } else if (name === "SystemPromptMissingError") {
-    refuse(res, 409, name, "Nobody was called: set your AI caller's instructions under Settings first.");
+    refuse(res, 409, name, "Nobody was called: finish your AI caller's script under Settings first.");
   } else if (name === "CompanyNameMissingError") {
     refuse(res, 409, name, "Nobody was called: set your company name under Settings first.");
   } else {

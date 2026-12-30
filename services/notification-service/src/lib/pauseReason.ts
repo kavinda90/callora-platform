@@ -10,7 +10,7 @@ const REASONS: Record<PauseAction, string> = {
   WORK_PAUSED_COLD_EMAIL_OFF: "Callora paused this because sending these emails isn't available yet.",
   WORK_PAUSED_EMAIL_OFF: "Callora paused this because sending these emails isn't available yet.",
   WORK_PAUSED_TRIAL_CALL_CAP: "Callora paused this because your trial's calls are used up. Choose a plan, then press Resume.",
-  WORK_PAUSED_CALLER_NOT_SET_UP: "Callora paused this because your company name or your AI caller's instructions are missing. Fill them in under Settings, then press Resume.",
+  WORK_PAUSED_CALLER_NOT_SET_UP: "Callora paused this because your company name or your AI caller's script is missing or unfinished. Complete it under Settings, then press Resume.",
   WORK_PAUSED_EMAIL_JOB_LOST: "Callora paused this because sending stopped unexpectedly. Press Resume to go on. Nobody gets the same email twice.",
   WORK_PAUSED_EMAIL_QUOTA: "Callora paused this because your plan's emails for this month are used up. Upgrade, or press Resume next month.",
   WORK_PAUSED_CALL_QUOTA: "Callora paused this because your plan's calls or call minutes for this month are used up. Upgrade, or press Resume next month.",

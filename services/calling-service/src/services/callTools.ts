@@ -536,17 +536,24 @@ export async function handleCallBack(vapiCallId: string, args: CallBackArgs): Pr
       select: { businessName: true, contact: { select: { id: true, organizationId: true } } },
     });
     const same = { organizationId: ctx.organizationId, leadId: ctx.leadId, title: `Call back: ${lead?.businessName ?? "prospect"}`, completed: false, deletedAt: null };
-    // Vapi may send the same request again.
-    if (!(await prisma.task.findFirst({ where: same, select: { id: true } }))) {
-      const reason = String(args.reason ?? "").trim().slice(0, 1_000);
+    const reason = String(args.reason ?? "").trim().slice(0, 1_000);
+    const open = await prisma.task.findFirst({ where: same, select: { id: true, description: true } });
+    if (!open) {
       await prisma.task.create({
         data: {
           ...same,
-          description: `They asked your AI caller for a person.${reason ? ` ${reason}` : ""}`,
+          // The Tasks page shows neither the lead nor its number.
+          description: ["They asked your AI caller for a person.", ctx.leadPhone && `Phone: ${ctx.leadPhone}`, reason].filter(Boolean).join("\n"),
           dueDate: new Date(),
           // An old wrong link can name another customer's contact (CAL-120).
           contactId: lead?.contact?.organizationId === ctx.organizationId ? lead.contact.id : null,
         },
+      });
+    } else if (reason && !open.description?.includes(reason)) {
+      // Asked again with more to say. Vapi may also send the same request twice.
+      await prisma.task.updateMany({
+        where: { id: open.id, organizationId: ctx.organizationId },
+        data: { description: `${open.description ?? ""}\n${reason}`.trim().slice(0, 5_000), dueDate: new Date() },
       });
     }
     const out = { ok: true, message: "Say that someone from the team will call them back. Don't say when, and don't say that you are transferring them." };

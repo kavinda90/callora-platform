@@ -92,6 +92,10 @@ export function buildSystemPrompt(orgConfig: VapiOrgConfig): string {
         "Please set it under Settings before starting a campaign."
     );
   }
+  // The settings page's example, not filled in (CAL-297).
+  if (/\[what you (offer|want from the call)\]/i.test(orgConfig.aiSystemPrompt)) {
+    throw new SystemPromptMissingError("The AI caller's script still has parts to fill in.");
+  }
   return orgConfig.aiSystemPrompt;
 }
 

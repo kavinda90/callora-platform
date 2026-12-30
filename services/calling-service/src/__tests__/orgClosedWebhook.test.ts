@@ -367,8 +367,23 @@ describe("they ask for a person (CAL-286)", () => {
     expect(db.table("task")).toHaveLength(1);
     expect(db.table("task")[0]).toMatchObject({
       organizationId: ORG, leadId: "lead-1", title: expect.stringMatching(/^Call back: /),
-      description: expect.stringContaining("ten seats"), dueDate: expect.any(Date),
+      description: expect.stringMatching(/Phone: .+\n.*ten seats$/), dueDate: expect.any(Date),
     });
+    await tool("request_call_back", { reason: "Only in the morning" });
+    expect(db.table("task")).toHaveLength(1);
+    expect(db.table("task")[0].description).toMatch(/ten seats\nOnly in the morning$/);
+  });
+
+  it("a demo call makes no task and no promise", async () => {
+    db.row("campaign", "camp-1").name = "__DEMO__";
+    expect((await ask()).result.ok).toBe(false);
+    expect(db.table("task")).toHaveLength(0);
+  });
+
+  it("another customer's contact isn't linked", async () => {
+    db.table("contact")[0].organizationId = "org-other";
+    expect((await ask()).result.ok).toBe(true);
+    expect(db.table("task")[0].contactId).toBeNull();
   });
 
   it("no task, no promise", async () => {
