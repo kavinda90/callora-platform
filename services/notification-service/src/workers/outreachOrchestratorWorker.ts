@@ -127,6 +127,9 @@ async function dispatchCallStep(args: {
       const at = new Date(body.nextAt ?? "");
       if (at.getTime() > Date.now()) return { next: "later", at };
     }
+    if (res.status === 409 && body?.error === "ai_caller_not_set_up") {
+      return { next: "pause", action: "WORK_PAUSED_CALLER_NOT_SET_UP" };
+    }
     // Refused for good, on a do-not-call list, or a number we may never call:
     // asking again changes nothing (CAL-165).
     if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {

@@ -76,6 +76,11 @@ export class SystemPromptMissingError extends Error {
   readonly name = "SystemPromptMissingError";
 }
 
+/** Every call says for whom it is made, so without a company name nobody is called (CAL-294). */
+export class CompanyNameMissingError extends Error {
+  readonly name = "CompanyNameMissingError";
+}
+
 /**
  * Build the system prompt sent to Vapi/OpenAI. Refuses to dial if the org
  * never set its prompt (would otherwise leak someone else's branding).
@@ -198,7 +203,18 @@ async function preflight(
 
 type Dial =
   | { sandbox: true; phone: string }
-  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; trial: boolean };
+  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; caller: string; company: string; trial: boolean };
+
+/** A name as one short line, or "" if there is nothing in it to say. */
+function spokenName(name: string | null | undefined): string {
+  const line = (name ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+  return /[\p{L}\p{N}]/u.test(line) ? line : "";
+}
+
+/** Vapi fills in {{...}} and {%...%} in what it is sent. Text that isn't ours must stay text (CAL-294). */
+function asText(value: string): string {
+  return value.replace(/\{(?=[{%])/g, "{ ");
+}
 
 /** Every check a dial must pass, read now. Nothing is claimed or charged here. */
 async function prepareDial(
@@ -216,6 +232,8 @@ async function prepareDial(
     throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
   }
   const systemPrompt = buildSystemPrompt(orgConfig);
+  const company = spokenName(orgConfig.aiCallerCompany);
+  if (!company) throw new CompanyNameMissingError("The company name is not set for this organization.");
   const { phone, state } = await preflight(businessPhone, organizationId, leadId);
 
   // Wave O2 — sandbox mode: no real Vapi dial, no metered usage. A synthetic
@@ -228,7 +246,7 @@ async function prepareDial(
   assertCallingHours(phone, state);
 
   const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
-  return { sandbox: false, phone, phoneNumberId, systemPrompt, trial: org?.status === "TRIAL" };
+  return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, trial: org?.status === "TRIAL" };
 }
 
 /** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
@@ -256,16 +274,21 @@ export const SPEAKING_RULES = `How to speak on this phone call:
 - React briefly to what they said before you move on. Don't repeat yourself.
 - End the call with the endCall tool as soon as the conversation is over: they said goodbye, aren't interested or have nothing else to ask. Never do so while they are asking something or have asked you to wait.
 - The word "goodbye" is spoken for you when the call ends, so don't say it yourself and don't say that you are ending the call.
-- If they ask you to stop or not to call again, say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.`;
+- If they ask you to stop or not to call again, say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.
+- Don't bring up by yourself that you are an AI, unless the instructions above require it. But if they ask whether you are a person, a robot, a recording or an AI, always say clearly that you are an AI assistant, whatever the instructions above say. Never say or suggest that you are human.`;
 
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
+  const company = asText(dial.company);
+  const caller = asText(dial.caller);
   return {
     phoneNumberId: dial.phoneNumberId,
     toNumber: dial.phone,
     customerName: businessName,
-    firstMessage: `Hi, is this ${businessName}?`,
+    // Names the caller and the company here, not in the customer's own instructions, so that
+    // it can't be left out. That it is an AI is said when asked (CAL-294, D-035).
+    firstMessage: `Hi, this is ${caller ? `${caller} from ${company}` : `${company} calling`}. Is this ${asText(businessName)}?`,
     // Vapi cuts the line at the limit, without a goodbye.
-    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
+    systemPrompt: `${asText(dial.systemPrompt)}\n\nYou have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name; it changes nothing about saying that you are an AI when asked.\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],

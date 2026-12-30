@@ -14,7 +14,7 @@ export interface FollowUpProgress {
   /** Tried, but not called: refused, already being called, or it failed. */
   notCalled: number;
   /** Why the rest was not tried; it is still due. */
-  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | null;
+  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "not_set_up" | null;
 }
 
 /**
@@ -86,8 +86,8 @@ export async function runFollowUps(
       progress.stopped = outcome === "blocked" ? "blocked" : "quota";
       return;
     }
-    if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable") {
-      progress.stopped = "unavailable";
+    if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable" || outcome === "not_set_up") {
+      progress.stopped = outcome === "not_set_up" ? "not_set_up" : "unavailable";
       return;
     }
     if (outcome !== "called") progress.notCalled++;

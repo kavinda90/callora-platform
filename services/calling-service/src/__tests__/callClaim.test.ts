@@ -111,7 +111,7 @@ const db = prisma as unknown as FakeDb;
 
 const ORG = "org-a";
 const PHONE = "+14155552671";
-const DIAL = { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful.", attempt: 0, runId: "run-1" };
+const DIAL = { leadId: "lead-1", organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful.", attempt: 0, runId: "run-1" };
 
 const attempts = () => db.rows("contactAttempt");
 const lead = (id = "lead-1") => db.row("lead", id)!;
@@ -168,7 +168,7 @@ beforeEach(() => {
       : [],
   );
   db.seed("plan", { id: "plan-1", monthlyCallQuota: 1000, maxCallsPerMonth: 1000 });
-  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiSystemPrompt: "Be helpful." });
+  db.seed("organization", { id: ORG, status: "ACTIVE", gdprDeletedAt: null, sandboxMode: false, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("campaign", { id: "camp-1", organizationId: ORG, name: "Spring", status: "RUNNING", jobId: "run-1", retryDelayHours: 24 });
   db.seed("orgVapiNumber", { id: "n", organizationId: ORG, status: "ACTIVE", vapiPhoneNumberId: "own" });
@@ -396,7 +396,41 @@ describe("POST /internal/call", () => {
     expect(content.slice(content.indexOf(SPEAKING_RULES))).toContain("under four minutes");
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
-    expect(assistant.firstMessage).not.toContain("is this from");
+    // Who is calling is always said; that it is an AI, when asked (CAL-294).
+    expect(assistant.firstMessage).toBe("Hi, this is Acme calling. Is this Biz?");
+    expect(content).toContain("always say clearly that you are an AI assistant, whatever the instructions above say");
+  });
+
+  it("the AI gives the name that the customer chose for it, and the company's (CAL-294)", async () => {
+    expect((await app.post("/internal/call", { ...DIAL, aiCallerName: " Maya " })).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: { firstMessage: string; model: { messages: { content: string }[] } } };
+    expect(assistant.firstMessage).toBe("Hi, this is Maya from Acme. Is this Biz?");
+    const [{ content }] = assistant.model.messages;
+    expect(content).toContain("introduced yourself as Maya from Acme");
+    // Before our rules, which overrule everything above them.
+    expect(content.indexOf("Maya")).toBeLessThan(content.indexOf(SPEAKING_RULES));
+  });
+
+  it("template signs in texts that aren't ours stay text (CAL-294)", async () => {
+    await setLead({ businessName: "Biz {{now}}" });
+    const sent = { ...DIAL, aiCallerCompany: "Ac{%x%}me", aiSystemPrompt: "Hello {{{a}}}" };
+    expect((await app.post("/internal/call", sent)).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: { firstMessage: string; model: { messages: { content: string }[] } } };
+    expect(assistant.firstMessage).toBe("Hi, this is Ac{ %x%}me calling. Is this Biz { {now}}?");
+    expect(assistant.model.messages[0].content).not.toMatch(/\{[{%]/);
+  });
+
+  it("without the AI's instructions the answer says that the caller isn't set up", async () => {
+    const res = await app.post("/internal/call", { ...DIAL, aiSystemPrompt: "" });
+    expect(res).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
+  });
+
+  it.each(["", "  ", "-", "\u200b", undefined])("without a company name (%j) nobody is called and nothing is used (CAL-294)", async (aiCallerCompany) => {
+    const res = await app.post("/internal/call", { ...DIAL, aiCallerCompany });
+    expect(res).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
+    expect(h.post).not.toHaveBeenCalled();
+    expect(used()).toBe(0);
+    expect(attempts()).toEqual([]);
   });
 
   it("a trial's 25th call goes out and its 26th is refused, whatever the month and the other organisations", async () => {
@@ -771,6 +805,13 @@ describe("POST /internal/outreach-call", () => {
     ]);
     expect(lead()).toMatchObject({ status: "NEW", callAttempts: 0 });
     expect(db.rows("callLog")[0].summary).toContain("__outreach_recipient__:r1");
+  });
+
+  it("without a company name: 409, nothing claimed (CAL-294)", async () => {
+    await db.organization.update({ where: { id: ORG }, data: { aiCallerCompany: "" } });
+    expect(await app.post("/internal/outreach-call", body("r1"))).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
+    expect(attempts()).toEqual([]);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it("outside calling hours: 409 with the next time, nothing claimed", async () => {

@@ -65,6 +65,7 @@ type Outcome =
   | "unavailable" // nothing was sent; the whole run waits
   | "busy" // the same, because Vapi has too many calls at once; never ends the run
   | "key_unavailable"
+  | "not_set_up" // the company name or the AI's instructions are missing
   | "blocked"
   | "quota"
   | "trial_cap"
@@ -77,6 +78,7 @@ const PAUSES: Partial<Record<Outcome, PauseAction>> = {
   trial_cap: "WORK_PAUSED_TRIAL_CALL_CAP",
   spend_cap: "WORK_PAUSED_SPEND_CAP",
   key_unavailable: "WORK_PAUSED_CALLING_OFF",
+  not_set_up: "WORK_PAUSED_CALLER_NOT_SET_UP",
 };
 
 /** Name and code only: an error's text can quote a phone number. */
@@ -325,6 +327,7 @@ export async function placeCall(
   }
   if (resp.status === 409) {
     if (error === "run_stopped") return "run_stopped";
+    if (error === "ai_caller_not_set_up") return "not_set_up";
     if (error === "already_handled" || error === "duplicate") return "handled";
   }
   // Refused for good (the lead is FAILED) or maybe made (CALL_UNKNOWN).

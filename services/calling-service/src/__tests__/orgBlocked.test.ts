@@ -179,7 +179,7 @@ beforeEach(() => {
     status: "ACTIVE",
     gdprDeletedAt: null,
     sandboxMode: false,
-    aiSystemPrompt: "Be helpful.",
+    aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful.",
   });
   db.seed("subscription", { id: "sub-a", organizationId: ORG, planId: "plan-1" });
   db.seed("contact", { id: "contact-1", organizationId: ORG, email: "p@prospect.test" });
@@ -215,7 +215,7 @@ afterEach(() => {
 });
 
 const ROUTES: [string, Record<string, unknown>][] = [
-  ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiSystemPrompt: "Be helpful." }],
+  ["/internal/call", { leadId: "lead-1", organizationId: ORG, aiCallerCompany: "Acme", aiSystemPrompt: "Be helpful." }],
   ["/internal/outreach-call", { organizationId: ORG, phone: PHONE, source: { kind: "outreach", recipientId: "r1", sequenceId: "seq-1", step: 0 } }],
 ];
 

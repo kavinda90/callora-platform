@@ -3,7 +3,7 @@ export interface FollowUpRun {
   outsideHours?: number;
   notCalled?: number;
   running?: boolean;
-  stopped?: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | null;
+  stopped?: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "not_set_up" | null;
 }
 
 const STOPPED: Record<NonNullable<FollowUpRun["stopped"]>, string> = {
@@ -12,6 +12,7 @@ const STOPPED: Record<NonNullable<FollowUpRun["stopped"]>, string> = {
   blocked: "Your account can't make calls right now. Please check your billing.",
   quota: "You've reached your call limit.",
   unavailable: "Calling isn't available right now. Please try again later.",
+  not_set_up: "Your company name or your AI caller's instructions are missing. Fill them in under Settings.",
 };
 
 const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;

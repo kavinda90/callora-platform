@@ -6,9 +6,10 @@
  * (role: assistant|user, transcript: text). We pattern-match each
  * USER turn for:
  *
- *   1. Hard-stop keywords ("stop calling", "remove me", "this is a
- *      robot", "fuck off") → end the call via Vapi control + add the
- *      number to the org's DNC list immediately.
+ *   1. Hard-stop keywords ("stop calling", "remove me", "fuck off") →
+ *      end the call via Vapi control + add the number to the DNC list
+ *      immediately. "Are you a robot?" is a question: the AI answers it
+ *      (D-035, CAL-296).
  *   2. Objection categories (price, timing, incumbent vendor, no
  *      authority, etc.) → log a CallSignal so the post-call coaching +
  *      F3 attribution + F5 digest see the pattern.
@@ -36,7 +37,6 @@ import { controlUrl } from "../lib/vapiEvent.js";
 
 const HARD_STOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
   { rx: /\b(stop calling( me)?|don'?t call( me)?( again)?(?! (it|that|the shots)\b)|remove me|take me off)\b/i, label: "stop_calling" },
-  { rx: /\b(this is a robot|are you (a )?(bot|robot|ai|machine)|fake voice)\b/i, label: "ai_disclosure_demand" },
   { rx: /\bfuck (off|you)\b|\bgo away\b/i, label: "hostile" },
   { rx: /\b(do not call|put me on the dnc|do-?not-?call list)\b/i, label: "dnc_request" },
   { rx: /\b(harassment|i'?ll (sue|report)|attorney general)\b/i, label: "legal_threat" },

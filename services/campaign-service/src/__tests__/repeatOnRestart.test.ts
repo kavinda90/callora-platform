@@ -330,6 +330,7 @@ describe("worker: the answers of calling-service", () => {
 
   it.each([
     ["503 vendor_key_unavailable", reply(503, "vendor_key_unavailable"), "WORK_PAUSED_CALLING_OFF"],
+    ["409 not set up", reply(409, "ai_caller_not_set_up"), "WORK_PAUSED_CALLER_NOT_SET_UP"],
     ["429", reply(429, "quota_exceeded"), "WORK_PAUSED_CALL_QUOTA"],
     ["429 trial", reply(429, "trial_call_cap_exceeded"), "WORK_PAUSED_TRIAL_CALL_CAP"],
     ["429 spending", reply(429, "spend_cap_exceeded"), "WORK_PAUSED_SPEND_CAP"],
@@ -1083,6 +1084,12 @@ describe("follow-up run", () => {
     answer = (body) => dialled(body);
     await run();
     expect(h.window.states).toEqual(["TX", ...["a-l2", "a-l3"].map((id) => `area of ${db.row("lead", id)!.phone}`)]);
+  });
+
+  it("stops at the first lead when the AI caller isn't set up, and says so (CAL-294)", async () => {
+    answer = reply(409, "ai_caller_not_set_up");
+    expect(await run()).toEqual({ ...done, processed: 0, stopped: "not_set_up" });
+    expect(requests).toHaveLength(1);
   });
 
   it("starts no call after a cancel during the run", async () => {

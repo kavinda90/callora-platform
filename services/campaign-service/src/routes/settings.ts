@@ -138,6 +138,14 @@ router.patch("/", requireRole("ADMIN"), async (req: Request, res: Response) => {
     aiSystemPrompt?: string | null;
   };
 
+  // Both are spoken at the start of every call (CAL-294).
+  if (aiCallerName !== undefined && (typeof aiCallerName !== "string" || aiCallerName.length > 50)) {
+    return res.status(400).json({ error: "The caller name can have at most 50 characters" });
+  }
+  if (aiCallerCompany !== undefined && (typeof aiCallerCompany !== "string" || aiCallerCompany.length > 100)) {
+    return res.status(400).json({ error: "The company name can have at most 100 characters" });
+  }
+
   try {
     const orgUpdate: Record<string, unknown> = {};
     if (onboardingStep !== undefined) orgUpdate.onboardingStep = onboardingStep;
