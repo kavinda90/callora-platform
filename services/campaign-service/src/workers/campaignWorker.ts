@@ -364,7 +364,8 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
 
   let handled = 0;
   let leftovers = 0;
-  let refused = 0;
+  // On the job, so that it is saved when a round is put back (not by a shutdown).
+  let refused = job.data.refused ?? 0;
   let noNumber = false;
 
   try {
@@ -419,7 +420,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
       if (outcome === "unavailable") return await retryRound(job, token, handled, "WORK_STOPPED_UNAVAILABLE");
       if (outcome === "no_number") noNumber = true;
       if (outcome === "called") refused = 0;
-      if (outcome === "refused" && ++refused >= MAX_REFUSED) {
+      if (outcome === "refused") refused++;
+      job.data.refused = refused;
+      if (outcome === "refused" && refused >= MAX_REFUSED) {
         await pauseCampaign(campaignId, organizationId, "WORK_PAUSED_CALLS_REFUSED", runId);
         console.warn(`[campaignWorker] campaign ${campaignId} paused: ${refused} calls refused in a row`);
         return { status: "PAUSED_QUOTA", processed: index + 1 };

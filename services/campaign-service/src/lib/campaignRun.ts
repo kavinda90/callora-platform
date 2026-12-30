@@ -53,6 +53,8 @@ export interface CampaignCallJobData {
   attempts?: number[];
   /** Rounds in a row that handled no lead. */
   emptyRounds?: number;
+  /** Calls in a row that Vapi refused for good, before the job was put back (CAL-307). */
+  refused?: number;
 }
 
 /** Null: the campaign is running, or not in `from`, so nothing was queued. */

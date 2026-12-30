@@ -14,7 +14,7 @@ export interface FollowUpProgress {
   /** Tried, but not called: refused, already being called, or it failed. */
   notCalled: number;
   /** Why the rest was not tried; it is still due. */
-  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "not_set_up" | null;
+  stopped: "cancelled" | "shutdown" | "blocked" | "quota" | "unavailable" | "refused" | "not_set_up" | null;
 }
 
 /**
@@ -88,7 +88,7 @@ export async function runFollowUps(
     }
     if (outcome === "refused" && ++refused >= MAX_REFUSED) {
       progress.notCalled++;
-      progress.stopped = "unavailable";
+      progress.stopped = "refused";
       return;
     }
     if (outcome === "blocked" || outcome === "quota" || outcome === "trial_cap" || outcome === "spend_cap") {

@@ -366,6 +366,16 @@ describe("worker: the answers of calling-service", () => {
       expect(db.rows("auditLog").map((a) => a.action)).toEqual(["WORK_PAUSED_CALLS_REFUSED"]);
     });
 
+    it("counts on after the run was put back", async () => {
+      many();
+      let n = 0;
+      answer = () => (++n % 4 ? refusal() : reply(503, "vendor_busy")());
+      await expect(runMany()).rejects.toThrow(DelayedError);
+      const saved = updateData.mock.lastCall![0] as Row;
+      expect(saved.refused).toBe(3);
+      await expect(run({ ...saved, leadIds: ids.slice(4), attempts: ids.slice(4).map(() => 0) })).resolves.toEqual({ status: "PAUSED_QUOTA", processed: 2 });
+    });
+
     it("a call in between starts the count again", async () => {
       many();
       let n = 0;
@@ -1022,7 +1032,7 @@ describe("follow-up run", () => {
     const { id: _id, ...lead } = db.row("lead", "a-l1")!;
     for (let i = 0; i < 6; i++) db.seed("lead", { ...lead, id: `more-${i}` });
     answer = reply(422, "call_rejected");
-    expect(await run()).toMatchObject({ processed: 0, notCalled: 5, stopped: "unavailable" });
+    expect(await run()).toMatchObject({ processed: 0, notCalled: 5, stopped: "refused" });
     expect(requests).toHaveLength(5);
   });
 
