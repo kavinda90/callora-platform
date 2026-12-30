@@ -1,44 +1,6 @@
-// Compliance module tests. The calling-service does not currently have a
-// test runner configured; these tests are written to be runnable under
-// either vitest or jest once one is added. They mock @callora/shared so
-// no DB connection is required.
-//
-// To run locally once a runner is wired up:
-//   npx vitest run src/compliance/__tests__/compliance.test.ts
-//   - or -
-//   npx jest src/compliance/__tests__/compliance.test.ts
-//
-// Until then, this file documents the expected behavior and serves as a
-// regression contract.
-
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-nocheck — runner globals (describe/it/expect/jest|vi) are not in deps.
-
-import {
-  complianceCheck,
-  injectConsentDisclosure,
-  recordingRetentionDays,
-  classifyNumber,
-} from "../index.js";
-
-// ---------------------------------------------------------------
-// Mocking @callora/shared.prisma
-// ---------------------------------------------------------------
-const mockState = {
-  subscription: null as null | { plan: { tier: string } },
-};
-
-jest.mock("@callora/shared", () => ({
-  prisma: {
-    subscription: {
-      findUnique: async () => mockState.subscription,
-    },
-  },
-}));
-
-beforeEach(() => {
-  mockState.subscription = { plan: { tier: "STARTER" } };
-});
+/** Which numbers may be called at all: format, premium numbers and countries. Pure code, no database. */
+import { describe, it, expect } from "vitest";
+import { complianceCheck, classifyNumber } from "../index.js";
 
 describe("classifyNumber", () => {
   it("classifies standard NANP", () => {
@@ -80,35 +42,5 @@ describe("complianceCheck", () => {
   it("blocks a country Callora doesn't call", async () => {
     const r = await complianceCheck("+447700900123", "org_1");
     expect(r).toEqual({ allowed: false, reason: "country_not_called" });
-  });
-});
-
-describe("injectConsentDisclosure", () => {
-  it("prepends a disclosure with the org name", () => {
-    const out = injectConsentDisclosure("You are Alex.", "Acme Co");
-    expect(out).toMatch(/Acme Co/);
-    expect(out).toMatch(/may be recorded/);
-    expect(out).toMatch(/You are Alex\./);
-  });
-  it("falls back when org name is empty", () => {
-    const out = injectConsentDisclosure("base", "");
-    expect(out).toMatch(/our team/);
-  });
-  it("is idempotent", () => {
-    const once = injectConsentDisclosure("base", "Acme");
-    const twice = injectConsentDisclosure(once, "Acme");
-    expect(twice).toBe(once);
-  });
-});
-
-describe("recordingRetentionDays", () => {
-  it("returns plan-tier days", () => {
-    expect(recordingRetentionDays("FREE")).toBe(7);
-    expect(recordingRetentionDays("STARTER")).toBe(30);
-    expect(recordingRetentionDays("PRO")).toBe(90);
-    expect(recordingRetentionDays("ENTERPRISE")).toBe(365);
-  });
-  it("falls back to FREE for unknown tiers", () => {
-    expect(recordingRetentionDays("MYSTERY" as any)).toBe(7);
   });
 });

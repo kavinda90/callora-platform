@@ -380,7 +380,7 @@ describe("POST /internal/call", () => {
     await db.organization.update({ where: { id: ORG }, data: { status } });
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     const { assistant } = h.post.mock.calls[0][1] as { assistant: object };
-    expect(assistant).toMatchObject({ maxDurationSeconds: seconds, artifactPlan: { recordingEnabled: false } });
+    expect(assistant).toMatchObject({ maxDurationSeconds: seconds, artifactPlan: { recordingEnabled: false, pcapEnabled: false }, monitorPlan: { listenEnabled: false, controlEnabled: true } });
   });
 
   it("the AI can hang up, and gets our speaking rules after the customer's own instructions (CAL-282)", async () => {

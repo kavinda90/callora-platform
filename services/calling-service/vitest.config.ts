@@ -7,12 +7,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/**/__tests__/**/*.test.ts"],
-    exclude: [
-      "node_modules",
-      "dist",
-      // Predates vitest; uses jest globals + @ts-nocheck.
-      "src/compliance/__tests__/compliance.test.ts",
-    ],
+    exclude: ["node_modules", "dist"],
     testTimeout: 5000,
     pool: "forks",
     alias: [

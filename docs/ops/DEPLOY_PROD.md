@@ -227,6 +227,7 @@ real call. In the Vapi dashboard:
    otherwise, and one that arrives while we restart is lost.
 4. Make one test call to your own phone and say "stop calling me". The call must end, and the number must be on the
    do-not-call list.
+   In the Vapi dashboard the call must have no recording and no packet capture (CAL-283, CAL-288).
 
 **Optional now (features short-circuit gracefully without them):** Stripe,
 Vapi (but see `VAPI_WEBHOOK_SECRET` above), Gemini, Google Maps, Resend, GHL, calendar OAuth — fill in as you
