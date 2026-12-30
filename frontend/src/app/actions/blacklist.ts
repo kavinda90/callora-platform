@@ -25,12 +25,14 @@ export interface AiOptOut {
   businessName: string;
   phone: string | null;
   markedAt: string | null;
-  said: string;
+  conversation: string;
+  shortened: boolean;
+  summary: string | null;
   keptBecause: string | null;
 }
 
-export async function listAiOptOuts(): Promise<AiOptOut[]> {
-  return (await fetchWithAuth("/call-config/ai-opt-outs")).items;
+export async function listAiOptOuts(): Promise<{ items: AiOptOut[]; more: boolean }> {
+  return fetchWithAuth("/call-config/ai-opt-outs");
 }
 
 export async function undoAiOptOut(leadId: string): Promise<{ explanation?: string }> {

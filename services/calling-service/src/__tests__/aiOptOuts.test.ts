@@ -27,7 +27,6 @@ const db = prisma as unknown as {
   after(model: string, op: string, fn: () => unknown): void; lead: { update(args: object): Promise<Row> };
 };
 const app = express().use(express.json(), router);
-app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => void res.status(500).json({}));
 
 async function send(method: string, path: string): Promise<{ status: number; body: any }> {
   const server = app.listen(0, "127.0.0.1");
@@ -42,13 +41,13 @@ async function send(method: string, path: string): Promise<{ status: number; bod
 const list = async () => (await send("GET", "/ai-opt-outs")).body.items;
 const undo = (id = "l") => send("POST", `/ai-opt-outs/${id}/undo`);
 
-const AT = new Date("2026-12-30T10:00:00Z");
+const AT = new Date(Date.now() - 2 * 60 * 60_000);
 const MARK = { doNotCall: true, doNotCallReason: "hard_stop:ai_opt_out", doNotCallAt: AT, status: "DO_NOT_CALL", deletedAt: null };
 function seedLead(id: string, transcript: string | null, more: Row = {}, call: Row = {}) {
   db.seed("lead", { id, organizationId: "a", businessName: `Biz ${id}`, phone: "4155550100", nextCallAt: AT, followUpAt: AT, ...MARK, ...more });
   db.seed("callLog", { id: `c-${id}`, leadId: id, status: "COMPLETED", createdAt: AT, transcript, ...call });
 }
-const UNCLEAR = "AI: Hello\nUser: Laat me met rust";
+const MISHEARD = "AI: Hello\nUser: Can you hold on, my other phone is ringing";
 
 beforeEach(() => {
   h.role = "ADMIN";
@@ -56,18 +55,49 @@ beforeEach(() => {
 });
 
 it("shows what they said, and an admin takes the mark off, with a record and no new call planned", async () => {
-  seedLead("l", UNCLEAR);
+  seedLead("l", MISHEARD, {}, { summary: "They were busy." });
   expect(await list()).toEqual([
-    { id: "l", businessName: "Biz l", phone: "4155550100", markedAt: AT.toISOString(), said: "Laat me met rust", keptBecause: null },
+    {
+      id: "l", businessName: "Biz l", phone: "4155550100", markedAt: AT.toISOString(), keptBecause: null,
+      conversation: MISHEARD, shortened: false, summary: "They were busy.",
+    },
   ]);
   expect(await undo()).toEqual({ status: 200, body: { ok: true } });
   expect(db.row("lead", "l")).toMatchObject({
     doNotCall: false, doNotCallReason: null, doNotCallAt: null, status: "CALLED", nextCallAt: null, followUpAt: null,
   });
   expect(db.rows("auditLog")).toEqual([expect.objectContaining({ action: "AI_OPT_OUT_UNDONE", entity: "Lead", entityId: "l", actorId: "u", organizationId: "a" })]);
-  expect(JSON.stringify(db.rows("auditLog"))).not.toMatch(/4155550100|rust/);
+  expect(JSON.stringify(db.rows("auditLog"))).not.toMatch(/4155550100|ringing/);
   expect(await list()).toEqual([]);
   expect((await undo()).status).toBe(404);
+});
+
+it("shows the question with its answer, and the end of a long conversation", async () => {
+  const end = "AI: Should I take you off our list?\nUser: Yes, please.";
+  seedLead("l", `AI: ${"x".repeat(9_000)}\nUser: Hm\n${end}`);
+  const [item] = await list();
+  expect(item.shortened).toBe(true);
+  expect(item.conversation.endsWith(end)).toBe(true);
+});
+
+// A named limit: our words don't cover Dutch, so an admin has to read it (D-036).
+it("leaves a request in a language we don't know to the admin", async () => {
+  seedLead("l", "AI: Hello\nUser: Laat me met rust");
+  expect((await list())[0]).toMatchObject({ keptBecause: null, conversation: expect.stringContaining("Laat me met rust") });
+});
+
+it("says when there are more than it shows", async () => {
+  for (let i = 0; i < 100; i++) seedLead(`l${i}`, MISHEARD);
+  expect((await send("GET", "/ai-opt-outs")).body).toMatchObject({ more: false, items: { length: 100 } });
+  seedLead("l100", MISHEARD);
+  expect((await send("GET", "/ai-opt-outs")).body).toMatchObject({ more: true, items: { length: 100 } });
+});
+
+it("two leads with one number: each mark is its own", async () => {
+  seedLead("l", MISHEARD);
+  seedLead("l2", MISHEARD);
+  expect((await undo()).status).toBe(200);
+  expect(db.row("lead", "l2")!.doNotCall).toBe(true);
 });
 
 describe("the mark stays", () => {
@@ -85,19 +115,24 @@ describe("the mark stays", () => {
     });
 
   it("they asked in an earlier call", async () => {
-    seedLead("l", UNCLEAR);
+    seedLead("l", MISHEARD);
     db.seed("callLog", { id: "c0", leadId: "l", status: "COMPLETED", createdAt: new Date(0), transcript: "User: remove me" });
     await stays(/own words/);
   });
 
-  it.each([["no transcript", null, {}], ["only the AI spoke", "AI: Hello", {}], ["the call isn't over", UNCLEAR, { status: "IN_PROGRESS" }]])(
+  it.each([["no transcript", null, {}], ["only the AI spoke", "AI: Hello", {}], ["the words were erased", "[REDACTED]", {}], ["the call isn't over", MISHEARD, { status: "IN_PROGRESS" }]])(
     "%s", async (_what, transcript, call) => {
       seedLead("l", transcript, {}, call);
       await stays(/don't have/);
     });
 
+  it("the call was less than an hour ago", async () => {
+    seedLead("l", MISHEARD, { doNotCallAt: new Date(Date.now() - 50 * 60_000) });
+    await stays(/an hour after/);
+  });
+
   it("the number is on the shared list", async () => {
-    seedLead("l", UNCLEAR);
+    seedLead("l", MISHEARD);
     db.seed("dncEntry", { id: "d", phoneE164: "+14155550100", source: "ftc" });
     await stays(/all of Callora/);
   });
@@ -105,14 +140,14 @@ describe("the mark stays", () => {
 
 it.each([["a person's own words", { doNotCallReason: "hard_stop:stop_calling" }], ["another customer's lead", { organizationId: "b" }]])(
   "not shown and not undone: %s", async (_what, more) => {
-    seedLead("l", UNCLEAR, more);
+    seedLead("l", MISHEARD, more);
     expect(await list()).toEqual([]);
     expect((await undo()).status).toBe(404);
     expect(db.row("lead", "l")!.doNotCall).toBe(true);
   });
 
 it.each(["MEMBER", "VIEWER"])("a %s sees it, but can't undo it", async (role) => {
-  seedLead("l", UNCLEAR);
+  seedLead("l", MISHEARD);
   h.role = role;
   expect(await list()).toHaveLength(1);
   expect((await undo()).status).toBe(403);
@@ -120,8 +155,16 @@ it.each(["MEMBER", "VIEWER"])("a %s sees it, but can't undo it", async (role) =>
 });
 
 it("marked again meanwhile: the new mark wins", async () => {
-  seedLead("l", UNCLEAR);
+  seedLead("l", MISHEARD);
   db.after("dncEntry", "findMany", () => db.lead.update({ where: { id: "l" }, data: { doNotCallReason: "hard_stop:stop_calling" } }));
   expect((await undo()).status).toBe(404);
+  expect(db.row("lead", "l")!.doNotCall).toBe(true);
+});
+
+it("without a record nothing changes", async () => {
+  seedLead("l", MISHEARD);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  db.failOnce("auditLog", "create", new Error("down"));
+  expect((await undo()).status).toBe(500);
   expect(db.row("lead", "l")!.doNotCall).toBe(true);
 });

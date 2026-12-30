@@ -28,6 +28,7 @@ import {
   refusalAnswer,
   type GeminiBudget,
   sealToken,
+  serverError,
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
@@ -306,15 +307,23 @@ router.delete("/escalation/:id", async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------
 
 router.get("/ai-opt-outs", async (req: Request, res: Response) => {
-  res.json({ items: await listAiOptOuts((req as AuthRequest).user!.organizationId) });
+  try {
+    res.json(await listAiOptOuts((req as AuthRequest).user!.organizationId));
+  } catch (err) {
+    serverError(res, err);
+  }
 });
 
 // Admins only: afterwards the person can be called again.
 router.post("/ai-opt-outs/:leadId/undo", requireRole("ADMIN"), async (req: Request, res: Response) => {
-  const result = await undoAiOptOut((req as AuthRequest).user!, req.params.leadId);
-  if (result === "not_found") return res.status(404).json({ error: "not_found" });
-  if (result !== "done") return res.status(409).json({ error: "mark_stays", explanation: result.keptBecause });
-  res.json({ ok: true });
+  try {
+    const result = await undoAiOptOut((req as AuthRequest).user!, req.params.leadId);
+    if (result === "not_found") return res.status(404).json({ error: "not_found" });
+    if (result !== "done") return res.status(409).json({ error: "mark_stays", explanation: result.keptBecause });
+    res.json({ ok: true });
+  } catch (err) {
+    serverError(res, err);
+  }
 });
 
 // ---------------------------------------------------------------------

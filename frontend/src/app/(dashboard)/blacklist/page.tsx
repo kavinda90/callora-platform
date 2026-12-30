@@ -16,7 +16,7 @@ export default async function BlacklistPage() {
  entries = [];
  }
 
- let marks: AiOptOut[] = [];
+ let marks: { items: AiOptOut[]; more: boolean } = { items: [], more: false };
  try {
  marks = await listAiOptOuts();
  } catch (err) {
@@ -31,7 +31,7 @@ export default async function BlacklistPage() {
  Numbers on this list will never be dialled by any campaign.
  </p>
  </div>
- {marks.length > 0 && <AiOptOuts items={marks} canUndo={session?.user?.role === "ADMIN"} />}
+ {marks.items.length > 0 && <AiOptOuts {...marks} canUndo={session?.user?.role === "ADMIN"} />}
  <BlacklistManager initial={entries} canRemove={session?.user?.role === "ADMIN"} />
  </div>
  );

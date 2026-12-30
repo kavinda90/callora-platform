@@ -8,7 +8,7 @@ import { undoAiOptOut, type AiOptOut } from "@/app/actions/blacklist";
 import { Button } from "@/components/ui/button";
 
 /** Do-not-call marks that the AI made during a call. */
-export function AiOptOuts({ items, canUndo }: { items: AiOptOut[]; canUndo: boolean }) {
+export function AiOptOuts({ items, more, canUndo }: { items: AiOptOut[]; more: boolean; canUndo: boolean }) {
   const [asking, setAsking] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const router = useRouter();
@@ -58,16 +58,20 @@ export function AiOptOuts({ items, canUndo }: { items: AiOptOut[]; canUndo: bool
                 )
               )}
             </div>
-            {item.said && (
+            {item.summary && <p className="mt-2 text-sm text-ink-700">Summary: {item.summary}</p>}
+            {item.conversation && (
               <div className="mt-2 rounded-lg bg-ink-50 p-3">
-                <p className="text-xs font-medium text-ink-500">What they said</p>
-                <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-sm text-ink-900">{item.said}</p>
+                <p className="text-xs font-medium text-ink-500">
+                  {item.shortened ? "The end of the conversation (the start isn't shown)" : "The conversation"}
+                </p>
+                <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap text-sm text-ink-900">{item.conversation}</p>
               </div>
             )}
             {asking === item.id && !item.keptBecause && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <p className="text-sm text-ink-900">
                   Undo only if they didn&apos;t ask you to stop calling, in any language. Calling them against their wish can be illegal.
+                  Read the conversation to its end first. If their number is also in a running campaign or sequence, it can be called again.
                 </p>
                 <Button variant="destructive" size="sm" disabled={pending} onClick={() => undo(item)}>
                   They didn&apos;t ask. Undo
@@ -80,6 +84,7 @@ export function AiOptOuts({ items, canUndo }: { items: AiOptOut[]; canUndo: bool
           </li>
         ))}
       </ul>
+      {more && <p className="mt-2 text-xs text-ink-500">Only the newest {items.length} are shown.</p>}
     </section>
   );
 }

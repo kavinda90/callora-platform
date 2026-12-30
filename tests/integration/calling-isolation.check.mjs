@@ -135,7 +135,7 @@ async function seed({ db, organizationId, mark, id, phone }) {
   await db.lead.create({
     data: {
       id: id("ai-marked"), businessName: mark, phone: phone(11), organizationId, campaignId: id("ai-campaign"),
-      doNotCall: true, doNotCallReason: "hard_stop:ai_opt_out", doNotCallAt: new Date(), status: "DO_NOT_CALL",
+      doNotCall: true, doNotCallReason: "hard_stop:ai_opt_out", doNotCallAt: new Date(Date.now() - 2 * 36e5), status: "DO_NOT_CALL",
       calls: { create: [{ id: id("ai-call"), duration: 9, status: "COMPLETED", transcript: `AI: Hello\nUser: ${mark}` }] },
     },
   });
