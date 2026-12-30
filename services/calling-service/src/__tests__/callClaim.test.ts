@@ -461,6 +461,14 @@ describe("POST /internal/call", () => {
     expect(h.post).not.toHaveBeenCalled();
   });
 
+  it("a claim that waited too long for the database: try later, nothing taken or sent, and it works again (CAL-298)", async () => {
+    vi.spyOn(prisma as any, "$transaction").mockRejectedValueOnce(Object.assign(new Error("Unable to start a transaction in the given time."), { code: "P2028" }));
+    expect(await app.post("/internal/call", DIAL)).toMatchObject({ status: 503, body: { error: "vendor_unavailable" } });
+    expect([attempts(), used(), h.post.mock.calls.length, lead("lead-1").status]).toEqual([[], 0, 0, "NEW"]);
+    expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+
   it("another organisation can't claim this organisation's lead", async () => {
     db.seed("organization", { id: "org-b", status: "ACTIVE", gdprDeletedAt: null });
     expect((await app.post("/internal/call", { ...DIAL, organizationId: "org-b" })).status).toBe(404);

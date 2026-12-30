@@ -362,6 +362,11 @@ export class VapiService {
       destination: dial.phone,
       units: dial.sandbox ? 0 : 1,
       target,
+    }).catch((err: unknown) => {
+      // The database was too busy and undid the claim, so nothing was sent (CAL-298).
+      // Not VapiBusyError: a campaign repeats that for ever, and each try reserves money.
+      if ((err as { code?: unknown } | null)?.code === "P2028") throw new VapiCallError("unavailable", err);
+      throw err;
     });
 
     if (dial.sandbox) {
