@@ -380,6 +380,13 @@ describe("they ask for a person (CAL-286)", () => {
     expect(db.table("task")).toHaveLength(0);
   });
 
+  it("someone who has refused calls is promised none (CAL-309)", async () => {
+    await tool("do_not_call", {});
+    const { result } = await ask();
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("don't promise a call back") });
+    expect(db.table("task")).toHaveLength(0);
+  });
+
   it("another customer's contact isn't linked", async () => {
     db.table("contact")[0].organizationId = "org-other";
     expect((await ask()).result.ok).toBe(true);

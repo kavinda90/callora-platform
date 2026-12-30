@@ -559,6 +559,12 @@ export async function handleCallBack(vapiCallId: string, args: CallBackArgs): Pr
   if (!ctx?.leadId) return refused;
 
   try {
+    // Nobody is promised a call who has just refused calls (CAL-309).
+    const willing = await prisma.lead.findFirst({ where: { id: ctx.leadId, organizationId: ctx.organizationId, doNotCall: false }, select: { id: true } });
+    if (!willing) {
+      await logEvent(ctx, CALL_BACK, args, refused, Date.now() - t0, "do_not_call");
+      return refused;
+    }
     await saveCallBackTask(ctx, ctx.leadId, String(args.reason ?? ""));
     const out = { ok: true, message: "Say that someone from the team will call them back. Don't say when, and don't say that you are transferring them." };
     await logEvent(ctx, CALL_BACK, args, out, Date.now() - t0);

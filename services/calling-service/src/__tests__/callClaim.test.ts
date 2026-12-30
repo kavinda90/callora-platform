@@ -399,6 +399,8 @@ describe("POST /internal/call", () => {
     expect(content).toContain("do_not_call tool first");
     // On a real call it offered its own help to someone who asked for a person (CAL-309).
     expect(content).toContain("ask to speak to a person, a colleague or a manager, use the request_call_back tool at once");
+    expect(content).toContain("If they also ask not to be called again, use the do_not_call tool first and don't offer a call back.");
+    expect(content).toContain("If they only ask whether you are a person, answer that instead.");
     const silent = assistant.model.tools.filter((t) => JSON.stringify(t.messages) === '[{"type":"request-start","content":""}]');
     expect(silent.map((t) => t.function?.name)).toEqual(["do_not_call", "request_call_back", "log_fact"]);
     // Who is calling is always said; that it is an AI, when asked (CAL-294).
