@@ -25,6 +25,7 @@ import {
   startCampaignRun,
 } from "../lib/campaignRun.js";
 import { dueFollowUps, runFollowUps, type FollowUpProgress } from "../lib/followUpRun.js";
+import { writeAuditLog } from "../lib/audit.js";
 import { callQueue } from "../lib/queue.js";
 import { stopReason } from "../lib/stopReason.js";
 
@@ -131,6 +132,7 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
       },
     });
 
+    await writeAuditLog(req, "CAMPAIGN_UPDATE", "Campaign", campaign.id, { fields: Object.keys(settings) });
     res.json(updated);
   } catch (error) {
     serverError(res, error);
@@ -431,6 +433,7 @@ async function enqueueCampaignCalls(req: Request, res: Response) {
     const jobId = await startCampaignRun(campaignId, organizationId, leads);
     if (!jobId) return res.status(400).json({ error: "Campaign already running" });
 
+    await writeAuditLog(req, "CAMPAIGN_START", "Campaign", campaignId, { leads: leads.length });
     res.json({ success: true, jobId, totalLeads: leads.length });
   } catch (error: any) {
     console.error("Call Enqueue Error:", error?.name, error?.code);
@@ -493,6 +496,7 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
       where: { id: campaignId },
       data: { status: "CANCELLED" },
     });
+    await writeAuditLog(req, "CAMPAIGN_STOP", "Campaign", campaignId);
 
     res.json({ success: true });
   } catch (error) {
@@ -535,6 +539,8 @@ router.post("/:id/followups", async (req: Request, res: Response) => {
   const late = new Promise<true>((resolve) => {
     timer = setTimeout(() => resolve(true), FOLLOWUP_ANSWER_MS);
   });
+  // Before the calls: a run that fails halfway has made some.
+  await writeAuditLog(req, "CAMPAIGN_FOLLOWUPS_START", "Campaign", campaign.id);
   const run = runFollowUps(campaign, progress).then(() => false);
   try {
     const running = await Promise.race([run, late]);

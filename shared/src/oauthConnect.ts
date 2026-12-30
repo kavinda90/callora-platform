@@ -18,6 +18,10 @@ export const CONNECT_COOKIES: Record<ConnectKind, { name: string; path: string }
 
 export interface ConnectClaims {
   organizationId: string;
+  /** Who started it, for the audit log. Missing in one started before CAL-308. */
+  userId?: string;
+  /** Set only for an operator who is signed in as the customer. */
+  impersonatedBy?: string;
   /** Which calendar. */
   provider?: string;
 }
@@ -32,7 +36,18 @@ function sign(body: string): string {
   return createHmac("sha256", secret).update(body).digest("base64url");
 }
 
-export function startConnection(kind: ConnectKind, claims: ConnectClaims): { state: string; browserKey: string } {
+/** `user` comes from the verified login. */
+export function startConnection(
+  kind: ConnectKind,
+  user: { organizationId: string; userId: string },
+  provider?: string,
+): { state: string; browserKey: string } {
+  const claims: ConnectClaims = {
+    organizationId: user.organizationId,
+    userId: user.userId,
+    ...("impersonatedBy" in user && { impersonatedBy: String(user.impersonatedBy) }),
+    provider,
+  };
   const browserKey = randomBytes(32).toString("base64url");
   const body = Buffer.from(JSON.stringify({ ...claims, kind, key: hash(browserKey), ts: Date.now() })).toString("base64url");
   return { state: `${body}.${sign(body)}`, browserKey };
@@ -56,12 +71,13 @@ export function finishConnection(
     const [body, signature] = state.split(".");
     if (!body || !signature || !same(signature, sign(body))) return "invalid";
     const claims = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Record<string, unknown>;
-    const { organizationId, provider, key, ts } = claims;
+    const { organizationId, key, ts } = claims;
     if (claims.kind !== kind || typeof organizationId !== "string" || typeof key !== "string") return "invalid";
     if (typeof ts !== "number" || Date.now() - ts > MINUTES[kind] * 60_000) return "invalid";
     const browserKey = cookie(cookieHeader, CONNECT_COOKIES[kind].name);
     if (!browserKey || !same(hash(browserKey), key)) return "other_browser";
-    return { organizationId, ...(typeof provider === "string" ? { provider } : {}) };
+    const given = (["userId", "impersonatedBy", "provider"] as const).filter((name) => typeof claims[name] === "string");
+    return { organizationId, ...Object.fromEntries(given.map((name) => [name, claims[name]])) };
   } catch {
     return "invalid";
   }

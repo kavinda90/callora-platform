@@ -27,7 +27,7 @@ export function auditRow(
 }
 
 export async function writeAuditLog(
-  req: Request,
+  req: Request | Pick<AuthRequest, "user">,
   action: string,
   entity?: string | null,
   entityId?: string | null,

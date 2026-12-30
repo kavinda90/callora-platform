@@ -32,6 +32,7 @@ import {
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { auditChanges } from "../lib/auditChanges.js";
+import { writeAuditLog } from "../lib/audit.js";
 import { validateBody } from "../lib/validate.js";
 import { listAiOptOuts, undoAiOptOut } from "../services/aiOptOuts.js";
 import { buildAuthorizeUrl, exchangeCodeForTokens } from "../services/calendarSync.js";
@@ -84,7 +85,7 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
       return res.status(403).send("This organization can no longer connect a calendar.");
     }
     const tokens = await exchangeCodeForTokens(provider, code);
-    await prisma.calendarConnection.upsert({
+    const { id } = await prisma.calendarConnection.upsert({
       where: {
         organizationId_provider_accountEmail: {
           organizationId: decoded.organizationId,
@@ -111,6 +112,9 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
         errorMessage: null,
       },
     });
+    if (decoded.userId) {
+      await writeAuditLog({ user: decoded as AuthRequest["user"] }, "CALL_CONFIG_CREATE", "CalendarConnection", id, { provider });
+    }
     const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     res.redirect(`${appUrl}/call-config?calendar=connected`);
   } catch (err) {
@@ -520,9 +524,8 @@ const connectStartSchema = z.object({
 });
 
 router.post("/calendar/connect", validateBody(connectStartSchema), async (req: Request, res: Response) => {
-  const { organizationId } = (req as AuthRequest).user!;
   const { provider } = req.body as z.infer<typeof connectStartSchema>;
-  const { state, browserKey } = startConnection("calendar", { organizationId, provider });
+  const { state, browserKey } = startConnection("calendar", (req as AuthRequest).user!, provider);
   const start = await buildAuthorizeUrl(provider, state);
   // The frontend keeps the key in a cookie and doesn't pass it on.
   res.json({ authorizeUrl: start.url, browserKey });

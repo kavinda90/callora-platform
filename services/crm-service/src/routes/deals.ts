@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
+import { writeAuditLog } from "../lib/audit.js";
 import { ownLinks, ownsReferences } from "../lib/ownership.js";
 
 const router = express.Router();
@@ -113,7 +114,8 @@ router.patch("/:id", async (req: Request, res: Response) => {
 router.delete("/:id", async (req: Request, res: Response) => {
   const { organizationId } = (req as AuthRequest).user!;
   try {
-    await prisma.deal.deleteMany({ where: { id: req.params.id, organizationId } });
+    const { count } = await prisma.deal.deleteMany({ where: { id: req.params.id, organizationId } });
+    if (count) await writeAuditLog(req, "DEAL_DELETE", "Deal", req.params.id);
     res.json({ success: true });
   } catch (err) {
     serverError(res, err);

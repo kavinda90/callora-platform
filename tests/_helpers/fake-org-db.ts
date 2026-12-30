@@ -25,6 +25,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   },
   orgVapiNumber: { organization: one("organization", "organizationId") },
   callLog: { lead: one("lead", "leadId") },
+  campaign: { organization: one("organization", "organizationId") },
   note: { lead: one("lead", "leadId") },
   task: { lead: one("lead", "leadId"), assignedTo: one("user", "assignedToId"), contact: one("contact", "contactId") },
   emailSend: { campaign: one("emailCampaign", "campaignId") },
