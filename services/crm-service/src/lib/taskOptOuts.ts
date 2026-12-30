@@ -33,7 +33,7 @@ export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]):
   const marked = new Set<string>();
   const unclear = new Set<string>();
   /** Task by task, whom it is about: the opt-out can be on another of the contact's leads (CAL-304). */
-  const contacts = new Map<string, string>();
+  const contacts = new Map<string, string[]>();
   const numbers = new Map<string, string[]>();
   const forms = new Map<string, string[]>();
   for (const { id, completed, lead, contact } of tasks) {
@@ -45,8 +45,8 @@ export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]):
     for (const phone of phones) forms.set(phone.e164, oldPhoneForms(phone));
     numbers.set(id, phones.map((phone) => phone.e164));
     if (own.some((linked) => linked!.phone?.trim() && !numbersOf(linked!.phone).length)) unclear.add(id);
-    const contactId = (own.includes(contact) && contact?.id) || (own.includes(lead) && lead?.contactId);
-    if (contactId) contacts.set(id, contactId);
+    const about = [own.includes(contact) && contact?.id, own.includes(lead) && lead?.contactId].filter((c) => typeof c === "string");
+    if (about.length) contacts.set(id, about);
   }
   if (!forms.size && !contacts.size) return { marked, unclear };
 
@@ -77,6 +77,6 @@ export async function tasksNotToCall(organizationId: string, tasks: OpenTask[]):
   }
   for (const [id, own] of numbers) if (own.some((e164) => blocked.has(e164))) marked.add(id);
   const refused = new Set(leads.map((l) => l.contactId));
-  for (const [id, contactId] of contacts) if (refused.has(contactId)) marked.add(id);
+  for (const [id, about] of contacts) if (about.some((contactId) => refused.has(contactId))) marked.add(id);
   return { marked, unclear };
 }

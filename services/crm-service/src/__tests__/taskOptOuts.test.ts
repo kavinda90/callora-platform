@@ -59,6 +59,7 @@ it.each<[string, () => void]>([
   ["a task with only a contact", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: PHONE }); lead("l2", { doNotCall: true }); task("t", null, { contactId: "c" }); }],
   ["another lead of the same contact, with another number", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: PHONE }); lead("l2", { phone: "+14155550199", doNotCall: true, contactId: "c" }); task("t", null, { contactId: "c" }); }],
   ["the same from the task's lead, without a number", () => { db.reset(); lead("l", { phone: null, contactId: "c" }); lead("l2", { phone: null, doNotCall: true, contactId: "c" }); task("t", "l"); }],
+  ["a task whose lead belongs to another contact than the task's", () => { db.reset(); db.seed("contact", { id: "c", organizationId: "a", phone: null }); lead("l", { phone: null, contactId: "c2" }); lead("l2", { phone: null, doNotCall: true, contactId: "c2" }); task("t", "l", { contactId: "c" }); }],
   ["also a deleted one", () => lead("l2", { doNotCall: true, deletedAt: new Date() })],
   ["the Blacklist page", () => db.seed("blacklist", { id: "b", organizationId: "a", phoneNumber: PHONE })],
   ["the shared list", () => db.seed("dncEntry", { id: "d", phoneE164: PHONE, source: "x", expiresAt: null })],

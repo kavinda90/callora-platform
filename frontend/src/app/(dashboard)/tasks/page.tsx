@@ -109,7 +109,7 @@ function TaskRow({ task }: { task: any }) {
  <p className="mt-1 text-xs font-semibold text-red-600">Don&apos;t call: they are marked do-not-call.</p>
  )}
  {task.phoneUnclear && !task.doNotCall && !task.completed && (
- <p className="mt-1 text-xs text-amber-700">Their phone number can&apos;t be read, so do-not-call lists weren&apos;t checked.</p>
+ <p className="mt-1 text-xs text-amber-700">A phone number of theirs can&apos;t be read, so it wasn&apos;t checked against do-not-call lists.</p>
  )}
  <div className="flex items-center gap-3 mt-1 flex-wrap">
  {task.dueDate && (
