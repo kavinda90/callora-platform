@@ -21,7 +21,8 @@ describe("encryption", () => {
 
   it.each(["x", "a made-up key", "ключ 🔑", "a".repeat(10_000)])("gives back what was saved (%#)", (text) => {
     const saved = encryptSecret(text);
-    expect(Buffer.from(saved, "base64").includes(Buffer.from(text))).toBe(false);
+    // One letter can be among the random bytes by chance.
+    if (text.length > 5) expect(Buffer.from(saved, "base64").includes(Buffer.from(text))).toBe(false);
     expect(decryptSecret(saved)).toBe(text);
   });
 
@@ -59,8 +60,14 @@ describe("encryption", () => {
     },
   );
 
-  it.each(["", "short", randomBytes(28).toString("base64")])("text that was never encrypted is refused (%#)", (text) => {
+  it.each(["", "short", randomBytes(28).toString("base64")])("text that is too short to be encrypted is refused (%#)", (text) => {
     expect(() => decryptSecret(text)).toThrow("too short");
+  });
+
+  it("text that was never encrypted is refused", () => {
+    for (const text of ["a made-up key that was saved as it is, without any encryption", randomBytes(60).toString("base64")]) {
+      expect(() => decryptSecret(text)).toThrow();
+    }
   });
 });
 
