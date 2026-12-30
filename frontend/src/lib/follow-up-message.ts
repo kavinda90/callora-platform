@@ -12,7 +12,7 @@ const STOPPED: Record<NonNullable<FollowUpRun["stopped"]>, string> = {
   blocked: "Your account can't make calls right now. Please check your billing.",
   quota: "You've reached your call limit.",
   unavailable: "Calling isn't available right now. Please try again later.",
-  refused: "The rest was stopped because several calls in a row were refused. Check your leads' phone numbers and your AI caller's settings. If it happens again, contact us.",
+  refused: "The rest was stopped because several calls in a row were refused. Those leads won't be called again. Check your leads' phone numbers and your AI caller's settings. If it happens again, contact us.",
   not_set_up: "Your company name or your AI caller's script is missing or unfinished. Complete it under Settings.",
 };
 

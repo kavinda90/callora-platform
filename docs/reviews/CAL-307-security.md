@@ -138,3 +138,18 @@ What it says is true. But Start doesn't take FAILED leads, so the five that were
 - **6:** fixed: the texts say that the refused people aren't called again, and a follow-up run has a text of its own.
 
 Tested. Not rechecked by the reviewer yet.
+
+## Second recheck (cecc1c4, 2026-12-30)
+
+**PASS WITH NOTES. Findings 4, 5 and 6 are fixed.** Nothing left has to be done before the merge.
+
+Run: campaign (664) and notification (2,729) tests pass, type checks of both clean, all checks of PR 215 green.
+
+- **Can a sequence pause wrongly?** No. Only an answer from Vapi that refuses the call for good counts; a do-not-call block doesn't. A call that was made sets the count to zero. The count can last for days if no call is made in between, but five refusals with no success is what it should catch. Resume starts at zero.
+- **Can it never pause?** Only if the process restarts again and again before the fifth refusal. With more than one process each would count for itself, so a few more people would be stopped first. Both are acceptable.
+- **After the pause:** the others in the same round are left alone, because the sequence is read again before each person.
+- **Memory:** one small number for each sequence that has one to four refusals. It isn't removed when such a sequence ends, but it is gone at the next restart. No limit is needed.
+- **Campaign:** the count is saved each time a round is put back, except by a shutdown, as the comment says. A new Start begins at zero.
+- **Texts:** all three are true. The one for a follow-up run, unlike the other two, doesn't say that the refused leads won't be called again. Optional: add it.
+
+The follow-up run's text now says it too (main session, after the second recheck).
