@@ -119,6 +119,29 @@ describe.each(scopes)("reason precedence on an %s row", (_label, org) => {
   );
 });
 
+describe.each(scopes)("a block set by hand is removed while a stronger one is saved, %s row (CAL-312)", (_label, org) => {
+  const removeAfterRead = (times: number) => {
+    const read = s().findFirst.getMockImplementation()!;
+    s().findFirst.mockImplementation(((args: never) => {
+      if (times-- <= 0) return read(args);
+      // Read as there, but gone by now: the table is empty.
+      return Promise.resolve(stored(org, "MANUAL"));
+    }) as never);
+  };
+
+  it("the stronger one is there afterwards", async () => {
+    removeAfterRead(1);
+    await write(org, "UNSUBSCRIBED");
+    expect(rows()).toEqual([stored(org, "UNSUBSCRIBED", "NEW")]);
+  });
+
+  it("fails if it keeps changing, so that it is tried again", async () => {
+    s().findFirst.mockImplementation((async () => stored(org, "MANUAL")) as never);
+    await expect(write(org, "COMPLAINED")).rejects.toThrow("not saved");
+    expect(s().updateMany).toHaveBeenCalledTimes(5);
+  });
+});
+
 describe("create against create", () => {
   it.each<[SuppressionReason, SuppressionReason]>([
     ["BOUNCED", "COMPLAINED"],

@@ -23,27 +23,36 @@ function hasCode(err: unknown, code: string): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === code;
 }
 
+const MAX_TRIES = 5;
+
 async function writeSuppression(write: SuppressionWrite): Promise<void> {
   const { email, organizationId, reason, source } = write;
 
-  // The precedence condition is in the UPDATE's WHERE, so a stronger reason
-  // committed after our read is not overwritten. Matching 0 rows is normal.
-  const guardedUpdate = async (): Promise<void> => {
-    await prisma.emailSuppression.updateMany({
+  for (let i = 0; i < MAX_TRIES; i++) {
+    const existing = await prisma.emailSuppression.findFirst({ where: { email, organizationId } });
+    if (!existing) {
+      try {
+        await prisma.emailSuppression.create({ data: { email, organizationId, reason, source } });
+        return;
+      } catch (err: unknown) {
+        // Another request created it first: look again.
+        if (!hasCode(err, "P2002")) throw err;
+        continue;
+      }
+    }
+    if (!(REPLACEABLE[reason] as string[]).includes(existing.reason)) return;
+    // The precedence condition is in the UPDATE's WHERE, so a stronger reason
+    // committed after our read is not overwritten.
+    const { count } = await prisma.emailSuppression.updateMany({
       where: { email, organizationId, reason: { in: REPLACEABLE[reason] } },
       data: { reason, source },
     });
-  };
-
-  const existing = await prisma.emailSuppression.findFirst({ where: { email, organizationId } });
-  if (existing) return guardedUpdate();
-
-  try {
-    await prisma.emailSuppression.create({ data: { email, organizationId, reason, source } });
-  } catch (err: unknown) {
-    if (!hasCode(err, "P2002")) throw err;
-    await guardedUpdate();
+    if (count) return;
+    // Made stronger since it was read, or deleted: an admin can remove a block that was
+    // set by hand, and this one must not be lost with it (CAL-312). Look again.
   }
+  // The caller fails, and Resend or the job tries again.
+  throw new Error("suppression not saved: it kept changing");
 }
 
 /**
