@@ -1,0 +1,35 @@
+name: Images
+
+# Builds the three production images as a deploy would, and checks that they work.
+# Nothing is pushed or deployed. On pull requests only, so once per change.
+
+on:
+  pull_request:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Without this they are first built during a deploy (CAL-311).
+  images:
+    name: Image — ${{ matrix.bundle }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        bundle: [edge, core, io]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -f bundles/${{ matrix.bundle }}/Dockerfile -t check .
+
+      - name: The Prisma client is there once, and every service in it loads
+        run: docker run --rm --network none -v "$PWD/tests/image-check.cjs:/app/image-check.cjs:ro" check node image-check.cjs
+
+      - name: Size
+        run: docker image inspect check --format '{{.Size}}' | numfmt --to=iec

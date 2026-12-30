@@ -13,7 +13,7 @@ COPY services/campaign-service/package.json services/campaign-service/package-lo
 RUN cd services/campaign-service && npm install --no-audit --no-fund --ignore-scripts
 COPY services/campaign-service/ services/campaign-service/
 RUN cd services/campaign-service && npm run build
-RUN rm -f services/campaign-service/node_modules/@callora/shared && mkdir -p services/campaign-service/node_modules/@callora/shared && cp -r shared/dist services/campaign-service/node_modules/@callora/shared/dist && cp shared/package.json services/campaign-service/node_modules/@callora/shared/package.json && cp -r shared/src/prisma/generated services/campaign-service/node_modules/@callora/shared/dist/prisma/generated
+RUN rm -f services/campaign-service/node_modules/@callora/shared && mkdir -p services/campaign-service/node_modules/@callora/shared && cp -r shared/dist services/campaign-service/node_modules/@callora/shared/dist && cp shared/package.json services/campaign-service/node_modules/@callora/shared/package.json
 
 FROM node:20-bookworm-slim
 RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
