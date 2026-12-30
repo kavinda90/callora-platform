@@ -195,6 +195,18 @@ describe("what the page shows", () => {
     expect((await api("GET", "/plan")).body.choices.map((p: Row) => p.tier)).toEqual(["STARTER", "PRO"]);
   });
 
+  it("each plan to choose says what it allows (CAL-303)", async () => {
+    await (prisma as any).plan.updateMany({ where: { tier: "STARTER" }, data: { monthlyCallQuota: 500, maxCallsPerMonth: null, monthlyLeadQuota: 1_000, maxPlacesPerMonth: 3_000, maxGeminiTokensPerMonth: 10_000_000, maxEmailsPerMonth: 5_000, seatLimit: 3 } });
+    await (prisma as any).plan.updateMany({ where: { tier: "ENTERPRISE" }, data: { monthlyCallQuota: 5, maxCallsPerMonth: 9, monthlyLeadQuota: 7, maxPlacesPerMonth: null, maxGeminiTokensPerMonth: null, maxEmailsPerMonth: null, seatLimit: null } });
+    const starter = { calls: 500, minutes: 600, leads: 1_000, searches: 150, aiTokens: 10_000_000, emails: 5_000, people: 3 };
+    expect((await api("GET", "/plan")).body.options.map((o: Row) => o.limits)).toEqual([
+      starter,
+      { calls: 9, minutes: null, leads: 7, searches: null, aiTokens: null, emails: null, people: null },
+    ]);
+    await (prisma as any).subscription.updateMany({ where: { organizationId: org }, data: { stripeSubscriptionId: null } });
+    expect((await api("GET", "/plan")).body.choices[0]).toMatchObject({ tier: "STARTER", name: "STARTER", limits: starter });
+  });
+
   it("the plan paid for, the others and their direction", async () => {
     const { body } = await api("GET", "/plan");
     expect(body).toMatchObject({ current: { tier: "PRO", amount: 14900, currency: "usd" }, interval: "month", scheduled: null, cancelsAt: null });

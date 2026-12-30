@@ -21,7 +21,7 @@ export interface PlanUsage {
 /** What a call reserves (calling-service, services/vapi.ts). With less left, calls are refused. */
 const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
 /** A search counts 20 places (shared/src/quota). */
-const PER_SEARCH = 20;
+export const PER_SEARCH = 20;
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.floor((used / limit) * 100)) : 100);
 

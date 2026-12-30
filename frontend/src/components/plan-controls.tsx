@@ -11,6 +11,7 @@ import {
 } from "@/app/actions/plan";
 import { ConfirmationModal } from "@/components/confirmation-modal";
 import { Button } from "@/components/ui/button";
+import { planLimitTexts } from "@/lib/plan-limits";
 
 const money = (amount: number, currency: string) => {
   const format = new Intl.NumberFormat("en-US", { style: "currency", currency });
@@ -97,17 +98,24 @@ export default function PlanControls({ plan }: { plan: PlanStatus }) {
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           {plan.options.map((option) => (
-            <Button
-              key={option.tier}
-              type="button"
-              variant={option.kind === "upgrade" ? "default" : "outline"}
-              onClick={() => choose(option.tier)}
-              disabled={pending}
-            >
-              {option.kind === "upgrade" ? "Upgrade" : "Switch"} to {option.name} ({money(option.amount, current.currency)} per {interval})
-            </Button>
+            <div key={option.tier} className="space-y-3">
+              <p className="text-sm font-medium">{option.name}, each month:</p>
+              <ul className="list-disc pl-5 text-sm text-ink-500">
+                {planLimitTexts(option.limits).map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
+              <Button
+                type="button"
+                variant={option.kind === "upgrade" ? "default" : "outline"}
+                onClick={() => choose(option.tier)}
+                disabled={pending}
+              >
+                {option.kind === "upgrade" ? "Upgrade" : "Switch"} to {option.name} ({money(option.amount, current.currency)} per {interval})
+              </Button>
+            </div>
           ))}
         </div>
       )}

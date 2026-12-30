@@ -1,8 +1,9 @@
 import type Stripe from "stripe";
-import { prisma, logger, timeVendorCall } from "@callora/shared";
+import { PLAN_CALL_MINUTES, prisma, logger, timeVendorCall } from "@callora/shared";
 import { ensureStripe, stripeErrorForLog } from "./stripe.js";
 import { withPlanLock } from "../lib/planLock.js";
 import { syncSubscription } from "../lib/subscriptionSync.js";
+import { PER_SEARCH } from "./usage.js";
 
 /**
  * A subscriber changes plan (CAL-205). A higher plan charges the difference at
@@ -33,15 +34,39 @@ const isoTime = (seconds: number) => new Date(seconds * 1000).toISOString();
 const now = () => Math.floor(Date.now() / 1000);
 const idOf = (x: string | { id: string }) => (typeof x === "string" ? x : x.id);
 
+/** The columns of a plan's limits. */
+const LIMITS = {
+  monthlyCallQuota: true, maxCallsPerMonth: true, monthlyLeadQuota: true, maxPlacesPerMonth: true,
+  maxGeminiTokensPerMonth: true, maxEmailsPerMonth: true, seatLimit: true,
+} as const;
+
 interface PaidPlan {
   tier: string;
   name: string;
   stripePriceId: string;
+  monthlyCallQuota: number;
+  maxCallsPerMonth: number | null;
+  monthlyLeadQuota: number;
+  maxPlacesPerMonth: number | null;
+  maxGeminiTokensPerMonth: number | null;
+  maxEmailsPerMonth: number | null;
+  seatLimit: number | null;
 }
+
+/** What a plan allows in a month, as the limits themselves are read. Null: no limit. (CAL-303) */
+const limitsOf = (p: Omit<PaidPlan, "name" | "stripePriceId">) => ({
+  calls: p.maxCallsPerMonth ?? p.monthlyCallQuota,
+  minutes: PLAN_CALL_MINUTES[p.tier] ?? null,
+  leads: p.monthlyLeadQuota,
+  searches: p.maxPlacesPerMonth === null ? null : Math.floor(p.maxPlacesPerMonth / PER_SEARCH),
+  aiTokens: p.maxGeminiTokensPerMonth,
+  emails: p.maxEmailsPerMonth,
+  people: p.seatLimit,
+});
 const findPlans = (): Promise<PaidPlan[]> =>
   prisma.plan.findMany({
     where: { tier: { in: [...PAID_TIERS] } },
-    select: { tier: true, name: true, stripePriceId: true },
+    select: { tier: true, name: true, stripePriceId: true, ...LIMITS },
   });
 
 /** The organisation's subscription in Stripe, or null if it has none that runs. */
@@ -100,12 +125,13 @@ const kindOf = (from: Stripe.Price, to: Stripe.Price) =>
 async function firstPlans(organizationId: string) {
   const row = await prisma.subscription.findUnique({ where: { organizationId }, select: { stripeSubscriptionId: true, status: true } });
   if (!row || (row.stripeSubscriptionId && row.status !== "INCOMPLETE")) return [];
-  return prisma.plan.findMany({
+  const plans = await prisma.plan.findMany({
     // Enterprise is by agreement (D-028).
     where: { tier: { in: ["STARTER", "PRO"] } },
     orderBy: { priceCents: "asc" },
-    select: { tier: true, name: true, priceCents: true, monthlyCallQuota: true, monthlyLeadQuota: true, seatLimit: true },
+    select: { tier: true, name: true, priceCents: true, ...LIMITS },
   });
+  return plans.map((p) => ({ tier: p.tier, name: p.name, priceCents: p.priceCents, limits: limitsOf(p) }));
 }
 
 export async function getPlanStatus(organizationId: string) {
@@ -124,7 +150,7 @@ export async function getPlanStatus(organizationId: string) {
     scheduled: next ? { name: nextPlan?.name ?? null, at: isoTime(next.start_date) } : null,
     options: others.flatMap((p, i) => {
       const price = prices[i];
-      return price ? [{ tier: p.tier, name: p.name, amount: price.unit_amount, kind: kindOf(item.price, price) }] : [];
+      return price ? [{ tier: p.tier, name: p.name, amount: price.unit_amount, kind: kindOf(item.price, price), limits: limitsOf(p) }] : [];
     }),
   };
 }

@@ -4,11 +4,9 @@ import { useState, useTransition } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { startCheckout, type PaidTier, type PlanChoice } from "@/app/actions/plan";
 import { Button } from "@/components/ui/button";
+import { planLimitTexts } from "@/lib/plan-limits";
 
 /** Buying the first plan: opens Stripe's payment page (CAL-264). */
-/** calling-service refuses calls after these: services/planMinutes.ts. */
-const CALL_MINUTES: Partial<Record<PaidTier, number>> = { STARTER: 600, PRO: 2_000 };
-
 export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -42,11 +40,12 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
               <p className="text-2xl font-bold">
                 ${plan.priceCents / 100} <span className="text-sm font-normal text-ink-500">per month</span>
               </p>
-              <p className="mt-1 text-sm text-ink-500">
-                {plan.monthlyCallQuota.toLocaleString("en-US")} calls
-                {CALL_MINUTES[plan.tier] ? ` (up to ${CALL_MINUTES[plan.tier]?.toLocaleString("en-US")} minutes)` : ""} and {plan.monthlyLeadQuota.toLocaleString("en-US")} leads a month,{" "}
-                {plan.seatLimit === 1 ? "one person" : `up to ${plan.seatLimit} people`}
-              </p>
+              <p className="mt-2 text-sm font-medium">Each month:</p>
+              <ul className="mt-1 list-disc pl-5 text-sm text-ink-500">
+                {planLimitTexts(plan.limits).map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
             </div>
             <Button type="button" onClick={() => choose(plan.tier)} disabled={pending}>
               Choose {plan.name}

@@ -18,7 +18,18 @@ export interface PlanStatus {
   periodEnd: string;
   cancelsAt: string | null;
   scheduled: { name: string | null; at: string } | null;
-  options: { tier: PaidTier; name: string; amount: number; kind: Kind }[];
+  options: { tier: PaidTier; name: string; amount: number; kind: Kind; limits: PlanLimits }[];
+}
+
+/** What a plan allows in a month. Null: no limit. */
+export interface PlanLimits {
+  calls: number;
+  minutes: number | null;
+  leads: number;
+  searches: number | null;
+  aiTokens: number | null;
+  emails: number | null;
+  people: number | null;
 }
 
 interface PreviewBase {
@@ -63,9 +74,7 @@ export interface PlanChoice {
   tier: PaidTier;
   name: string;
   priceCents: number;
-  monthlyCallQuota: number;
-  monthlyLeadQuota: number;
-  seatLimit: number;
+  limits: PlanLimits;
 }
 
 /** Null if the user isn't an admin or the API gives no answer. */
