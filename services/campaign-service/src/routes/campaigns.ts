@@ -88,6 +88,7 @@ router.post("/", async (req: Request, res: Response) => {
         status: "DRAFT",
       },
     });
+    await writeAuditLog(req, "CAMPAIGN_CREATE", "Campaign", campaign.id);
     res.status(201).json(campaign);
   } catch (error) {
     serverError(res, error);
@@ -132,7 +133,8 @@ router.patch("/:id/followup-settings", async (req: Request, res: Response) => {
       },
     });
 
-    await writeAuditLog(req, "CAMPAIGN_UPDATE", "Campaign", campaign.id, { fields: Object.keys(settings) });
+    const fields = Object.keys(settings);
+    if (fields.length) await writeAuditLog(req, "CAMPAIGN_UPDATE", "Campaign", campaign.id, { fields });
     res.json(updated);
   } catch (error) {
     serverError(res, error);
@@ -318,6 +320,7 @@ router.post("/:id/scrape", async (req: Request, res: Response) => {
     if (!upstream.ok) {
       return res.status(upstream.status).json(body);
     }
+    await writeAuditLog(req, "LEAD_SEARCH", "Campaign", campaignId);
     return res.json(body);
   } catch (error) {
     // The name only: a database error's text can quote the query.
@@ -486,7 +489,7 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
   try {
     const campaign = await prisma.campaign.findUnique({
       where: { id: campaignId, organizationId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!campaign) return res.status(404).json({ error: "Campaign not found" });
 
@@ -496,7 +499,7 @@ router.post("/:id/cancel", async (req: Request, res: Response) => {
       where: { id: campaignId },
       data: { status: "CANCELLED" },
     });
-    await writeAuditLog(req, "CAMPAIGN_STOP", "Campaign", campaignId);
+    if (campaign.status !== "CANCELLED") await writeAuditLog(req, "CAMPAIGN_STOP", "Campaign", campaignId);
 
     res.json({ success: true });
   } catch (error) {

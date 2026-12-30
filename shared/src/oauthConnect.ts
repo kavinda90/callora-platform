@@ -36,7 +36,7 @@ function sign(body: string): string {
   return createHmac("sha256", secret).update(body).digest("base64url");
 }
 
-/** `user` comes from the verified login. */
+/** `user` comes from the verified login. The vendor can read the state: ids only, never a name or an address. */
 export function startConnection(
   kind: ConnectKind,
   user: { organizationId: string; userId: string },

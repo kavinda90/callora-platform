@@ -52,6 +52,17 @@ it("start, stop, follow-ups and settings", async () => {
   expect(JSON.stringify(rows())).not.toMatch(/SECRET|4165550100/);
 });
 
+it("a new campaign, without its name", async () => {
+  expect((await call("POST", "/", { name: "SECRET" })).status).toBe(201);
+  expect(rows()).toEqual([["CAMPAIGN_CREATE", "a", "u", db.rows("campaign").at(-1)!.id, undefined]]);
+});
+
+it("nothing changed: no row", async () => {
+  expect((await call("PATCH", "/c-a/followup-settings", {})).status).toBe(200);
+  for (let i = 0; i < 2; i++) expect((await call("POST", "/c-a/cancel")).status).toBe(200);
+  expect(rows().map(([action]) => action)).toEqual(["CAMPAIGN_STOP"]);
+});
+
 it("another customer's campaign, or a start that didn't happen: no row", async () => {
   for (const path of ["/c-b/call?force=true", "/c-b/cancel", "/c-b/followups"]) expect((await call("POST", path)).status, path).toBe(404);
   // It was started by another request meanwhile.
@@ -64,6 +75,7 @@ it("an operator is marked, and a row that can't be written doesn't undo the stop
   h.operator = true;
   await call("POST", "/c-a/cancel");
   expect(db.rows("auditLog")[0]).toMatchObject({ metadata: { byOperator: true }, target: "operator:op" });
+  db.rows("campaign")[0].status = "RUNNING";
   db.failOnce("auditLog", "create", new Error("down"));
   expect((await call("POST", "/c-a/cancel")).status).toBe(200);
   expect(db.rows("campaign")[0].status).toBe("CANCELLED");
