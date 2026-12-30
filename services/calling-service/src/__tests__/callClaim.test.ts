@@ -408,8 +408,15 @@ describe("POST /internal/call", () => {
     expect(assistant.firstMessage).toBe("Hi, this is Maya from Acme. Is this Biz?");
     const [{ content }] = assistant.model.messages;
     expect(content).toContain("introduced yourself as Maya from Acme");
+    expect(content).not.toContain("number to reach the company");
     // Before our rules, which overrule everything above them.
     expect(content.indexOf("Maya")).toBeLessThan(content.indexOf(SPEAKING_RULES));
+  });
+
+  it("the AI can give the company's contact number when asked (CAL-297)", async () => {
+    expect((await app.post("/internal/call", { ...DIAL, aiCallerPhone: "+1 416 555 0100" })).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: { model: { messages: { content: string }[] } } };
+    expect(assistant.model.messages[0].content).toContain("number to reach the company, give +1 416 555 0100.");
   });
 
   it("template signs in texts that aren't ours stay text (CAL-294)", async () => {

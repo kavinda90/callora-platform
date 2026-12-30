@@ -23,7 +23,7 @@ const FEATURES = [
   {
     icon: Workflow,
     title: "Mid-call AI tools",
-    body: "Books meetings, quotes pricing, and escalates to a human — all during the live call.",
+    body: "Books meetings, quotes prices, and gives your team a task when someone wants to talk to a person.",
   },
   {
     icon: KanbanSquare,

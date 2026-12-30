@@ -4,7 +4,6 @@ import { authOptions } from "@/lib/auth";
 import {
   listAvailability,
   listPricing,
-  listEscalation,
   listBookings,
   listToolEvents,
   listPromptVariants,
@@ -15,7 +14,6 @@ import {
 } from "@/app/actions/call-config";
 import AvailabilityTab from "./AvailabilityTab";
 import PricingTab from "./PricingTab";
-import EscalationTab from "./EscalationTab";
 import PromptLabTab from "./PromptLabTab";
 import CalendarConnectionsTab from "./CalendarConnectionsTab";
 import LocalPresenceTab from "./LocalPresenceTab";
@@ -30,7 +28,6 @@ export default async function CallConfigPage() {
   const session = await getServerSession(authOptions);
   let availability: any[] = [];
   let pricing: any[] = [];
-  let escalation: any[] = [];
   let bookings: any[] = [];
   let toolEvents: any[] = [];
   let prompts: any[] = [];
@@ -39,10 +36,9 @@ export default async function CallConfigPage() {
   let signals: any[] = [];
   let shadowRuns: any[] = [];
   try {
-    const [a, p, e, b, t, pr, c, lp, sg, sh] = await Promise.all([
+    const [a, p, b, t, pr, c, lp, sg, sh] = await Promise.all([
       listAvailability(),
       listPricing(),
-      listEscalation(),
       listBookings(),
       listToolEvents(),
       listPromptVariants(),
@@ -53,7 +49,6 @@ export default async function CallConfigPage() {
     ]);
     availability = a.items ?? [];
     pricing = p.items ?? [];
-    escalation = e.items ?? [];
     bookings = b.items ?? [];
     toolEvents = t.items ?? [];
     prompts = pr.items ?? [];
@@ -78,14 +73,14 @@ export default async function CallConfigPage() {
       <div>
         <h1 className="text-2xl font-semibold text-ink-900">AI Call Tools</h1>
         <p className="text-sm text-ink-500 mt-1">
-          Configure what your AI can do mid-call — book meetings, quote pricing, escalate to a human — and tune its behavior with prompt A/B testing.
+          Configure what your AI can do mid-call — book meetings, quote pricing — and tune its behavior with prompt A/B testing.
         </p>
       </div>
 
       <Tabs defaultValue="calendar" className="space-y-4">
         <TabsList className="grid w-full grid-cols-2 sm:grid-cols-5 h-auto">
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
-          <TabsTrigger value="pricing">Pricing & Escalation</TabsTrigger>
+          <TabsTrigger value="pricing">Pricing</TabsTrigger>
           <TabsTrigger value="numbers">Phone Numbers</TabsTrigger>
           <TabsTrigger value="ai">AI Behavior</TabsTrigger>
           <TabsTrigger value="insights">Insights</TabsTrigger>
@@ -155,7 +150,7 @@ export default async function CallConfigPage() {
           </Card>
         </TabsContent>
 
-        {/* ───── Pricing & Escalation ───── */}
+        {/* ───── Pricing ───── */}
         <TabsContent value="pricing" className="space-y-4">
           <Card>
             <CardHeader>
@@ -166,18 +161,6 @@ export default async function CallConfigPage() {
             </CardHeader>
             <CardContent>
               <PricingTab initial={pricing} />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Escalation routes</CardTitle>
-              <CardDescription>
-                Warm-transfer destinations. When the prospect asks for a human, the AI hands off here.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <EscalationTab initial={escalation} />
             </CardContent>
           </Card>
         </TabsContent>

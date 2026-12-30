@@ -223,14 +223,19 @@ describe("PATCH /api/settings/team/:userId/role", () => {
 });
 
 describe("PATCH /api/settings/ai-caller (CAL-135)", () => {
-  it.each([["ADMIN", 200, 1], ["MEMBER", 403, 0], ["VIEWER", 403, 0]])("%s: %i", async (role, status, writes) => {
+  const FINE = "We clean offices. The goal is a visit.";
+  it.each([
+    ["ADMIN", 200, 1, FINE], ["MEMBER", 403, 0, FINE], ["VIEWER", 403, 0, FINE],
+    // Nobody can be called without a script, or with the unedited example (CAL-297).
+    ["ADMIN", 400, 0, " "], ["ADMIN", 400, 0, undefined], ["ADMIN", 400, 0, "Our company offers [what you offer]."],
+  ])("%s: %i", async (role, status, writes, aiSystemPrompt) => {
     const server = app.listen(0, "127.0.0.1");
     await new Promise<void>((r) => server.once("listening", () => r()));
     try {
       const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/settings/ai-caller`, {
         method: "PATCH",
         headers: { "content-type": "application/json", "x-test-user": JSON.stringify({ organizationId: "org-1", role }) },
-        body: JSON.stringify({ aiCallerName: "Sam", aiCallerCompany: "Acme" }),
+        body: JSON.stringify({ aiCallerName: "Sam", aiCallerCompany: "Acme", aiSystemPrompt }),
       });
       expect(res.status).toBe(status);
       expect(prisma.organization.update).toHaveBeenCalledTimes(writes);

@@ -62,7 +62,6 @@ interface DemoCallBody {
   phone?: string;
   name?: string;
   description?: string;
-  firstMessage?: string;
   /** Chosen by the page; becomes the lead's id. */
   id?: string;
 }
@@ -80,7 +79,7 @@ function validateDemoBody(body: unknown): { ok: true; data: Required<Pick<DemoCa
     return { ok: false, error: "Invalid 'name'" };
   }
   if (b.id !== undefined && !callId.safeParse(b.id).success) return { ok: false, error: BAD_ID };
-  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, firstMessage: b.firstMessage, id: b.id } };
+  return { ok: true, data: { phone: b.phone, name: b.name, description: b.description, id: b.id } };
 }
 
 // GET /demo/history — last 10 demo calls for this org

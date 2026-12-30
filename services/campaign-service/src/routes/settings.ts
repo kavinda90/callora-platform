@@ -32,7 +32,8 @@ const aiCallerSchema = z.object({
   aiCallerName: z.string().trim().min(1, "Caller name is required").max(50),
   aiCallerCompany: z.string().trim().min(1, "Company name is required").max(100),
   aiCallerPhone: z.string().trim().max(40).optional().default(""),
-  aiSystemPrompt: z.string().trim().max(2000).optional().nullable(),
+  // As long as at sign-up.
+  aiSystemPrompt: z.string().trim().max(5000).optional().nullable(),
 });
 
 // PATCH /api/settings/ai-caller
@@ -45,6 +46,13 @@ router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Respo
   }
 
   const { aiCallerName, aiCallerCompany, aiCallerPhone, aiSystemPrompt } = parsed.data;
+  // Without a script nobody can be called, and the starter text is only a start (CAL-297).
+  if (!aiSystemPrompt) {
+    return res.status(400).json({ error: "script_missing", explanation: "Write a script for your AI caller first. Without one, nobody can be called." });
+  }
+  if (/\[what you (offer|want from the call)\]/i.test(aiSystemPrompt)) {
+    return res.status(400).json({ error: "script_unfinished", explanation: "Replace the parts in [brackets] in your script first." });
+  }
 
   try {
     const updated = await prisma.organization.update({
@@ -53,8 +61,7 @@ router.patch("/ai-caller", requireRole("ADMIN"), async (req: Request, res: Respo
         aiCallerName,
         aiCallerCompany,
         aiCallerPhone: aiCallerPhone ?? "",
-        aiSystemPrompt:
-          aiSystemPrompt && aiSystemPrompt.length > 0 ? aiSystemPrompt : null,
+        aiSystemPrompt,
       },
       select: {
         aiCallerName: true,

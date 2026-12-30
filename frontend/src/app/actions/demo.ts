@@ -9,7 +9,6 @@ export interface DemoCallInput {
   phone: string;
   name: string;
   description?: string;
-  firstMessage?: string;
 }
 
 export interface DemoCallAnalysis {

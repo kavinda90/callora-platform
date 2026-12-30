@@ -92,7 +92,8 @@ const TOOLS: [string, Record<string, unknown>, string[], string[]][] = [
   ["check_calendar_availability", {}, ["callToolEvent.create"], []],
   ["book_meeting", { startIso: "2027-01-05T10:00:00.000Z" }, ["calendarBooking.create", "task.create", "deal.create", "calendarBooking.update", "callToolEvent.create"], ["/internal/ghl/push/booking"]],
   ["lookup_pricing", { query: "starter" }, ["callToolEvent.create"], []],
-  ["escalate_to_human", { reason: "asked" }, ["callToolEvent.create"], []],
+  ["request_call_back", { reason: "WORDS-asked" }, ["task.create", "callToolEvent.create"], []],
+  ["escalate_to_human", { reason: "WORDS-asked" }, ["task.create", "callToolEvent.create"], []],
   ["log_fact", { field: "note", value: "WORDS-fact" }, ["note.create", "callToolEvent.create"], []],
   ["find_similar_calls", { query: "WORDS-query" }, ["callToolEvent.create"], ["gemini.embedContent"]],
 ];
@@ -130,7 +131,7 @@ describe.each(TOOLS)("live-call tool %s", (name, args, writes, requests) => {
     expect(res.result.ok).not.toBe(false);
     expect(db.written()).toEqual(expect.arrayContaining(writes));
     for (const request of requests) expect(vendor.join("\n")).toContain(request);
-    if (name === "escalate_to_human") expect(res.result.transferTo).toBe("+14155550777");
+    expect(res.result.transferTo).toBeUndefined();
     if (name === "lookup_pricing") expect(res.result.items).toHaveLength(1);
     if (name === "check_calendar_availability") expect(res.result.slots.length).toBeGreaterThan(0);
   });
@@ -353,6 +354,30 @@ const endOfCall = () =>
     cost: 0.12,
     costBreakdown: { llmPromptTokens: 11, llmCompletionTokens: 7 },
   });
+
+describe("they ask for a person (CAL-286)", () => {
+  beforeEach(seedToolData);
+  const ask = () => tool("request_call_back", { reason: "Wants a price for ten seats" });
+
+  it("one open task for the team, also when Vapi asks twice, and no transfer", async () => {
+    for (let i = 0; i < 2; i++) {
+      const { result } = await ask();
+      expect(result).toMatchObject({ ok: true, message: expect.stringContaining("will call them back") });
+    }
+    expect(db.table("task")).toHaveLength(1);
+    expect(db.table("task")[0]).toMatchObject({
+      organizationId: ORG, leadId: "lead-1", title: expect.stringMatching(/^Call back: /),
+      description: expect.stringContaining("ten seats"), dueDate: expect.any(Date),
+    });
+  });
+
+  it("no task, no promise", async () => {
+    db.failures.set("task.create", new Error("down"));
+    const { result } = await ask();
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toContain("will call");
+  });
+});
 
 describe("the AI's do-not-call tool (CAL-285)", () => {
   beforeEach(seedToolData);

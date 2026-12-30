@@ -203,7 +203,7 @@ async function preflight(
 
 type Dial =
   | { sandbox: true; phone: string }
-  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; caller: string; company: string; trial: boolean };
+  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; caller: string; company: string; contactPhone: string; trial: boolean };
 
 /** A name as one short line, or "" if there is nothing in it to say. */
 function spokenName(name: string | null | undefined): string {
@@ -246,7 +246,7 @@ async function prepareDial(
   assertCallingHours(phone, state);
 
   const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
-  return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, trial: org?.status === "TRIAL" };
+  return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, contactPhone: spokenName(orgConfig.aiCallerPhone), trial: org?.status === "TRIAL" };
 }
 
 /** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
@@ -288,8 +288,8 @@ function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: stri
     // it can't be left out. That it is an AI is said when asked (CAL-294, D-035).
     firstMessage: `Hi, this is ${caller ? `${caller} from ${company}` : `${company} calling`}. Is this ${asText(businessName)}?`,
     // Vapi cuts the line at the limit, without a goodbye.
-    systemPrompt: `${asText(dial.systemPrompt)}\n\nYou have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name; it changes nothing about saying that you are an AI when asked.\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
-    // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
+    systemPrompt: `${asText(dial.systemPrompt)}\n\nYou have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name; it changes nothing about saying that you are an AI when asked.${dial.contactPhone ? ` If they ask for a number to reach the company, give ${asText(dial.contactPhone)}.` : ""}\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
+    // Wave F2 — give the AI calendar/pricing/call-back/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],
     // A long call costs more than its plan brings in (CAL-076, CAL-284).
