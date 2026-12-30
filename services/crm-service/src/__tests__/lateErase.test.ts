@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   reportError: vi.fn(),
   queueFails: false,
   eraseExpired: vi.fn(),
+  fetch: vi.fn(),
 }));
 vi.mock("bullmq", () => ({
   Queue: class {
@@ -55,6 +56,8 @@ beforeEach(() => {
   h.queueFails = false;
   h.eraseExpired.mockReset().mockResolvedValue(0);
   h.transaction.mockReset().mockResolvedValue(true);
+  h.fetch.mockReset().mockImplementation(async () => Response.json({ cancelled: true }));
+  vi.stubGlobal("fetch", h.fetch);
 });
 const run = () => h.workers.get("gdpr-late-erase")!({});
 
@@ -97,6 +100,17 @@ describe("the daily second erase", () => {
     await expect(run()).rejects.toThrow("late erase failed for 1 of 3");
     expect(h.transaction).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(error.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("asks billing again for cards saved since, but only for a deletion that is still in force (CAL-291)", async () => {
+    await import("../workers/index.js");
+    h.findMany.mockResolvedValue([{ organizationId: "called-off" }, { organizationId: "a" }, { organizationId: "b" }]);
+    h.transaction.mockResolvedValueOnce(false);
+    h.fetch.mockResolvedValueOnce(Response.json({ error: "cancel_failed" }, { status: 502 }));
+    await expect(run()).rejects.toThrow("late erase failed for 1 of 3");
+    expect(h.fetch.mock.calls.map(([url, init]) => [new URL(url).pathname, JSON.parse(init.body).orgId])).toEqual([
+      ["/internal/deletion/cancel-subscription", "a"], ["/internal/deletion/cancel-subscription", "b"],
+    ]);
   });
 
   it("runs whole even if the expired records fail, and the other way round", async () => {
