@@ -9,7 +9,7 @@
  */
 
 import express, { type Request, type Response } from "express";
-import { prisma } from "@callora/shared";
+import { customerCall, prisma } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -75,7 +75,7 @@ router.get("/scorecards/:id", async (req: Request, res: Response) => {
     where: { id: sc.callLogId },
     select: { status: true, duration: true, summary: true, transcript: true, createdAt: true, lead: { select: { businessName: true } } },
   });
-  res.json({ scorecard: sc, call });
+  res.json({ scorecard: sc, call: call && customerCall(call) });
 });
 
 router.get("/funnel", async (req: Request, res: Response) => {

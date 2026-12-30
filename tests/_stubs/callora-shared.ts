@@ -140,4 +140,4 @@ export {
   DestinationNotAllowedError,
   PublicRequestError,
 } from "../../shared/src/publicDestination";
-export { CUSTOMER_CALL_FIELDS, CALL_COST_FIELDS } from "../../shared/src/calls";
+export { CUSTOMER_CALL_FIELDS, CALL_COST_FIELDS, OUTREACH_NOTE, customerCall } from "../../shared/src/calls";

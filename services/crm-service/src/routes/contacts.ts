@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import { z } from "zod";
-import { oldPhoneForms, parsePhone, phoneKey, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
+import { customerCall, oldPhoneForms, parsePhone, phoneKey, PHONE_PROBLEMS, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { writeAuditLog } from "../lib/audit.js";
 
@@ -130,9 +130,7 @@ router.get("/:id/timeline", async (req: Request, res: Response) => {
 
     type Entry = { type: string; at: Date; sourceId: string; payload: Record<string, unknown> };
     const events: Entry[] = [];
-    for (const { id, createdAt, summary, ...call } of calls) {
-      // Until an outreach call has a result, its summary is our own note to match it by.
-      const payload = { ...call, summary: summary?.startsWith("__outreach_recipient__:") ? null : summary };
+    for (const { id, createdAt, ...payload } of calls.map(customerCall)) {
       events.push({ type: "CALL", at: createdAt, sourceId: id, payload });
     }
     for (const { id, createdAt, ...payload } of notes) events.push({ type: "NOTE", at: createdAt, sourceId: id, payload });

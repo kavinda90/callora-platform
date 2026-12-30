@@ -22,7 +22,7 @@
  * has no ACTIVE GhlConnection or the relevant toggle is off.
  */
 
-import { prisma, logger, reportError, optOutDigits, phonesToBlock, withTrunkZero, type ReadPhone } from "@callora/shared";
+import { customerCall, prisma, logger, reportError, optOutDigits, phonesToBlock, withTrunkZero, type ReadPhone } from "@callora/shared";
 import {
   errorCode,
   getContact,
@@ -182,9 +182,10 @@ export async function pushCallLogNote(args: { organizationId: string; callLogId:
 
   try {
     const minutes = Math.round((call.duration ?? 0) / 60);
+    const { summary } = customerCall(call);
     const noteBody =
       `Callora AI call — ${call.status} (${minutes}m ${call.duration % 60}s)\n\n` +
-      (call.summary ? `${call.summary}\n\n` : "") +
+      (summary ? `${summary}\n\n` : "") +
       (call.transcript ? `--- Transcript (truncated) ---\n${call.transcript.slice(0, 1500)}` : "");
     await postContactNote({
       connectionId: conn.id,

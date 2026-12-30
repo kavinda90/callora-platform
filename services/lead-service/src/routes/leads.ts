@@ -1,5 +1,5 @@
 import express, { Request, Response } from "express";
-import { CUSTOMER_CALL_FIELDS, prisma, serverError } from "@callora/shared";
+import { CUSTOMER_CALL_FIELDS, customerCall, prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 
 const router = express.Router();
@@ -28,7 +28,7 @@ router.get("/", async (req: Request, res: Response) => {
       orderBy: { createdAt: "desc" },
       include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
-    res.json(leads.map(ownCampaign));
+    res.json(leads.map((lead) => ownCampaign({ ...lead, calls: lead.calls.map(customerCall) })));
   } catch (error) {
     serverError(res, error);
   }
@@ -91,7 +91,7 @@ router.get("/:id", async (req: Request, res: Response) => {
       include: { campaign: true, calls: { select: CUSTOMER_CALL_FIELDS } },
     });
     if (!lead) return res.status(404).json({ error: "Lead not found" });
-    res.json(ownCampaign(lead));
+    res.json(ownCampaign({ ...lead, calls: lead.calls.map(customerCall) }));
   } catch (error) {
     serverError(res, error);
   }

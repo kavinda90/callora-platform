@@ -5,7 +5,7 @@
  * with the organisation: this process also serves every other customer.
  * `organizationId` must come from the verified login token.
  */
-import { CUSTOMER_CALL_FIELDS, prisma } from "@callora/shared";
+import { CUSTOMER_CALL_FIELDS, customerCall, prisma } from "@callora/shared";
 
 export const EXPORT_PAGE_SIZE = 250;
 /** For rows that carry whole texts: transcripts, emails, payloads. */
@@ -65,7 +65,7 @@ const ENTITIES: Record<string, ReadPage> = {
       take: EXPORT_LARGE_PAGE_SIZE,
       ...includeDeleted,
       select: CUSTOMER_CALL_FIELDS,
-    }),
+    }).then((calls) => calls.map(customerCall)),
   emailLogs: (organizationId, afterId) =>
     prisma.emailLog.findMany({ where: { organizationId, id: { gt: afterId } }, ...page }),
   contactAttempts: (organizationId, afterId) =>

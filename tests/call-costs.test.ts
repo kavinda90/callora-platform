@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CALL_COST_FIELDS, CUSTOMER_CALL_FIELDS } from "../shared/src/calls";
+import { CALL_COST_FIELDS, CUSTOMER_CALL_FIELDS, customerCall } from "../shared/src/calls";
 
 const ROOT = resolve(__dirname, "..");
 const read = (file: string) => readFileSync(resolve(ROOT, file), "utf8");
@@ -77,6 +77,38 @@ function wholeRows(source: string): string[] {
   }
   return found;
 }
+
+describe("our own note in the summary of an outreach call (CAL-280)", () => {
+  it("isn't given to a customer; a real summary is", () => {
+    const call = { id: "c", summary: "__outreach_recipient__:r1\nprompt: the script" };
+    expect(customerCall(call)).toEqual({ id: "c", summary: null });
+    for (const summary of ["They want a demo.", "", null]) expect(customerCall({ id: "c", summary })).toEqual({ id: "c", summary });
+  });
+
+  /** How often a file reads a call's summary, and how often it takes our note out. */
+  const reads = (source: string): [number, number] => {
+    const code = source.replace(/^import[\s\S]*?;$/gm, "");
+    const named = code.match(/\b(callLog\.find\w+\(|calls: \{)[^;]*?\bsummary: true/g) ?? [];
+    return [named.length + (code.match(/\bCUSTOMER_CALL_FIELDS\b/g) ?? []).length, (code.match(/\bcustomerCall\b/g) ?? []).length];
+  };
+
+  it("every read of a call's summary for a customer takes it out", () => {
+    // `ghlSync.ts` reads the whole row: ghlCallNote.test.ts. A demo call is never an outreach call.
+    const files = [...CUSTOMER_FILES, "services/calling-service/src/services/aiOptOuts.ts"].filter((f) => !f.endsWith("calling-service/src/routes/demo.ts"));
+    const found = files.map((file) => ({ file, reads: reads(read(file)) })).filter(({ reads: [n] }) => n > 0);
+    expect(found.length).toBeGreaterThan(5);
+    expect(found.filter(({ reads: [n, cleaned] }) => cleaned < n)).toEqual([]);
+  });
+
+  it.each([
+    ["a second read", "f({ select: CUSTOMER_CALL_FIELDS }).map(customerCall); g({ select: CUSTOMER_CALL_FIELDS });"],
+    ["a relation", "x.find({ include: { calls: { select: { id: true, summary: true } } } });"],
+    ["named columns", "prisma.callLog.findFirst({ where: { id }, select: { summary: true } });"],
+  ])("the check finds %s", (_what, source) => {
+    const [n, cleaned] = reads(source);
+    expect(cleaned).toBeLessThan(n);
+  });
+});
 
 describe("what a call costs Callora", () => {
   it("every column of CallLog is either for customers or not", () => {

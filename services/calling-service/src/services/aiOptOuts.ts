@@ -3,7 +3,7 @@
  * off, but never one where the person asked in their own words. The saved reason
  * alone doesn't prove that: it stays the AI's when the words are found later.
  */
-import { type claimStep, phonesToBlock, prisma } from "@callora/shared";
+import { type claimStep, customerCall, phonesToBlock, prisma } from "@callora/shared";
 import { auditRow } from "../lib/audit.js";
 import { personsWords } from "../lib/callOutcome.js";
 import type { AuthRequest } from "../middleware/requireAuth.js";
@@ -90,7 +90,7 @@ async function judge(where: ReturnType<typeof marked> & { id?: string }): Promis
       conversation: conversation.slice(-MAX_LENGTH),
       shortened: conversation.length > MAX_LENGTH,
       // An outreach call without a summary still has our own tag there.
-      summary: own[0]?.summary?.startsWith("__outreach_recipient__") ? null : own[0]?.summary ?? null,
+      summary: own[0] ? customerCall(own[0]).summary : null,
       keptBecause: kept && REASONS[kept],
     };
   });
