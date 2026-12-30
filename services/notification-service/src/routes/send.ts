@@ -3,6 +3,7 @@ import { MAYBE_SENT, sendEmail } from "../lib/email.js";
 import { outcomeOf } from "../lib/emailClaim.js";
 import { meterAndCharge, QuotaExceededError, prisma, isOrgClosed, describeVendorError } from "@callora/shared";
 import { welcomeEmail } from "../emails/welcome.js";
+import { callBackEmail } from "../emails/callBack.js";
 import { qualifiedLeadEmail } from "../emails/qualifiedLead.js";
 import { trialExpiryEmail } from "../emails/trialExpiry.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
@@ -37,6 +38,15 @@ const templates: Record<string, (data: any) => Rendered> = {
       data?.campaignName ?? "",
       data?.leadUrl ?? ""
     ),
+  // data: { adminName, businessName, phone, reason, tasksUrl }
+  callBack: (data) =>
+    callBackEmail({
+      adminName: data?.adminName ?? "",
+      businessName: data?.businessName ?? "",
+      phone: data?.phone ?? "",
+      reason: data?.reason ?? "",
+      tasksUrl: data?.tasksUrl ?? "",
+    }),
   // data: { name, daysLeft, upgradeUrl }
   trialExpiry: (data) =>
     trialExpiryEmail(

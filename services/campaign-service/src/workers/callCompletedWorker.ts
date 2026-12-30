@@ -11,6 +11,7 @@ import { publishCampaignProgress } from "../lib/queue.js";
  *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL, due after the
  *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
+ *   - Telling the customer's admins that the AI promised a call back (CAL-301).
  *
  * A demo's lead (CAL-208) is only qualified, and then marked as called: no
  * milestone, email or retry.
@@ -42,36 +43,70 @@ interface QualifyResponse {
   status: "QUALIFIED" | "CALLED";
 }
 
-async function sendQualifiedLeadEmail(payload: {
-  to: string;
-  adminName: string;
-  lead: { businessName: string; phone: string; interestScore: number };
-  campaignName: string;
-  leadUrl: string;
-}) {
+/** Never throws: an email that can't be sent must not fail the job. */
+async function sendOwnEmail(email: { template: string; to: string; data: object }) {
   try {
     const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
       headers: internalHeaders(),
-      body: JSON.stringify({
-        template: "qualifiedLead",
-        to: payload.to,
-        data: {
-          adminName: payload.adminName,
-          lead: payload.lead,
-          campaignName: payload.campaignName,
-          leadUrl: payload.leadUrl,
-        },
-      }),
+      body: JSON.stringify(email),
     });
     if (!resp.ok) {
-      console.error(
-        `[callCompletedWorker] qualifiedLead email failed: HTTP ${resp.status}`
-      );
+      console.error(`[callCompletedWorker] ${email.template} email failed: HTTP ${resp.status}`);
     }
   } catch (err) {
     report(err);
   }
+}
+
+/**
+ * The AI promised someone a call back: one email to each of the customer's admins,
+ * once per call. The task is saved already, so a failed email isn't tried again.
+ */
+async function sendCallBackEmails(
+  lead: { id: string; organizationId: string; businessName: string; phone: string | null },
+  callLogId: string,
+): Promise<void> {
+  const { organizationId } = lead;
+  const asked: { argsJson: unknown }[] = await prisma.callToolEvent.findMany({
+    where: { organizationId, callLogId, toolName: "request_call_back", errorMessage: null },
+    orderBy: { createdAt: "asc" },
+    select: { argsJson: true },
+  });
+  if (!asked.length || !(await mayMention(lead))) return;
+  const admins: { email: string | null; name: string | null }[] = await prisma.user.findMany({
+    where: { organizationId, role: "ADMIN", emailVerified: true },
+    select: { email: true, name: true },
+  });
+  const stepKey = `call-back-email:${callLogId}`;
+  const claimId = await claimAfterCall(organizationId, lead.id, stepKey);
+  if (!claimId) return;
+
+  const reasons = asked.map(({ argsJson }) => (argsJson as { reason?: unknown } | null)?.reason);
+  const data = {
+    businessName: lead.businessName,
+    phone: lead.phone ?? "",
+    reason: [...new Set(reasons.filter((r): r is string => typeof r === "string" && !!r.trim()))].join("\n").slice(0, 1_000),
+    tasksUrl: `${APP_URL}/tasks`,
+  };
+  for (const { email, name } of admins) {
+    if (email) await sendOwnEmail({ template: "callBack", to: email, data: { ...data, adminName: name ?? "" } });
+  }
+  await prisma.$transaction((tx: Tx) => markAccepted(tx, claimId, stepKey)).catch(report);
+}
+
+/** Read again right before an email: an opt-out or a deletion request may have come in. */
+async function mayMention(lead: { id: string; organizationId: string }): Promise<boolean> {
+  return !!(await prisma.lead.findFirst({
+    where: {
+      id: lead.id,
+      organizationId: lead.organizationId,
+      doNotCall: false,
+      status: { not: "DO_NOT_CALL" },
+      organization: { gdprDeletedAt: null },
+    },
+    select: { id: true },
+  }));
 }
 
 /** Logs the error's name, code and place only: its text can quote a number or an address. */
@@ -262,6 +297,9 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   let interestScore = 0;
   let isQualified = false;
 
+  // First: the qualification can take a minute, or fail and run the job again.
+  if (!isDemo) await sendCallBackEmails(lead, callLog.id).catch(report);
+
   if (isCompleted && callLog.transcript) {
     const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript });
 
@@ -292,28 +330,16 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
           const adminUser = await prisma.user.findFirst({
             where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
           });
-          // Read again: an opt-out or a deletion request may have come in while the request ran.
-          const mayMention = await prisma.lead.findFirst({
-            where: {
-              id: lead.id,
-              organizationId: lead.organizationId,
-              doNotCall: false,
-              status: { not: "DO_NOT_CALL" },
-              organization: { gdprDeletedAt: null },
-            },
-            select: { id: true },
-          });
-          if (mayMention && adminUser?.email) {
-            await sendQualifiedLeadEmail({
+          if (adminUser?.email && (await mayMention(lead))) {
+            await sendOwnEmail({
+              template: "qualifiedLead",
               to: adminUser.email,
-              adminName: adminUser.name ?? "",
-              lead: {
-                businessName: lead.businessName,
-                phone: lead.phone ?? "",
-                interestScore,
+              data: {
+                adminName: adminUser.name ?? "",
+                lead: { businessName: lead.businessName, phone: lead.phone ?? "", interestScore },
+                campaignName: campaign?.name ?? "",
+                leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
               },
-              campaignName: campaign?.name ?? "",
-              leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
             });
           }
         } catch (err) {

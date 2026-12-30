@@ -25,7 +25,7 @@
 import { prisma, logger, isOrgClosed, internalHeaders, describeVendorError } from "@callora/shared";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { within } from "../lib/within.js";
-import { DO_NOT_CALL } from "../lib/vapiEvent.js";
+import { CALL_BACK, DO_NOT_CALL } from "../lib/vapiEvent.js";
 import { saveAiOptOut } from "./callSignals.js";
 import { errorCode, syncBookingToProvider, listBusyForOrg } from "./calendarSync.js";
 import { findSimilarChunks } from "./transcriptRag.js";
@@ -520,6 +520,34 @@ interface CallBackArgs {
   reason?: string;
 }
 
+async function saveCallBackTask(ctx: ToolContext, leadId: string, said: string): Promise<void> {
+  const lead = await prisma.lead.findUnique({
+    where: { id: leadId },
+    select: { businessName: true, contact: { select: { id: true, organizationId: true } } },
+  });
+  const same = { organizationId: ctx.organizationId, leadId, title: `Call back: ${lead?.businessName ?? "prospect"}`, completed: false, deletedAt: null };
+  const reason = said.trim().slice(0, 1_000);
+  const open = await prisma.task.findFirst({ where: same, select: { id: true, description: true } });
+  if (!open) {
+    await prisma.task.create({
+      data: {
+        ...same,
+        // The Tasks page shows neither the lead nor its number.
+        description: ["They asked your AI caller for a person.", ctx.leadPhone && `Phone: ${ctx.leadPhone}`, reason].filter(Boolean).join("\n"),
+        dueDate: new Date(),
+        // An old wrong link can name another customer's contact (CAL-120).
+        contactId: lead?.contact?.organizationId === ctx.organizationId ? lead.contact.id : null,
+      },
+    });
+  } else if (reason && !open.description?.includes(reason)) {
+    // Asked again with more to say. Vapi may also send the same request twice.
+    await prisma.task.updateMany({
+      where: { id: open.id, organizationId: ctx.organizationId },
+      data: { description: `${open.description ?? ""}\n${reason}`.trim().slice(0, 5_000), dueDate: new Date() },
+    });
+  }
+}
+
 /**
  * Nobody is transferred: the AI promises a call back only once the customer's team
  * has a task for it. Assistants from before CAL-286 ask for `escalate_to_human`.
@@ -531,38 +559,33 @@ export async function handleCallBack(vapiCallId: string, args: CallBackArgs): Pr
   if (!ctx?.leadId) return refused;
 
   try {
-    const lead = await prisma.lead.findUnique({
-      where: { id: ctx.leadId },
-      select: { businessName: true, contact: { select: { id: true, organizationId: true } } },
-    });
-    const same = { organizationId: ctx.organizationId, leadId: ctx.leadId, title: `Call back: ${lead?.businessName ?? "prospect"}`, completed: false, deletedAt: null };
-    const reason = String(args.reason ?? "").trim().slice(0, 1_000);
-    const open = await prisma.task.findFirst({ where: same, select: { id: true, description: true } });
-    if (!open) {
-      await prisma.task.create({
-        data: {
-          ...same,
-          // The Tasks page shows neither the lead nor its number.
-          description: ["They asked your AI caller for a person.", ctx.leadPhone && `Phone: ${ctx.leadPhone}`, reason].filter(Boolean).join("\n"),
-          dueDate: new Date(),
-          // An old wrong link can name another customer's contact (CAL-120).
-          contactId: lead?.contact?.organizationId === ctx.organizationId ? lead.contact.id : null,
-        },
-      });
-    } else if (reason && !open.description?.includes(reason)) {
-      // Asked again with more to say. Vapi may also send the same request twice.
-      await prisma.task.updateMany({
-        where: { id: open.id, organizationId: ctx.organizationId },
-        data: { description: `${open.description ?? ""}\n${reason}`.trim().slice(0, 5_000), dueDate: new Date() },
-      });
-    }
+    await saveCallBackTask(ctx, ctx.leadId, String(args.reason ?? ""));
     const out = { ok: true, message: "Say that someone from the team will call them back. Don't say when, and don't say that you are transferring them." };
-    await logEvent(ctx, "request_call_back", args, out, Date.now() - t0);
+    await logEvent(ctx, CALL_BACK, args, out, Date.now() - t0);
     return out;
   } catch (err) {
-    await logEvent(ctx, "request_call_back", args, refused, Date.now() - t0, (err as Error).name);
+    await logEvent(ctx, CALL_BACK, args, refused, Date.now() - t0, (err as Error).name);
     return refused;
   }
+}
+
+/**
+ * The same from the call's result, if Vapi's request didn't reach us during the
+ * call (CAL-301). Nobody is called back who doesn't want to be called.
+ */
+export async function saveLostCallBack(vapiCallId: string, reason: string): Promise<void> {
+  const ctx = await resolveContext(vapiCallId);
+  if (!ctx?.leadId) return;
+  const organizationId = ctx.organizationId;
+  const saved = await prisma.callToolEvent.findFirst({
+    where: { organizationId, vapiCallId, toolName: CALL_BACK, errorMessage: null },
+    select: { id: true },
+  });
+  if (saved) return;
+  const lead = await prisma.lead.findFirst({ where: { id: ctx.leadId, organizationId, doNotCall: false }, select: { id: true } });
+  if (!lead) return;
+  await saveCallBackTask(ctx, lead.id, reason);
+  await logEvent(ctx, CALL_BACK, { reason }, { ok: true, fromResult: true }, 0);
 }
 
 // ---------------------------------------------------------------------
@@ -761,7 +784,7 @@ const ALL_TOOLS = [
     type: "function",
     async: false,
     function: {
-      name: "request_call_back",
+      name: CALL_BACK,
       description: "Ask the team to call this person back. Use it when they ask for a person, or have questions you can't answer and want an answer. You can't transfer calls. Promise a call back only after this tool has answered ok.",
       parameters: {
         type: "object",

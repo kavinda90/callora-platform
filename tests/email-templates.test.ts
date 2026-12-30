@@ -25,7 +25,7 @@ it("every template a service asks for exists", () => {
   });
 
   expect(new Set(asked)).toEqual(
-    new Set(["dunning", "paymentFailed", "passwordReset", "qualifiedLead", "teamInvitation", "trialExpiry", "verifyEmail", "weeklyCoaching", "welcome", ...MISSING]),
+    new Set(["callBack", "dunning", "paymentFailed", "passwordReset", "qualifiedLead", "teamInvitation", "trialExpiry", "verifyEmail", "weeklyCoaching", "welcome", ...MISSING]),
   );
   expect([...new Set(asked)].filter((t) => !known.includes(t))).toEqual(MISSING);
 });

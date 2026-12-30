@@ -1,5 +1,6 @@
 /** CAL-166: no value given to our own emails can add a link or other HTML to them. */
 import { expect, it } from "vitest";
+import { callBackEmail } from "../emails/callBack.js";
 import { dunningEmail } from "../emails/dunning.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
@@ -15,6 +16,7 @@ const n = X as never;
 it.each([
   ["welcome", () => welcomeEmail(X, X, null)],
   ["qualifiedLead", () => qualifiedLeadEmail(X, { businessName: X, phone: X, interestScore: 8 }, X, X)],
+  ["callBack", () => callBackEmail({ adminName: X, businessName: X, phone: X, reason: X, tasksUrl: X })],
   ["trialExpiry", () => trialExpiryEmail(X, 3, X)],
   ["passwordReset", () => passwordResetEmail(X, X)],
   ["verifyEmail", () => verifyEmail({ verifyUrl: X })],

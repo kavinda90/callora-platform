@@ -7,6 +7,7 @@ import { prisma, isOrgClosed, internalHeaders, reportError, TRIAL_LIMITS, type c
 import { callOutcome } from "../lib/callOutcome.js";
 import type { VapiResult } from "../lib/vapiEvent.js";
 import { VapiService } from "./vapi.js";
+import { saveLostCallBack } from "./callTools.js";
 import { queueCallCompleted } from "./callCompleted.js";
 import { attributePromptOutcome } from "./promptResolver.js";
 import { indexCallTranscript } from "./transcriptRag.js";
@@ -198,6 +199,11 @@ export async function saveCallResult(
     });
   } catch (err) {
     console.warn("[promptOutcome] attribution failed:", describeVendorError(err));
+  }
+
+  // Before the job, which emails the customer's admins about it.
+  if (followUps && result.callBackReason !== null) {
+    await saveLostCallBack(vapiCallId, result.callBackReason).catch((err) => reportError("job", "calling-service", err));
   }
 
   if (followUps) await queueCallCompleted(vapiCallId, existing.id, existing.leadId);
