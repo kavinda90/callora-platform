@@ -8,6 +8,7 @@ import {
   retryRound,
   CampaignCallJobData,
 } from "./campaignWorker.js";
+import { startMissedCalls } from "./missedCalls.js";
 import { startSweep } from "./sweep.js";
 import { trialExpiryWorker } from "./trialExpiryWorker.js";
 import { callCompletedWorker, CallCompletedJobData } from "./callCompletedWorker.js";
@@ -103,6 +104,7 @@ campaignCallsWorker.on("completed", (job) => {
 
 watchWorker(campaignCallsWorker, "campaign-service");
 startSweep();
+startMissedCalls();
 
 // Schedule daily trial expiry check at 9am UTC
 callQueue

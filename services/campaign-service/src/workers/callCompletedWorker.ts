@@ -29,6 +29,10 @@ const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
 const QUALIFY_TIMEOUT_MS = 60_000;
 const EMAIL_TIMEOUT_MS = 20_000;
+/** The step of a call's qualification: this and the call log's id. */
+export const JUDGED_STEP = "after-call:";
+/** An older call's email says when the call was. */
+const LATE_MS = 24 * 60 * 60_000;
 const NOT_TO_BE_CALLED = "Don't call: they are marked do-not-call. Read the conversation first.";
 /** `/internal/qualify` answers after which no Gemini request was made. 503 is one too, and is tried again. */
 const REFUSED = [400, 404, 409, 429];
@@ -166,19 +170,21 @@ async function claimAfterCall(
 
 /**
  * Asks lead-service for the qualification, once per call. Null: there is none to
- * act on. Throws only when no request was made, so that the job is tried again.
+ * act on. "no_room": the customer's AI usage or spending limit is used up; the claim
+ * is released, and `judgeMissedCalls` finds it (CAL-287). Throws only when no
+ * request was made, so that the job is tried again.
  */
 async function qualifyOnce(
   lead: { id: string; organizationId: string },
   callLog: { id: string; transcript: string },
-): Promise<QualifyResponse | null> {
+): Promise<QualifyResponse | "no_room" | null> {
   const url = process.env.LEAD_SERVICE_URL;
   // Before the claim, or every call would use its claim up.
   if (!url) {
     console.warn("[callCompletedWorker] LEAD_SERVICE_URL is not set: call not qualified");
     return null;
   }
-  const stepKey = `after-call:${callLog.id}`;
+  const stepKey = `${JUDGED_STEP}${callLog.id}`;
   const claimId = await claimAfterCall(lead.organizationId, lead.id, stepKey);
   if (!claimId) {
     const taken = await prisma.contactAttempt
@@ -220,7 +226,7 @@ async function qualifyOnce(
     console.error(`[callCompletedWorker] /internal/qualify returned ${resp.status} for lead ${lead.id}`);
     if (resp.status === 503) return notMade();
     if (REFUSED.includes(resp.status)) await release();
-    return null;
+    return resp.status === 429 ? "no_room" : null;
   }
   const answer = await resp.json().catch(report);
   await prisma.$transaction((tx: Tx) => markAccepted(tx, claimId, stepKey)).catch(report);
@@ -299,6 +305,76 @@ async function rearmRetry(
   });
 }
 
+/** The campaign of a call's lead. An old wrong link can name another customer's (CAL-120). */
+function ownCampaign(lead: Pick<JudgedLead, "organizationId" | "campaign">): JudgedLead["campaign"] {
+  return lead.campaign?.organizationId === lead.organizationId ? lead.campaign : null;
+}
+
+interface JudgedLead {
+  id: string;
+  organizationId: string;
+  businessName: string;
+  phone: string | null;
+  campaign: { id: string; name: string; organizationId: string } | null;
+}
+
+/** The AI's verdict on a finished call, and what follows from it. Once per call. */
+export async function judgeCall(
+  lead: JudgedLead,
+  callLog: { id: string; transcript: string; createdAt: Date },
+): Promise<QualifyResponse | "no_room" | null> {
+  const campaign = ownCampaign(lead);
+  const isDemo = campaign?.name === "__DEMO__";
+  const q = await qualifyOnce(lead, callLog);
+
+  // Nothing from here on may fail the job: the request has been made.
+  if (q && q !== "no_room") {
+    const isQualified = q.status === "QUALIFIED";
+
+    // Wave O2 — onboarding milestone: first qualified lead.
+    if (isQualified && !isDemo) {
+      await prisma.organization
+        .updateMany({
+          where: { id: lead.organizationId, obFirstQualifiedAt: null },
+          data: { obFirstQualifiedAt: new Date() },
+        })
+        .catch(report);
+    }
+
+    // lead-service /internal/qualify already updates Lead.status and
+    // interestScore. Its summary is kept here, on the call.
+    if (q.summary) {
+      await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
+    }
+
+    // The AI's verdict is enough (D-022). Once per call: a repeated job gets no answer above.
+    if (!isDemo && isQualified) {
+      try {
+        const late = Date.now() - callLog.createdAt.getTime() > LATE_MS;
+        const adminUser = await prisma.user.findFirst({
+          where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
+        });
+        if (adminUser?.email && (await mayMention(lead))) {
+          await sendOwnEmail({
+            template: "qualifiedLead",
+            to: adminUser.email,
+            data: {
+              adminName: adminUser.name ?? "",
+              lead: { businessName: lead.businessName, phone: lead.phone ?? "", interestScore: q.interestScore ?? 0 },
+              campaignName: campaign?.name ?? "",
+              calledAt: late ? callLog.createdAt : undefined,
+              leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
+            },
+          });
+        }
+      } catch (err) {
+        report(err);
+      }
+    }
+  }
+  return q;
+}
+
 export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   const { callLogId, leadId } = job.data;
 
@@ -321,8 +397,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   if (lead.organization?.gdprDeletedAt) return { skipped: true };
 
   const isCompleted = callLog.status === "COMPLETED";
-  // An old wrong link can name another customer's campaign (CAL-120).
-  const campaign = lead.campaign?.organizationId === lead.organizationId ? lead.campaign : null;
+  const campaign = ownCampaign(lead);
   const isDemo = campaign?.name === "__DEMO__";
 
   let interestScore = 0;
@@ -332,51 +407,10 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   const told = isDemo || (await sendCallBackEmails(lead, callLog.id).catch((err) => (report(err), false)));
 
   if (isCompleted && callLog.transcript) {
-    const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript });
-
-    // Nothing from here on may fail the job: the request has been made.
-    if (q) {
-      interestScore = q.interestScore ?? 0;
-      isQualified = q.status === "QUALIFIED";
-
-      // Wave O2 — onboarding milestone: first qualified lead.
-      if (isQualified && !isDemo) {
-        await prisma.organization
-          .updateMany({
-            where: { id: lead.organizationId, obFirstQualifiedAt: null },
-            data: { obFirstQualifiedAt: new Date() },
-          })
-          .catch(report);
-      }
-
-      // lead-service /internal/qualify already updates Lead.status and
-      // interestScore. Its summary is kept here, on the call.
-      if (q.summary) {
-        await prisma.callLog.update({ where: { id: callLog.id }, data: { summary: q.summary } }).catch(report);
-      }
-
-      // The AI's verdict is enough (D-022). Once per call: a repeated job gets no answer above.
-      if (!isDemo && isQualified) {
-        try {
-          const adminUser = await prisma.user.findFirst({
-            where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
-          });
-          if (adminUser?.email && (await mayMention(lead))) {
-            await sendOwnEmail({
-              template: "qualifiedLead",
-              to: adminUser.email,
-              data: {
-                adminName: adminUser.name ?? "",
-                lead: { businessName: lead.businessName, phone: lead.phone ?? "", interestScore },
-                campaignName: campaign?.name ?? "",
-                leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
-              },
-            });
-          }
-        } catch (err) {
-          report(err);
-        }
-      }
+    const verdict = await judgeCall(lead, { ...callLog, transcript: callLog.transcript });
+    if (verdict && verdict !== "no_room") {
+      interestScore = verdict.interestScore ?? 0;
+      isQualified = verdict.status === "QUALIFIED";
     }
   } else if (!isCompleted && !isDemo) {
     // For NO_ANSWER / VOICEMAIL / FAILED outcomes set retry/called state here

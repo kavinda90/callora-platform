@@ -26,7 +26,7 @@ const templates: Record<string, (data: any) => Rendered> = {
       data?.orgName ?? "",
       data?.trialEndDate ? new Date(data.trialEndDate) : null
     ),
-  // data: { adminName, lead: { businessName, phone, interestScore }, campaignName, leadUrl }
+  // data: { adminName, lead: { businessName, phone, interestScore }, campaignName, leadUrl, calledAt? }
   qualifiedLead: (data) =>
     qualifiedLeadEmail(
       data?.adminName ?? "",
@@ -36,7 +36,8 @@ const templates: Record<string, (data: any) => Rendered> = {
         interestScore: Number(data?.lead?.interestScore ?? 0),
       },
       data?.campaignName ?? "",
-      data?.leadUrl ?? ""
+      data?.leadUrl ?? "",
+      data?.calledAt ? new Date(data.calledAt) : null
     ),
   // data: { adminName, businessName, phone, reason, tasksUrl }
   callBack: (data) =>
