@@ -192,7 +192,7 @@ async function runStep(
       select: { context: true },
     });
     const next = nextStepOf(current?.context);
-    if (!next) return false;
+    if (!current || !next) return false;
     const found: Seen = { ...seen, at: next.at, context: current.context as Record<string, unknown> };
     if (change !== "next") return changeRun(tx, found, { status: change });
     return changeRun(tx, found, {

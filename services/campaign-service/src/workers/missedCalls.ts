@@ -60,7 +60,7 @@ async function missedCallsOf(organizationId: string): Promise<MissedCall[]> {
     select: { stepKey: true },
     take: CLAIMS_READ,
   });
-  return prisma.callLog.findMany({
+  const calls = await prisma.callLog.findMany({
     where: {
       id: { in: claims.map(({ stepKey }) => stepKey.slice(JUDGED_STEP.length)) },
       status: "COMPLETED",
@@ -82,6 +82,8 @@ async function missedCallsOf(organizationId: string): Promise<MissedCall[]> {
       },
     },
   });
+  // The query leaves out calls without a transcript.
+  return calls as MissedCall[];
 }
 
 /** What they said since then counts, not this call: they may have changed their mind. */
@@ -108,7 +110,7 @@ async function judgeForCustomer(organizationId: string): Promise<void> {
 }
 
 export async function judgeMissedCalls(): Promise<void> {
-  const waiting: { organizationId: string }[] = await prisma.contactAttempt.groupBy({
+  const waiting = await prisma.contactAttempt.groupBy({
     by: ["organizationId"],
     where: missedClaims(),
   });

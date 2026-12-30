@@ -233,15 +233,21 @@ export async function generateDigest(args: {
   });
   const finished = before?.status === "READY" || before?.status === "EMAILED";
 
+  // The unique key can't find a row without a user, and doesn't stop a second one. So the
+  // team's digest has an id of its own: still one a week (CAL-085).
+  const teamId = `team-${args.organizationId}-${args.weekStart.getTime()}`;
   const digest = await prisma.coachingDigest.upsert({
-    where: {
-      organizationId_userId_weekStartUtc: {
-        organizationId: args.organizationId,
-        userId: args.userId,
-        weekStartUtc: args.weekStart,
-      },
-    },
+    where: args.userId
+      ? {
+          organizationId_userId_weekStartUtc: {
+            organizationId: args.organizationId,
+            userId: args.userId,
+            weekStartUtc: args.weekStart,
+          },
+        }
+      : { id: teamId },
     create: {
+      ...(!args.userId && { id: teamId }),
       organizationId: args.organizationId,
       userId: args.userId,
       weekStartUtc: args.weekStart,

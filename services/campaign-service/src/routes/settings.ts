@@ -9,7 +9,7 @@ const router = express.Router();
 router.use(authenticate);
 
 const CALLER_FIELDS = { aiCallerName: true, aiCallerCompany: true, aiCallerPhone: true, aiSystemPrompt: true } as const;
-type CallerSettings = Record<keyof typeof CALLER_FIELDS, string | null>;
+type CallerSettings = Record<Exclude<keyof typeof CALLER_FIELDS, "aiSystemPrompt">, string> & { aiSystemPrompt: string | null };
 type Tx = Pick<typeof prisma, "$queryRaw" | "organization" | "auditLog">;
 
 /**

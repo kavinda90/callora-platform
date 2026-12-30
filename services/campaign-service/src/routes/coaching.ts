@@ -70,16 +70,12 @@ router.post("/generate", async (req: Request, res: Response) => {
     });
     if (!member) return res.status(404).json({ error: "not_found" });
   }
-  const weekStart = weekStartUtc
-    ? new Date(weekStartUtc)
-    : (() => {
-        const now = new Date();
-        const dow = ((now.getUTCDay() + 6) % 7) + 1;
-        return new Date(Date.UTC(
-          now.getUTCFullYear(), now.getUTCMonth(),
-          now.getUTCDate() - (dow - 1) - 7, 0, 0, 0, 0,
-        ));
-      })();
+  // Without a week, the last one. Always a Monday 00:00 UTC, so one digest a week.
+  const day = weekStartUtc ? new Date(weekStartUtc) : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const weekStart = new Date(Date.UTC(
+    day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() - ((day.getUTCDay() + 6) % 7),
+  ));
+  if (weekStart.getTime() > Date.now()) return res.status(400).json({ error: "week_in_future" });
 
   try {
     res.json(await generateDigest({ organizationId, userId: targetUserId, weekStart }));

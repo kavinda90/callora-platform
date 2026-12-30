@@ -125,6 +125,7 @@ function seedOrg(org: string, s: Seed = {}) {
     maxGeminiTokensPerMonth: s.tokenLimit ?? null,
   });
   db.seed("organization", { id: org, gdprDeletedAt: null, status: s.status ?? "ACTIVE" });
+  db.seed("campaign", { id: `camp-${org}`, organizationId: org, name: "Spring" });
   db.seed("subscription", { id: `sub-${org}`, organizationId: org, planId: `plan-${org}` });
   db.seed("usageRecord", {
     id: `usage-${org}`,
@@ -168,7 +169,7 @@ async function post(path: string, body: Row = {}) {
   return { status: res.status, body: (await res.json()) as Row };
 }
 const scrape = (body: Row = {}) =>
-  post("/internal/scrape", { organizationId: "a", keyword: KEYWORD, location: "Austin", ...body });
+  post("/internal/scrape", { organizationId: "a", campaignId: "camp-a", keyword: KEYWORD, location: "Austin", ...body });
 
 const usage = (org = "a") => db.row("usageRecord", `usage-${org}`)!;
 const reserved = () => h.billing.mock.calls.map(([, init]) => JSON.parse(init.body));
@@ -406,7 +407,7 @@ describe("a lead search", () => {
     await scored(count);
   });
 
-  it.each([{ organizationId: { not: "" } }, { keyword: ["x"] }, { campaignId: { not: "" } }, { campaignId: "" }])(
+  it.each([{ organizationId: { not: "" } }, { keyword: ["x"] }, { campaignId: { not: "" } }, { campaignId: "" }, { campaignId: undefined }])(
     "not a usable string is 400, nothing asked: %o",
     async (body) => {
       seedOrg("a");

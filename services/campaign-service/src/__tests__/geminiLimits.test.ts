@@ -12,6 +12,7 @@ import { inspect } from "node:util";
 import jwt from "jsonwebtoken";
 import { prisma } from "@callora/shared";
 import coachingRouter from "../routes/coaching.js";
+import { generateDigest } from "../services/coachingAnalyzer.js";
 import { coachingDigestWorker } from "../workers/coachingDigestWorker.js";
 import { fairShares, scorecardWorker } from "../workers/scorecardWorker.js";
 
@@ -321,13 +322,6 @@ function seedCoaching(org: string, plan?: { limit: number; used: number }, calls
   seedCalls(org, calls, { createdAt: new Date(weekStart().getTime() + 12 * 3_600_000) });
 }
 const userRows = () => db.onRaw((_sql, values) => [{ user_id: `u-${values[0]}` }]);
-/** The real database refuses a null user in the upsert's unique key (CAL-085). */
-const noOrgWideDigest = () => db.failOnce("coachingDigest", "upsert");
-const onlyTheUsers = () =>
-  h.gemini.mockImplementationOnce(async (input: unknown) => {
-    noOrgWideDigest();
-    return goodAnswer(input);
-  });
 const digests = (org: string) => db.rows("coachingDigest").filter((r) => r.organizationId === org);
 const runDigests = () => coachingDigestWorker({} as never);
 
@@ -338,17 +332,12 @@ describe("weekly coaching digest", () => {
     const asked: string[] = [];
     db.onRaw((sql) => (asked.push(String(sql)), []));
     seedCoaching("a");
-    noOrgWideDigest();
     await runDigests();
     expect(asked.some((sql) => /u\."deletedAt" IS NULL/.test(sql))).toBe(true);
   });
 
   it("reserves a cent, counts the answer and emails the user", async () => {
     seedCoaching("a");
-    h.gemini.mockImplementationOnce(async (input: unknown) => {
-      noOrgWideDigest();
-      return goodAnswer(input);
-    });
 
     await runDigests();
 
@@ -375,7 +364,6 @@ describe("weekly coaching digest", () => {
     if (!maybeSent) return;
     emails.length = 0;
     h.mail = null;
-    noOrgWideDigest();
     await runDigests();
     expect(emails).toEqual([]);
   });
@@ -393,7 +381,6 @@ describe("weekly coaching digest", () => {
   it.each(REFUSALS)("asks nothing and emails nothing when %s", async (_why, refuse, plan) => {
     seedCoaching("a", plan);
     refuse();
-    noOrgWideDigest();
 
     await runDigests();
 
@@ -429,7 +416,6 @@ describe("weekly coaching digest", () => {
   it("sends a digest that was made but never emailed", async () => {
     seedCoaching("a");
     db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "READY", emailedAt: null });
-    noOrgWideDigest();
 
     await runDigests();
 
@@ -438,14 +424,9 @@ describe("weekly coaching digest", () => {
 
   it("one that wasn't sent, as the person unsubscribed, stays READY and is done for the week (CAL-217)", async () => {
     seedCoaching("a");
-    h.gemini.mockImplementationOnce(async (input: unknown) => {
-      noOrgWideDigest();
-      return goodAnswer(input);
-    });
     unsubscribed = 1;
 
     await runDigests();
-    noOrgWideDigest();
     await runDigests();
 
     expect(emails).toHaveLength(1);
@@ -457,7 +438,6 @@ describe("weekly coaching digest", () => {
     seedCoaching("a");
     // The other run claims it after this one read it.
     db.after("coachingDigest", "findUnique", () => void prisma.coachingDigest.updateMany({ where: { userId: "u-a" }, data: { emailedAt: new Date() } }));
-    onlyTheUsers();
 
     await runDigests();
 
@@ -481,7 +461,6 @@ describe("weekly coaching digest", () => {
   it("isn't sent when it was made anew by the other run", async () => {
     seedCoaching("a");
     db.after("coachingDigest", "findUnique", () => void prisma.coachingDigest.updateMany({ where: { userId: "u-a" }, data: { status: "PENDING" } }));
-    onlyTheUsers();
     await runDigests();
     expect(emails).toEqual([]);
   });
@@ -492,7 +471,6 @@ describe("weekly coaching digest", () => {
       db.failOnce("coachingDigest", "update");
       return new Response("{}", { status: 503 });
     };
-    onlyTheUsers();
     await runDigests();
     expect(digests("a").find((d) => d.userId === "u-a")).toMatchObject({ status: "READY", emailedAt: null });
   });
@@ -504,17 +482,26 @@ describe("weekly coaching digest", () => {
       claimed = digests("a").find((d) => d.userId === "u-a")!.emailedAt;
       return Response.json({ ok: true });
     };
-    onlyTheUsers();
     await runDigests();
     h.mail = null;
     expect(claimed).toBeInstanceOf(Date);
+  });
+
+  it("a second run doesn't make or send the team's digest again", async () => {
+    seedCoaching("a");
+    const run = () => coachingDigestWorker({} as never, { teamDigest: true });
+    await run();
+    expect(emails).toHaveLength(2);
+    const asked = h.gemini.mock.calls.length;
+    await run();
+    expect(emails).toHaveLength(2);
+    expect(h.gemini).toHaveBeenCalledTimes(asked);
   });
 
   it("doesn't generate or send an emailed digest again", async () => {
     seedCoaching("a");
     const emailedAt = new Date();
     db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "EMAILED", emailedAt });
-    noOrgWideDigest();
 
     await runDigests();
 
@@ -526,12 +513,12 @@ describe("weekly coaching digest", () => {
 });
 
 describe("POST /api/coaching/generate", () => {
-  const generate = () => {
-    const token = jwt.sign({ userId: "u-a", organizationId: "a", role: "ADMIN", tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
+  const generate = (body: Row = { userId: "u-a" }, role = "ADMIN") => {
+    const token = jwt.sign({ userId: "u-a", organizationId: "a", role, tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!);
     return realFetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "u-a" }),
+      body: JSON.stringify(body),
     });
   };
 
@@ -579,6 +566,39 @@ describe("POST /api/coaching/generate", () => {
     await generate();
 
     expect(digests("a").find((d) => d.id !== "d1" && d.id !== "d2")).toMatchObject({ status: "FAILED" });
+  });
+
+  it("makes the team's digest once a week, without an email (CAL-085)", async () => {
+    seedCoaching("a");
+    const weeks = [weekStart(), weekStart(), new Date(0)];
+    for (const weekStartUtc of weeks) await generateDigest({ organizationId: "a", userId: null, weekStart: weekStartUtc });
+    const made = digests("a");
+    expect(made).toHaveLength(2);
+    expect(made.every((d) => d.userId === null)).toBe(true);
+    expect(emails).toEqual([]);
+  });
+
+  it("an admin gets the team's digest, a member their own", async () => {
+    seedCoaching("a");
+    const made = async (role: "ADMIN" | "MEMBER") => {
+      await prisma.user.update({ where: { id: "u-a" }, data: { role } });
+      const res = await generate({ userId: null }, role);
+      expect(await res.json()).toMatchObject({ status: "READY" });
+      return digests("a").at(-1)!.userId;
+    };
+    expect(await made("ADMIN")).toBeNull();
+    expect(await made("MEMBER")).toBe("u-a");
+  });
+
+  it("any moment of a week means that week; a future one is refused", async () => {
+    seedCoaching("a");
+    for (const hours of [0, 5, 167]) {
+      await generate({ userId: null, weekStartUtc: new Date(weekStart().getTime() + hours * 3_600_000).toISOString() });
+    }
+    expect(digests("a").map((d) => d.weekStartUtc)).toEqual([weekStart()]);
+    const res = await generate({ userId: null, weekStartUtc: new Date(Date.now() + 7 * 24 * 3_600_000).toISOString() });
+    expect(res.status).toBe(400);
+    expect(digests("a")).toHaveLength(1);
   });
 
   it("generates when the check passes", async () => {
