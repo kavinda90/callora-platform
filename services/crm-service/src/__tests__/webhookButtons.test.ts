@@ -26,7 +26,7 @@ vi.mock("../lib/queue.js", () => ({ tenantWebhookQueue: { add: h.add } }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: h.audit }));
 vi.mock("../middleware/requireAuth.js", () => ({
   authenticate: (req: any, _res: unknown, next: () => void) => {
-    req.user = { userId: "u", organizationId: req.headers["x-org"], role: req.headers["x-role"] };
+    req.user = { userId: "u", organizationId: req.headers["x-org"], role: req.headers["x-role"], ...(req.headers["x-operator"] && { impersonatedBy: "op" }) };
     next();
   },
   requireRole: (role: string) => (req: any, res: any, next: () => void) =>
@@ -133,6 +133,37 @@ describe("the list says who set up each webhook (CAL-254)", () => {
     expect((await list()).map((w) => [w.id, w.setUpBy])).toEqual([["w", expected]]);
   });
 
+  it.each([["an admin left later", 9000, true, true], ["an admin left before", 0, true, false], ["a member changed role", 9000, false, false]])(
+    "through Zapier, and %s", async (_what, at, zapierTokenRemoved, old) => {
+      log("WEBHOOK_ZAPIER_CREATE", "zapier", address, { createdAt: new Date(5000) });
+      log("TEAM_ROLE_CHANGED", "u", { zapierTokenRemoved }, { entity: "User", entityId: "x", createdAt: new Date(at) });
+      log("TEAM_MEMBER_REMOVED", "y", { zapierTokenRemoved: true }, { organizationId: "org-b", createdAt: new Date(9000) });
+      expect((await list())[0].setUpBy).toEqual({ kind: "zapier", old });
+    });
+
+  it("adding one and changing its address leave a row each", async () => {
+    const send = (method: string, path: string, body: Row) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/${path}`, {
+        method, headers: { "x-org": "org-a", "x-role": "ADMIN", "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+    const made = (await (await send("POST", "", { url: "https://new.test", events: ["DEAL_WON"] })).json()) as Row;
+    expect((await send("PATCH", String(made.id), { url: "https://newer.test" })).status).toBe(200);
+    expect((await send("PATCH", "missing", { active: false })).status).toBe(404);
+    expect(db.rows("auditLog").map((r) => [r.action, r.actorId, r.entityId])).toEqual([
+      ["WEBHOOK_CREATE", "u", made.id], ["WEBHOOK_UPDATE", "u", made.id],
+    ]);
+  });
+
+  it("an operator signed in as the customer doesn't get the Zapier address", async () => {
+    db.seed("organization", { id: "org-a", zapierTriggerToken: "zap_1", gdprDeletedAt: null });
+    person("u");
+    const ask = (more: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/zapier/trigger-url`, { headers: { "x-org": "org-a", "x-role": "ADMIN", ...more } });
+    expect((await ask({})).status).toBe(200);
+    const refused = await ask({ "x-operator": "1" });
+    expect([refused.status, await refused.text()]).toEqual([403, expect.not.stringContaining("zap_1")]);
+  });
+
   it("only for admins", async () => {
     log("WEBHOOK_CREATE", "u", address);
     expect((await list("org-a", "MEMBER"))[0]).not.toHaveProperty("setUpBy");
@@ -143,7 +174,7 @@ describe("the list says who set up each webhook (CAL-254)", () => {
     const zap = (method: string, query: string) =>
       fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/webhooks/zapier/${query}`, { method }).then((r) => r.json() as Promise<Row>);
     const { id } = await zap("POST", "subscribe?token=zap_1&url=https://zap.test&event=DEAL_WON");
-    expect((await list()).find((w) => w.id === id)!.setUpBy).toEqual({ kind: "zapier" });
+    expect((await list()).find((w) => w.id === id)!.setUpBy).toEqual({ kind: "zapier", old: false });
     await zap("DELETE", `unsubscribe?token=zap_1&webhookId=${id}`);
     const rows = db.rows("auditLog");
     expect(rows.map((r) => [r.action, r.actorType, r.actorId, r.organizationId, r.entityId])).toEqual([

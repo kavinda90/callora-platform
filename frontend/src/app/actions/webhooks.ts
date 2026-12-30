@@ -13,7 +13,7 @@ export interface TenantWebhook {
   createdAt: string;
   updatedAt: string;
   /** For admins only. Null: there is no record. */
-  setUpBy?: { kind: "person"; name: string; admin: boolean } | { kind: "callora" } | { kind: "zapier" } | null;
+  setUpBy?: { kind: "person"; name: string; admin: boolean } | { kind: "callora" } | { kind: "zapier"; old: boolean } | null;
 }
 
 export interface WebhookDelivery {

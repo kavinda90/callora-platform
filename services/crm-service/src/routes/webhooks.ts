@@ -19,7 +19,7 @@
 import express, { Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { describeVendorError, pageQuery, prisma, readPage, serverError } from "@callora/shared";
+import { customerAudit, describeVendorError, pageQuery, prisma, readPage, serverError } from "@callora/shared";
 import { authenticate, AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -46,18 +46,19 @@ function generateZapierToken(): string {
 }
 
 /** Zapier has no signed-in user: the customer's address is its key. */
-async function auditZapier(organizationId: string, action: string, webhookId: string, diff?: { url: string; events: string[] }) {
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "SYSTEM", actorId: "zapier", organizationId, targetOrganizationId: organizationId,
-        action, entity: "TenantWebhook", entityId: webhookId, ...(diff && { metadata: { diff } }),
-      },
-    });
-  } catch (err) {
-    console.error("[webhooks] audit row not written:", describeVendorError(err));
-  }
-}
+const zapierRow = (organizationId: string, action: string, webhookId: string, diff?: { url: string; events: string[] }) => ({
+  data: {
+    actorType: "SYSTEM", actorId: "zapier", organizationId, targetOrganizationId: organizationId,
+    action, entity: "TenantWebhook", entityId: webhookId, ...(diff && { metadata: { diff } }),
+  },
+});
+
+const auditRow = (req: Request, action: string, webhookId: string, diff: Record<string, unknown>) => ({
+  data: { ...customerAudit((req as AuthRequest).user!, { diff }), action, entity: "TenantWebhook", entityId: webhookId },
+});
+
+/** With its audit row or not at all: the list names whoever chose an address from there (CAL-254). */
+type Tx = Pick<typeof prisma, "tenantWebhook" | "auditLog">;
 
 function isValidUrl(url: string): boolean {
   try {
@@ -93,8 +94,10 @@ router.get(
   requireRole("ADMIN"),
   async (req: Request, res: Response) => {
     const { organizationId, userId } = (req as AuthRequest).user!;
-    type Tx = Pick<typeof prisma, "$queryRaw" | "user" | "organization">;
-    const token = await prisma.$transaction(async (tx: Tx): Promise<string | null> => {
+    // It would outlast an operator's short session, as an API key would.
+    if ("impersonatedBy" in (req as AuthRequest).user!) return res.status(403).json({ error: "Forbidden" });
+    type TokenTx = Pick<typeof prisma, "$queryRaw" | "user" | "organization">;
+    const token = await prisma.$transaction(async (tx: TokenTx): Promise<string | null> => {
       // The lock of a role change, so that a former admin gets no new token (CAL-077).
       await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR NO KEY UPDATE`;
       const admin = await tx.user.findFirst({ where: { id: userId, organizationId, role: "ADMIN" }, select: { id: true } });
@@ -140,17 +143,20 @@ router.post("/zapier/subscribe", async (req: Request, res: Response) => {
     return res.status(400).json({ error: "no valid events", allowed: WEBHOOK_EVENTS });
   }
   const secret = generateSecret();
-  const wh = await prisma.tenantWebhook.create({
-    data: {
-      organizationId: org.id,
-      url,
-      events: events as any,
-      secret,
-      active: true,
-    },
-    select: { id: true },
+  const wh = await prisma.$transaction(async (tx: Tx) => {
+    const made = await tx.tenantWebhook.create({
+      data: {
+        organizationId: org.id,
+        url,
+        events: events as any,
+        secret,
+        active: true,
+      },
+      select: { id: true },
+    });
+    await tx.auditLog.create(zapierRow(org.id, ZAPIER_CREATE, made.id, { url, events }));
+    return made;
   });
-  await auditZapier(org.id, ZAPIER_CREATE, wh.id, { url, events });
   res.status(201).json({ id: wh.id, secret });
 });
 
@@ -169,7 +175,9 @@ router.delete("/zapier/unsubscribe", async (req: Request, res: Response) => {
     data: { deletedAt: new Date(), active: false },
   });
   if (result.count === 0) return res.status(404).json({ error: "not found" });
-  await auditZapier(org.id, "WEBHOOK_ZAPIER_DELETE", webhookId);
+  await prisma.auditLog
+    .create(zapierRow(org.id, "WEBHOOK_ZAPIER_DELETE", webhookId))
+    .catch((err: unknown) => console.error("[webhooks] audit row not written:", describeVendorError(err)));
   res.json({ ok: true });
 });
 
@@ -214,18 +222,18 @@ router.post(
       });
     }
     const secret = generateSecret();
-    const wh = await prisma.tenantWebhook.create({
-      data: {
-        organizationId,
-        url,
-        events: events as any,
-        secret,
-        active: true,
-      },
-    });
-    await writeAuditLog(req, "WEBHOOK_CREATE", "TenantWebhook", wh.id, {
-      url,
-      events,
+    const wh = await prisma.$transaction(async (tx: Tx) => {
+      const made = await tx.tenantWebhook.create({
+        data: {
+          organizationId,
+          url,
+          events: events as any,
+          secret,
+          active: true,
+        },
+      });
+      await tx.auditLog.create(auditRow(req, "WEBHOOK_CREATE", made.id, { url, events }));
+      return made;
     });
     // Returns secret ONCE.
     res.status(201).json({
@@ -293,21 +301,20 @@ router.patch(
     if (url !== undefined && !isValidUrl(url)) {
       return res.status(400).json({ error: "invalid_url" });
     }
-    const result = await prisma.tenantWebhook.updateMany({
-      where: { id: req.params.id, organizationId, deletedAt: null },
-      data: {
-        ...(url !== undefined ? { url } : {}),
-        ...(events !== undefined ? { events: events as any } : {}),
-        ...(active !== undefined ? { active } : {}),
-        updatedAt: new Date(), // Without a change, 0 are counted (CAL-248).
-      },
+    const result = await prisma.$transaction(async (tx: Tx) => {
+      const changed = await tx.tenantWebhook.updateMany({
+        where: { id: req.params.id, organizationId, deletedAt: null },
+        data: {
+          ...(url !== undefined ? { url } : {}),
+          ...(events !== undefined ? { events: events as any } : {}),
+          ...(active !== undefined ? { active } : {}),
+          updatedAt: new Date(), // Without a change, 0 are counted (CAL-248).
+        },
+      });
+      if (changed.count) await tx.auditLog.create(auditRow(req, "WEBHOOK_UPDATE", req.params.id, { url, events, active }));
+      return changed;
     });
     if (result.count === 0) return res.status(404).json({ error: "not_found" });
-    await writeAuditLog(req, "WEBHOOK_UPDATE", "TenantWebhook", req.params.id, {
-      url,
-      events,
-      active,
-    });
     res.json({ ok: true });
   }
 );
