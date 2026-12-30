@@ -757,7 +757,7 @@ describe("a lost webhook", () => {
     const res = await result(id);
     expect(res.body).toMatchObject({ state: "DONE", analyzing: true, result: { status: "COMPLETED", durationSeconds: 33 } });
     expect(res.body.result).not.toHaveProperty("cost");
-    expect(logsOfCalls()).toEqual([expect.objectContaining({ status: "COMPLETED", transcript: `User: ${WORDS}`, vapiCostCents: 25 })]);
+    expect(logsOfCalls()).toEqual([expect.objectContaining({ status: "COMPLETED", transcript: `User: ${WORDS}`, vapiCostCents: 26 })]);
     expect(h.queue.mock.calls).toEqual([["callCompleted", { vapiCallId: "vapi-call-1", callLogId: logsOfCalls()[0].id, leadId: id }, expect.objectContaining({ jobId: "callCompleted-vapi-call-1" })]]);
     await result(id);
     expect(h.get).toHaveBeenCalledOnce();

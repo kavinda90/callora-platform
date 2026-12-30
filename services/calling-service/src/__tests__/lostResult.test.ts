@@ -272,7 +272,7 @@ afterEach(() => {
 /** One result, one alert, one prompt count, one booking counted, and no cost added. */
 function countedOnce() {
   expect(db.rows("callLog")).toHaveLength(1);
-  expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, cost: 0.1, vapiCostCents: 10 });
+  expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, cost: 0.1, vapiCostCents: 11 });
   expect(alerts()).toHaveLength(1);
   expect(variant()).toMatchObject({ connected: 1, qualified: 1, booked: 1 });
   expect(db.row("promptTrial", "t")).toMatchObject({ outcome: "BOOKED" });
@@ -424,7 +424,7 @@ describe("the same result by either way", () => {
     await readLostCalls();
     await settle();
 
-    expect(byReport.row).toMatchObject({ status, vapiCostCents: 12, geminiTokensIn: 11, geminiTokensOut: 7, summary: "sum" });
+    expect(byReport.row).toMatchObject({ status, vapiCostCents: 14, geminiTokensIn: 11, geminiTokensOut: 7, summary: "sum" });
     expect(row()).toEqual(byReport.row);
     expect(outreach()).toEqual(byReport.outreach);
     expect(outreach()).toEqual([{ outreachRecipientId: "r1", callLogId: "cl-a", disposition, summary: "sum" }]);
@@ -484,7 +484,7 @@ describe("a spoken opt-out in a lost report", () => {
     await readLostCalls();
     await settle();
     optedOut();
-    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 10 });
+    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 11 });
     expect(JSON.stringify(db.rows("callLog"))).not.toContain(WORDS);
     expect([sent, jobs(), alerts()]).toEqual([[], [], []]);
   });
@@ -523,7 +523,7 @@ describe("a closed organisation", () => {
     if (who === "timer") await readLostCalls();
     else expect(await report()).toBe(200);
     await settle();
-    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 10 });
+    expect(call()).toMatchObject({ status: "COMPLETED", duration: 30, vapiCostCents: 11 });
     noWords();
   });
 
@@ -589,7 +589,7 @@ describe("24 hours after the call's start", () => {
     expect(await report("call-a", { transcript: STOP })).toBe(200);
     expect(await report("call-a", { transcript: STOP })).toBe(200);
     await settle();
-    expect(call()).toMatchObject({ status: "COMPLETED", transcript: STOP, vapiCostCents: 10 });
+    expect(call()).toMatchObject({ status: "COMPLETED", transcript: STOP, vapiCostCents: 11 });
     expect(lead().doNotCall).toBe(true);
     expect(outreach().length).toBeGreaterThan(0);
     expect(db.row("promptTrial", "t")).toMatchObject({ outcome: "REJECTED" });
@@ -1028,7 +1028,7 @@ describe("a trial call dearer than planned (CAL-076)", () => {
     seedCall("a", MIN);
     await (db as any).organization.update({ where: { id: "a" }, data: { status } });
     await (db as any).campaign.update({ where: { id: "camp-a" }, data: { name } });
-    expect(await report("call-a", { cost })).toBe(200);
+    expect(await report("call-a", { cost, durationSeconds: 120 })).toBe(200);
     await settle();
     expect(codes().filter((c) => c === "TRIAL_CALL_COST")).toHaveLength(times);
   });

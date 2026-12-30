@@ -14,10 +14,8 @@ export const TRIAL_LIMITS = {
   calls: 25,
   leads: 50,
   callSeconds: 120,
-  /** More than this for one call means that the price per minute has changed. */
+  /** With the phone line. More than this for one call means that the price per minute has changed. */
   callCents: 30,
-  /** The phone line, about 1.4 cents a minute to the US and Canada. Vapi doesn't report it. */
-  lineCents: 3,
   otherCents: 150,
 } as const;
 

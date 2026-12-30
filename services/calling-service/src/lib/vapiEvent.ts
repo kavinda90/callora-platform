@@ -13,6 +13,10 @@ export function callSeconds(source: any): number | null {
   return to > from ? Math.round((to - from) / 1000) : null;
 }
 
+/** Twilio's price for each started minute to the US and Canada. Vapi doesn't report it. */
+const LINE_CENTS_PER_MINUTE = 1.4;
+const lineCents = (seconds: number | null) => Math.ceil((seconds ?? 0) / 60) * LINE_CENTS_PER_MINUTE;
+
 /** The address for ending this call. Only one at Vapi, whatever the event says. */
 export function controlUrl(call: any): string | null {
   const given: unknown = call?.monitor?.controlUrl;
@@ -41,6 +45,7 @@ export interface VapiResult {
   durationSeconds: number | null;
   cost: number | undefined;
   costBreakdown: object | undefined;
+  /** The phone line included (CAL-289). */
   vapiCostCents: number | null;
   geminiTokensIn: number | null;
   geminiTokensOut: number | null;
@@ -106,7 +111,7 @@ export function readResult(source: any): VapiResult {
     // Vapi reports the total cost in $; cents are for the rollup (Wave F7).
     cost: source?.cost ?? undefined,
     costBreakdown: source?.costBreakdown ?? undefined,
-    vapiCostCents: typeof source?.cost === "number" ? Math.round(source.cost * 100) : null,
+    vapiCostCents: typeof source?.cost === "number" ? Math.round(source.cost * 100 + lineCents(callSeconds(source))) : null,
     geminiTokensIn: source?.costBreakdown?.llmPromptTokens ?? source?.usage?.promptTokens ?? null,
     geminiTokensOut: source?.costBreakdown?.llmCompletionTokens ?? source?.usage?.completionTokens ?? null,
     customerNumber: customerNumber(source),
