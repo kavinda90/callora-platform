@@ -26,7 +26,7 @@ const RELATIONS: Record<string, Record<string, Rel>> = {
   orgVapiNumber: { organization: one("organization", "organizationId") },
   callLog: { lead: one("lead", "leadId") },
   note: { lead: one("lead", "leadId") },
-  task: { lead: one("lead", "leadId") },
+  task: { lead: one("lead", "leadId"), assignedTo: one("user", "assignedToId") },
   emailSend: { campaign: one("emailCampaign", "campaignId") },
   contact: { deals: back("deal", "contactId") },
   coldSequence: { steps: back("coldSequenceStep", "sequenceId") },

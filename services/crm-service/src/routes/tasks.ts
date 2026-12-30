@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import { prisma, serverError } from "@callora/shared";
 import { authenticate, AuthRequest } from "../middleware/requireAuth.js";
 import { ownLinks, ownsReferences } from "../lib/ownership.js";
+import { tasksNotToCall } from "../lib/taskOptOuts.js";
 
 const router = express.Router();
 
@@ -21,10 +22,15 @@ router.get("/", async (req: Request, res: Response) => {
       },
       include: {
         assignedTo: { select: { id: true, name: true, email: true, organizationId: true } },
+        lead: { select: { organizationId: true, phone: true, doNotCall: true } },
       },
       orderBy: { dueDate: "asc" },
     });
-    res.json(tasks.map((task: Parameters<typeof ownLinks>[1]) => ownLinks(organizationId, task)));
+    const notToCall = await tasksNotToCall(organizationId, tasks);
+    res.json(tasks.map(({ lead: _lead, ...task }: (typeof tasks)[number]) => ({
+      ...ownLinks(organizationId, task),
+      doNotCall: notToCall.has(task.id),
+    })));
   } catch (err) {
     serverError(res, err);
   }
