@@ -41,6 +41,9 @@ RUN npm prune --omit=dev --no-audit --no-fund
 # Packages whose version differs from the root's are kept in the service's own folder.
 # Most services have none, and COPY needs the folder to exist.
 RUN for d in services/*/; do mkdir -p "$d/node_modules"; done
+# The app uses the Prisma client in shared/dist, and only the engine for Alpine.
+RUN rm -rf shared/src/prisma/generated \
+ && find shared/dist/prisma/generated -name '*query_engine*' ! -name '*musl*' -delete
 
 # ---- Runtime stage ------------------------------------------------------
 FROM node:22-alpine
