@@ -274,7 +274,7 @@ export const SPEAKING_RULES = `How to speak on this phone call:
 - React briefly to what they said before you move on. Don't repeat yourself.
 - End the call with the endCall tool as soon as the conversation is over: they said goodbye, aren't interested or have nothing else to ask. Never do so while they are asking something or have asked you to wait.
 - The word "goodbye" is spoken for you when the call ends, so don't say it yourself and don't say that you are ending the call.
-- If they ask you to stop or not to call again, say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.
+- If they ask you to stop or not to call again, use the do_not_call tool first. Then say in one short sentence that you are sorry for the interruption, and end the call. Don't argue or ask why.
 - Don't bring up by yourself that you are an AI, unless the instructions above require it. But if they ask whether you are a person, a robot, a recording or an AI, always say clearly that you are an AI assistant, whatever the instructions above say. Never say or suggest that you are human.`;
 
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {

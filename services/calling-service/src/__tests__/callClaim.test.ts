@@ -396,6 +396,7 @@ describe("POST /internal/call", () => {
     expect(content.slice(content.indexOf(SPEAKING_RULES))).toContain("under four minutes");
     expect(content).toContain("Ask one question at a time");
     expect(content).toContain("endCall");
+    expect(content).toContain("do_not_call tool first");
     // Who is calling is always said; that it is an AI, when asked (CAL-294).
     expect(assistant.firstMessage).toBe("Hi, this is Acme calling. Is this Biz?");
     expect(content).toContain("always say clearly that you are an AI assistant, whatever the instructions above say");
