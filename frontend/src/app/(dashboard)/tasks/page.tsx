@@ -31,6 +31,9 @@ export default async function TasksPage() {
  <p className="mt-1 text-sm text-ink-500 ">
  {open.length} open · {done.length} completed
  </p>
+ <p className="mt-1 text-xs text-ink-500">
+ A task says so if someone must not be called. Do-not-call lists that you uploaded aren&apos;t checked here.
+ </p>
  </div>
  <TaskActions mode="create" />
  </div>
@@ -102,6 +105,9 @@ function TaskRow({ task }: { task: any }) {
  <p className={`text-sm font-medium ${task.completed ? "line-through text-ink-400 " : "text-ink-900 "}`}>
  {task.title}
  </p>
+ {task.doNotCall && (
+ <p className="mt-1 text-xs font-semibold text-red-600">Don&apos;t call: they are marked do-not-call.</p>
+ )}
  <div className="flex items-center gap-3 mt-1 flex-wrap">
  {task.dueDate && (
  <span className={`text-xs ${isOverdue ? "text-red-500 font-medium" : "text-ink-400 "}`}>
@@ -124,7 +130,7 @@ function TaskRow({ task }: { task: any }) {
  )}
  </div>
  {task.description && (
- <p className="text-xs text-ink-500 mt-0.5">{task.description}</p>
+ <p className="text-xs text-ink-500 mt-0.5 whitespace-pre-line">{task.description}</p>
  )}
  </div>
  <TaskActions mode="delete" taskId={task.id} />
