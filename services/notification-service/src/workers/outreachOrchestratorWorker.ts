@@ -52,6 +52,11 @@ const SCAN_BATCH = 250;
 const CALLING_SERVICE_URL =
   process.env.CALLING_SERVICE_URL || "http://calling-service:4004";
 
+/** Calls refused for good, one after the other: the cause is then not the person (CAL-307). */
+const MAX_REFUSED = 5;
+/** How many in a row, by sequence. A restart starts again at none. */
+const refusedInARow = new Map<string, number>();
+
 type SeqRow = {
   id: string;
   status: string;
@@ -64,7 +69,7 @@ type SeqRow = {
 type CallStepResult =
   | { next: "advance"; callLogId?: string }
   | { next: "unknown" }
-  | { next: "stop"; error: string }
+  | { next: "stop"; error: string; rejected?: boolean }
   | { next: "pause"; action: PauseAction }
   | { next: "later"; at: Date }
   | { next: "retry"; error: string };
@@ -133,7 +138,7 @@ async function dispatchCallStep(args: {
     // Refused for good, on a do-not-call list, or a number we may never call:
     // asking again changes nothing (CAL-165).
     if (res.status === 422 || (res.status === 451 && body?.error === "dnc_blocked")) {
-      return { next: "stop", error: `calling_${res.status}` };
+      return { next: "stop", error: `calling_${res.status}`, rejected: res.status === 422 };
     }
     // Left running, the calls would start by themselves after an upgrade.
     if (res.status === 429 && body?.error === "trial_call_cap_exceeded") {
@@ -394,6 +399,7 @@ export async function outreachTick(_job: Job): Promise<void> {
         vars: (r.vars as Record<string, unknown>) ?? {},
       });
       if (result.next === "advance") {
+        refusedInARow.delete(seq.id);
         await updateRecipient(r, { ...advanceData, lastCallLogId: result.callLogId });
       } else if (result.next === "unknown") {
         logger.warn({ recipientId: r.id }, "[outreach] CALL step result unknown; recipient held");
@@ -401,6 +407,14 @@ export async function outreachTick(_job: Job): Promise<void> {
       } else if (result.next === "stop") {
         logger.warn({ recipientId: r.id, error: result.error }, "[outreach] CALL step refused; recipient stopped");
         await updateRecipient(r, { status: "STOPPED", nextActionAt: null });
+        if (result.rejected) {
+          const refused = (refusedInARow.get(seq.id) ?? 0) + 1;
+          refusedInARow.set(seq.id, refused);
+          if (refused >= MAX_REFUSED) {
+            refusedInARow.delete(seq.id);
+            await pauseOutreachSequence(r.organizationId, seq.id, "WORK_PAUSED_CALLS_REFUSED");
+          }
+        }
       } else if (result.next === "later") {
         await updateRecipient(r, { nextActionAt: result.at });
         deferred++;

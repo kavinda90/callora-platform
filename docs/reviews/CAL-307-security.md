@@ -85,3 +85,56 @@ When a phone call certainly wasn't made, the customer now gets its 50 cents of s
 - **2:** the comments are corrected, and the limit of 100 cents is described.
 - **3:** the check's header now says to use a throwaway database.
 - **Missing tests:** a refusal that can't be saved is tested. A claim refused for another reason goes through the same lines as the busy database.
+
+## Recheck (f5b853f, 2026-12-30)
+
+**Still PASS WITH NOTES.** All three findings are fixed for campaigns and follow-up runs. Outreach calls still have the gap, and there it now does more damage than before. Fix that before go-live (item 4).
+
+Run: calling (1,814), campaign (663), notification (2,724) and root (1,790) tests, all pass; type checks of calling, campaign and notification clean; all checks of PR 215 green.
+
+**The breaker is right.**
+
+- Only 400, 404 and 422 were taken out. Timeouts, 5xx, lost connections and 401, 402 and 403 still count.
+- A refused call now counts as a success for the breaker: it sets the count back to zero, and closes a half-open breaker. That is correct, because Vapi answered.
+- A refusal leaves the waiting time after "too many calls" as it was. The money is given back as before.
+- Such refusals are now "ok" in the measurement of how long Vapi takes, as "too many calls" already was. The log still has them.
+
+**The campaign ends.** Each refused lead becomes FAILED and isn't called again, so a run can't go round for ever. A paused campaign isn't started again by the timer. Skipped people and unclear results neither count nor reset the count, so they don't cause a pause.
+
+### 4. Medium: outreach calls have the same gap
+
+`services/notification-service/src/workers/outreachOrchestratorWorker.ts:136`
+
+A refused call stops that person, and nothing counts refusals in a row. My first review called this fine; that was wrong. Until now the shared breaker slowed it down: after five refusals the others got "try later" and stayed in the sequence. Now each of them is asked for and refused, up to 250 people a minute.
+
+*Scenario:* a customer's number no longer exists at Vapi, or Vapi answers 400 because of a problem with our own account. Everyone who is due for a call is stopped within minutes. Launching the sequence again only takes people who are still pending, so the stopped ones don't come back.
+
+*Fix:* after five `call_rejected` in a row in one sequence, pause it with a reason, as for campaigns. The count has to be per sequence, because one round mixes customers. Better still, stop the people only once a call in that sequence has worked.
+
+### 5. Low: the count starts again when a run is put back
+
+`services/campaign-service/src/workers/campaignWorker.ts:367`
+
+`refused` isn't kept in the job, unlike `emptyRounds`. A run that is put back after one to four refusals, for example because Vapi is busy, starts again at zero.
+
+*Scenario:* while Vapi is often busy, a campaign whose calls are all refused can lose more than five leads before it pauses.
+
+*Fix:* keep the count in the job's data.
+
+### 6. Low: the customer's text leaves out that the refused leads aren't called again
+
+`services/campaign-service/src/lib/stopReason.ts:16`, `frontend/src/lib/follow-up-message.ts:14`
+
+What it says is true. But Start doesn't take FAILED leads, so the five that were refused are not called, even after the customer has corrected the settings. The text for a follow-up run says that calling isn't available right now and to try again later. After five refusals, waiting doesn't help.
+
+*Fix:* add "The refused leads won't be called again" to the first, or let Start take them again. Give the follow-up run its own reason.
+
+**For the human:** the fix works for call campaigns: they pause after five refused calls and no longer hold up other customers. The same protection is missing for outreach sequences, where everyone due for a call could be dropped within minutes. No money or do-not-call protection is affected.
+
+## After the recheck (main session)
+
+- **4:** fixed. Five calls in a row that are refused for good pause an outreach sequence too, counted per sequence and over several rounds. The other people stay in it. The count starts again after a restart.
+- **5:** fixed: the count is saved with the job when a round is put back. A shutdown doesn't save it.
+- **6:** fixed: the texts say that the refused people aren't called again, and a follow-up run has a text of its own.
+
+Tested. Not rechecked by the reviewer yet.
