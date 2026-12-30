@@ -18,8 +18,10 @@ const ENTITIES = new Map([
 const VERBS: Partial<Record<string, string>> = { POST: "CREATE", PATCH: "UPDATE", DELETE: "DELETE" };
 
 export function auditChanges(req: Request, res: Response, next: NextFunction): void {
-  const [first, second, third] = req.path.split("/").filter(Boolean);
-  const entity = ENTITIES.get(first ?? "");
+  const [part, second, third] = req.path.split("/").filter(Boolean);
+  // Express finds a route whatever the case of its address.
+  const first = part?.toLowerCase() ?? "";
+  const entity = ENTITIES.get(first);
   const verb = VERBS[req.method];
   // Starting a connection changes nothing yet.
   if (!entity || !verb || (first === "calendar" && verb !== "DELETE")) return next();
@@ -30,14 +32,20 @@ export function auditChanges(req: Request, res: Response, next: NextFunction): v
     created = (body as { id?: unknown } | null)?.id;
     return json(body);
   };
-  res.on("finish", () => {
-    if (res.statusCode < 200 || res.statusCode >= 300) return;
+  // Not on "finish": that never comes if the caller hangs up, and the change is made all the same.
+  const end = res.end.bind(res) as (...args: unknown[]) => Response;
+  res.end = ((...args: unknown[]) => {
+    res.end = end as typeof res.end;
+    if (res.statusCode >= 200 && res.statusCode < 300) record();
+    return end(...args);
+  }) as typeof res.end;
+  const record = () => {
     // POST /local-presence/:id/quarantine and the like change an existing row.
     const step = verb === "CREATE" && second ? (third ?? "").replace(/-/g, "_").toUpperCase() : verb;
     const id = first === "calendar" ? third : second ?? (typeof created === "string" ? created : null);
     // Validated by the route: only the names of real fields.
     const fields = step === "UPDATE" ? Object.keys((req.body as object | undefined) ?? {}) : [];
     void writeAuditLog(req, `CALL_CONFIG_${step}`, entity, id, fields.length ? { fields } : undefined);
-  });
+  };
   next();
 }

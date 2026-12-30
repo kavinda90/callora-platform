@@ -25,6 +25,7 @@ beforeEach(() => void h.audit.mockClear());
 it.each<[string, string, unknown[]]>([
   ["POST", "/prompts", ["CALL_CONFIG_CREATE", "PromptVariant", "new", undefined]],
   ["PATCH", "/prompts/p1", ["CALL_CONFIG_UPDATE", "PromptVariant", "p1", { fields: ["body"] }]],
+  ["PATCH", "/Prompts/p1", ["CALL_CONFIG_UPDATE", "PromptVariant", "p1", { fields: ["body"] }]],
   ["DELETE", "/escalation/e1", ["CALL_CONFIG_DELETE", "EscalationRoute", "e1", undefined]],
   ["DELETE", "/calendar/connections/c1", ["CALL_CONFIG_DELETE", "CalendarConnection", "c1", undefined]],
   ["POST", "/local-presence/n1/release-quarantine", ["CALL_CONFIG_RELEASE_QUARANTINE", "LocalPresenceNumber", "n1", undefined]],
@@ -32,6 +33,27 @@ it.each<[string, string, unknown[]]>([
   const rows = await send(method, path);
   expect(rows).toEqual([row]);
   expect(JSON.stringify(rows)).not.toContain(SCRIPT);
+});
+
+it("the caller hangs up before the answer: the change is made, so there is a row", async () => {
+  let arrived!: () => void;
+  let answer!: () => void;
+  const started = new Promise<void>((done) => (arrived = done));
+  const app = express().use(express.json()).use(auditChanges);
+  app.use((req, res) => {
+    req.socket.once("close", () => answer());
+    void new Promise<void>((done) => (answer = done)).then(() => res.status(204).end());
+    arrived();
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((done) => server.once("listening", () => done()));
+  const caller = new AbortController();
+  const asked = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/prompts/p1`, { method: "DELETE", signal: caller.signal }).catch(() => null);
+  await started;
+  caller.abort();
+  await asked;
+  await vi.waitFor(() => expect(h.audit).toHaveBeenCalledTimes(1));
+  await new Promise((done) => server.close(done));
 });
 
 it.each([

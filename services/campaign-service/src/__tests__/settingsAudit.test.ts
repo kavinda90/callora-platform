@@ -31,13 +31,13 @@ beforeEach(() => {
   db.seed("organization", { id: "a", onboardingStep: "x", ...now }, { id: "b", ...now });
 });
 
-it.each(["/ai-caller", "/"])("PATCH %s: names before and after, and only that the script and number changed", async (path) => {
+it.each(["/ai-caller", "/"])("PATCH %s: a row with what changed, and none of the values", async (path) => {
   expect((await patch(path, { aiCallerName: "Maya", aiCallerCompany: "Acme", aiCallerPhone: "+14155550199", aiSystemPrompt: `${SCRIPT} Be brief.` })).status).toBe(200);
   expect(rows()).toEqual([expect.objectContaining({
     action: "AI_CALLER_UPDATE", actorId: "u", organizationId: "a", entityId: "a",
-    metadata: { diff: { fields: ["aiCallerName", "aiCallerPhone", "aiSystemPrompt"], aiCallerName: { from: "Alex", to: "Maya" } } },
+    metadata: { diff: { fields: ["aiCallerName", "aiCallerPhone", "aiSystemPrompt"] } },
   })]);
-  expect(JSON.stringify(rows())).not.toMatch(/owner|0199/);
+  expect(JSON.stringify(rows())).not.toMatch(/owner|0199|Alex|Maya/);
   expect(db.rows("organization").map((o) => o.aiCallerName)).toEqual(["Maya", "Alex"]);
 });
 

@@ -14,8 +14,8 @@ type Tx = Pick<typeof prisma, "$queryRaw" | "organization" | "auditLog">;
 
 /**
  * Saves the settings with a row in the customer's audit log, or neither (CAL-278).
- * The names are said on every call, so the row has them before and after. Of the
- * script and the phone number it only says that they changed.
+ * The row says what changed, not how: the AI can have an employee's name, and the
+ * row outlives the customer's data.
  */
 function saveOrganization(user: NonNullable<AuthRequest["user"]>, data: Partial<CallerSettings> & { onboardingStep?: string }): Promise<CallerSettings> {
   const { organizationId } = user;
@@ -28,10 +28,8 @@ function saveOrganization(user: NonNullable<AuthRequest["user"]>, data: Partial<
       (field) => data[field] !== undefined && (before?.[field] ?? "") !== (after[field] ?? "")
     );
     if (fields.length > 0) {
-      const names = fields.filter((field) => field === "aiCallerName" || field === "aiCallerCompany");
-      const diff = { fields, ...Object.fromEntries(names.map((field) => [field, { from: before?.[field] ?? null, to: after[field] }])) };
       await tx.auditLog.create({
-        data: { ...customerAudit(user, { diff }), action: "AI_CALLER_UPDATE", entity: "Organization", entityId: organizationId },
+        data: { ...customerAudit(user, { diff: { fields } }), action: "AI_CALLER_UPDATE", entity: "Organization", entityId: organizationId },
       });
     }
     return after;
