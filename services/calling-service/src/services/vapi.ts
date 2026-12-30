@@ -203,7 +203,18 @@ async function preflight(
 
 type Dial =
   | { sandbox: true; phone: string }
-  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; company: string; trial: boolean };
+  | { sandbox: false; phone: string; phoneNumberId: string; systemPrompt: string; caller: string; company: string; trial: boolean };
+
+/** A name as one short line, or "" if there is nothing in it to say. */
+function spokenName(name: string | null | undefined): string {
+  const line = (name ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+  return /[\p{L}\p{N}]/u.test(line) ? line : "";
+}
+
+/** Vapi fills in {{...}} and {%...%} in what it is sent. Text that isn't ours must stay text (CAL-294). */
+function asText(value: string): string {
+  return value.replace(/\{(?=[{%])/g, "{ ");
+}
 
 /** Every check a dial must pass, read now. Nothing is claimed or charged here. */
 async function prepareDial(
@@ -221,7 +232,7 @@ async function prepareDial(
     throw new QuotaExceededError("VAPI_CALL", 0, 0, 1, true);
   }
   const systemPrompt = buildSystemPrompt(orgConfig);
-  const company = orgConfig.aiCallerCompany?.trim();
+  const company = spokenName(orgConfig.aiCallerCompany);
   if (!company) throw new CompanyNameMissingError("The company name is not set for this organization.");
   const { phone, state } = await preflight(businessPhone, organizationId, leadId);
 
@@ -235,7 +246,7 @@ async function prepareDial(
   assertCallingHours(phone, state);
 
   const { phoneNumberId } = await resolveOutboundNumberId(organizationId, phone);
-  return { sandbox: false, phone, phoneNumberId, systemPrompt, company, trial: org?.status === "TRIAL" };
+  return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, trial: org?.status === "TRIAL" };
 }
 
 /** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
@@ -267,15 +278,17 @@ export const SPEAKING_RULES = `How to speak on this phone call:
 - Don't bring up by yourself that you are an AI, unless the instructions above require it. But if they ask whether you are a person, a robot, a recording or an AI, always say clearly that you are an AI assistant, whatever the instructions above say. Never say or suggest that you are human.`;
 
 function callRequest(dial: Extract<Dial, { sandbox: false }>, businessName: string) {
+  const company = asText(dial.company);
+  const caller = asText(dial.caller);
   return {
     phoneNumberId: dial.phoneNumberId,
     toNumber: dial.phone,
     customerName: businessName,
-    // Names the company here, not in the customer's own instructions, so that
+    // Names the caller and the company here, not in the customer's own instructions, so that
     // it can't be left out. That it is an AI is said when asked (CAL-294, D-035).
-    firstMessage: `Hi, this is ${dial.company} calling. Is this ${businessName}?`,
+    firstMessage: `Hi, this is ${caller ? `${caller} from ${company}` : `${company} calling`}. Is this ${asText(businessName)}?`,
     // Vapi cuts the line at the limit, without a goodbye.
-    systemPrompt: `${dial.systemPrompt}\n\n${SPEAKING_RULES}\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
+    systemPrompt: `${asText(dial.systemPrompt)}\n\n${SPEAKING_RULES}\n- You have already introduced yourself as ${caller ? `${caller} from ${company}` : `calling from ${company}`}. Keep to that name.\n- Keep the whole call under ${dial.trial ? "one and a half minutes" : "four minutes"}, and come to an end in time.`,
     // Wave F2 — give the AI calendar/pricing/email/escalate/log_fact tools
     // so it can transact mid-call instead of just running a script.
     tools: [...VAPI_TOOLS, HANG_UP_TOOL],

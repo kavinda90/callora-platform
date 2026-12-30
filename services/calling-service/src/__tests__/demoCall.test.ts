@@ -258,6 +258,13 @@ afterEach(() => {
 });
 
 describe("the claim: one call", () => {
+  it("isn't made without a company name, and the page says what to do (CAL-294)", async () => {
+    await db.organization.update({ where: { id: "a" }, data: { aiCallerCompany: "" } });
+    expect(await press()).toMatchObject({ status: 409, body: { explanation: expect.stringContaining("company name under Settings") } });
+    expect(h.post).not.toHaveBeenCalled();
+    expect(used()).toBe(0);
+  });
+
   it("is made before Vapi is asked, for this organisation, with no campaign and one unit", async () => {
     let atRequest: unknown;
     h.post.mockImplementation(async () => {

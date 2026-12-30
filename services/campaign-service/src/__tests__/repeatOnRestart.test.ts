@@ -330,6 +330,7 @@ describe("worker: the answers of calling-service", () => {
 
   it.each([
     ["503 vendor_key_unavailable", reply(503, "vendor_key_unavailable"), "WORK_PAUSED_CALLING_OFF"],
+    ["409 not set up", reply(409, "ai_caller_not_set_up"), "WORK_PAUSED_CALLER_NOT_SET_UP"],
     ["429", reply(429, "quota_exceeded"), "WORK_PAUSED_CALL_QUOTA"],
     ["429 trial", reply(429, "trial_call_cap_exceeded"), "WORK_PAUSED_TRIAL_CALL_CAP"],
     ["429 spending", reply(429, "spend_cap_exceeded"), "WORK_PAUSED_SPEND_CAP"],

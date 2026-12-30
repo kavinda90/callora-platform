@@ -401,8 +401,30 @@ describe("POST /internal/call", () => {
     expect(content).toContain("always say clearly that you are an AI assistant, whatever the instructions above say");
   });
 
-  it.each(["", "  ", undefined])("without a company name (%j) nobody is called and nothing is used (CAL-294)", async (aiCallerCompany) => {
-    expect((await app.post("/internal/call", { ...DIAL, aiCallerCompany })).status).not.toBe(200);
+  it("the AI gives the name that the customer chose for it, and the company's (CAL-294)", async () => {
+    expect((await app.post("/internal/call", { ...DIAL, aiCallerName: " Maya " })).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: { firstMessage: string; model: { messages: { content: string }[] } } };
+    expect(assistant.firstMessage).toBe("Hi, this is Maya from Acme. Is this Biz?");
+    expect(assistant.model.messages[0].content).toContain("introduced yourself as Maya from Acme");
+  });
+
+  it("template signs in texts that aren't ours stay text (CAL-294)", async () => {
+    await setLead({ businessName: "Biz {{now}}" });
+    const sent = { ...DIAL, aiCallerCompany: "Ac{%x%}me", aiSystemPrompt: "Hello {{{a}}}" };
+    expect((await app.post("/internal/call", sent)).status).toBe(200);
+    const { assistant } = h.post.mock.calls[0][1] as { assistant: { firstMessage: string; model: { messages: { content: string }[] } } };
+    expect(assistant.firstMessage).toBe("Hi, this is Ac{ %x%}me calling. Is this Biz { {now}}?");
+    expect(assistant.model.messages[0].content).not.toMatch(/\{[{%]/);
+  });
+
+  it("without the AI's instructions the answer says that the caller isn't set up", async () => {
+    const res = await app.post("/internal/call", { ...DIAL, aiSystemPrompt: "" });
+    expect(res).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
+  });
+
+  it.each(["", "  ", "-", "\u200b", undefined])("without a company name (%j) nobody is called and nothing is used (CAL-294)", async (aiCallerCompany) => {
+    const res = await app.post("/internal/call", { ...DIAL, aiCallerCompany });
+    expect(res).toMatchObject({ status: 409, body: { error: "ai_caller_not_set_up" } });
     expect(h.post).not.toHaveBeenCalled();
     expect(used()).toBe(0);
     expect(attempts()).toEqual([]);

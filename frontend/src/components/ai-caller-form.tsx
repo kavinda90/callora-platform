@@ -78,7 +78,7 @@ export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
  <fieldset disabled={!canEdit} className="space-y-5">
  <Field
  label="Caller Name"
- description="Your AI caller's first name"
+ description="The name your AI gives itself at the start of every call"
  >
  <input
  type="text"
@@ -92,7 +92,7 @@ export function AiCallerForm({ initial, canEdit }: AiCallerFormProps) {
 
  <Field
  label="Company Name"
- description="Company the AI represents"
+ description={`Every call opens with: "Hi, this is ${aiCallerName.trim() || "Alex"} from ${aiCallerCompany.trim() || "your company"}. Is this …?"`}
  >
  <input
  type="text"

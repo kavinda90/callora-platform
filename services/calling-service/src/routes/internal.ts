@@ -19,6 +19,11 @@ router.use(requireInternalAuth);
 /* Number provisioning (async via BullMQ)                           */
 /* ---------------------------------------------------------------- */
 
+/** The customer has to fill in a setting first, so asking again changes nothing (CAL-294). */
+function callerNotSetUp(err: { name?: string } | null | undefined): boolean {
+  return err?.name === "CompanyNameMissingError" || err?.name === "SystemPromptMissingError";
+}
+
 /**
  * POST /internal/numbers/provision { orgId }
  * Enqueues a "provision" job. Idempotent — the worker no-ops if the org
@@ -219,7 +224,7 @@ router.post("/call", async (req: Request, res: Response) => {
       : null;
 
     const orgConfig: VapiOrgConfig = {
-      aiCallerName: aiCallerName || "Alex",
+      aiCallerName: aiCallerName || "",
       aiCallerCompany: aiCallerCompany || "",
       aiCallerPhone: aiCallerPhone || "",
       aiSystemPrompt: finalPrompt,
@@ -322,6 +327,7 @@ router.post("/call", async (req: Request, res: Response) => {
         message: err.message,
       });
     }
+    if (callerNotSetUp(err)) return res.status(409).json({ error: "ai_caller_not_set_up" });
     if (err?.name === "NumberNotProvisionedError") {
       return res.status(503).json({
         error: "number_not_provisioned",
@@ -449,7 +455,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     }
 
     const orgConfig: VapiOrgConfig = {
-      aiCallerName: org.aiCallerName || "Alex",
+      aiCallerName: org.aiCallerName,
       aiCallerCompany: org.aiCallerCompany,
       aiCallerPhone: org.aiCallerPhone || "",
       aiSystemPrompt: prompt || org.aiSystemPrompt || null,
@@ -504,6 +510,7 @@ router.post("/outreach-call", async (req: Request, res: Response) => {
     if (e?.name === "TrialCallCapExceededError") {
       return res.status(429).json({ error: "trial_call_cap_exceeded", message: e.message });
     }
+    if (callerNotSetUp(e)) return res.status(409).json({ error: "ai_caller_not_set_up" });
     // Never the message: a database error can quote the phone number.
     console.error("[/internal/outreach-call] error:", e?.name, (err as { code?: unknown })?.code);
     return res.status(500).json({ error: "outreach_call_failed" });

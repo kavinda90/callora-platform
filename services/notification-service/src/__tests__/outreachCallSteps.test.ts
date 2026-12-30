@@ -156,9 +156,10 @@ describe("outreach call step", () => {
     ["the trial's call limit", "trial_call_cap_exceeded", "WORK_PAUSED_TRIAL_CALL_CAP"],
     ["the spending cap", "spend_cap_exceeded", "WORK_PAUSED_SPEND_CAP"],
     ["the plan's calls or minutes", "quota_exceeded", "WORK_PAUSED_CALL_QUOTA"],
-  ])("%s pauses the sequence, and nobody else in it is tried", async (_what, error, action) => {
+    ["a missing company name", "ai_caller_not_set_up", "WORK_PAUSED_CALLER_NOT_SET_UP", 409],
+  ])("%s pauses the sequence, and nobody else in it is tried", async (_what, error, action, status = 429) => {
     seed(["r1", "r2"]);
-    answer = reply(429, { error });
+    answer = reply(status as number, { error });
     await tick();
     answer = reply(200, { callLogId: "call-1" }); // the customer upgrades or raises it
     await tick();

@@ -86,7 +86,7 @@ export async function runFollowUps(
       progress.stopped = outcome === "blocked" ? "blocked" : "quota";
       return;
     }
-    if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable") {
+    if (outcome === "unavailable" || outcome === "busy" || outcome === "key_unavailable" || outcome === "not_set_up") {
       progress.stopped = "unavailable";
       return;
     }
