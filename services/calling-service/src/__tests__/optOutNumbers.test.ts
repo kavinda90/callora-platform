@@ -26,7 +26,8 @@ const m = vi.hoisted(() => ({
 vi.mock("@callora/shared", async () => ({
   ...(await (await import("./helpers/realPhone")).realPhone()),
   prisma: m.prisma,
-  reserveSpend: async () => undefined,
+  reserveSpend: async () => null,
+  releaseSpend: async () => undefined,
   refusalAnswer: () => null,
   // The claim around a dial (CAL-081); its own tests are in callClaim.test.ts.
   claimStep: async () => "attempt-1",

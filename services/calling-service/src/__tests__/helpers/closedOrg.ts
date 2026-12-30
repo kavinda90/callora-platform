@@ -39,6 +39,7 @@ export async function sharedMock() {
     ...limits,
     // CAL-174's limits are tested in geminiLimits.test.ts; here every request is allowed.
     reserveSpend: spend,
+    releaseSpend: async () => undefined,
     reserveGemini: async () => ({ next: async () => undefined, record: async () => undefined }),
     ...claims,
     internalHeaders: (await vi.importActual<any>("../../../../../shared/src/internal")).internalHeaders,

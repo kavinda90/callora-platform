@@ -14,7 +14,8 @@ const h = vi.hoisted(() => {
   process.env.VAPI_WEBHOOK_SECRET = "closed-org-webhook-secret";
   return {
     post: vi.fn(),
-    reserve: vi.fn(async () => undefined),
+    reserve: vi.fn(async (): Promise<Date | null> => null),
+    release: vi.fn(async () => undefined),
     keyFails: false,
     now: new Date("2027-01-15T20:00:00Z"),
     breakers: [] as object[],
@@ -37,6 +38,7 @@ vi.mock("@callora/shared", async () => {
     ...claims,
     ...errors,
     reserveSpend: h.reserve,
+    releaseSpend: h.release,
     prisma: fakeOrgDb(),
     logger,
     get giveUp() {
@@ -146,11 +148,19 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 
+const RESERVED = new Date("2027-01-15T19:59:59Z");
+/** The 50 cents of one call, given back once (CAL-307). */
+const givenBack = () => {
+  expect(h.release.mock.calls).toEqual([[ORG, 50, RESERVED]]);
+  h.release.mockClear();
+};
+
 beforeEach(() => {
   delete process.env.INTERNAL_SERVICE_TOKEN;
   process.env.DNC_HASH_PEPPER = "test-pepper";
   h.keyFails = false;
-  h.reserve.mockClear();
+  h.reserve.mockReset().mockResolvedValue(RESERVED);
+  h.release.mockClear();
   Object.assign(busy, { until: 0, refusals: 0 });
   h.now = new Date("2027-01-15T20:00:00Z"); // noon in California
   h.giveUp.controller = new AbortController();
@@ -471,7 +481,9 @@ describe("POST /internal/call", () => {
     vi.spyOn(prisma as any, "$transaction").mockRejectedValueOnce(Object.assign(new Error("Unable to start a transaction in the given time."), { code: "P2028" }));
     expect(await app.post("/internal/call", DIAL)).toMatchObject({ status: 503, body: { error: "vendor_unavailable" } });
     expect([attempts(), used(), h.post.mock.calls.length, lead("lead-1").status]).toEqual([[], 0, 0, "NEW"]);
+    givenBack();
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
+    expect(h.release).not.toHaveBeenCalled();
     expect(h.post).toHaveBeenCalledTimes(1);
   });
 
@@ -638,6 +650,7 @@ describe("what Vapi answers", () => {
     expect(attempts()[0]).toMatchObject({ state: "RELEASED", units: 0 });
     expect(lead()).toMatchObject({ status: leadStatus, callAttempts: 0 });
     expect(used()).toBe(0);
+    givenBack();
   };
 
   it.each([
@@ -709,6 +722,7 @@ describe("what Vapi answers", () => {
     expect((await app.post("/internal/call", DIAL)).status).toBe(200);
     expect(attempts()).toEqual([expect.objectContaining({ state: "ACCEPTED", units: 1 })]);
     expect(used()).toBe(1);
+    expect(h.release).not.toHaveBeenCalled();
   });
 
   const unknown = async () => {
@@ -718,6 +732,7 @@ describe("what Vapi answers", () => {
     expect(attempts()[0]).toMatchObject({ state: "UNKNOWN", units: 1 });
     expect(lead()).toMatchObject({ status: "CALL_UNKNOWN", callAttempts: 1 });
     expect(used()).toBe(1);
+    expect(h.release).not.toHaveBeenCalled();
     expect((await app.post("/internal/call", DIAL)).body).toEqual({ error: "already_handled", state: "UNKNOWN" });
     expect(h.post).toHaveBeenCalledTimes(1);
   };

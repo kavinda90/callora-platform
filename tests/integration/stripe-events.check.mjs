@@ -4,7 +4,7 @@
 // on loopback.
 //
 // Run after shared is built (with the generated client copied into shared/dist)
-// and billing-service is built:
+// and billing-service and campaign-service are built:
 //
 //   DATABASE_URL=postgresql://...@localhost:5432/... \
 //     node tests/integration/stripe-events.check.mjs
@@ -289,13 +289,23 @@ async function child() {
       await done;
     };
   }
-  const blockedOnLock = () =>
+  const blockedOnLock = (many = 1) =>
     until("a server blocked on the lock", async () => {
       const [{ waiting }] = await prisma.$queryRaw`
         SELECT count(*)::int AS waiting FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      return waiting > 0;
+      return waiting >= many;
     });
+
+  /** campaign-service's daily job, which billing-service tells that nobody has paid yet. */
+  const answers = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ result: "unpaid" }));
+  });
+  await new Promise((resolve) => answers.listen(0, "127.0.0.1", resolve));
+  process.env.BILLING_SERVICE_URL = `http://127.0.0.1:${answers.address().port}`;
+  process.env.INTERNAL_SERVICE_TOKEN = randomBytes(24).toString("hex");
+  const { trialExpiryWorker } = require("../../services/campaign-service/dist/workers/trialExpiryWorker.js");
 
   const cases = [];
   const check = (name, fn) => cases.push([name, fn]);
@@ -319,6 +329,31 @@ async function child() {
     assert.equal(await deliver(s.event, UPDATED, s.object), 200);
     assert.deepEqual(stripe.requests, []);
   });
+
+  // CAL-270. Both change the subscription first and then the organisation, whose lock holds
+  // up whoever comes first. The other then waits for the subscription.
+  for (const first of ["payment", "pause"]) {
+    check(`a trial is paused while its payment is saved, the ${first} first: the account is open`, async () => {
+      const s = await seed({ org: "TRIAL", status: "TRIALING" });
+      await prisma.subscription.update({
+        where: { organizationId: s.id },
+        data: { stripeSubscriptionId: null, trialEndsAt: new Date(Date.now() - 60_000) },
+      });
+      const start = { payment: () => deliver(s.event, UPDATED, s.object), pause: () => trialExpiryWorker({}) };
+      const release = await lockRow("Organization", "id", s.id);
+      const one = start[first]();
+      await blockedOnLock();
+      const two = start[first === "payment" ? "pause" : "payment"]();
+      await blockedOnLock(2);
+      await release();
+      const [paid, job] = first === "payment" ? await Promise.all([one, two]) : await Promise.all([two, one]);
+      assert.equal(paid, 200);
+      assert.deepEqual(await state(s.id), ["ACTIVE", "ACTIVE"]);
+      const paused = first === "pause" ? 1 : 0;
+      assert.equal(job.pastDued, paused);
+      assert.equal(await prisma.auditLog.count({ where: { organizationId: s.id, action: "ORG_STATUS_PAST_DUE" } }), paused);
+    });
+  }
 
   check("a failure removes the claim, and the next delivery runs in full", async () => {
     const s = await seed({ org: "PAST_DUE", status: "PAST_DUE" });
@@ -681,6 +716,8 @@ async function child() {
     for (const s of servers) if (s.proc.exitCode === null && s.proc.signalCode === null) await kill(s);
     stripe.srv.closeAllConnections();
     stripe.srv.close();
+    answers.closeAllConnections();
+    answers.close();
     try {
       await prisma.stripeWebhookEvent.deleteMany({ where: { id: { in: eventIds } } });
       await prisma.auditLog.deleteMany({ where: { organizationId: { in: orgIds } } });

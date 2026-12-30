@@ -7,6 +7,7 @@ import {
   DNCBlockedError,
   logger,
   parsePhone,
+  releaseSpend,
   reserveSpend,
   describeVendorError,
   TRIAL_LIMITS,
@@ -253,18 +254,18 @@ async function prepareDial(
   return { sandbox: false, phone, phoneNumberId, systemPrompt, caller: spokenName(orgConfig.aiCallerName), company, contactPhone: spokenName(orgConfig.aiCallerPhone), trial: org?.status === "TRIAL" };
 }
 
-/** What one call takes from the spend cap. Never given back: a call that failed may have been placed. */
+/** What one call takes from the spend cap. Given back only if it certainly wasn't placed (CAL-307). */
 const CALL_CENTS = Number(process.env.SPEND_CAP_CALL_TRIGGER_CENTS) || 50;
 
 /**
  * The last checks before a real call is charged or claimed. The spend cap is
- * asked here, where every kind of call comes through (CAL-069).
+ * asked here, where every kind of call comes through (CAL-069). Returns when it was reserved.
  */
-async function assertCanDial(organizationId: string): Promise<void> {
+async function assertCanDial(organizationId: string): Promise<Date | null> {
   await assertVapiReady();
-  // Before the reservation, which is never given back. The claim asks again.
+  // Before the reservation. The claim asks again.
   await assertMinutesLeft(organizationId);
-  await reserveSpend(organizationId, CALL_CENTS, { action: "call" });
+  return reserveSpend(organizationId, CALL_CENTS, { action: "call" });
 }
 
 /** The longest call on a paid plan (D-034). */
@@ -355,20 +356,25 @@ export class VapiService {
   ): Promise<{ vapiCallId: string; callLogId: string }> {
     const dial = await prepareDial(businessPhone, orgConfig, organizationId, leadId);
     // A unit must not be taken for a call that can't be tried.
-    if (!dial.sandbox) await assertCanDial(organizationId);
+    const reservedAt = dial.sandbox ? null : await assertCanDial(organizationId);
 
-    const claim = await claimCall({
-      organizationId,
-      leadId,
-      destination: dial.phone,
-      units: dial.sandbox ? 0 : 1,
-      target,
-    }).catch((err: unknown) => {
+    let claim: CallClaim;
+    try {
+      claim = await claimCall({
+        organizationId,
+        leadId,
+        destination: dial.phone,
+        units: dial.sandbox ? 0 : 1,
+        target,
+      });
+    } catch (err: unknown) {
+      // Vapi is asked only after this.
+      await releaseSpend(organizationId, CALL_CENTS, reservedAt);
       // The database was too busy and undid the claim, so nothing was sent (CAL-298).
-      // Not VapiBusyError: a campaign repeats that for ever, and each try reserves money.
+      // Not VapiBusyError: a campaign repeats that for ever.
       if ((err as { code?: unknown } | null)?.code === "P2028") throw new VapiCallError("unavailable", err);
       throw err;
-    });
+    }
 
     if (dial.sandbox) {
       const vapiCallId = sandboxCallId(organizationId);
@@ -381,7 +387,9 @@ export class VapiService {
     try {
       ({ id: vapiCallId } = await createCall({ ...callRequest(dial, businessName), name: claim.id }));
     } catch (err: unknown) {
-      throw await settleFailure(claim, err);
+      const failure = await settleFailure(claim, err);
+      if (failure.outcome !== "unknown") await releaseSpend(organizationId, CALL_CENTS, reservedAt);
+      throw failure;
     }
     return { vapiCallId, callLogId: await settleAccepted(claim, vapiCallId) };
   }

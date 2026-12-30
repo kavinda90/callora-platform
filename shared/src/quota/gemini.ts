@@ -4,6 +4,7 @@
  * outcome throws, a failed read included.
  */
 import prisma from "../prisma/index.js";
+import { internalHeaders } from "../internal.js";
 import { logger } from "../observability/logger.js";
 import { QuotaExceededError, recordUsage } from "./index.js";
 
@@ -19,8 +20,11 @@ export class SpendCapCheckError extends Error {
   readonly name = "SpendCapCheckError";
 }
 
+const billingUrl = () => process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
+
 /**
- * Reserves the amount in billing-service. There is no way to give it back.
+ * Reserves the amount in billing-service. Returns when, for `releaseSpend`, or null if
+ * nothing was taken (a trial's calls).
  * `action` names what has a limit of its own during a trial ("call", "campaign-run"):
  * it then takes nothing from the trial's money for everything else (CAL-076).
  */
@@ -28,25 +32,26 @@ export async function reserveSpend(
   organizationId: string,
   cents: number,
   { timeoutMs = CAP_TIMEOUT_MS, action }: { timeoutMs?: number; action?: "call" | "campaign-run" } = {}
-): Promise<void> {
+): Promise<Date | null> {
   // 0 passes in billing also once the cap is reached.
   if (!Number.isInteger(cents) || cents < 1) throw new SpendCapCheckError("Nothing to reserve");
 
   let status: number | undefined;
+  // Before the request: around midnight the amount then stays taken, rather than
+  // coming off a day it wasn't counted in.
+  const reservedAt = new Date();
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    // In the io bundle, calling's check of this token covers billing's /internal too.
-    const token = process.env.INTERNAL_SERVICE_TOKEN;
-    if (token) headers["x-internal-token"] = token;
-    // Read per request: the io bundle sets it after its imports.
-    const baseUrl = process.env.BILLING_SERVICE_URL || "http://billing-service:4006";
-    const res = await fetch(`${baseUrl}/internal/spend-cap/check`, {
+    // The address is read per request: the io bundle sets it after its imports.
+    const res = await fetch(`${billingUrl()}/internal/spend-cap/check`, {
       method: "POST",
-      headers,
+      headers: internalHeaders(),
       body: JSON.stringify({ orgId: organizationId, costCents: cents, action }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (res.ok) return;
+    if (res.ok) {
+      const body = (await res.json().catch(() => null)) as { reserved?: unknown } | null;
+      return body?.reserved === true ? reservedAt : null;
+    }
     status = res.status;
   } catch {
     // No answer: refused below.
@@ -54,6 +59,28 @@ export async function reserveSpend(
   if (status === 402) throw new SpendCapRefusedError("Spend cap reached");
   logger.warn({ organizationId, status }, "[quota] spend-cap check could not be completed");
   throw new SpendCapCheckError("Spend cap check failed");
+}
+
+/**
+ * Gives back what `reserveSpend` took for something that certainly didn't happen
+ * (CAL-307). Never throws, and tried once: twice could give back too much.
+ */
+export async function releaseSpend(organizationId: string, cents: number, reservedAt: Date | null): Promise<void> {
+  if (!reservedAt) return;
+  let status: number | undefined;
+  try {
+    const res = await fetch(`${billingUrl()}/internal/spend-cap/release`, {
+      method: "POST",
+      headers: internalHeaders(),
+      body: JSON.stringify({ orgId: organizationId, costCents: cents, reservedAt }),
+      signal: AbortSignal.timeout(CAP_TIMEOUT_MS),
+    });
+    if (res.ok) return;
+    status = res.status;
+  } catch {
+    // No answer: it stays reserved.
+  }
+  logger.warn({ organizationId, status }, "[quota] reservation not given back");
 }
 
 /** No subscription, or the plan's limit is used up. A plan without a limit passes. */
