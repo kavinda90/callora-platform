@@ -2,6 +2,11 @@
 
 Newest first. One entry per decision: what, why, who. Agents check this before re-proposing anything.
 
+## D-037 — 2026-12-29 — Call-back email, late verdicts, a third test call
+1. When the AI has promised someone a call back, the customer's admins get an email with the business name, the phone number and what the person wants, once per call (CAL-301).
+2. Calls that weren't judged because the customer's AI usage or spending limit was used up are judged once there is room again. The usual "qualified lead" email is then sent late (CAL-287).
+3. One more short test call to Kavinda's own phone, started by Kavinda. — Kavinda
+
 ## D-036 — 2026-12-30 — Undoing the AI's marks, scripts, call backs
 1. A customer's admins may undo a do-not-call mark that only the AI made, never one that follows a person's own clear words. The page shows what was said, and each undo is logged (CAL-299).
 2. There is no default script. Customers get a neutral example, which they must edit and save before anyone can be called (CAL-297).

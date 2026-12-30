@@ -386,6 +386,61 @@ describe("they ask for a person (CAL-286)", () => {
     expect(db.table("task")[0].contactId).toBeNull();
   });
 
+  describe("Vapi's request didn't reach us: the call's result makes the task (CAL-301)", () => {
+    const end = (args: unknown = '{"reason":"Wants a price for ten seats"}') => app.webhook({
+      type: "end-of-call-report", call: { id: "call-1" }, endedReason: "assistant-ended-call",
+      artifact: {
+        transcript: "AI: Hello\nUser: Hi there",
+        messages: [{ role: "tool_calls", toolCalls: [{ type: "function", function: { name: "request_call_back", arguments: args } }] }],
+      },
+    });
+    const events = () => db.table("callToolEvent").filter((e) => e.toolName === "request_call_back");
+
+    it("once, however often the report comes", async () => {
+      await end();
+      await end();
+      expect(db.table("task")).toHaveLength(1);
+      expect(db.table("task")[0]).toMatchObject({ organizationId: ORG, leadId: "lead-1", description: expect.stringMatching(/ten seats$/) });
+      expect(events()).toHaveLength(1);
+    });
+
+    it.each([["an object", { reason: "Object" }, /Object$/], ["unreadable", "{", /\d$/], ["nothing", null, /\d$/]])(
+      "arguments as %s", async (_what, args, description) => {
+        await end(args);
+        expect(db.table("task")[0].description).toMatch(description);
+      });
+
+    it("not again when the team has ticked it off before the report", async () => {
+      await ask();
+      db.table("task")[0].completed = true;
+      await end();
+      expect(db.table("task")).toHaveLength(1);
+    });
+
+    it("the request failed during the call: the result makes up for it", async () => {
+      db.failures.set("task.create", new Error("down"));
+      await ask();
+      db.failures.clear();
+      await end();
+      expect(db.table("task")).toHaveLength(1);
+    });
+
+    it("not for a demo, or for someone who doesn't want to be called", async () => {
+      db.row("campaign", "camp-1").name = "__DEMO__";
+      await end();
+      db.row("campaign", "camp-1").name = "Spring";
+      lead().doNotCall = true;
+      await end();
+      expect(db.table("task")).toHaveLength(0);
+    });
+
+    it("can't be saved: the report still counts", async () => {
+      db.failures.set("task.create", new Error("down"));
+      expect((await end()).status).toBe(200);
+      expect(events()).toEqual([]);
+    });
+  });
+
   it("no task, no promise", async () => {
     db.failures.set("task.create", new Error("down"));
     const { result } = await ask();

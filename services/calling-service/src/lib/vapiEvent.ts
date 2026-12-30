@@ -49,14 +49,35 @@ export interface VapiResult {
   endedAt: number | null;
   /** The AI used its do-not-call tool. Its request may have been lost, so the result counts too (CAL-285). */
   aiOptOut: boolean;
+  /** What the AI wrote when it used its call-back tool, "" without words. Null: not used (CAL-301). */
+  callBackReason: string | null;
 }
 
 export const DO_NOT_CALL = "do_not_call";
+export const CALL_BACK = "request_call_back";
 
-function usedDoNotCall(source: any): boolean {
+/** The arguments of each use of a tool, as Vapi's result lists them. */
+function toolUses(source: any, name: string): unknown[] {
   const messages: unknown = source?.artifact?.messages ?? source?.messages;
-  return Array.isArray(messages) && messages.some((m: any) =>
-    Array.isArray(m?.toolCalls) && m.toolCalls.some((t: any) => t?.function?.name === DO_NOT_CALL));
+  if (!Array.isArray(messages)) return [];
+  return messages
+    .flatMap((m: any) => (Array.isArray(m?.toolCalls) ? m.toolCalls : []))
+    .filter((t: any) => t?.function?.name === name)
+    .map((t: any) => t.function.arguments);
+}
+
+function callBackReason(source: any): string | null {
+  const uses = toolUses(source, CALL_BACK);
+  if (!uses.length) return null;
+  const reasons = uses.map((args: any) => {
+    try {
+      const reason = (typeof args === "string" ? JSON.parse(args) : args)?.reason;
+      return typeof reason === "string" ? reason.trim() : "";
+    } catch {
+      return "";
+    }
+  });
+  return [...new Set(reasons.filter(Boolean))].join("\n");
 }
 
 /** The one reader of a result (CAL-210). */
@@ -90,6 +111,7 @@ export function readResult(source: any): VapiResult {
     geminiTokensOut: source?.costBreakdown?.llmCompletionTokens ?? source?.usage?.completionTokens ?? null,
     customerNumber: customerNumber(source),
     endedAt: Number.isNaN(endedAt) ? null : endedAt,
-    aiOptOut: usedDoNotCall(source),
+    aiOptOut: toolUses(source, DO_NOT_CALL).length > 0,
+    callBackReason: callBackReason(source),
   };
 }

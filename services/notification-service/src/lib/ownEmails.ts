@@ -5,7 +5,7 @@
 import jwt from "jsonwebtoken";
 import { prisma } from "@callora/shared";
 
-export const OPTIONAL_TEMPLATES = new Set(["welcome", "trialExpiry", "qualifiedLead", "weeklyCoaching"]);
+export const OPTIONAL_TEMPLATES = new Set(["welcome", "trialExpiry", "qualifiedLead", "callBack", "weeklyCoaching"]);
 
 /** Stands in the footer until the email is sent: the link differs per person. */
 export const UNSUBSCRIBE_LINK = "%%unsubscribe%%";

@@ -2,7 +2,7 @@ import express, { Request, Response } from "express";
 import crypto from "crypto";
 import { requireEnv } from "../lib/env.js";
 import { signedBody } from "../lib/webhookBody.js";
-import { DO_NOT_CALL, controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
+import { CALL_BACK, DO_NOT_CALL, controlUrl, customerNumber, eventType, readResult } from "../lib/vapiEvent.js";
 import { saveCallResult } from "../services/callResult.js";
 import {
   handleCheckAvailability,
@@ -144,7 +144,7 @@ router.post(
             case "send_followup_email":
               result = await handleSendFollowup(vapiCallId, args as never);
               break;
-            case "request_call_back":
+            case CALL_BACK:
             case "escalate_to_human":
               result = await handleCallBack(vapiCallId, args as never);
               break;

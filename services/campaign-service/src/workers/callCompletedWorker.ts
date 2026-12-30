@@ -11,6 +11,7 @@ import { publishCampaignProgress } from "../lib/queue.js";
  *   - Setting Lead.status to PENDING_RETRY on NO_ANSWER / VOICEMAIL, due after the
  *     campaign's retry delay and only up to its maximum of retries (CAL-171).
  *   - Sending the qualified-lead email via notification-service.
+ *   - Telling the customer's admins that someone asked for a person (CAL-301).
  *
  * A demo's lead (CAL-208) is only qualified, and then marked as called: no
  * milestone, email or retry.
@@ -27,6 +28,8 @@ import { publishCampaignProgress } from "../lib/queue.js";
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL!;
 const APP_URL = process.env.TENANT_APP_ORIGIN ?? "http://localhost:3000";
 const QUALIFY_TIMEOUT_MS = 60_000;
+const EMAIL_TIMEOUT_MS = 20_000;
+const NOT_TO_BE_CALLED = "Don't call: they are marked do-not-call. Read the conversation first.";
 /** `/internal/qualify` answers after which no Gemini request was made. 503 is one too, and is tried again. */
 const REFUSED = [400, 404, 409, 429];
 
@@ -42,36 +45,99 @@ interface QualifyResponse {
   status: "QUALIFIED" | "CALLED";
 }
 
-async function sendQualifiedLeadEmail(payload: {
-  to: string;
-  adminName: string;
-  lead: { businessName: string; phone: string; interestScore: number };
-  campaignName: string;
-  leadUrl: string;
-}) {
+/** Never throws. False: the email was certainly not sent, so it may be tried again. */
+async function sendOwnEmail(email: { template: string; to: string; data: object }): Promise<boolean> {
   try {
     const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/internal/send-email`, {
       method: "POST",
       headers: internalHeaders(),
-      body: JSON.stringify({
-        template: "qualifiedLead",
-        to: payload.to,
-        data: {
-          adminName: payload.adminName,
-          lead: payload.lead,
-          campaignName: payload.campaignName,
-          leadUrl: payload.leadUrl,
-        },
-      }),
+      // This worker runs every customer's calls: one that hangs must not hold them up.
+      signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
+      body: JSON.stringify(email),
     });
-    if (!resp.ok) {
-      console.error(
-        `[callCompletedWorker] qualifiedLead email failed: HTTP ${resp.status}`
-      );
-    }
+    if (resp.ok) return true;
+    console.error(`[callCompletedWorker] ${email.template} email failed: HTTP ${resp.status}`);
+    return resp.status !== 503;
   } catch (err) {
     report(err);
+    const code = (err as { cause?: { code?: unknown } }).cause?.code;
+    return !(typeof code === "string" && NOT_CONNECTED.includes(code));
   }
+}
+
+/**
+ * Someone asked the AI for a person (CAL-301): one email to each of the customer's
+ * admins, once per call. False: at least one was certainly not sent.
+ */
+async function sendCallBackEmails(
+  lead: { id: string; organizationId: string; businessName: string; phone: string | null },
+  callLogId: string,
+): Promise<boolean> {
+  const { organizationId } = lead;
+  const asked: { argsJson: unknown }[] = await prisma.callToolEvent.findMany({
+    where: { organizationId, callLogId, toolName: "request_call_back", errorMessage: null },
+    orderBy: { createdAt: "asc" },
+    select: { argsJson: true },
+  });
+  if (!asked.length) return true;
+  if (!(await mayMention(lead))) {
+    await warnOnCallBackTask(lead);
+    return true;
+  }
+  const admins: { id: string; email: string | null; name: string | null }[] = await prisma.user.findMany({
+    where: { organizationId, role: "ADMIN", emailVerified: true },
+    select: { id: true, email: true, name: true },
+  });
+
+  const reasons = asked.map(({ argsJson }) => (argsJson as { reason?: unknown } | null)?.reason);
+  const data = {
+    businessName: lead.businessName,
+    phone: lead.phone ?? "",
+    reason: [...new Set(reasons.filter((r): r is string => typeof r === "string" && !!r.trim()))].join("\n").slice(0, 1_000),
+    tasksUrl: `${APP_URL}/tasks`,
+  };
+  const sent = await Promise.all(admins.map(async ({ id, email, name }) => {
+    if (!email) return true;
+    const stepKey = `call-back-email:${callLogId}:${id}`;
+    const claimId = await claimAfterCall(organizationId, lead.id, stepKey);
+    if (!claimId) return true;
+    const done = await sendOwnEmail({ template: "callBack", to: email, data: { ...data, adminName: name ?? "" } });
+    await prisma
+      .$transaction((tx: Tx) => (done ? markAccepted(tx, claimId, stepKey) : releaseStep(tx, claimId)))
+      .catch(report);
+    return done;
+  }));
+  return sent.every(Boolean);
+}
+
+/** They asked for a person and then not to be called: the open task must say so. */
+async function warnOnCallBackTask(lead: { id: string; organizationId: string }): Promise<void> {
+  const open = { organizationId: lead.organizationId, leadId: lead.id, completed: false, deletedAt: null };
+  const tasks: { id: string; description: string | null }[] = await prisma.task.findMany({
+    where: { ...open, title: { startsWith: "Call back: " } },
+    select: { id: true, description: true },
+  });
+  for (const { id, description } of tasks) {
+    if (description?.startsWith(NOT_TO_BE_CALLED)) continue;
+    await prisma.task.updateMany({
+      where: { ...open, id },
+      data: { description: `${NOT_TO_BE_CALLED}\n${description ?? ""}`.trim() },
+    });
+  }
+}
+
+/** Read again right before an email: an opt-out or a deletion request may have come in. */
+async function mayMention(lead: { id: string; organizationId: string }): Promise<boolean> {
+  return !!(await prisma.lead.findFirst({
+    where: {
+      id: lead.id,
+      organizationId: lead.organizationId,
+      doNotCall: false,
+      status: { not: "DO_NOT_CALL" },
+      organization: { gdprDeletedAt: null },
+    },
+    select: { id: true },
+  }));
 }
 
 /** Logs the error's name, code and place only: its text can quote a number or an address. */
@@ -262,6 +328,9 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
   let interestScore = 0;
   let isQualified = false;
 
+  // First: the qualification can take a minute, or fail and run the job again.
+  const told = isDemo || (await sendCallBackEmails(lead, callLog.id).catch((err) => (report(err), false)));
+
   if (isCompleted && callLog.transcript) {
     const q = await qualifyOnce(lead, { id: callLog.id, transcript: callLog.transcript });
 
@@ -292,28 +361,16 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
           const adminUser = await prisma.user.findFirst({
             where: { organizationId: lead.organizationId, role: "ADMIN", emailVerified: true },
           });
-          // Read again: an opt-out or a deletion request may have come in while the request ran.
-          const mayMention = await prisma.lead.findFirst({
-            where: {
-              id: lead.id,
-              organizationId: lead.organizationId,
-              doNotCall: false,
-              status: { not: "DO_NOT_CALL" },
-              organization: { gdprDeletedAt: null },
-            },
-            select: { id: true },
-          });
-          if (mayMention && adminUser?.email) {
-            await sendQualifiedLeadEmail({
+          if (adminUser?.email && (await mayMention(lead))) {
+            await sendOwnEmail({
+              template: "qualifiedLead",
               to: adminUser.email,
-              adminName: adminUser.name ?? "",
-              lead: {
-                businessName: lead.businessName,
-                phone: lead.phone ?? "",
-                interestScore,
+              data: {
+                adminName: adminUser.name ?? "",
+                lead: { businessName: lead.businessName, phone: lead.phone ?? "", interestScore },
+                campaignName: campaign?.name ?? "",
+                leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
               },
-              campaignName: campaign?.name ?? "",
-              leadUrl: campaign ? `${APP_URL}/campaigns/${campaign.id}` : `${APP_URL}/campaigns`,
             });
           }
         } catch (err) {
@@ -365,5 +422,7 @@ export async function callCompletedWorker(job: Job<CallCompletedJobData>) {
     }).catch(report);
   }
 
+  // Last, so that nothing above waits for it. What is done isn't repeated.
+  if (!told) throw new Error("call-back email not sent");
   return { ok: true, qualified: isQualified };
 }

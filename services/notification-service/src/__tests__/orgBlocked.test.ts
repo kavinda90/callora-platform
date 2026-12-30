@@ -587,6 +587,7 @@ describe.each([...BLOCKED, ...OPEN])("POST /internal/send-email, %s", (status) =
     ["verifyEmail", undefined],
     ["trialExpiry", undefined],
     ["qualifiedLead", undefined],
+    ["callBack", undefined],
     ["weeklyCoaching", undefined],
   ])("%s (required=%s) goes out and is metered", async (template, required) => {
     seedOrg("a", status);
@@ -655,7 +656,7 @@ describe("payment emails", () => {
 });
 
 describe("unsubscribing from Callora's own emails (CAL-217)", () => {
-  const OPTIONAL = ["welcome", "trialExpiry", "qualifiedLead", "weeklyCoaching"];
+  const OPTIONAL = ["welcome", "trialExpiry", "qualifiedLead", "callBack", "weeklyCoaching"];
   const NEEDED = ["passwordReset", "verifyEmail", "dunning", "paymentFailed"];
   const send = (template: string, to = "owner@customer.test") =>
     request("POST", "/internal/send-email", { template, to, organizationId: "a", data: template === "weeklyCoaching" ? COACHING : {} });

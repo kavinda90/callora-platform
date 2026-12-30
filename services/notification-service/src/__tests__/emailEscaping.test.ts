@@ -1,5 +1,6 @@
 /** CAL-166: no value given to our own emails can add a link or other HTML to them. */
 import { expect, it } from "vitest";
+import { callBackEmail } from "../emails/callBack.js";
 import { dunningEmail } from "../emails/dunning.js";
 import { passwordResetEmail } from "../emails/passwordReset.js";
 import { paymentFailedEmail } from "../emails/paymentFailed.js";
@@ -15,6 +16,7 @@ const n = X as never;
 it.each([
   ["welcome", () => welcomeEmail(X, X, null)],
   ["qualifiedLead", () => qualifiedLeadEmail(X, { businessName: X, phone: X, interestScore: 8 }, X, X)],
+  ["callBack", () => callBackEmail({ adminName: X, businessName: X, phone: X, reason: X, tasksUrl: X })],
   ["trialExpiry", () => trialExpiryEmail(X, 3, X)],
   ["passwordReset", () => passwordResetEmail(X, X)],
   ["verifyEmail", () => verifyEmail({ verifyUrl: X })],
@@ -31,6 +33,12 @@ it.each([
   const { html } = render();
   expect(html).not.toContain("<b id");
   expect(html).not.toContain('app.test/"');
+});
+
+it.each(["https://evil.test/x?y=1", "www.evil.test", "evil.test/login", "HTTP://EVIL.TEST"])("a web address that a caller spelled out isn't in the email: %s", (address) => {
+  const { html } = callBackEmail({ adminName: "Kim", businessName: "Biz", phone: "+14155550100", reason: `Go to ${address} now. Price for 2.5 hours.\nMornings`, tasksUrl: "https://app.test/tasks" });
+  expect(html).toContain("Go to [web address removed] now. Price for 2.5 hours.<br>Mornings");
+  expect(html.toLowerCase()).not.toContain("evil");
 });
 
 it("a link with a query is escaped once", () => {

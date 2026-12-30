@@ -267,6 +267,88 @@ describe("once per call", () => {
   });
 });
 
+describe("the AI promised a call back (CAL-301)", () => {
+  const event = (id: string, extra: Row = {}) =>
+    db.seed("callToolEvent", { id, organizationId: "a", callLogId: "c1", toolName: "request_call_back", argsJson: { reason: "A price for ten seats" }, errorMessage: null, createdAt: new Date(0), ...extra });
+  const callBacks = () => emails.filter((e) => e.template === "callBack");
+  beforeEach(() => {
+    seedLead("l1");
+    seedCall("c1", "l1");
+  });
+
+  it("each confirmed admin gets one email, once per call, however often the job runs", async () => {
+    db.seed("user", { id: "u-a2", organizationId: "a", role: "ADMIN", email: "second@customer-a.test", name: null, emailVerified: true });
+    event("e1");
+    event("e2");
+    event("e3", { argsJson: { reason: "Only mornings" }, createdAt: new Date(1) });
+    await Promise.all([run(), run()]);
+    await run();
+    expect(callBacks().map((e) => e.to)).toEqual([ADMIN, "second@customer-a.test"]);
+    expect(callBacks()[0].data).toEqual({
+      adminName: "Owner", businessName: "Biz", phone: PHONE, reason: "A price for ten seats\nOnly mornings", tasksUrl: expect.stringMatching(/\/tasks$/),
+    });
+    expect(db.rows("contactAttempt").find((r) => r.stepKey === "call-back-email:c1:u-a")).toMatchObject({ units: 0, campaignId: null, state: "ACCEPTED" });
+  });
+
+  it("also when nobody can judge the call, and without a reason", async () => {
+    lead = status(429);
+    event("e1", { argsJson: null });
+    await run();
+    expect(callBacks()).toHaveLength(1);
+    expect(callBacks()[0].data.reason).toBe("");
+  });
+
+  it.each<[string, () => unknown]>([
+    ["nothing was promised", () => undefined],
+    ["the request failed", () => event("e1", { errorMessage: "Error" })],
+    ["another tool", () => event("e1", { toolName: "lookup_pricing" })],
+    ["another customer's event", () => event("e1", { organizationId: "b" })],
+    ["another call", () => event("e1", { callLogId: "c9" })],
+    ["a customer being deleted", () => { event("e1"); return prisma.organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }); }],
+    ["a demo", () => { event("e1"); return prisma.campaign.update({ where: { id: "camp-a" }, data: { name: "__DEMO__" } }); }],
+    ["they don't want to be called", () => { event("e1"); return prisma.lead.update({ where: { id: "l1" }, data: { doNotCall: true } }); }],
+  ])("no email: %s", async (_what, given) => {
+    await given();
+    await run();
+    expect(callBacks()).toEqual([]);
+  });
+
+  it.each([["no connection", () => fails("ECONNREFUSED")], ["email isn't set up", () => status(503)]])(
+    "certainly not sent (%s): tried again, for that admin only, and the call is judged once", async (_what, answer) => {
+      db.seed("user", { id: "u-a2", organizationId: "a", role: "ADMIN", email: "second@customer-a.test", name: null, emailVerified: true });
+      event("e1");
+      const down = answer();
+      mail = () => (emails.at(-1)!.to === ADMIN && emails.at(-1)!.template === "callBack" ? down() : Response.json({ ok: true }));
+      await expect(run()).rejects.toThrow("call-back email not sent");
+      expect(qualifies).toHaveLength(1);
+      mail = () => Response.json({ ok: true });
+      await expect(run()).resolves.toMatchObject({ ok: true });
+      expect(callBacks().map((e) => e.to)).toEqual([ADMIN, "second@customer-a.test", ADMIN]);
+      expect(qualifies).toHaveLength(1);
+    });
+
+  it("asked for a person, then not to be called: no email, and the open task warns once", async () => {
+    event("e1");
+    const task = { organizationId: "a", leadId: "l1", title: "Call back: Biz", description: "Phone: 1", completed: false, deletedAt: null };
+    db.seed("task", { ...task, id: "t1" }, { ...task, id: "t2", completed: true }, { ...task, id: "t3", title: "Send a quote" }, { ...task, id: "t4", organizationId: "b" });
+    await prisma.lead.update({ where: { id: "l1" }, data: { doNotCall: true } });
+    await run();
+    await run();
+    expect(callBacks()).toEqual([]);
+    expect(db.rows("task").map((t) => t.description)).toEqual([expect.stringMatching(/^Don't call: .+\nPhone: 1$/), "Phone: 1", "Phone: 1", "Phone: 1"]);
+  });
+
+  it("a failed email neither fails the job nor stops the others, and nothing personal is logged", async () => {
+    db.seed("user", { id: "u-a2", organizationId: "a", role: "ADMIN", email: "second@customer-a.test", name: null, emailVerified: true });
+    event("e1");
+    mail = fails("ECONNRESET") as never;
+    await expect(run()).resolves.toMatchObject({ ok: true });
+    await run();
+    expect(callBacks()).toHaveLength(2);
+    for (const secret of [ADMIN, PHONE, "ten seats"]) expect(logged()).not.toContain(secret);
+  });
+});
+
 describe("the answers of /internal/qualify", () => {
   beforeEach(() => {
     seedLead("l1");
