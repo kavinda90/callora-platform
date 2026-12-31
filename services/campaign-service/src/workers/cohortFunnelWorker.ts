@@ -56,9 +56,9 @@ export async function cohortFunnelWorker(_job: Job): Promise<{ orgs: number; cel
            COUNT(c.id)::bigint AS "dialed",
            SUM(CASE WHEN c.status = 'COMPLETED' AND c.duration > 30 THEN 1 ELSE 0 END)::bigint AS "connected",
            SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS "qualified",
-           COUNT(*) FILTER (WHERE EXISTS (
-             SELECT 1 FROM "CalendarBooking" b
-             WHERE b."organizationId" = l."organizationId" AND b."bookedByCallId" = c."vapiCallId" AND b.status <> 'CANCELED'
+           COUNT(*) FILTER (WHERE c."vapiCallId" IN (
+             SELECT "bookedByCallId" FROM "CalendarBooking"
+             WHERE "organizationId" = ${org.id} AND "bookedByCallId" IS NOT NULL AND status <> 'CANCELED'
            ))::bigint AS "booked",
            SUM(CASE WHEN d.stage = 'WON' THEN 1 ELSE 0 END)::bigint AS "won"
          FROM "CallLog" c

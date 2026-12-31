@@ -49,9 +49,9 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
            COUNT(*)::bigint AS "callsTotal",
            SUM(CASE WHEN c.status = 'COMPLETED' AND c.duration > 30 THEN 1 ELSE 0 END)::bigint AS "callsConnected",
            SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS "callsQualified",
-           COUNT(*) FILTER (WHERE EXISTS (
-             SELECT 1 FROM "CalendarBooking" b
-             WHERE b."organizationId" = l."organizationId" AND b."bookedByCallId" = c."vapiCallId" AND b.status <> 'CANCELED'
+           COUNT(*) FILTER (WHERE c."vapiCallId" IN (
+             SELECT "bookedByCallId" FROM "CalendarBooking"
+             WHERE "organizationId" = ${org.id} AND "bookedByCallId" IS NOT NULL AND status <> 'CANCELED'
            ))::bigint AS "callsBooked",
            COALESCE(SUM(c."vapiCostCents"), 0)::bigint AS "vapiCostCents",
            COALESCE(SUM(c."geminiTokensIn"), 0)::bigint AS "geminiTokensIn",
