@@ -258,11 +258,7 @@ async function probeHealth(label: string, url: string): Promise<StatusEntry> {
   }
 }
 
-app.get("/api/status", async (_req, res) => {
-  const now = Date.now();
-  if (_statusCache && now - _statusCache.at < STATUS_TTL_MS) {
-    return res.json(_statusCache.report);
-  }
+async function statusReport(): Promise<unknown> {
   const services = await Promise.all([
     probeHealth("edge", `http://localhost:${PORT}/health`),
     probeHealth("core", `${CORE_URL}/health`),
@@ -273,13 +269,22 @@ app.get("/api/status", async (_req, res) => {
     if (s.status === "degraded" && acc === "ok") return "degraded";
     return acc;
   }, "ok");
-  const report = {
-    status: worst,
-    generatedAt: new Date().toISOString(),
-    services,
-  };
-  _statusCache = { at: now, report };
-  res.json(report);
+  const report = { status: worst, generatedAt: new Date().toISOString(), services };
+  _statusCache = { at: Date.now(), report };
+  return report;
+}
+
+// Requests that arrive together share one round: this route has no request limit (CAL-317).
+let _statusRound: Promise<unknown> | null = null;
+
+app.get("/api/status", async (_req, res) => {
+  if (_statusCache && Date.now() - _statusCache.at < STATUS_TTL_MS) {
+    return res.json(_statusCache.report);
+  }
+  _statusRound ??= statusReport().finally(() => {
+    _statusRound = null;
+  });
+  res.json(await _statusRound);
 });
 
 // ---- Webhook proxies to io (RAW body, BEFORE any json parser) -----------

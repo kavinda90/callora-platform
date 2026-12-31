@@ -12,8 +12,9 @@
  *   }
  *
  * Always returns HTTP 200 — content of `status` is the readiness signal.
- * Docker-compose / k8s healthchecks must parse the body and assert
- * `status === "ok"` so a degraded-but-reachable service reports unhealthy.
+ * The development `docker-compose.yml` reads it. In the live setup Docker only asks
+ * for the 200, so that a database outage doesn't mark the containers unhealthy;
+ * the public status page reads the body (CAL-317).
  */
 
 export interface HealthHandlerOptions {
@@ -35,6 +36,27 @@ export interface HealthBody {
 /** A database that can't be reached may answer nothing for a long time. */
 const PING_MS = 1_800;
 
+/** Prisma doesn't cancel a check that nobody waits for any more, so there is one at a time. */
+const running = new WeakMap<() => Promise<unknown>, Promise<unknown>>();
+/** One on a dead connection may never end. */
+const FORGET_MS = 15_000;
+
+function shared(run: () => Promise<unknown>): Promise<unknown> {
+  const other = running.get(run);
+  if (other) return other;
+  // A query of Prisma's starts when something waits for it: here, once.
+  const check = Promise.resolve(run());
+  const forget = () => {
+    clearTimeout(timer);
+    if (running.get(run) === check) running.delete(run);
+  };
+  const timer = setTimeout(forget, FORGET_MS);
+  timer.unref?.();
+  running.set(run, check);
+  check.then(forget, forget);
+  return check;
+}
+
 async function ping(run?: () => Promise<unknown>): Promise<"ok" | "error" | "skipped"> {
   if (!run) return "skipped";
   let timer: NodeJS.Timeout | undefined;
@@ -42,7 +64,7 @@ async function ping(run?: () => Promise<unknown>): Promise<"ok" | "error" | "ski
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("no answer")), PING_MS);
     });
-    await Promise.race([run(), late]);
+    await Promise.race([shared(run), late]);
     return "ok";
   } catch {
     return "error";
