@@ -23,6 +23,8 @@ import {
   httpMetricsMiddleware,
   PROM_CONTENT_TYPE,
   guardApp,
+  makeHealthHandler,
+  prisma,
   reportError,
   requireInternalToken,
   requireSigningSecrets,
@@ -75,9 +77,9 @@ app.use("/api/email", emailComplianceRouter as unknown as RequestHandler);
 app.use(express.json({ limit: "5mb" }));
 
 // ---- 3. Bundle-level health --------------------------------------------
-app.get("/health", (_req, res) =>
-  res.json({ status: "ok", service: SERVICE, ts: new Date().toISOString() })
-);
+// Always 200, so that Docker doesn't call the container unhealthy when the
+// database is away; the status page reads the answer (CAL-317).
+app.get("/health", makeHealthHandler({ serviceName: SERVICE, pingDb: () => prisma.$queryRaw`SELECT 1` }) as unknown as RequestHandler);
 
 // ---- 4. Remaining JSON-bodied routes ------------------------------------
 mountCallingRoutes(app); // /api/vapi/sync, /internal/...

@@ -9,7 +9,7 @@
  * All endpoints are tenant-authenticated and org-scoped.
  */
 import express, { Request, Response, NextFunction } from "express";
-import multer from "multer";
+import { csvUpload } from "../lib/csvUpload.js";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { z } from "zod";
@@ -917,11 +917,10 @@ router.delete(
   }
 );
 
-const upload = multer({ limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.post(
   "/lists/:id/import",
-  upload.single("file"),
+  csvUpload,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     if (!req.file) return res.status(400).json({ error: "missing_file" });

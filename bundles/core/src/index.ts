@@ -21,6 +21,8 @@ import {
   httpMetricsMiddleware,
   PROM_CONTENT_TYPE,
   guardApp,
+  makeHealthHandler,
+  prisma,
   reportError,
   requireInternalToken,
   requireSigningSecrets,
@@ -53,9 +55,9 @@ app.use(
 
 // Bundle-level health (each sub-app also exposes /health, but the first
 // registered handler wins).
-app.get("/health", (_req, res) =>
-  res.json({ status: "ok", service: SERVICE, ts: new Date().toISOString() })
-);
+// Always 200, so that Docker doesn't call the container unhealthy when the
+// database is away; the status page reads the answer (CAL-317).
+app.get("/health", makeHealthHandler({ serviceName: SERVICE, pingDb: () => prisma.$queryRaw`SELECT 1` }) as unknown as RequestHandler);
 
 // Only our own services may use these. compact and tiny require the token.
 app.use("/internal", requireInternalToken as unknown as RequestHandler);

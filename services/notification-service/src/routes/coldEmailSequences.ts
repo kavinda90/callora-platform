@@ -30,7 +30,7 @@ import { authenticate, type AuthRequest } from "../middleware/requireAuth.js";
 import { pauseReason, STEPS_LOCKED } from "../lib/pauseReason.js";
 import { validateBody } from "../lib/validate.js";
 import { writeAuditLog } from "../lib/audit.js";
-import multer from "multer";
+import { csvUpload } from "../lib/csvUpload.js";
 import { parse as parseCsv } from "fast-csv";
 import { Readable } from "node:stream";
 import { verifyAndCache, isSendable } from "../lib/emailVerifier.js";
@@ -38,7 +38,6 @@ import { lintColdEmail } from "../lib/spamLinter.js";
 import { ownsRecipientLinks } from "../lib/ownership.js";
 import { coldSendingEnabled, COLD_EMAIL_OFF } from "../lib/coldSending.js";
 
-const upload = multer({ limits: { fileSize: 10 * 1024 * 1024 } });
 const MAX_CSV_ROWS = 10_000;
 
 const router = express.Router();
@@ -386,7 +385,7 @@ router.post(
 // insert time. Capped at MAX_CSV_ROWS rows.
 router.post(
   "/:id/recipients/import",
-  upload.single("file"),
+  csvUpload,
   async (req: Request, res: Response) => {
     const { organizationId } = (req as AuthRequest).user!;
     if (!req.file) return res.status(400).json({ error: "missing_file" });
