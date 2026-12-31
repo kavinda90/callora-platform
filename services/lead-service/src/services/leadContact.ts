@@ -66,22 +66,28 @@ async function addBookedDeals(leadId: string, organizationId: string, contactId:
   });
   for (const booking of bookings) {
     const dealId = randomUUID();
-    await prisma.$transaction(async (tx: Pick<typeof prisma, "calendarBooking" | "organization" | "deal">) => {
-      const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { gdprDeletedAt: true } });
-      if (!org || org.gdprDeletedAt) return;
-      // The claim: of two requests, one finds the booking without a deal.
-      const { count } = await tx.calendarBooking.updateMany({ where: { ...open, id: booking.id }, data: { contactId, dealId } });
-      if (!count) return;
-      await tx.deal.create({
-        data: {
-          id: dealId,
-          organizationId,
-          title: `AI booked — ${businessName}`,
-          stage: "QUALIFIED",
-          contactId,
-          notes: `Booked at ${booking.startAt.toISOString()} by AI cold call.`,
-        },
+    try {
+      await prisma.$transaction(async (tx: Pick<typeof prisma, "$queryRaw" | "calendarBooking" | "deal">) => {
+        // A deletion that starts now waits for the deal, and then removes it.
+        const org = await tx.$queryRaw<unknown[]>`
+          SELECT "id" FROM "Organization" WHERE "id" = ${organizationId} AND "gdprDeletedAt" IS NULL FOR SHARE`;
+        if (!org.length) return;
+        // The claim: of two requests, one finds the booking without a deal.
+        const { count } = await tx.calendarBooking.updateMany({ where: { ...open, id: booking.id }, data: { contactId, dealId } });
+        if (!count) return;
+        await tx.deal.create({
+          data: {
+            id: dealId,
+            organizationId,
+            title: `AI booked — ${businessName}`,
+            stage: "QUALIFIED",
+            contactId,
+            notes: `Booked at ${booking.startAt.toISOString()} by AI cold call.`,
+          },
+        });
       });
-    });
+    } catch (err: unknown) {
+      logger.error({ organizationId, leadId, bookingId: booking.id, code: describeVendorError(err).code }, "[lead-service] booked meeting has no deal");
+    }
   }
 }

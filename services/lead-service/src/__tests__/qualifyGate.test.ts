@@ -65,6 +65,7 @@ interface FakeDb {
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string, error?: Error): void;
   after(model: string, op: string, run: () => void): void;
+  onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
 }
 const db = prisma as unknown as FakeDb;
 
@@ -548,6 +549,9 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
     const START = new Date("2027-01-05T10:00:00.000Z");
     const book = (id: string, over: Row = {}) =>
       db.seed("calendarBooking", { id, organizationId: "a", leadId: "lead-a", dealId: null, contactId: null, status: "CONFIRMED", startAt: START, notes: "PRIVATE-WORDS", ...over });
+    beforeEach(() =>
+      db.onRaw((sql, [id]) => (sql.includes('"gdprDeletedAt" IS NULL FOR SHARE') ? db.rows("organization").filter((o) => o.id === id && !o.gdprDeletedAt) : [])),
+    );
 
     it("once, linked to the contact and the booking", async () => {
       seedLead("a");
@@ -592,13 +596,25 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
       expect(db.rows("deal")).toEqual([]);
     });
 
-    it("a failure keeps the verdict and the contact, and the booking stays without a deal", async () => {
+    it("someone who opts out just before the link: no deal", async () => {
       seedLead("a");
       book("bk");
+      db.after("contact", "create", () => void set({ doNotCall: true }));
+      await qualify();
+      expect(contacts()).toHaveLength(1);
+      expect(db.rows("deal")).toEqual([]);
+    });
+
+    it("a failure keeps the verdict and the contact, and only that booking has no deal", async () => {
+      seedLead("a");
+      book("bk");
+      book("bk2");
       db.failOnce("deal", "create", new Error(`failed for ${BUSINESS}`));
       expect((await qualify()).status).toBe(200);
       expect(lead()).toMatchObject({ status: "QUALIFIED", contactId: contacts()[0].id });
       expect(db.row("calendarBooking", "bk")?.dealId ?? null).toBeNull();
+      expect(db.rows("deal").map((d) => d.id)).toEqual([db.row("calendarBooking", "bk2")?.dealId]);
+      expect(inspect(h.lines, { depth: 9 })).toContain("booked meeting has no deal");
       expectNothingPrivateLogged();
     });
   });
