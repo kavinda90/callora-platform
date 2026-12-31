@@ -305,6 +305,30 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     assert.equal(await db.user.count({ where: { id: { in: [a.ids.user, member] }, deletedAt: null } }), 2);
   });
 
+  await check("reports count the meetings that a call booked itself, without cancelled ones or B's (CAL-230)", async () => {
+    const workers = new URL("../../services/campaign-service/dist/workers/", import.meta.url);
+    const { costRollupWorker } = (await import(new URL("costRollupWorker.js", workers))).default;
+    const { cohortFunnelWorker } = (await import(new URL("cohortFunnelWorker.js", workers))).default;
+    const midnight = new Date().setUTCHours(0, 0, 0, 0);
+    const monday = midnight - ((new Date().getUTCDay() + 6) % 7) * DAY;
+    const lead = await db.lead.findFirstOrThrow({ where: { organizationId: org.a } });
+    // Nothing else has this area code.
+    for (const [area, createdAt] of [["901", new Date(midnight - DAY / 2)], ["902", new Date(monday - 3.5 * DAY)]]) {
+      for (const [n, organizationId, status] of [[1, org.a, "CONFIRMED"], [2, org.a, "CANCELED"], [3, org.b, "CONFIRMED"], [4, null, ""]]) {
+        const vapiCallId = `${a.mark}-${area}-${n}`;
+        await db.callLog.create({ data: { leadId: lead.id, vapiCallId, outboundAreaCode: area, status: "COMPLETED", duration: 60, createdAt } });
+        if (organizationId) await db.calendarBooking.create({ data: { organizationId, bookedByCallId: vapiCallId, startAt: new Date(), endAt: new Date(), status } });
+      }
+    }
+    await costRollupWorker({});
+    await cohortFunnelWorker({});
+    const cost = await db.campaignCostRollup.findMany({ where: { organizationId: org.a, areaCode: "901" } });
+    assert.deepEqual(cost.map((row) => [row.callsTotal, row.callsBooked]), [[4, 1]]);
+    const funnel = await db.cohortFunnelSnapshot.findMany({ where: { organizationId: org.a, areaCode: "902" } });
+    assert.deepEqual(funnel.map((row) => [row.dialed, row.booked, row.won]), [[4, 1, 0]]);
+    await db.calendarBooking.deleteMany({ where: { bookedByCallId: { startsWith: `${a.mark}-90` } } });
+  });
+
   await check("A's last admin stays, whoever is admin at B", async () => {
     const { status, text } = await send(a.token, "PATCH /api/settings/team/:userId/role", { params: { userId: a.ids.user }, body: { role: "VIEWER" } });
     assert.equal(status, 400, text.slice(0, 200));
