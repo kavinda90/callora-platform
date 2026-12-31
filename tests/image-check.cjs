@@ -5,7 +5,11 @@
 // The Prisma client is there once and its engine loads; everything that the bundle takes
 // from a service loads; and the bundle starts and answers. A worker that can't load only
 // writes a line to the log there, so each is loaded here by itself first.
+//
+// The bundle runs in a process of its own, which is killed once it has answered: leaving
+// by itself while the engine still connects can crash (exit code 139).
 const assert = require("node:assert/strict");
+const { fork } = require("node:child_process");
 const { existsSync, readFileSync, readdirSync } = require("node:fs");
 const { createRequire } = require("node:module");
 const { randomBytes } = require("node:crypto");
@@ -68,10 +72,24 @@ async function main() {
   }
 }
 
-main().then(
-  () => process.exit(0), // the queues keep trying to reach Redis
-  (err) => {
-    console.error(err);
-    process.exit(1);
-  },
-);
+if (process.send) {
+  main().then(
+    () => process.send("passed"),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+} else {
+  let passed = false;
+  const child = fork(__filename, process.argv.slice(2));
+  child.on("message", (message) => {
+    passed = message === "passed";
+    child.kill("SIGKILL");
+  });
+  // Also if it dies by itself before it has answered.
+  child.on("exit", (code, signal) => {
+    if (!passed) console.error(`failed: exit code ${code}, signal ${signal}`);
+    process.exit(passed ? 0 : 1);
+  });
+}

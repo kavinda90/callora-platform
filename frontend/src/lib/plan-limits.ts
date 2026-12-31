@@ -10,10 +10,10 @@ const large = (n: number) => (n >= 1_000_000 ? `${count(n / 1_000_000)} million`
 export function planLimitTexts({ calls, minutes, leads, searches, aiTokens, people }: PlanLimits): string[] {
   const of = (limit: number | null, what: string) => (limit === null ? `Unlimited ${what}` : `${large(limit)} ${what}`);
   return [
-    `${count(calls)} calls${minutes === null ? "" : `, up to ${count(minutes)} minutes`}`,
-    `${count(leads)} leads`,
-    of(searches, "lead searches"),
-    of(aiTokens, "AI tokens (roughly the words that the AI reads and writes)"),
+    `${count(calls)} calls a month${minutes === null ? "" : `, up to ${count(minutes)} minutes`}`,
+    `${count(leads)} leads a month`,
+    of(searches, "lead searches a month"),
+    of(aiTokens, "AI tokens a month (a token is a word or part of one that the AI reads or writes)"),
     people === null ? "Any number of people" : people === 1 ? "One person" : `Up to ${people} people`,
   ];
 }

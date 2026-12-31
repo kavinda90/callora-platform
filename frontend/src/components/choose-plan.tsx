@@ -30,7 +30,7 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
     <section className="rounded-xl border border-ink-200 bg-white p-6 space-y-4">
       <div>
         <h2 className="text-xl font-semibold">Choose a plan</h2>
-        <p className="mt-1 text-sm text-ink-500">You pay on Stripe&apos;s page. Prices are in US dollars, plus tax and any charges by use.</p>
+        <p className="mt-1 text-sm text-ink-500">You pay on Stripe&apos;s page. Prices are in US dollars, plus tax. There are no charges for extra use: at a limit, that part stops until the next month.</p>
       </div>
       <ul className="grid gap-4 sm:grid-cols-2">
         {choices.map((plan) => (
@@ -40,7 +40,7 @@ export default function ChoosePlan({ choices }: { choices: PlanChoice[] }) {
               <p className="text-2xl font-bold">
                 ${plan.priceCents / 100} <span className="text-sm font-normal text-ink-500">per month</span>
               </p>
-              <p className="mt-2 text-sm font-medium">Each month:</p>
+              <p className="mt-2 text-sm font-medium">What you get:</p>
               <ul className="mt-1 list-disc pl-5 text-sm text-ink-500">
                 {planLimitTexts(plan.limits).map((text) => (
                   <li key={text}>{text}</li>
