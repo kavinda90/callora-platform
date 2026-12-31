@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { generateCoachingDigest } from "@/app/actions/coaching";
 import { Button } from "@/components/ui/button";
 
-export default function GenerateButton() {
+export default function GenerateButton({ team }: { team: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
@@ -25,7 +25,7 @@ export default function GenerateButton() {
     <div className="flex items-center gap-2">
       {msg && <span className="text-xs text-zinc-500">{msg}</span>}
       <Button onClick={onClick} disabled={pending} size="sm">
-        {pending ? "Generating…" : "Generate now (org-wide)"}
+        {pending ? "Generating…" : team ? "Generate now (org-wide)" : "Generate my report"}
       </Button>
     </div>
   );

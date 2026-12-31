@@ -528,6 +528,8 @@ describe("weekly coaching digest", () => {
   it("a one-person company gets only the team's report (CAL-318)", async () => {
     seedCoaching("a", undefined, 2, false);
     await prisma.user.deleteMany({ where: { id: "colleague-a" } });
+    // Another customer's people don't count.
+    db.seed("user", { id: "u-b", organizationId: "b", role: "ADMIN", email: "owner@customer-b.test", name: "B", createdAt: new Date(0) });
     await runDigests();
     expect(emails).toEqual(["owner@customer-a.test"]);
     expect(lastEmail.data.team).toBe(true);

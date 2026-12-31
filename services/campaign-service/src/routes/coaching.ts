@@ -7,8 +7,8 @@
  *                                        (admin/manager — for previewing
  *                                        before the Monday cron fires)
  *
- * Per-user filtering: a non-admin user only sees their own digests + the
- * org-wide one; admins see everyone's.
+ * Per-user filtering: a non-admin user only sees their own digests; admins
+ * see everyone's and the org-wide one (CAL-318).
  */
 
 import express, { type Request, type Response } from "express";
