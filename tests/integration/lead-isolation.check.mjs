@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { NOT_FOUND, runIsolationCheck } from "./_isolation.mjs";
 
@@ -112,6 +113,40 @@ async function cases({ check, db, org, a, b, send, assertUntouched }) {
     const { status, text } = await send(apiKey(a.mark), "GET /api/v1/leads");
     assert.equal(status, 401, text.slice(0, 200));
     await assertUntouched(text, "a revoked key");
+  });
+
+  await check("a meeting booked in a first call gets one deal, and none in a deleted organisation (CAL-230)", async () => {
+    const { linkContact } = createRequire(import.meta.url)("../../services/lead-service/dist/services/leadContact.js");
+    const booked = async (phone) => {
+      const lead = await db.lead.create({
+        data: { businessName: "Booked", phone, organizationId: org.a, campaignId: a.ids.campaign, status: "QUALIFIED" },
+      });
+      const at = new Date("2030-01-01T10:00:00Z");
+      const booking = await db.calendarBooking.create({ data: { organizationId: org.a, leadId: lead.id, startAt: at, endAt: at } });
+      return { lead, booking };
+    };
+    const deals = (contactId) => db.deal.findMany({ where: { contactId }, select: { id: true, organizationId: true } });
+    const contactOf = async (lead) => (await db.lead.findUnique({ where: { id: lead.id } })).contactId;
+
+    const one = await booked("+14155552031");
+    await linkContact(one.lead.id, org.b);
+    assert.equal(await contactOf(one.lead), null, "another customer linked A's lead");
+    await Promise.all([linkContact(one.lead.id, org.a), linkContact(one.lead.id, org.a)]);
+    const { dealId } = await db.calendarBooking.findUnique({ where: { id: one.booking.id } });
+    assert.ok(dealId);
+    assert.deepEqual(await deals(await contactOf(one.lead)), [{ id: dealId, organizationId: org.a }]);
+
+    // The contact is there already, so only the deal's own check sees the deletion.
+    const two = await booked("+14155552032");
+    const contact = await db.contact.create({ data: { businessName: "Booked", phone: "+14155552032", organizationId: org.a } });
+    await db.organization.update({ where: { id: org.a }, data: { gdprDeletedAt: new Date() } });
+    try {
+      await linkContact(two.lead.id, org.a);
+      assert.equal(await contactOf(two.lead), contact.id, "the lead wasn't linked, so the next line proves nothing");
+      assert.deepEqual(await deals(contact.id), []);
+    } finally {
+      await db.organization.update({ where: { id: org.a }, data: { gdprDeletedAt: null } });
+    }
   });
 
   await check("A's lead with an old link to B's campaign: the campaign stays hidden", async () => {

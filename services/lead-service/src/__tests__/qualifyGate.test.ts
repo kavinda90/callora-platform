@@ -65,6 +65,7 @@ interface FakeDb {
   snapshot(): Record<string, Row[]>;
   failOnce(model: string, op: string, error?: Error): void;
   after(model: string, op: string, run: () => void): void;
+  onRaw(fn: (sql: string, values: unknown[]) => unknown): void;
 }
 const db = prisma as unknown as FakeDb;
 
@@ -542,5 +543,79 @@ describe("a qualified lead becomes a contact (CAL-281)", () => {
     expect(lead()?.status).toBe("QUALIFIED");
     expect(contacts()).toEqual([]);
     expectNothingPrivateLogged();
+  });
+
+  describe("a meeting booked in the first call gets its deal (CAL-230)", () => {
+    const START = new Date("2027-01-05T10:00:00.000Z");
+    const book = (id: string, over: Row = {}) =>
+      db.seed("calendarBooking", { id, organizationId: "a", leadId: "lead-a", dealId: null, contactId: null, status: "CONFIRMED", startAt: START, notes: "PRIVATE-WORDS", ...over });
+    beforeEach(() =>
+      db.onRaw((sql, [id]) => (sql.includes('"gdprDeletedAt" IS NULL FOR SHARE') ? db.rows("organization").filter((o) => o.id === id && !o.gdprDeletedAt) : [])),
+    );
+
+    it("once, linked to the contact and the booking", async () => {
+      seedLead("a");
+      book("bk");
+      await qualify();
+      const [deal] = db.rows("deal");
+      expect(deal).toMatchObject({ organizationId: "a", contactId: contacts()[0].id, title: `AI booked — ${BUSINESS}`, stage: "QUALIFIED" });
+      expect(deal.notes).toContain(START.toISOString());
+      expect(db.row("calendarBooking", "bk")).toMatchObject({ dealId: deal.id, contactId: contacts()[0].id });
+      await qualify();
+      expect(db.rows("deal")).toHaveLength(1);
+      expectNothingPrivateLogged();
+    });
+
+    it.each([
+      ["is cancelled", { status: "CANCELED" }],
+      ["has a deal", { dealId: "d0" }],
+      ["is another lead's", { leadId: "lead-x" }],
+      ["is another customer's", { organizationId: "b" }],
+    ])("none for one that %s", async (_why, over) => {
+      seedLead("a");
+      book("bk", over);
+      await qualify();
+      expect(lead()?.contactId).toBeTruthy();
+      expect(db.rows("deal")).toEqual([]);
+    });
+
+    it("another request makes the deal at the same moment: not a second one", async () => {
+      seedLead("a");
+      book("bk");
+      db.after("calendarBooking", "findMany", () => void (prisma as any).calendarBooking.update({ where: { id: "bk" }, data: { dealId: "d1" } }));
+      await qualify();
+      expect(db.rows("deal")).toEqual([]);
+      expect(db.row("calendarBooking", "bk")?.dealId).toBe("d1");
+    });
+
+    it("the organisation is deleted meanwhile: no deal", async () => {
+      seedLead("a");
+      book("bk");
+      db.after("calendarBooking", "findMany", () => void (prisma as any).organization.update({ where: { id: "a" }, data: { gdprDeletedAt: new Date() } }));
+      await qualify();
+      expect(db.rows("deal")).toEqual([]);
+    });
+
+    it("someone who opts out just before the link: no deal", async () => {
+      seedLead("a");
+      book("bk");
+      db.after("contact", "create", () => void set({ doNotCall: true }));
+      await qualify();
+      expect(contacts()).toHaveLength(1);
+      expect(db.rows("deal")).toEqual([]);
+    });
+
+    it("a failure keeps the verdict and the contact, and only that booking has no deal", async () => {
+      seedLead("a");
+      book("bk");
+      book("bk2");
+      db.failOnce("deal", "create", new Error(`failed for ${BUSINESS}`));
+      expect((await qualify()).status).toBe(200);
+      expect(lead()).toMatchObject({ status: "QUALIFIED", contactId: contacts()[0].id });
+      expect(db.row("calendarBooking", "bk")?.dealId ?? null).toBeNull();
+      expect(db.rows("deal").map((d) => d.id)).toEqual([db.row("calendarBooking", "bk2")?.dealId]);
+      expect(inspect(h.lines, { depth: 9 })).toContain("booked meeting has no deal");
+      expectNothingPrivateLogged();
+    });
   });
 });
