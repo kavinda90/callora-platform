@@ -252,12 +252,13 @@ async function probeHealth(label: string, url: string): Promise<StatusEntry> {
     }
     const status: StatusEntry["status"] = ms > 1500 ? "degraded" : "ok";
     return { service: label, status, latencyMs: ms, detail };
-  } catch (err) {
+  } catch {
     return {
       service: label,
       status: "down",
       latencyMs: null,
-      error: err instanceof Error ? err.message : String(err),
+      // This page is public: no error text (CAL-022).
+      error: "unreachable",
     };
   }
 }

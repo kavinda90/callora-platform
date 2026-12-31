@@ -153,8 +153,9 @@ export async function buildStatusReport(targets: Array<{ service: string; url: s
         latencyMs,
         detail: { db: body.db, queue: body.queue, version: body.version, uptime: body.uptime },
       };
-    } catch (err) {
-      return { service: t.service, status: "down", latencyMs: null, error: (err as Error).message };
+    } catch {
+      // This page is public: no error text (CAL-022).
+      return { service: t.service, status: "down", latencyMs: null, error: "unreachable" };
     }
   }));
   const overall: "ok" | "degraded" | "down" =

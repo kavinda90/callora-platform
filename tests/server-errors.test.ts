@@ -118,3 +118,9 @@ it("no service logs an error's own text or answers 5xx with it", () => {
   }
   expect(found.filter((f) => !ALLOWED.some((a) => f.includes(a)))).toEqual([]);
 });
+
+it("the production status page and a refused upload answer without the error's text (CAL-022)", () => {
+  const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
+  expect(read("bundles/edge/src/index.ts")).not.toMatch(/\berr(?:or)?\.message|String\(err/);
+  expect(read("services/calling-service/src/routes/compliance.ts")).not.toMatch(/error: err\.message/);
+});
