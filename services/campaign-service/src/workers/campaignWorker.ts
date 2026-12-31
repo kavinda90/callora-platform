@@ -443,7 +443,9 @@ export async function campaignWorker(job: Job<CampaignCallJobData>, token?: stri
 
     if (stopping.aborted && leftovers > 0) await handBack(job, token, HAND_BACK_MS);
     if (leftovers > 0) {
-      return await retryRound(job, token, handled, noNumber ? "WORK_STOPPED_NO_NUMBER" : "WORK_STOPPED_UNAVAILABLE");
+      // Some are done, so calls can be made: the reason is with the leads that are left (CAL-167).
+      const why = noNumber ? "WORK_STOPPED_NO_NUMBER" : leftovers < leadIds.length ? "WORK_STOPPED_LEADS_LEFT" : "WORK_STOPPED_UNAVAILABLE";
+      return await retryRound(job, token, handled, why);
     }
 
     await prisma.campaign.updateMany({

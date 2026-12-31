@@ -456,6 +456,21 @@ describe("worker: the answers of calling-service", () => {
     expect(db.rows("auditLog").map((r) => r.action)).toEqual([action]);
   });
 
+  it("one lead that always fails: the run stops and says that the others are done (CAL-167)", async () => {
+    seed();
+    answer = (_body, n) => (n === 1 ? new Response(null, { status: 500 }) : ok());
+    await expect(run()).rejects.toThrow(DelayedError);
+    // Called since, so only the first is left.
+    const [, ...others] = db.rows("lead");
+    await prisma.lead.updateMany({ where: { id: { in: others.map((l) => l.id as string) } }, data: { status: "CALLED" } });
+    answer = reply(500);
+
+    await expect(run({ emptyRounds: 19 })).resolves.toMatchObject({ status: "STOPPED" });
+
+    expect(leads()).toEqual(["NEW", "CALLED", "CALLED"]);
+    expect(db.rows("auditLog").map((r) => r.action)).toEqual(["WORK_STOPPED_LEADS_LEFT"]);
+  });
+
   it("Vapi has too many calls at once: the run waits, however long that lasts", async () => {
     seed();
     answer = reply(503, "vendor_busy");
