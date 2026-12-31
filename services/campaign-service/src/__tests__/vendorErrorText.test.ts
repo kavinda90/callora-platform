@@ -18,6 +18,7 @@ vi.mock("@callora/shared", async () => {
   return {
     ...(await vi.importActual<object>("@callora/shared")),
     prisma: {
+      calendarBooking: { findMany: async () => [] },
       callLog: { findMany: async () => Array.from({ length: 12 }, () => call), findUnique: async () => call },
       coachingDigest: { findFirst: async () => null, upsert: write, update: write },
       callScorecard: { upsert: write },

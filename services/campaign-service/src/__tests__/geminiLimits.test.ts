@@ -336,6 +336,20 @@ describe("weekly coaching digest", () => {
     expect(asked.some((sql) => /u\."deletedAt" IS NULL/.test(sql))).toBe(true);
   });
 
+  it("counts as booked only the calls that booked a meeting themselves (CAL-230)", async () => {
+    seedOrg("a");
+    const createdAt = new Date(Date.now() - 60_000);
+    db.seed("lead", { id: "l", organizationId: "a", assignedToId: "u-a", status: "QUALIFIED" });
+    for (const [vapiCallId, organizationId, status] of [
+      ["v-booked", "a", "CONFIRMED"], ["v-cancelled", "a", "CANCELED"], ["v-of-b", "b", "CONFIRMED"], ["v-none"], [null],
+    ]) {
+      db.seed("callLog", { id: `c-${vapiCallId}`, vapiCallId, leadId: "l", status: "COMPLETED", transcript: "", duration: 90, createdAt });
+      if (organizationId) db.seed("calendarBooking", { id: `b-${vapiCallId}`, organizationId, bookedByCallId: vapiCallId, status, createdAt });
+    }
+    await generateDigest({ organizationId: "a", userId: "u-a", weekStart: new Date(Date.now() - 3 * DAY) });
+    expect(db.rows("coachingDigest")).toMatchObject([{ callsTotal: 5, callsBooked: 1 }]);
+  });
+
   it("reserves a cent, counts the answer and emails the user", async () => {
     seedCoaching("a");
 

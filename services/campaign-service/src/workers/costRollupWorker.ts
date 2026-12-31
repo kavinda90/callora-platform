@@ -49,16 +49,15 @@ export async function costRollupWorker(_job: Job): Promise<{ days: number; rows:
            COUNT(*)::bigint AS "callsTotal",
            SUM(CASE WHEN c.status = 'COMPLETED' AND c.duration > 30 THEN 1 ELSE 0 END)::bigint AS "callsConnected",
            SUM(CASE WHEN l.status = 'QUALIFIED' THEN 1 ELSE 0 END)::bigint AS "callsQualified",
-           SUM(CASE WHEN d.stage = 'WON' THEN 1 ELSE 0 END)::bigint AS "callsBooked",
+           COUNT(*) FILTER (WHERE EXISTS (
+             SELECT 1 FROM "CalendarBooking" b
+             WHERE b."organizationId" = l."organizationId" AND b."bookedByCallId" = c."vapiCallId" AND b.status <> 'CANCELED'
+           ))::bigint AS "callsBooked",
            COALESCE(SUM(c."vapiCostCents"), 0)::bigint AS "vapiCostCents",
            COALESCE(SUM(c."geminiTokensIn"), 0)::bigint AS "geminiTokensIn",
            COALESCE(SUM(c."geminiTokensOut"), 0)::bigint AS "geminiTokensOut"
          FROM "CallLog" c
          JOIN "Lead" l ON l.id = c."leadId"
-         LEFT JOIN "Contact" co ON co.id = l."contactId" AND co."organizationId" = l."organizationId"
-         LEFT JOIN LATERAL (
-           SELECT stage FROM "Deal" WHERE "contactId" = co.id AND "organizationId" = l."organizationId" ORDER BY "updatedAt" DESC LIMIT 1
-         ) d ON TRUE
          WHERE l."organizationId" = ${org.id}
            AND c."createdAt" >= ${yesterday}
            AND c."createdAt" <  ${today}

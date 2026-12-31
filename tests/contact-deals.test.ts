@@ -16,6 +16,6 @@ it("a contact's deals are always read with the organisation", () => {
   const reads = files.flatMap((file) =>
     [...readFileSync(join(ROOT, file), "utf8").matchAll(/\bdeals: (true|\{.{0,60})/gs)].map(([text]) => ({ file, text })),
   );
-  expect(reads.length).toBeGreaterThanOrEqual(5);
+  expect(reads.length).toBeGreaterThanOrEqual(4);
   expect(reads.filter(({ text }) => !/^deals: \{\s*where: \{ organizationId\b/.test(text))).toEqual([]);
 });

@@ -57,6 +57,7 @@ vi.mock("@callora/shared", async () => {
       organization: { updateMany: anything },
       blacklist: { findMany: async () => [] },
       callWindowConfig: { findUnique: anything, create: anything },
+      calendarBooking: { findMany: async () => [] },
       callLog: { findMany: async () => Array.from({ length: 10 }, () => call) },
       ...coaching,
       $transaction: async (run: (tx: object) => unknown) => run(coaching),

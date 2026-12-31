@@ -65,8 +65,14 @@ async function rollupRepStats(
 
   const calls = await prisma.callLog.findMany({
     where,
-    select: { status: true, duration: true, lead: { select: { status: true, contact: { select: { deals: { where: { organizationId }, orderBy: { updatedAt: "desc" }, take: 1, select: { stage: true } } } } } } },
+    select: { status: true, duration: true, vapiCallId: true, lead: { select: { status: true } } },
   });
+  // The meetings that these calls booked themselves (CAL-230). None can be older than its call.
+  const bookings: { bookedByCallId: string | null }[] = await prisma.calendarBooking.findMany({
+    where: { organizationId, createdAt: { gte: weekStart }, bookedByCallId: { not: null }, status: { not: "CANCELED" } },
+    select: { bookedByCallId: true },
+  });
+  const bookedBy = new Set(bookings.map((b) => b.bookedByCallId));
 
   let connected = 0;
   let qualified = 0;
@@ -75,8 +81,7 @@ async function rollupRepStats(
   for (const c of calls) {
     if (c.status === "COMPLETED" && c.duration > 30) connected++;
     if (c.lead?.status === "QUALIFIED") qualified++;
-    const stage = c.lead?.contact?.deals?.[0]?.stage;
-    if (stage === "WON" || stage === "QUALIFIED" || stage === "PROPOSAL" || stage === "NEGOTIATION") booked++;
+    if (c.vapiCallId && bookedBy.has(c.vapiCallId)) booked++;
     durSum += c.duration ?? 0;
   }
   return {
