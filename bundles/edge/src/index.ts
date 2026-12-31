@@ -227,7 +227,6 @@ type StatusEntry = {
   status: "ok" | "degraded" | "down";
   latencyMs: number | null;
   error?: string;
-  detail?: Record<string, unknown>;
 };
 
 let _statusCache: { at: number; report: unknown } | null = null;
@@ -244,14 +243,8 @@ async function probeHealth(label: string, url: string): Promise<StatusEntry> {
     if (!res.ok) {
       return { service: label, status: "down", latencyMs: ms, error: `HTTP ${res.status}` };
     }
-    let detail: Record<string, unknown> | undefined;
-    try {
-      detail = (await res.json()) as Record<string, unknown>;
-    } catch {
-      /* ignore non-JSON */
-    }
     const status: StatusEntry["status"] = ms > 1500 ? "degraded" : "ok";
-    return { service: label, status, latencyMs: ms, detail };
+    return { service: label, status, latencyMs: ms };
   } catch {
     return {
       service: label,

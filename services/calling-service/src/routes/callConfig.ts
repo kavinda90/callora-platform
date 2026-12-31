@@ -29,6 +29,7 @@ import {
   type GeminiBudget,
   sealToken,
   serverError,
+  describeVendorError,
 } from "@callora/shared";
 import { authenticate, type AuthRequest, requireRole } from "../middleware/requireAuth.js";
 import { auditChanges } from "../lib/auditChanges.js";
@@ -118,7 +119,7 @@ calendarOauthRouter.get("/callback", async (req: Request, res: Response) => {
     const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     res.redirect(`${appUrl}/call-config?calendar=connected`);
   } catch (err) {
-    logger.error({ reason: failureReason(err) }, "[calendar] oauth callback failed");
+    logger.error({ reason: failureReason(err), err: describeVendorError(err) }, "[calendar] oauth callback failed");
     res.status(500).send("The connection could not be completed. Close this page and try again from Callora.");
   }
 });

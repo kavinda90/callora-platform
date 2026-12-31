@@ -11,7 +11,7 @@
 
 import express, { type Request, type Response } from "express";
 import crypto from "crypto";
-import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES, sealToken } from "@callora/shared";
+import { prisma, getSecret, logger, isOrgClosed, finishConnection, CONNECT_COOKIES, sealToken, describeVendorError } from "@callora/shared";
 import { writeAuditLog } from "../lib/audit.js";
 import type { AuthRequest } from "../middleware/requireAuth.js";
 import { errorCode, exchangeCodeForTokens } from "../services/ghlClient.js";
@@ -86,7 +86,7 @@ ghlOauthRouter.get("/callback", async (req: Request, res: Response) => {
     const appUrl = process.env.TENANT_APP_ORIGIN || "http://localhost:3000";
     res.redirect(`${appUrl}/integrations/ghl?connected=1`);
   } catch (err) {
-    logger.error({ reason: failureReason(err) }, "[ghl] oauth callback failed");
+    logger.error({ reason: failureReason(err), err: describeVendorError(err) }, "[ghl] oauth callback failed");
     res.status(500).send("The connection could not be completed. Close this page and try again from Callora.");
   }
 });

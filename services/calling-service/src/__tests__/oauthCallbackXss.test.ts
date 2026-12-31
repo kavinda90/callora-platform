@@ -393,7 +393,7 @@ async function expectSafeFailure(reason: string, code = CODE, provider: Provider
     expect(res.headers).not.toContain(secret);
     expect(logged()).not.toContain(secret);
   }
-  expect(h.log.error.mock.calls).toEqual([[{ reason }, "[calendar] oauth callback failed"]]);
+  expect(h.log.error.mock.calls).toEqual([[{ reason, err: expect.objectContaining({ name: expect.any(String) }) }, "[calendar] oauth callback failed"]]);
 }
 
 describe("when the exchange or the save fails", () => {

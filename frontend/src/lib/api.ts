@@ -7,6 +7,9 @@ import { apiUrl } from "./apiUrl";
 import { endDeadSession, isDeadSession } from "./deadSession";
 import { refusalText } from "./refusal";
 
+/** Pages show an error's text. A network error's own text names our internal address. */
+const NO_ANSWER = "Callora didn't answer. Please try again in a moment.";
+
 const API_URL = process.env.API_URL || "http://backend:4000/api";
 
 interface RawResponse {
@@ -59,13 +62,17 @@ function rawRequest(
             text,
           });
         });
-        res.on("error", reject);
+        res.on("error", failed);
       }
     );
     req.setTimeout(timeoutMs, () => {
       req.destroy(new Error(`upstream timeout (${timeoutMs}ms)`));
     });
-    req.on("error", reject);
+    const failed = (err: Error & { code?: string }) => {
+      console.error("[api] no answer:", err.code ?? "timeout");
+      reject(new Error(NO_ANSWER));
+    };
+    req.on("error", failed);
     if (init.body) req.write(init.body);
     req.end();
   });
