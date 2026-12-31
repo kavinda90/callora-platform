@@ -1,5 +1,7 @@
 import { unstable_rethrow } from "next/navigation";
 import Link from "next/link";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { listCoachingDigests } from "@/app/actions/coaching";
 import GenerateButton from "./GenerateButton";
 
@@ -19,6 +21,7 @@ function pct(x: number | null | undefined): string {
 }
 
 export default async function CoachingPage() {
+ const session = await getServerSession(authOptions);
  let items: any[] = [];
  let error: string | null = null;
  try {
@@ -38,7 +41,7 @@ export default async function CoachingPage() {
  Weekly Gemini-generated coaching from your call transcripts. Compares each rep against the org&apos;s top quartile.
  </p>
  </div>
- <GenerateButton />
+ <GenerateButton team={session?.user?.role === "ADMIN"} />
  </div>
 
  {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}

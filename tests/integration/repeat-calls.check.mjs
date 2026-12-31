@@ -25,6 +25,13 @@ import { join } from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
+
+/** Billing's daily plan report asks Stripe at 05:40 UTC, whatever case is running then. It is refused too. */
+const isPlanReport = (host) => {
+  const now = new Date();
+  return host === "api.stripe.com" && now.getUTCHours() === 5 && now.getUTCMinutes() >= 40 && now.getUTCMinutes() < 45;
+};
+
 const PREFIX = "repeat-calls check";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const PARALLEL = 4;
@@ -231,7 +238,7 @@ async function makeContext(slot, index, admin) {
     child.stderr.on("data", keep);
     child.on("message", (m) => {
       if (m.held) proc.held = m.held;
-      if (m.refused) proc.refused.push(m.refused);
+      if (m.refused && !isPlanReport(m.refused)) proc.refused.push(m.refused);
       if (m.sweep) proc.sweeps++;
     });
     proc.exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));

@@ -7,8 +7,8 @@
  *                                        (admin/manager — for previewing
  *                                        before the Monday cron fires)
  *
- * Per-user filtering: a non-admin user only sees their own digests + the
- * org-wide one; admins see everyone's.
+ * Per-user filtering: a non-admin user only sees their own digests; admins
+ * see everyone's and the org-wide one (CAL-318).
  */
 
 import express, { type Request, type Response } from "express";
@@ -22,9 +22,8 @@ router.use(authenticate);
 
 router.get("/digests", async (req: Request, res: Response) => {
   const { organizationId, userId, role } = (req as AuthRequest).user!;
-  const where = role === "ADMIN"
-    ? { organizationId }
-    : { organizationId, OR: [{ userId }, { userId: null }] };
+  // The team's report is for admins only (CAL-318).
+  const where = role === "ADMIN" ? { organizationId } : { organizationId, userId };
   const items = await prisma.coachingDigest.findMany({
     where,
     select: {
@@ -46,7 +45,7 @@ router.get("/digests/:id", async (req: Request, res: Response) => {
     include: { insights: { orderBy: { rank: "asc" } } },
   });
   if (!digest) return res.status(404).json({ error: "not_found" });
-  if (role !== "ADMIN" && digest.userId && digest.userId !== userId) {
+  if (role !== "ADMIN" && digest.userId !== userId) {
     return res.status(403).json({ error: "forbidden" });
   }
   res.json({ digest });

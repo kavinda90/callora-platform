@@ -4,7 +4,8 @@ Newest first. One entry per decision: what, why, who. Agents check this before r
 
 ## D-038 — 2026-12-30 — Pro's spending limit, the team's weekly report
 1. The standard safety limit for Pro is $150 a day and $1,500 a month, because the calls of the plan alone take $1,000. The other plans keep $100 and $1,000. An operator can still set another limit for one customer (CAL-315).
-2. Every Monday the coaching report of the whole team is made and emailed to the customer's first admin (CAL-085). — Kavinda
+2. Every Monday the coaching report of the whole team is made and emailed to the customer's first admin (CAL-085).
+3. A one-person company gets only the team's report, not a personal one too. Only admins can open the team's report in the app (CAL-318). — Kavinda
 
 ## D-037 — 2026-12-29 — Call-back email, late verdicts, a third test call
 1. When the AI has promised someone a call back, the customer's admins get an email with the business name, the phone number and what the person wants, once per call (CAL-301).
