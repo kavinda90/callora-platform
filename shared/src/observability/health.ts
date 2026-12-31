@@ -32,31 +32,32 @@ export interface HealthBody {
   service: string;
 }
 
+/** A database that can't be reached may answer nothing for a long time. */
+const PING_MS = 1_800;
+
+async function ping(run?: () => Promise<unknown>): Promise<"ok" | "error" | "skipped"> {
+  if (!run) return "skipped";
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer")), PING_MS);
+    });
+    await Promise.race([run(), late]);
+    return "ok";
+  } catch {
+    return "error";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function buildHealthBody(
   opts: HealthHandlerOptions
 ): Promise<HealthBody> {
   const version =
     opts.version || process.env.GIT_SHA || process.env.npm_package_version || "unknown";
 
-  let db: "ok" | "error" | "skipped" = "skipped";
-  if (opts.pingDb) {
-    try {
-      await opts.pingDb();
-      db = "ok";
-    } catch {
-      db = "error";
-    }
-  }
-
-  let queue: "ok" | "error" | "skipped" = "skipped";
-  if (opts.pingQueue) {
-    try {
-      await opts.pingQueue();
-      queue = "ok";
-    } catch {
-      queue = "error";
-    }
-  }
+  const [db, queue] = await Promise.all([ping(opts.pingDb), ping(opts.pingQueue)]);
 
   const status: "ok" | "degraded" =
     db === "error" || queue === "error" ? "degraded" : "ok";

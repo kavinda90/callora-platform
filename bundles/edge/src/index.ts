@@ -243,6 +243,8 @@ async function probeHealth(label: string, url: string): Promise<StatusEntry> {
     if (!res.ok) {
       return { service: label, status: "down", latencyMs: ms, error: `HTTP ${res.status}` };
     }
+    const { db } = ((await res.json().catch(() => null)) ?? {}) as { db?: unknown };
+    if (db === "error") return { service: label, status: "down", latencyMs: ms, error: "database unavailable" };
     const status: StatusEntry["status"] = ms > 1500 ? "degraded" : "ok";
     return { service: label, status, latencyMs: ms };
   } catch {
