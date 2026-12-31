@@ -183,6 +183,12 @@ describe("GET /export", () => {
     expect(body.callLogs.items.map((c) => c.summary)).toEqual([null]);
   });
 
+  it("shows a spending limit only if the customer has one of their own, also 0 (CAL-315)", async () => {
+    h.rows.spendCap = make(1, "org-a", { dailyCapCents: -1, monthlyCapCents: 0 });
+    const body = (await (await get()).json()) as { spendLimits: { items: Row[] } };
+    expect(body.spendLimits.items).toMatchObject([{ dailyCapCents: null, monthlyCapCents: 0 }]);
+  });
+
   it("holds whole transcripts", async () => {
     h.rows.callLog = make(1, "org-a", { transcript: "x".repeat(20_000) });
     const body = (await (await get()).json()) as { callLogs: { items: { transcript: string }[] } };

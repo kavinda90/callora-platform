@@ -515,6 +515,21 @@ describe("weekly coaching digest", () => {
     expect(h.gemini).toHaveBeenCalledTimes(asked);
   });
 
+  it("the team's goes to the first admin, not to a member who was there before", async () => {
+    seedCoaching("a", undefined, 2, false);
+    db.seed("user", { id: "u-old", organizationId: "a", role: "MEMBER", email: "member@customer-a.test", name: "M", createdAt: new Date(0) });
+    db.seed("user", { id: "u-late", organizationId: "a", role: "ADMIN", email: "second@customer-a.test", name: "S", createdAt: new Date(Date.now() + DAY) });
+    await runDigests();
+    expect(emails).toEqual(["owner@customer-a.test", "owner@customer-a.test"]);
+    expect(lastEmail.data.team).toBe(true);
+  });
+
+  it("once a person's digest is refused by the limit, the team's isn't tried", async () => {
+    seedCoaching("a", { limit: 100, used: 100 }, 2, false);
+    await runDigests();
+    expect(digests("a").map((d) => d.userId)).toEqual(["u-a"]);
+  });
+
   it("doesn't generate or send an emailed digest again", async () => {
     seedCoaching("a");
     const emailedAt = new Date();
