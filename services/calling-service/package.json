@@ -12,7 +12,6 @@
   "dependencies": {
     "@callora/shared": "file:../../shared",
     "@google/generative-ai": "^0.21.0",
-    "@prisma/client": "^5.22.0",
     "axios": "^1.7.7",
     "bullmq": "^5.76.3",
     "cors": "^2.8.5",
