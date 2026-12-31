@@ -98,6 +98,9 @@ async function seed({ db, run, organizationId, mark, id, phone }) {
       insights: { create: [{ kind: "ACTION_ITEM", title: mark, body: mark }] },
     },
   });
+  await db.coachingDigest.create({
+    data: { id: id("own-digest"), organizationId, userId: id("colleague"), weekStartUtc: new Date(WEEK), status: "READY", headline: mark },
+  });
   const template = `${run}-template`;
   await db.campaignTemplate.upsert({
     where: { slug: template }, update: {}, create: { slug: template, name: "Template", description: "x", sampleScript: "x" },
@@ -153,10 +156,12 @@ async function cases({ check, db, org, a, b, send, assertUntouched, tokenOf }) {
     await assertUntouched(call.text + add.text, "A's own campaign");
   });
 
-  await check("a member who isn't an admin sees only their own customer's coaching", async () => {
+  await check("a member who isn't an admin sees only their own coaching, not the team's (CAL-318)", async () => {
     const { status, text } = await send(tokenOf(a, a.ids.colleague, "MEMBER"), "GET /api/coaching/digests");
     assert.equal(status, 200, text.slice(0, 200));
-    assert.ok(text.includes(a.mark), "the member doesn't see A's digest, so the next line proves nothing");
+    assert.deepEqual(JSON.parse(text).items.map((d) => d.userId), [a.ids.colleague]);
+    const team = await send(tokenOf(a, a.ids.colleague, "MEMBER"), "GET /api/coaching/digests/:id", { params: { id: a.ids.digest } });
+    assert.equal(team.status, 403, team.text.slice(0, 200));
     await assertUntouched(text, "GET /api/coaching/digests");
   });
 

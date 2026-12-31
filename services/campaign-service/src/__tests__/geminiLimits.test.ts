@@ -321,6 +321,7 @@ const weekStart = () => {
 /** Last week's calls of one user, enough for a digest. The team's is sent already, unless a test is about it. */
 function seedCoaching(org: string, plan?: { limit: number; used: number }, calls = 2, teamSent = true) {
   seedOrg(org, plan);
+  db.seed("user", { id: `colleague-${org}`, organizationId: org, role: "MEMBER", email: `colleague@customer-${org}.test`, name: "C", createdAt: new Date(), tokenVersion: 0, emailVerified: true, deletedAt: null, organization: { status: "ACTIVE", gdprDeletedAt: null } });
   if (teamSent) db.seed("coachingDigest", { id: `sent-${org}`, organizationId: org, userId: null, weekStartUtc: weekStart(), status: "EMAILED", emailedAt: new Date() });
   seedCalls(org, calls, { createdAt: new Date(weekStart().getTime() + 12 * 3_600_000) });
 }
@@ -522,6 +523,33 @@ describe("weekly coaching digest", () => {
     await runDigests();
     expect(emails).toEqual(["owner@customer-a.test", "owner@customer-a.test"]);
     expect(lastEmail.data.team).toBe(true);
+  });
+
+  it("a one-person company gets only the team's report (CAL-318)", async () => {
+    seedCoaching("a", undefined, 2, false);
+    await prisma.user.deleteMany({ where: { id: "colleague-a" } });
+    await runDigests();
+    expect(emails).toEqual(["owner@customer-a.test"]);
+    expect(lastEmail.data.team).toBe(true);
+    expect(h.gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("only admins can open the team's report (CAL-318)", async () => {
+    seedCoaching("a");
+    db.seed("coachingDigest", { id: "own", organizationId: "a", userId: "colleague-a", weekStartUtc: weekStart(), status: "READY" });
+    db.seed("coachingDigest", { id: "owners", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status: "READY" });
+    const get = (path: string, userId: string, role: string) =>
+      realFetch(url.replace("/generate", path), {
+        headers: { Authorization: `Bearer ${jwt.sign({ userId, organizationId: "a", role, tokenVersion: 0 }, process.env.NEXTAUTH_SECRET!)}` },
+      });
+    const listed = async (userId: string, role: string) =>
+      ((await (await get("/digests", userId, role)).json()) as { items: Row[] }).items.map((d) => d.id).sort();
+    expect(await listed("colleague-a", "MEMBER")).toEqual(["own"]);
+    expect(await listed("u-a", "ADMIN")).toEqual(["own", "owners", "sent-a"]);
+    expect((await get("/digests/own", "colleague-a", "MEMBER")).status).toBe(200);
+    expect((await get("/digests/owners", "colleague-a", "MEMBER")).status).toBe(403);
+    expect((await get("/digests/sent-a", "colleague-a", "MEMBER")).status).toBe(403);
+    expect((await get("/digests/sent-a", "u-a", "ADMIN")).status).toBe(200);
   });
 
   it("once a person's digest is refused by the limit, the team's isn't tried", async () => {

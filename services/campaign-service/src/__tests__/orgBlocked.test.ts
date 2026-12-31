@@ -514,6 +514,8 @@ function seedCoaching(org: string, status: string) {
   const lastWeek = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * DAY);
   lastWeek.setUTCHours(12, 0, 0, 0);
   seedOrg(org, status);
+  // Alone, they would only get the team's report (CAL-318).
+  db.seed("user", { id: `colleague-${org}`, organizationId: org, role: "MEMBER", email: `colleague@customer-${org}.test`, name: "C", createdAt: new Date() });
   seedCalls(org, 1, lastWeek);
   return prisma.lead.update({ where: { id: `lead-${org}` }, data: { assignedToId: `u-${org}` } });
 }

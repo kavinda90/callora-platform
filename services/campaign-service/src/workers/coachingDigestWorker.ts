@@ -4,7 +4,8 @@
  * Schedule: Monday 13:00 UTC (after the prior week wraps in every US
  * timezone). For each ACTIVE org:
  *   - Generate one CoachingDigest per User who had ≥ MIN_CALLS_FOR_DIGEST
- *     assigned-lead calls last week.
+ *     assigned-lead calls last week. Not in a one-person company, where it
+ *     would nearly be the team's report again (CAL-318).
  *   - Generate one org-wide CoachingDigest (userId = null) for the first
  *     admin (CAL-085, D-038).
  *   - Email each ready digest via notification-service template
@@ -169,7 +170,8 @@ export async function coachingDigestWorker(
           AND c."createdAt" <  ${weekEnd}`;
 
     let refused = false;
-    for (const u of userRows) {
+    const alone = (await prisma.user.count({ where: { organizationId: org.id } })) === 1;
+    for (const u of alone ? [] : userRows) {
       try {
         // Blocked or marked since the list was loaded (CAL-070, CAL-124).
         if (await isOrgBlocked(org.id)) break;
