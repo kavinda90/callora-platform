@@ -422,6 +422,8 @@ model Lead {
   @@index([deletedAt])
   @@index([doNotCall])
   @@index([state])
+  @@index([campaignId, status, nextCallAt]) // campaign page, and the sweep for due calls
+  @@index([organizationId, phone])
 }
 
 model CallLog {
@@ -479,6 +481,7 @@ model Note {
   @@index([leadId])
   @@index([contactId])
   @@index([deletedAt])
+  @@index([organizationId])
 }
 
 model Task {
@@ -503,6 +506,8 @@ model Task {
 
   @@index([organizationId, completed, dueDate])
   @@index([deletedAt])
+  @@index([leadId])
+  @@index([contactId])
 }
 
 model Deal {
@@ -2154,6 +2159,7 @@ model ColdSend {
   @@index([recipientId, createdAt])
   @@index([organizationId, status, createdAt])
   @@index([providerMessageId])
+  @@index([stepId])
 }
 
 // ====================================================================
