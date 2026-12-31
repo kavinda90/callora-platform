@@ -321,3 +321,13 @@ describe("an action outside the database", () => {
     expect(db.rows("auditLog")).toMatchObject([{ metadata: { ok: false, upstreamStatus: 409 } }]);
   });
 });
+
+it("setting one spending limit leaves the other at the plan's standard; -1 goes back to it (CAL-315)", async () => {
+  const caps = () => db.rows("spendCap").map((r) => [r.dailyCapCents, r.monthlyCapCents]);
+  seedAll();
+  expect((await send("PATCH", "/spendCap/a", { dailyCapCents: 500 })).status).toBe(200);
+  expect(caps()).toEqual([[500, -1]]);
+  expect((await send("PATCH", "/spendCap/a", { dailyCapCents: -1 })).status).toBe(200);
+  expect(caps()).toEqual([[-1, -1]]);
+  expect((await send("PATCH", "/spendCap/a", { monthlyCapCents: -2 })).status).toBe(400);
+});

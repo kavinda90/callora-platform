@@ -5,8 +5,8 @@
  * timezone). For each ACTIVE org:
  *   - Generate one CoachingDigest per User who had ≥ MIN_CALLS_FOR_DIGEST
  *     assigned-lead calls last week.
- *   - Not yet: one org-wide CoachingDigest (userId = null) for the first
- *     admin. It never worked, and would start a weekly email (CAL-085).
+ *   - Generate one org-wide CoachingDigest (userId = null) for the first
+ *     admin (CAL-085, D-038).
  *   - Email each ready digest via notification-service template
  *     `weeklyCoaching`.
  *
@@ -98,6 +98,7 @@ async function emailDigest(digestId: string): Promise<void> {
         template: "weeklyCoaching",
         to,
         data: {
+          team: !digest.userId,
           recipientName: recipientName ?? "there",
           weekStart: digest.weekStartUtc.toISOString().slice(0, 10),
           stats: {
@@ -144,7 +145,6 @@ async function emailDigest(digestId: string): Promise<void> {
 
 export async function coachingDigestWorker(
   _job: Job,
-  { teamDigest = false }: { teamDigest?: boolean } = {},
 ): Promise<{ generated: number; emailed: number }> {
   const weekStart = lastWeekMondayUtc();
   const orgs = await prisma.organization.findMany({
@@ -202,7 +202,7 @@ export async function coachingDigestWorker(
         }
       }
     }
-    if (refused || !teamDigest) continue;
+    if (refused) continue;
 
     // Org-wide digest.
     try {
