@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describeVendorError, isOrgClosed, logger, parsePhone, phoneKey, prisma } from "@callora/shared";
 
 /**
@@ -45,9 +46,42 @@ export async function linkContact(leadId: string, organizationId: string): Promi
     }
     if (!contact || contact.deletedAt) return;
     // A link made meanwhile stays.
-    await prisma.lead.updateMany({ where, data: { contactId: contact.id } });
+    const { count } = await prisma.lead.updateMany({ where, data: { contactId: contact.id } });
+    if (count) await addBookedDeals(leadId, organizationId, contact.id, lead.businessName);
   } catch (err: unknown) {
     // No name, number or error text: Prisma's can repeat the values.
     logger.error({ organizationId, leadId, code: describeVendorError(err).code }, "[lead-service] qualified lead has no contact");
+  }
+}
+
+/**
+ * A deal needs a contact, so a meeting booked in a lead's first call has none
+ * until now (CAL-230). The same deal as calling-service makes for a known contact.
+ */
+async function addBookedDeals(leadId: string, organizationId: string, contactId: string, businessName: string): Promise<void> {
+  const open = { leadId, organizationId, dealId: null, status: "CONFIRMED" };
+  const bookings: { id: string; startAt: Date }[] = await prisma.calendarBooking.findMany({
+    where: open,
+    select: { id: true, startAt: true },
+  });
+  for (const booking of bookings) {
+    const dealId = randomUUID();
+    await prisma.$transaction(async (tx: Pick<typeof prisma, "calendarBooking" | "organization" | "deal">) => {
+      const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { gdprDeletedAt: true } });
+      if (!org || org.gdprDeletedAt) return;
+      // The claim: of two requests, one finds the booking without a deal.
+      const { count } = await tx.calendarBooking.updateMany({ where: { ...open, id: booking.id }, data: { contactId, dealId } });
+      if (!count) return;
+      await tx.deal.create({
+        data: {
+          id: dealId,
+          organizationId,
+          title: `AI booked — ${businessName}`,
+          stage: "QUALIFIED",
+          contactId,
+          notes: `Booked at ${booking.startAt.toISOString()} by AI cold call.`,
+        },
+      });
+    });
   }
 }
