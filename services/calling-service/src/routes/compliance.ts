@@ -130,7 +130,7 @@ router.post(
         if (err.code === "LIMIT_FILE_SIZE") {
           return res.status(413).json({ error: "FILE_TOO_LARGE", limit: 10 * 1024 * 1024 });
         }
-        return res.status(400).json({ error: err.message || "Upload failed" });
+        return res.status(400).json({ error: "Upload failed" });
       }
       if ((req as any)._csvRejectReason) {
         return res.status(400).json({ error: (req as any)._csvRejectReason });

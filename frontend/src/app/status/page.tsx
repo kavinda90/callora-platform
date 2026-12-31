@@ -7,8 +7,7 @@
  * stays static-friendly.
  */
 
-const GATEWAY_URL =
- process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const API_URL = process.env.API_URL || "http://backend:4000/api";
 
 export const revalidate = 10; // ISR: refresh every 10s
 
@@ -39,7 +38,7 @@ const DOT: Record<Service["status"], string> = {
 
 async function fetchReport(): Promise<Report | null> {
  try {
- const r = await fetch(`${GATEWAY_URL}/api/status`, { next: { revalidate: 10 } });
+ const r = await fetch(`${API_URL}/status`, { next: { revalidate: 10 } });
  if (!r.ok && r.status !== 503) return null;
  return (await r.json()) as Report;
  } catch {

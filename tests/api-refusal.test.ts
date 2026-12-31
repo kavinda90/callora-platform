@@ -31,3 +31,10 @@ it.each<[number, object, unknown]>([
   const err = await fetchWithAuth("/x").then(() => null, (e) => e);
   expect([err.status, err.explanation]).toEqual([status, explanation]);
 });
+
+it("no answer: a fixed sentence, and no internal address (CAL-022)", async () => {
+  const log = vi.spyOn(console, "error").mockReturnValue(undefined);
+  await new Promise((ok) => server.close(ok));
+  await expect(fetchWithAuth("/x")).rejects.toThrow(/^Callora didn't answer\. Please try again in a moment\.$/);
+  expect(log.mock.calls).toEqual([["[api] no answer:", "ECONNREFUSED"]]);
+});

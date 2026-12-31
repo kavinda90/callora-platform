@@ -51,7 +51,6 @@ const ONE_OF: Record<string, string[]> = { "/api/platform/dlq/:x/:x/:x": ["/api/
 /** Put together in a way that this test can't read. */
 const BY_HAND: Record<string, [string, string]> = {
   "frontend/src/app/admin/login/page.tsx loginUrl()": ["POST", "/api/platform/auth/login"],
-  "frontend/src/app/status/page.tsx `${GATEWAY_URL}/api/status`": ["GET", "/api/status"],
 };
 /** Never called: auth-service has neither, and the login page shows neither (CAL-279). */
 const NOT_BUILT = ["POST /api/auth/2fa/login", "POST /api/auth/sso/exchange"];
