@@ -292,3 +292,44 @@ describe("a free trial (CAL-076)", () => {
     await expect(assertSpendCap("low", 150)).rejects.toMatchObject({ capCents: 150 });
   });
 });
+
+describe("the standard limits follow the plan (CAL-315, D-038)", () => {
+  const plan = (org: string, tier: string) =>
+    mocks.orgs.set(org, { status: "ACTIVE", subscription: { status: "ACTIVE", stripeSubscriptionId: "sub_1", plan: { tier } } });
+
+  it("without a setting: $150 and $1,500 for Pro, $100 and $1,000 for the others", async () => {
+    delete process.env.DAILY_SPEND_CAP_DEFAULT_CENTS;
+    delete process.env.MONTHLY_SPEND_CAP_DEFAULT_CENTS;
+    for (const [tier, daily, monthly] of [["FREE", 10_000, 100_000], ["STARTER", 10_000, 100_000], ["PRO", 15_000, 150_000], ["ENTERPRISE", 10_000, 100_000]] as const) {
+      plan(tier, tier);
+      expect(await peekSpendCap(tier)).toMatchObject({ dailyCapCents: daily, monthlyCapCents: monthly });
+      expect(await assertSpendCap(tier, daily)).toMatchObject({ dayCents: daily });
+      await expect(assertSpendCap(tier, 1)).rejects.toMatchObject({ scope: "daily", capCents: daily });
+      Object.assign(mocks.store.get(tier), { currentDayCents: 0, currentMonthCents: monthly });
+      await expect(assertSpendCap(tier, 1)).rejects.toMatchObject({ scope: "monthly", capCents: monthly });
+    }
+  });
+
+  it("a change of plan counts at once, in both directions", async () => {
+    plan("a", "STARTER");
+    await assertSpendCap("a", 1000);
+    await expect(assertSpendCap("a", 1)).rejects.toMatchObject({ capCents: 1000 });
+    plan("a", "PRO");
+    expect(await assertSpendCap("a", 500)).toMatchObject({ dayCents: 1500 });
+    plan("a", "STARTER");
+    await expect(assertSpendCap("a", 1)).rejects.toMatchObject({ capCents: 1000 });
+    expect(await peekSpendCap("a")).toMatchObject({ dailyCapCents: 1000 });
+  });
+
+  it("an operator's own limit stays, whatever the plan, also 0", async () => {
+    plan("a", "PRO");
+    await assertSpendCap("a", 1);
+    Object.assign(mocks.store.get("a"), { dailyCapCents: 200, monthlyCapCents: 5000 });
+    await expect(assertSpendCap("a", 200)).rejects.toMatchObject({ scope: "daily", capCents: 200 });
+    mocks.store.get("a").dailyCapCents = 0;
+    await expect(assertSpendCap("a", 1)).rejects.toMatchObject({ capCents: 0 });
+    // Only one of the two set: the other one is still the plan's.
+    Object.assign(mocks.store.get("a"), { dailyCapCents: -1, monthlyCapCents: 700 });
+    expect(await peekSpendCap("a")).toMatchObject({ dailyCapCents: 1500, monthlyCapCents: 700 });
+  });
+});

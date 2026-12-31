@@ -525,7 +525,7 @@ describe.each(BLOCKED)("weekly coaching digest, %s", (status) => {
     await seedCoaching("b", "ACTIVE");
     db.onRaw(userRows);
 
-    await coachingDigestWorker({} as never, { teamDigest: true });
+    await coachingDigestWorker({} as never);
 
     expect(db.rows("coachingDigest").map((r) => r.organizationId)).toEqual(["b", "b"]);
     expect(emails).toEqual(["owner@customer-b.test", "owner@customer-b.test"]);
@@ -539,7 +539,7 @@ describe.each(BLOCKED)("weekly coaching digest, %s", (status) => {
       return userRows(sql, values);
     });
 
-    await coachingDigestWorker({} as never, { teamDigest: true });
+    await coachingDigestWorker({} as never);
 
     expect(h.gemini).not.toHaveBeenCalled();
     expect(emails).toEqual([]);
@@ -554,7 +554,7 @@ describe.each(BLOCKED)("weekly coaching digest, %s", (status) => {
       return real(input);
     });
 
-    await coachingDigestWorker({} as never, { teamDigest: true });
+    await coachingDigestWorker({} as never);
 
     expect(h.gemini).toHaveBeenCalledTimes(1);
     expect(db.rows("coachingDigest")).toHaveLength(1);
@@ -567,7 +567,7 @@ describe.each(["ACTIVE", "TRIAL"])("weekly coaching digest, control %s", (status
     await seedCoaching("a", status);
     db.onRaw(userRows);
 
-    await coachingDigestWorker({} as never, { teamDigest: true });
+    await coachingDigestWorker({} as never);
 
     expect(h.gemini).toHaveBeenCalledTimes(2);
     expect(emails).toHaveLength(2);
@@ -580,7 +580,7 @@ describe.each(["ACTIVE", "TRIAL"])("weekly coaching digest, control %s", (status
     const sql: string[] = [];
     db.onRaw((text) => (sql.push(text), [{ user_id: "u-b" }]));
 
-    await coachingDigestWorker({} as never, { teamDigest: true });
+    await coachingDigestWorker({} as never);
 
     expect(emails).toEqual(["owner@customer-a.test"]);
     // The list itself leaves them out, so that no digest is made and paid for.

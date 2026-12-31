@@ -7,7 +7,7 @@ import { tenantGet } from "@/lib/tenantApi";
 export interface PlanUsage {
   items: { key: string; used: number; limit: number | null }[];
   aiPercent: number | null;
-  stopped: "plan_limit" | "spend_cap" | "trial" | null;
+  stopped: "plan_limit" | "spend_cap_day" | "spend_cap" | "trial" | null;
   trial: boolean;
 }
 

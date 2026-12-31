@@ -51,3 +51,16 @@ it("the trial reminder names the price of the Starter plan (D-030)", () => {
   const { html } = trialExpiryEmail("Kim", 7, "https://app.test/billing");
   expect(html.match(/\$\d+/g)).toEqual(["$99"]);
 });
+
+it("the team's weekly report says that it is the team's (D-038)", () => {
+  const input = {
+    recipientName: "Kim", weekStart: "2026-12-21", headline: null, summary: null, insights: [],
+    stats: { callsTotal: 4, callsConnected: 3, callsQualified: 1, callsBooked: 0, avgDurationSec: 60 },
+    benchmarks: { orgRate: 0.25, topQuartileRate: null },
+  };
+  const team = weeklyCoachingEmail({ ...input, team: true });
+  expect(team.subject).toBe("Team coaching report — week of 2026-12-21");
+  expect(team.html).toContain("because you are an admin");
+  expect(team.html).not.toContain("Org average");
+  expect(weeklyCoachingEmail(input).subject).toBe("Coaching digest — week of 2026-12-21");
+});

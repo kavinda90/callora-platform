@@ -78,7 +78,8 @@ export default async function SpendCapCard() {
  Usage & Spend Cap
  </h2>
  <p className="mt-1 text-sm text-ink-700 ">
- Hard limits that pause outbound calling once you hit your cap.
+ There is a limit for each day and for each month. Calls and AI pause when one is reached. Days start at
+ midnight UTC.
  </p>
  </div>
  <Link

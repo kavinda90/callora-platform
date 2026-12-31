@@ -14,7 +14,7 @@ export interface PlanUsage {
   /** In percent: nobody knows what a token is. Null: no limit. In a trial, of its whole life. */
   aiPercent: number | null;
   /** What has run out: the AI of the plan or of the trial, or the money for calls and AI. */
-  stopped: "plan_limit" | "spend_cap" | "trial" | null;
+  stopped: "plan_limit" | "spend_cap_day" | "spend_cap" | "trial" | null;
   trial: boolean;
 }
 
@@ -58,13 +58,14 @@ export async function planUsage(organizationId: string, now = new Date()): Promi
 
   const aiLimit: number | null = plan.maxGeminiTokensPerMonth;
   const ofPlan = aiLimit === null ? null : percent(usage?.aiTokens ?? 0, aiLimit);
-  const moneyLeft = Math.min(cap.dailyCapCents - cap.currentDayCents, cap.monthlyCapCents - cap.currentMonthCents);
-  const noMoney = moneyLeft < (trial ? 1 : CALL_CENTS);
+  const needed = trial ? 1 : CALL_CENTS;
+  const monthOver = cap.monthlyCapCents - cap.currentMonthCents < needed;
+  const noMoney = monthOver || cap.dailyCapCents - cap.currentDayCents < needed;
   return {
     items,
     // A trial's AI is limited by money too.
     aiPercent: trial ? Math.max(ofPlan ?? 0, percent(cap.currentMonthCents, cap.monthlyCapCents)) : ofPlan,
-    stopped: trial ? (noMoney || ofPlan === 100 ? "trial" : null) : noMoney ? "spend_cap" : ofPlan === 100 ? "plan_limit" : null,
+    stopped: trial ? (noMoney || ofPlan === 100 ? "trial" : null) : noMoney ? (monthOver ? "spend_cap" : "spend_cap_day") : ofPlan === 100 ? "plan_limit" : null,
     trial,
   };
 }

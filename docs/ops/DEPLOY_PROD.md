@@ -155,7 +155,9 @@ Vendor keys: one saved in the admin page wins over the one in `.env` (`SECRETS_B
 all of them there or none, since each one that is missing comes from `.env`. Send a test email after the deploy.
 `VAPI_WEBHOOK_SECRET` is read only from `.env`, whatever the admin page says. `NUMBER_PROVISIONING_MODE`
 and the spend cap defaults (`DAILY_SPEND_CAP_DEFAULT_CENTS`, `MONTHLY_SPEND_CAP_DEFAULT_CENTS`,
-`SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $100 a day and $1,000 a month apply.
+`SPEND_CAP_CALL_TRIGGER_CENTS`) reach no service from either place yet (CAL-199): $150 a day and $1,500 a month apply for Pro,
+$100 and $1,000 for the others. Limits stored before CAL-315 stay as they are: at that deploy, set them to -1 (the plan's
+standard) on the admin page Spend caps, except those that an operator chose.
 
 Never leave a template placeholder in `COLD_EMAIL_TRACK_SECRET`: placeholders are public in the repo, and the value
 signs tracking links and reply tokens. Empty is safe (it falls back to `NEXTAUTH_SECRET`).
