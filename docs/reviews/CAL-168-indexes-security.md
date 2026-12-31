@@ -61,3 +61,16 @@ Five of the six indexes are fine and make lookups and deletions faster. The sixt
 1. Fixed: the index on `Lead(organizationId, phone)` is out of the migration and the schema. The owner replaced the migration file, which was not merged or deployed.
 2. The deploy note in the pull request stays: deploy at a quiet time.
 3. Backlog corrected: the rest of CAL-029 is open again, and CAL-168 names the other two index points.
+
+## Recheck
+
+**New verdict: PASS WITH NOTES.** Commit `a08a1b3`, 2026-12-30. The blocking finding is fixed, and nothing in the changes blocks the merge. CI must be green first: its database checks were still running at the time of this recheck.
+
+Run on a new throwaway Postgres: all migrations; `prisma migrate diff`; `opt-outs.check.mjs` (27 of 27 cases), `tenant-isolation.check.mjs` and `calling-isolation.check.mjs`, all passed. The main session reports that the other database checks passed too; I didn't repeat those.
+
+- **Finding 1: fixed.** The index on leads' phone numbers is in neither the migration nor the schema. The opt-out check is unchanged. The five indexes that are left hold only ids, a status and a date, so an unusually long text can't break them.
+- **Finding 2: stays as a note.** Writes to a table wait while its index is made. The pull request says to deploy at a quiet time.
+- **Schema and migration match.** The only differences are the older ones of CAL-017. No older migration was touched.
+- **Backlog: corrected.** Two small leftovers: CAL-290 still says "migration" and names db-migration, although its two open points need none. The pull request's text still calls CAL-029 done, while its rest is open again.
+
+If the first version of this migration was applied to a development database, Prisma will report there that the file has changed, and the phone index is still in it. Make such a database anew.
