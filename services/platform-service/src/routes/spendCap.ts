@@ -26,10 +26,11 @@ router.get("/:orgId", async (req: Request, res: Response) => {
 });
 
 // PATCH /api/platform/spend-cap/:orgId
+// -1: no limit of the customer's own, so the standard one of the plan applies (CAL-315).
 const patchSchema = z
   .object({
-    dailyCapCents: z.number().int().min(0).optional(),
-    monthlyCapCents: z.number().int().min(0).optional(),
+    dailyCapCents: z.number().int().min(-1).optional(),
+    monthlyCapCents: z.number().int().min(-1).optional(),
   })
   .refine((d) => d.dailyCapCents !== undefined || d.monthlyCapCents !== undefined, {
     message: "At least one of dailyCapCents or monthlyCapCents required",
@@ -60,8 +61,8 @@ router.patch("/:orgId", async (req: Request, res: Response) => {
       },
       create: {
         organizationId: orgId,
-        dailyCapCents: parsed.data.dailyCapCents ?? 0,
-        monthlyCapCents: parsed.data.monthlyCapCents ?? 0,
+        dailyCapCents: parsed.data.dailyCapCents ?? -1,
+        monthlyCapCents: parsed.data.monthlyCapCents ?? -1,
         lastDayResetAt: now,
         lastMonthResetAt: now,
       },

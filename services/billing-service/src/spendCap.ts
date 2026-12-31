@@ -30,11 +30,22 @@ export class SpendCapExceededError extends Error {
   }
 }
 
-function defaultCaps() {
+/** Stored when no operator chose a limit: the plan's standard one applies, also after a change of plan. */
+const STANDARD = -1;
+
+type StoredCaps = { dailyCapCents: number; monthlyCapCents: number };
+
+/**
+ * The limits that apply. Pro has 1.5 times the standard ones, $150 a day and $1,500 a
+ * month, because its 2,000 calls alone take $1,000 (D-038).
+ */
+function capsOf(stored: StoredCaps | null, tier: string | undefined): StoredCaps {
+  const times = tier === "PRO" ? 1.5 : 1;
   const daily = Number(process.env.DAILY_SPEND_CAP_DEFAULT_CENTS) || 10_000; // $100
-  const monthly =
-    Number(process.env.MONTHLY_SPEND_CAP_DEFAULT_CENTS) || 100_000; // $1000
-  return { daily, monthly };
+  const monthly = Number(process.env.MONTHLY_SPEND_CAP_DEFAULT_CENTS) || 100_000; // $1000
+  const own = (cents: number | undefined, standard: number) =>
+    cents === undefined || cents < 0 ? Math.floor(standard * times) : cents;
+  return { dailyCapCents: own(stored?.dailyCapCents, daily), monthlyCapCents: own(stored?.monthlyCapCents, monthly) };
 }
 
 function startOfUtcDay(d: Date): Date {
@@ -52,8 +63,11 @@ const capOfMonth = (storedCents: number, trial: boolean) =>
 /** During a trial these are limited by the number of calls, leads or runs, not by money. */
 const NO_TRIAL_MONEY = new Set(["call-trigger", "lead-scrape", "campaign-run"]);
 
-const TRIAL_STATE = {
-  select: { status: true, subscription: { select: { status: true, stripeSubscriptionId: true } } },
+const PLAN_STATE = {
+  select: {
+    status: true,
+    subscription: { select: { status: true, stripeSubscriptionId: true, plan: { select: { tier: true } } } },
+  },
 } as const;
 
 /**
@@ -76,7 +90,6 @@ export async function assertSpendCap(
   const now = new Date();
   const dayStart = startOfUtcDay(now);
   const monthStart = startOfUtcMonth(now);
-  const { daily, monthly } = defaultCaps();
 
   return prisma.$transaction(async (tx: any) => {
     // A check that can't get the row soon fails, so that it doesn't hold a connection.
@@ -84,8 +97,8 @@ export async function assertSpendCap(
     await tx.spendCap.createMany({
       data: {
         organizationId: orgId,
-        dailyCapCents: daily,
-        monthlyCapCents: monthly,
+        dailyCapCents: STANDARD,
+        monthlyCapCents: STANDARD,
         currentDayCents: 0,
         currentMonthCents: 0,
         lastDayResetAt: dayStart,
@@ -106,12 +119,13 @@ export async function assertSpendCap(
       dayCents = 0;
       lastDayResetAt = dayStart;
     }
-    const org = await tx.organization.findUnique({ where: { id: orgId }, ...TRIAL_STATE });
+    const org = await tx.organization.findUnique({ where: { id: orgId }, ...PLAN_STATE });
     const trial = !!org && onTrialMoney(org, org.subscription);
+    const { dailyCapCents, monthlyCapCents } = capsOf(cap, org?.subscription?.plan?.tier);
     if (trial && action === "call") {
       // An operator's cap of 0 stops the calls too.
-      if (!cap.dailyCapCents) throw new SpendCapExceededError(orgId, "daily", 0, dayCents, costCents);
-      if (!cap.monthlyCapCents) throw new SpendCapExceededError(orgId, "monthly", 0, monthCents, costCents);
+      if (!dailyCapCents) throw new SpendCapExceededError(orgId, "daily", 0, dayCents, costCents);
+      if (!monthlyCapCents) throw new SpendCapExceededError(orgId, "monthly", 0, monthCents, costCents);
       const { calls } = await trialUsage(tx, orgId);
       if (calls >= TRIAL_LIMITS.calls) {
         throw new SpendCapExceededError(orgId, "trial", TRIAL_LIMITS.calls, calls, 1);
@@ -120,7 +134,7 @@ export async function assertSpendCap(
     if (trial && action && (action === "call" || NO_TRIAL_MONEY.has(action))) {
       return { ok: true as const, reserved: false, dayCents, monthCents };
     }
-    const monthlyCap = capOfMonth(cap.monthlyCapCents, trial);
+    const monthlyCap = capOfMonth(monthlyCapCents, trial);
 
     // Not for a trial. `releaseSpendCap` relies on the old date to find its month.
     if (!trial && lastMonthResetAt < monthStart) {
@@ -131,11 +145,11 @@ export async function assertSpendCap(
     const projectedDay = dayCents + costCents;
     const projectedMonth = monthCents + costCents;
 
-    if (projectedDay > cap.dailyCapCents) {
+    if (projectedDay > dailyCapCents) {
       throw new SpendCapExceededError(
         orgId,
         "daily",
-        cap.dailyCapCents,
+        dailyCapCents,
         dayCents,
         costCents
       );
@@ -195,15 +209,15 @@ export async function releaseSpendCap(orgId: string, costCents: number, reserved
  * Does NOT mutate counters.
  */
 export async function peekSpendCap(orgId: string) {
-  const org = await prisma.organization.findUnique({ where: { id: orgId }, ...TRIAL_STATE });
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, ...PLAN_STATE });
   const trial = !!org && onTrialMoney(org, org.subscription);
   const cap = await prisma.spendCap.findUnique({ where: { organizationId: orgId } });
+  const { dailyCapCents, monthlyCapCents } = capsOf(cap, org?.subscription?.plan?.tier);
   if (!cap) {
-    const { daily, monthly } = defaultCaps();
     return {
       organizationId: orgId,
-      dailyCapCents: daily,
-      monthlyCapCents: capOfMonth(monthly, trial),
+      dailyCapCents,
+      monthlyCapCents: capOfMonth(monthlyCapCents, trial),
       currentDayCents: 0,
       currentMonthCents: 0,
       trial,
@@ -214,8 +228,8 @@ export async function peekSpendCap(orgId: string) {
   const monthStart = startOfUtcMonth(now);
   return {
     organizationId: orgId,
-    dailyCapCents: cap.dailyCapCents,
-    monthlyCapCents: capOfMonth(cap.monthlyCapCents, trial),
+    dailyCapCents,
+    monthlyCapCents: capOfMonth(monthlyCapCents, trial),
     currentDayCents: cap.lastDayResetAt < dayStart ? 0 : cap.currentDayCents,
     currentMonthCents:
       !trial && cap.lastMonthResetAt < monthStart ? 0 : cap.currentMonthCents,

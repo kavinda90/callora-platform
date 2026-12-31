@@ -81,6 +81,8 @@ interface Source {
   /** Never exported: secrets, what Callora pays, and vendors' own error texts. */
   hide?: string[];
   include?: object;
+  /** Shown as null if below 0, which stands for "the plan's standard". */
+  standard?: string[];
   /** Rows read at a time, if not EXPORT_PAGE_SIZE. */
   size?: number;
 }
@@ -136,7 +138,7 @@ export const SOURCES: Record<string, Source> = {
   credit: { model: "creditLedger" },
   // `metadata` can hold an operator's own note.
   creditTransactions: { model: "creditTransaction", hide: ["metadata"] },
-  spendLimits: { model: "spendCap" },
+  spendLimits: { model: "spendCap", standard: ["dailyCapCents", "monthlyCapCents"] },
   overduePayments: { model: "dunningState" },
 };
 
@@ -145,7 +147,7 @@ export function without(row: object, hidden: string[]): object {
   return Object.fromEntries(Object.entries(row).filter(([key]) => !hidden.includes(key)));
 }
 
-function readerOf({ model, via, hide = [], include, size = EXPORT_PAGE_SIZE }: Source): ReadPage {
+function readerOf({ model, via, hide = [], standard = [], include, size = EXPORT_PAGE_SIZE }: Source): ReadPage {
   return async (organizationId, afterId) => {
     const table = (prisma as unknown as Record<string, { findMany(args: object): Promise<Row[]> }>)[model];
     const rows = await table.findMany({
@@ -154,7 +156,11 @@ function readerOf({ model, via, hide = [], include, size = EXPORT_PAGE_SIZE }: S
       take: size,
       ...(include ? { include } : {}),
     });
-    return rows.map((row) => without(row, hide) as Row);
+    return rows.map((row) => {
+      const shown = without(row, hide) as Row & Record<string, unknown>;
+      for (const key of standard) if (Number(shown[key]) < 0) shown[key] = null;
+      return shown;
+    });
   };
 }
 

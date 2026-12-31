@@ -7,6 +7,8 @@ interface InsightInput {
 }
 
 interface WeeklyCoachingInput {
+  /** The report of the whole team, for its first admin (D-038). */
+  team?: boolean;
   recipientName: string;
   weekStart: string;
   stats: {
@@ -48,7 +50,7 @@ export function weeklyCoachingEmail(input: WeeklyCoachingInput): { subject: stri
     <tr>
       <td style="background:#0D0D0D; padding:40px 40px; text-align:center;">
         <p style="color:#DC0014;font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin:0 0 8px;">Week of ${escape(input.weekStart)}</p>
-        <h2 style="color:#fff;font-size:24px;font-weight:700;margin:0 0 12px;line-height:1.3;">Your weekly coaching digest</h2>
+        <h2 style="color:#fff;font-size:24px;font-weight:700;margin:0 0 12px;line-height:1.3;">${input.team ? "Your team&apos;s weekly coaching report" : "Your weekly coaching digest"}</h2>
         ${input.headline ? `<p style="color:rgba(255,255,255,0.85);font-size:15px;margin:0;line-height:1.6;">${escape(input.headline)}</p>` : ""}
       </td>
     </tr>
@@ -82,8 +84,8 @@ export function weeklyCoachingEmail(input: WeeklyCoachingInput): { subject: stri
     <tr>
       <td style="padding:0 40px 16px;">
         <p style="margin:0;font-size:13px;color:#666;line-height:1.6;">
-          Your qualified-rate <strong style="color:#0D0D0D;">${formatPct(repRate)}</strong>
-          · Org average <strong>${formatPct(input.benchmarks.orgRate)}</strong>
+          ${input.team ? "Your team&apos;s" : "Your"} qualified-rate <strong style="color:#0D0D0D;">${formatPct(repRate)}</strong>
+          ${input.team ? "" : `· Org average <strong>${formatPct(input.benchmarks.orgRate)}</strong>`}
           · Top quartile <strong>${formatPct(input.benchmarks.topQuartileRate)}</strong>
         </p>
       </td>
@@ -115,17 +117,19 @@ export function weeklyCoachingEmail(input: WeeklyCoachingInput): { subject: stri
 
   const body = `
     <tr><td style="padding:8px 40px 8px;color:#444;font-size:15px;line-height:1.7;">
-      <p style="margin:0;">Here&apos;s your AI cold-calling performance for the week and what to tighten next week.</p>
+      <p style="margin:0;">Here&apos;s your ${input.team ? "team&apos;s " : ""}AI cold-calling performance for the week and what to tighten next week.</p>
     </td></tr>
   `;
 
   return {
-    subject: `Coaching digest — week of ${input.weekStart}`,
+    subject: `${input.team ? "Team coaching report" : "Coaching digest"} — week of ${input.weekStart}`,
     html: wrapEmail({
       hero,
       body: greeting + body + stats + summary + insights,
       includeUnsubscribe: true,
-      transactionalNote: "You receive this digest weekly because you have assigned leads in Callora.",
+      transactionalNote: input.team
+        ? "You receive this report weekly because you are an admin of your team in Callora."
+        : "You receive this digest weekly because you have assigned leads in Callora.",
     }),
   };
 }

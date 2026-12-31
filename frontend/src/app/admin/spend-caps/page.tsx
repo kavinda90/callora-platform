@@ -102,8 +102,8 @@ export default async function SpendCapsPage({ searchParams }: Props) {
               <input
                 name="dailyCapCents"
                 type="number"
-                min="0"
-                defaultValue={result.spendCap?.dailyCapCents ?? 0}
+                min="-1"
+                defaultValue={result.spendCap?.dailyCapCents ?? -1}
                 className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
               />
             </label>
@@ -114,11 +114,15 @@ export default async function SpendCapsPage({ searchParams }: Props) {
               <input
                 name="monthlyCapCents"
                 type="number"
-                min="0"
-                defaultValue={result.spendCap?.monthlyCapCents ?? 0}
+                min="-1"
+                defaultValue={result.spendCap?.monthlyCapCents ?? -1}
                 className="bg-ink-50 border border-ink-200 rounded px-2 py-1 text-sm w-full"
               />
             </label>
+            <p className="text-sm text-ink-500">
+              -1 means the plan&apos;s standard cap: 15000 a day and 150000 a month for Pro, 10000 and 100000 for
+              the others. 0 stops all spending.
+            </p>
             <Button type="submit">
               Save Spend Cap
             </Button>

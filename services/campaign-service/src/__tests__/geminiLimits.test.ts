@@ -77,6 +77,7 @@ const goodAnswer = async (input: unknown) =>
 
 const realFetch = globalThis.fetch;
 const emails: string[] = [];
+let lastEmail: Row = {};
 /** So many of the first emails are skipped. */
 let unsubscribed = 0;
 let server: Server;
@@ -86,7 +87,8 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     if (input.endsWith("/internal/spend-cap/check")) return h.billing(JSON.parse(String(init?.body)));
     if (input.endsWith("/internal/send-email")) {
-      emails.push(JSON.parse(String(init?.body)).to);
+      lastEmail = JSON.parse(String(init?.body));
+      emails.push(lastEmail.to);
       if (h.mail) return h.mail();
       return Response.json(emails.length <= unsubscribed ? { ok: true, skipped: true } : { ok: true });
     }
@@ -316,13 +318,14 @@ const weekStart = () => {
   d.setUTCHours(0, 0, 0, 0);
   return d;
 };
-/** Last week's calls of one user, enough for a digest. */
-function seedCoaching(org: string, plan?: { limit: number; used: number }, calls = 2) {
+/** Last week's calls of one user, enough for a digest. The team's is sent already, unless a test is about it. */
+function seedCoaching(org: string, plan?: { limit: number; used: number }, calls = 2, teamSent = true) {
   seedOrg(org, plan);
+  if (teamSent) db.seed("coachingDigest", { id: `sent-${org}`, organizationId: org, userId: null, weekStartUtc: weekStart(), status: "EMAILED", emailedAt: new Date() });
   seedCalls(org, calls, { createdAt: new Date(weekStart().getTime() + 12 * 3_600_000) });
 }
 const userRows = () => db.onRaw((_sql, values) => [{ user_id: `u-${values[0]}` }]);
-const digests = (org: string) => db.rows("coachingDigest").filter((r) => r.organizationId === org);
+const digests = (org: string) => db.rows("coachingDigest").filter((r) => r.organizationId === org && r.id !== `sent-${org}`);
 const runDigests = () => coachingDigestWorker({} as never);
 
 describe("weekly coaching digest", () => {
@@ -357,7 +360,6 @@ describe("weekly coaching digest", () => {
 
     expect(reserved()).toEqual([{ orgId: "a", costCents: 1 }]);
     expect(tokens("a")).toBe(TOKENS);
-    // The org-wide digest still sends nothing.
     expect(emails).toEqual(["owner@customer-a.test"]);
     expect(h.gemini).toHaveBeenCalledTimes(1);
   });
@@ -502,14 +504,30 @@ describe("weekly coaching digest", () => {
   });
 
   it("a second run doesn't make or send the team's digest again", async () => {
-    seedCoaching("a");
-    const run = () => coachingDigestWorker({} as never, { teamDigest: true });
+    seedCoaching("a", undefined, 2, false);
+    const run = () => coachingDigestWorker({} as never);
     await run();
     expect(emails).toHaveLength(2);
+    expect(lastEmail).toMatchObject({ to: "owner@customer-a.test", data: { team: true, stats: { callsTotal: 2 } } });
     const asked = h.gemini.mock.calls.length;
     await run();
     expect(emails).toHaveLength(2);
     expect(h.gemini).toHaveBeenCalledTimes(asked);
+  });
+
+  it("the team's goes to the first admin, not to a member who was there before", async () => {
+    seedCoaching("a", undefined, 2, false);
+    db.seed("user", { id: "u-old", organizationId: "a", role: "MEMBER", email: "member@customer-a.test", name: "M", createdAt: new Date(0) });
+    db.seed("user", { id: "u-late", organizationId: "a", role: "ADMIN", email: "second@customer-a.test", name: "S", createdAt: new Date(Date.now() + DAY) });
+    await runDigests();
+    expect(emails).toEqual(["owner@customer-a.test", "owner@customer-a.test"]);
+    expect(lastEmail.data.team).toBe(true);
+  });
+
+  it("once a person's digest is refused by the limit, the team's isn't tried", async () => {
+    seedCoaching("a", { limit: 100, used: 100 }, 2, false);
+    await runDigests();
+    expect(digests("a").map((d) => d.userId)).toEqual(["u-a"]);
   });
 
   it("doesn't generate or send an emailed digest again", async () => {
@@ -559,7 +577,7 @@ describe("POST /api/coaching/generate", () => {
     ["EMAILED", "an insight of an unknown kind", () => h.gemini.mockImplementation(async () => answer(JSON.stringify({ headline: "h", summary: "s", insights: [{ kind: "OTHER", title: "t", body: "b" }] })))],
     ["EMAILED", "its calls went to someone else", () => prisma.lead.update({ where: { id: "lead-a" }, data: { assignedToId: "u-b" } })],
   ] as const)("keeps a %s digest readable after %s", async (status, _what, fail) => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
     db.seed("coachingDigest", { id: "d1", organizationId: "a", userId: "u-a", weekStartUtc: weekStart(), status, headline: "old" });
     db.seed("coachingInsight", { id: "i1", digestId: "d1" });
     await fail();
@@ -571,7 +589,7 @@ describe("POST /api/coaching/generate", () => {
   });
 
   it("a finished digest of another week or user doesn't hide a refusal", async () => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
     const other = { organizationId: "a", status: "READY" };
     db.seed("coachingDigest", { ...other, id: "d1", userId: "u-a", weekStartUtc: new Date(0) });
     db.seed("coachingDigest", { ...other, id: "d2", userId: "u-z", weekStartUtc: weekStart() });
@@ -583,7 +601,7 @@ describe("POST /api/coaching/generate", () => {
   });
 
   it("makes the team's digest once a week, without an email (CAL-085)", async () => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
     const weeks = [weekStart(), weekStart(), new Date(0)];
     for (const weekStartUtc of weeks) await generateDigest({ organizationId: "a", userId: null, weekStart: weekStartUtc });
     const made = digests("a");
@@ -593,7 +611,7 @@ describe("POST /api/coaching/generate", () => {
   });
 
   it("an admin gets the team's digest, a member their own", async () => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
     const made = async (role: "ADMIN" | "MEMBER") => {
       await prisma.user.update({ where: { id: "u-a" }, data: { role } });
       const res = await generate({ userId: null }, role);
@@ -605,7 +623,7 @@ describe("POST /api/coaching/generate", () => {
   });
 
   it("any moment of a week means that week; a future one is refused", async () => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
     for (const hours of [0, 5, 167]) {
       await generate({ userId: null, weekStartUtc: new Date(weekStart().getTime() + hours * 3_600_000).toISOString() });
     }
@@ -616,7 +634,7 @@ describe("POST /api/coaching/generate", () => {
   });
 
   it("generates when the check passes", async () => {
-    seedCoaching("a");
+    seedCoaching("a", undefined, 2, false);
 
     const res = await generate();
 
