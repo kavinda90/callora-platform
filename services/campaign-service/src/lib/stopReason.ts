@@ -16,7 +16,7 @@ const REASONS = {
   WORK_PAUSED_CALLS_REFUSED: "Callora paused this because several calls in a row were refused. Those leads are marked as failed and won't be called again. Check the other leads' phone numbers and your AI caller's settings, then press Start. If it happens again, contact us.",
   WORK_STOPPED_NO_NUMBER: "Callora stopped this because there was no phone number to call from. Check your phone number, then press Start.",
   WORK_STOPPED_UNAVAILABLE: "Callora stopped this because calls couldn't be made for a while. Press Start to continue. If it happens again, contact us.",
-  WORK_STOPPED_LEADS_LEFT: "Callora stopped this because some leads couldn't be called, even after several tries. The others are done. Press Start to try again. If it happens again, check those leads' details or remove them.",
+  WORK_STOPPED_LEADS_LEFT: "Callora stopped this because some leads couldn't be called, even after several tries. Press Start to try again. If it happens again, contact us.",
   WORK_STOPPED_INTERRUPTED: "This stopped before finishing. Press Start to continue.",
 } as const;
 

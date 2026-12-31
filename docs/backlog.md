@@ -135,7 +135,7 @@ _Feature proposals accepted for after launch go here._
 
 | ID | Title | Type | Owner | Notes |
 |---|---|---|---|---|
-| CAL-167 | The rest of it: a campaign that stops because a few leads can't be called says so, and that the others are done, instead of "calls couldn't be made for a while" | ux | main session | PR of `cal-167-stuck-lead` |
+| CAL-167 | The rest of it: a campaign that stops because a few leads can't be called says so, instead of "calls couldn't be made for a while" | ux | main session | PR of `cal-167-stuck-lead` |
 | CAL-313 | Main part: packages that no service uses are gone, among them a second, newer Prisma client; lead-service declares the `zod` it uses | tech-debt | main session | PR of `cal-313-packages` |
 | CAL-303 (part) | Where a plan is chosen or changed, all its monthly limits are named, also lead searches and AI usage | feature | main session | PR of `cal-303-plan-limits` |
 | CAL-043 | What the AI sends to a tool during a call is checked: a list or an object where a text belongs no longer fails a booking, and one tool that fails doesn't take the others' answers with it. The casts that hid what is written to the database are gone; `/signals` refuses an unknown kind | bug / tech-debt | main session | PR of `cal-043-casts` |

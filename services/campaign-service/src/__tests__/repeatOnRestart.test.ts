@@ -456,7 +456,7 @@ describe("worker: the answers of calling-service", () => {
     expect(db.rows("auditLog").map((r) => r.action)).toEqual([action]);
   });
 
-  it("one lead that always fails: the run stops and says that the others are done (CAL-167)", async () => {
+  it("one lead that always fails: the run stops and says that only some are left (CAL-167)", async () => {
     seed();
     answer = (_body, n) => (n === 1 ? new Response(null, { status: 500 }) : ok());
     await expect(run()).rejects.toThrow(DelayedError);
