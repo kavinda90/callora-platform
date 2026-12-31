@@ -423,7 +423,6 @@ model Lead {
   @@index([doNotCall])
   @@index([state])
   @@index([campaignId, status, nextCallAt]) // campaign page, and the sweep for due calls
-  @@index([organizationId, phone])
 }
 
 model CallLog {
