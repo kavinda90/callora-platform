@@ -50,6 +50,9 @@ async function main() {
   // No database here: "can't reach it" (P1001) comes from the engine, so the engine works.
   await assert.rejects(new PrismaClient().$connect(), { errorCode: "P1001" });
 
+  // Error reports: `shared` goes on without this package, so nobody would notice.
+  assert.equal(typeof createRequire(resolve("shared/dist/index.js"))("@sentry/node").captureException, "function");
+
   const start = resolve(`bundles/${bundle}/dist/index.js`);
   const used = [...new Set([...readFileSync(start, "utf8").matchAll(/["']@callora\/([a-z-]+\/dist\/[\w/.]+)["']/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, PARTS[bundle], "the bundle uses other parts than listed here");
